@@ -1,0 +1,183 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon, badge %}
+{% block title %}设置 · note-cue{% endblock %}
+{% block heading %}设置{% endblock %}
+{% set NOTICES = {
+  'saved': ('success', '已保存', '新的设置立即生效，不需要重启。'),
+  'invalid': ('destructive', '内容不合法，没有保存', '请检查地址、端口和账号的格式。'),
+  'cooldown': ('warning', '操作太频繁', '同一项测试两次之间需要间隔一分钟。'),
+  'mail_test_sent': ('success', '测试邮件已发出', '请到收件箱确认；没收到的话看看垃圾邮件。'),
+  'mail_test_skipped': ('warning', '没有发送', '需要先填好发件服务器、收件邮箱，并打开发送开关。'),
+  'mail_test_failed': ('destructive', '测试邮件发送失败', '错误类型见下方的发送记录。'),
+  'bark_test_sent': ('success', '测试推送已发出', '请在手机上确认。'),
+  'bark_test_skipped': ('warning', '没有发送', '需要先填写 Bark 设备 key。'),
+  'bark_test_failed': ('destructive', '测试推送发送失败', '请检查服务地址和设备 key。'),
+  'llm_test_ok': ('success', '模型连接正常', '已用当前设置成功调用一次模型。'),
+  'llm_test_skipped': ('warning', '没有测试', '需要先填写 API Key。'),
+  'llm_test_failed': ('destructive', '模型连接失败', '请检查 API Key、接口地址和模型名。'),
+} %}
+{% macro csrf_field() -%}
+<input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
+{%- endmacro %}
+{% macro secret_input(name, label_text, source, clear_name, clear_label) -%}
+<div class="form-field">
+  <div class="field-head">
+    <label class="pk-label" for="{{ name }}">{{ label_text }}</label>
+    {{ badge(source) }}
+  </div>
+  <input class="pk-input" id="{{ name }}" type="password" name="{{ name }}" maxlength="{{ limits.secret }}" autocomplete="new-password" placeholder="{{ '留空则保持不变' if source in ('dashboard', 'env') else '尚未设置' }}">
+  {% if source in ('dashboard', 'env') %}
+  <label class="pk-label form-hint"><input class="pk-checkbox" type="checkbox" name="{{ clear_name }}"> {{ clear_label }}</label>
+  {% endif %}
+</div>
+{%- endmacro %}
+{% block content %}
+{% if notice %}
+<div class="pk-alert" data-variant="{{ NOTICES[notice][0] }}" role="status">
+  {{ icon('alert') }}
+  <div class="pk-alert-title">{{ NOTICES[notice][1] }}</div>
+  <div class="pk-alert-description">{{ NOTICES[notice][2] }}</div>
+</div>
+{% endif %}
+<p class="muted">这里的设置保存在本机数据库，优先于 .env 里的初始值，保存后立即生效。密钥加密保存，页面上只显示来源，不显示内容。</p>
+<div class="split">
+  <div class="stack">
+    <section class="pk-card">
+      <div class="pk-card-header">
+        <div class="pk-card-title">模型</div>
+        <div class="pk-card-description">用于判断消息是否与你相关并抽取时间、地点。兼容 OpenAI 接口的 DeepSeek。</div>
+      </div>
+      <div class="pk-card-content">
+        <form method="post" action="/settings/llm" class="form-grid" id="llm-form">
+          {{ csrf_field() }}
+          {{ secret_input('api_key', 'API Key', overview.llm_api_key_source, 'clear_api_key', '清除 Key（.env 里的值也不再使用）') }}
+          <div class="form-row">
+            <div class="form-field"><label class="pk-label" for="base_url">接口地址</label><input class="pk-input mono" id="base_url" name="base_url" value="{{ overview.llm_base_url }}" required maxlength="{{ limits.url }}"></div>
+            <div class="form-field"><label class="pk-label" for="model">模型名</label><input class="pk-input mono" id="model" name="model" value="{{ overview.llm_model }}" required maxlength="{{ limits.model }}"></div>
+          </div>
+          <div class="form-field">
+            <label class="pk-label" for="daily_budget_usd">每日费用上限（美元）</label>
+            <input class="pk-input numeric" id="daily_budget_usd" name="daily_budget_usd" type="number" min="0" max="1000" step="0.01" value="{{ overview.llm_daily_budget_usd }}" required>
+            <p class="form-hint">当天估算费用达到上限后不再调用模型，消息仍会入库，标为待确认。</p>
+          </div>
+        </form>
+      </div>
+      <div class="pk-card-footer form-actions">
+        <button type="submit" class="pk-btn" form="llm-form">保存</button>
+        <form method="post" action="/settings/llm/test">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">{{ icon('zap') }} 测试连接</button></form>
+      </div>
+    </section>
+
+    <section class="pk-card">
+      <div class="pk-card-header">
+        <div class="pk-card-title">邮件收件</div>
+        <div class="pk-card-description">每条整理出的事务都会立即发到这个邮箱，改期、开始前提醒和每日摘要也会发。</div>
+      </div>
+      <div class="pk-card-content">
+        <form method="post" action="/settings/mail" class="form-grid" id="mail-form">
+          {{ csrf_field() }}
+          <div class="form-field">
+            <label class="pk-label" for="mail_to">收件邮箱</label>
+            <input class="pk-input" id="mail_to" type="email" name="mail_to" value="{{ overview.mail.mail_to }}" maxlength="{{ limits.email }}" placeholder="you@example.com" autocomplete="email">
+            <p class="form-hint">留空则不发送邮件。</p>
+          </div>
+          <label class="pk-label"><input class="pk-switch" type="checkbox" name="enabled" {{ 'checked' if overview.mail.is_enabled }}> 发送邮件</label>
+        </form>
+      </div>
+      <div class="pk-card-footer form-actions">
+        <button type="submit" class="pk-btn" form="mail-form">保存</button>
+        <form method="post" action="/settings/mail/test">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">{{ icon('send') }} 发送测试邮件</button></form>
+      </div>
+    </section>
+
+    <section class="pk-card">
+      <div class="pk-card-header">
+        <div class="pk-card-title">最近的邮件</div>
+        <div class="pk-card-description">最近 {{ mail_logs | length }} 条发送记录。</div>
+      </div>
+      <div class="pk-card-content table-wrap">
+        <table class="pk-table">
+          <thead><tr><th>时间</th><th>类型</th><th>事务</th><th>结果</th><th>错误</th></tr></thead>
+          <tbody>
+          {% for log in mail_logs %}
+            <tr>
+              <td class="numeric">{{ log.gmt_create | display_time }}</td>
+              <td>{{ log.kind | kind_label }}</td>
+              <td>{% if log.item_id %}<a class="link mono" href="/items/{{ log.item_id }}">#{{ log.item_id }}</a>{% else %}—{% endif %}</td>
+              <td>{{ badge(log.result) }}</td>
+              <td class="muted">{{ log.error or '—' }}</td>
+            </tr>
+          {% else %}
+            <tr><td colspan="5" class="empty">还没有发过邮件。</td></tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <div class="stack">
+    <section class="pk-card">
+      <div class="pk-card-header">
+        <div class="pk-card-title">发件服务器</div>
+        <div class="pk-card-description">邮箱服务商提供的 SMTP 信息。授权码一般在邮箱设置里单独生成，不是登录密码。</div>
+        <div class="pk-card-action">
+          {% if overview.is_smtp_ready %}<span class="pk-badge" data-variant="success">可用</span>{% else %}<span class="pk-badge" data-variant="warning">未配置</span>{% endif %}
+        </div>
+      </div>
+      <div class="pk-card-content">
+        <form method="post" action="/settings/smtp" class="form-grid" id="smtp-form">
+          {{ csrf_field() }}
+          <div class="form-row">
+            <div class="form-field"><label class="pk-label" for="smtp_host">服务器</label><input class="pk-input mono" id="smtp_host" name="smtp_host" value="{{ overview.smtp_host }}" maxlength="{{ limits.hostname }}" placeholder="smtp.example.com"></div>
+            <div class="form-field"><label class="pk-label" for="smtp_port">端口</label><input class="pk-input numeric" id="smtp_port" name="smtp_port" type="number" min="1" max="65535" value="{{ overview.smtp_port }}" required></div>
+          </div>
+          <div class="form-field">
+            <label class="pk-label" for="smtp_security">加密方式</label>
+            <select class="pk-select" id="smtp_security" name="smtp_security">
+              {% for security in smtp_securities %}<option value="{{ security }}" {{ 'selected' if overview.smtp_security == security }}>{{ security | label }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="form-field"><label class="pk-label" for="smtp_user">发件账号</label><input class="pk-input mono" id="smtp_user" name="smtp_user" value="{{ overview.smtp_user }}" maxlength="{{ limits.email }}" placeholder="you@example.com" autocomplete="off"></div>
+          {{ secret_input('smtp_password', '授权码', overview.smtp_auth_code_origin, 'clear_smtp_password', '清除授权码（.env 里的值也不再使用）') }}
+        </form>
+      </div>
+      <div class="pk-card-footer form-actions">
+        <button type="submit" class="pk-btn" form="smtp-form">保存</button>
+      </div>
+    </section>
+
+    <section class="pk-card">
+      <div class="pk-card-header">
+        <div class="pk-card-title">Bark 推送</div>
+        <div class="pk-card-description">iOS 推送，只发紧急事务、改期和开始前提醒。</div>
+      </div>
+      <div class="pk-card-content">
+        <form method="post" action="/settings/bark" class="form-grid" id="bark-form">
+          {{ csrf_field() }}
+          {{ secret_input('bark_key', '设备 key', overview.bark_key_source, 'clear_bark_key', '清除 key，停用 Bark（.env 里的值也不再使用）') }}
+          <div class="form-field"><label class="pk-label" for="bark_server">服务地址</label><input class="pk-input mono" id="bark_server" name="bark_server" value="{{ overview.bark_server }}" required maxlength="{{ limits.url }}"></div>
+        </form>
+      </div>
+      <div class="pk-card-footer form-actions">
+        <button type="submit" class="pk-btn" form="bark-form">保存</button>
+        <form method="post" action="/settings/bark/test">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">{{ icon('bell') }} 发送测试推送</button></form>
+      </div>
+    </section>
+
+    <section class="pk-card">
+      <div class="pk-card-header">
+        <div class="pk-card-title">邮件格式</div>
+        <div class="pk-card-description">主题与正文字段固定，方便在收件端用规则或助手自动处理。</div>
+      </div>
+      <div class="pk-card-content form-grid">
+        <pre class="code-block">[note-cue][新通知] 标题
+[note-cue][改期] 标题
+[note-cue][即将开始] 标题
+[note-cue][每日摘要] N 条</pre>
+        <p class="muted">正文每行一个字段：类型、标题、类别、开始、截止、地点、需要做、紧急度、状态、置信度、事务编号、改期次数、摘要，之后是脱敏的来源消息原文。邮件头 X-Note-Cue-Kind 与 X-Note-Cue-Item-Id 可用于过滤。</p>
+      </div>
+    </section>
+  </div>
+</div>
+{% endblock %}

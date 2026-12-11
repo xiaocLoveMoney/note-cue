@@ -1,0 +1,16 @@
+# 群分级：复制为 config/groups.yaml 后填写（groups.yaml 已被 .gitignore 忽略）。
+# full = 全量分析；notice_only = 只看 @全体、@我 与群公告；ignore = 完全忽略。
+# 未列出的群使用 default_tier；看板上也可以修改分级，但重启后以本文件为准。
+# note 是自己写的群备注，发给模型时代替真实群名。
+
+default_tier: notice_only
+groups:
+  - group_id: 900000001
+    tier: full
+    note: 班级群
+  - group_id: 900000002
+    tier: notice_only
+    note: 年级通知群
+  - group_id: 900000003
+    tier: ignore
+    note: 二手交易群

@@ -1,0 +1,83 @@
+"""运行配置：全部来自环境变量或项目根目录的 .env 文件。"""
+
+from decimal import Decimal
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from pydantic import Field, SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from note_cue.consts.llm_consts import DEFAULT_DAILY_BUDGET_USD, DEFAULT_LLM_BASE_URL, DEFAULT_LLM_MODEL
+from note_cue.consts.notify_consts import DEFAULT_BARK_SERVER, DEFAULT_DIGEST_HOUR, DEFAULT_SMTP_PORT, SmtpSecurity
+from note_cue.consts.time_consts import DEFAULT_TIMEZONE
+
+DEFAULT_ONEBOT_WS_URL = "ws://127.0.0.1:3001"
+DEFAULT_RECORD_DIR = Path("data/records")
+DEFAULT_DATABASE_URL = "sqlite+aiosqlite:///data/note_cue.db"
+DEFAULT_PROFILE_PATH = Path("config/profile.yaml")
+DEFAULT_GROUPS_PATH = Path("config/groups.yaml")
+DEFAULT_WEB_HOST = "127.0.0.1"
+DEFAULT_WEB_PORT = 8000
+DEFAULT_AGGREGATE_WINDOW_SECONDS = 90
+MAX_AGGREGATE_WINDOW_SECONDS = 3600
+MAX_HOUR_OF_DAY = 23
+MAX_PORT = 65535
+
+
+class Settings(BaseSettings):
+    """应用配置。密钥类字段一律为 ``SecretStr``，打印配置对象时不会泄露。
+
+    Attributes:
+        onebot_ws_url: OneBot 11 正向 WebSocket 地址。
+        onebot_token: OneBot access token，为空表示 OneBot 实现未启用鉴权。
+        record_dir: M0 原始事件录制目录（含隐私数据，已被 .gitignore 忽略）。
+        database_url: SQLAlchemy 异步数据库地址。
+        profile_path / groups_path: 个人画像与群分级配置文件。
+        timezone: 解析与展示时间所用时区。
+        aggregate_window_seconds: 同一发送者连续消息的聚合窗口；消息至少静置这么久才进入判断。
+        deepseek_*: 模型调用配置；``llm_daily_budget_usd`` 为每日费用上限，超出后熔断降级。
+        bark_* / smtp_* / qq_push_*: 推送渠道；未配置的渠道自动禁用，QQ 私聊默认关闭。
+        mail_to: 初始收件地址；在看板设置页保存过之后以数据库里的值为准。
+        dashboard_password / session_secret / calendar_token: 看板口令、会话签名密钥、日历订阅 token。
+    """
+
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+
+    onebot_ws_url: str = DEFAULT_ONEBOT_WS_URL
+    onebot_token: SecretStr = SecretStr("")
+    record_dir: Path = DEFAULT_RECORD_DIR
+
+    database_url: str = DEFAULT_DATABASE_URL
+    profile_path: Path = DEFAULT_PROFILE_PATH
+    groups_path: Path = DEFAULT_GROUPS_PATH
+    timezone: str = DEFAULT_TIMEZONE
+    aggregate_window_seconds: int = Field(DEFAULT_AGGREGATE_WINDOW_SECONDS, ge=0, le=MAX_AGGREGATE_WINDOW_SECONDS)
+
+    deepseek_api_key: SecretStr = SecretStr("")
+    deepseek_base_url: str = DEFAULT_LLM_BASE_URL
+    deepseek_model: str = DEFAULT_LLM_MODEL
+    llm_daily_budget_usd: Decimal = Field(DEFAULT_DAILY_BUDGET_USD, ge=0)
+
+    bark_key: SecretStr = SecretStr("")
+    bark_server: str = DEFAULT_BARK_SERVER
+    smtp_host: str = ""
+    smtp_port: int = Field(DEFAULT_SMTP_PORT, ge=1, le=MAX_PORT)
+    smtp_user: str = ""
+    smtp_password: SecretStr = SecretStr("")
+    smtp_security: SmtpSecurity = SmtpSecurity.SSL
+    mail_to: str = ""
+    qq_push_enabled: bool = False
+    qq_push_user_id: int | None = None
+    digest_hour: int = Field(DEFAULT_DIGEST_HOUR, ge=0, le=MAX_HOUR_OF_DAY)
+
+    web_host: str = DEFAULT_WEB_HOST
+    web_port: int = Field(DEFAULT_WEB_PORT, ge=1, le=MAX_PORT)
+    web_https_only: bool = False
+    dashboard_password: SecretStr = SecretStr("")
+    session_secret: SecretStr = SecretStr("")
+    calendar_token: SecretStr = SecretStr("")
+
+    @property
+    def tz(self) -> ZoneInfo:
+        """配置的时区对象。"""
+        return ZoneInfo(self.timezone)

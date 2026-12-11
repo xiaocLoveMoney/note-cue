@@ -1,0 +1,56 @@
+{% from "_icons.html" import icon %}
+{% set is_logged_in = request.session.get('logged_in') %}
+<!DOCTYPE html>
+<html lang="zh-CN" data-accent="blue">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}note-cue{% endblock %}</title>
+  <script src="/static/theme-init.js"></script>
+  <link rel="stylesheet" href="/static/protokit/tokens.css">
+  <link rel="stylesheet" href="/static/protokit/components.css">
+  <link rel="stylesheet" href="/static/app.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <div class="top-progress" aria-hidden="true"><div class="top-progress-bar"></div></div>
+  <div class="shell{% if not is_logged_in %} shell-bare{% endif %}">
+    {% if is_logged_in %}
+    <aside class="sidebar">
+      <a class="brand" href="/"><span class="brand-mark">N</span><span class="brand-name">note-cue</span></a>
+      <nav class="nav" aria-label="主导航">
+        <a class="nav-item" href="/" {% if nav == 'items' %}aria-current="page"{% endif %}>{{ icon('inbox') }} 事务</a>
+        <a class="nav-item" href="/groups" {% if nav == 'groups' %}aria-current="page"{% endif %}>{{ icon('users') }} 群分级</a>
+        <a class="nav-item" href="/settings" {% if nav == 'settings' %}aria-current="page"{% endif %}>{{ icon('settings') }} 设置</a>
+      </nav>
+      <div class="sidebar-foot">
+        <hr class="pk-separator">
+        <p class="sidebar-note">只读监听，数据仅存本机。</p>
+        <form method="post" action="/logout">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
+          <button type="submit" class="nav-item">{{ icon('log-out') }} 退出</button>
+        </form>
+      </div>
+    </aside>
+    {% endif %}
+    <div class="main">
+      {% if is_logged_in %}
+      <header class="topbar">
+        <div class="topbar-title">{% block heading %}note-cue{% endblock %}</div>
+        <div class="spacer"></div>
+        <span class="status"><span class="status-dot" data-state="{{ 'on' if onebot_connected else 'off' }}"></span>{{ 'QQ 已连接' if onebot_connected else 'QQ 未连接' }}</span>
+        <div class="accent-picker" role="radiogroup" aria-label="强调色">
+          {% for accent in ['neutral', 'blue', 'violet', 'cyan', 'green', 'amber', 'orange', 'rose'] %}
+          <button type="button" class="accent-swatch" role="radio" aria-checked="false" data-accent-value="{{ accent }}" title="{{ accent }}"></button>
+          {% endfor %}
+        </div>
+        <button type="button" class="pk-btn" data-variant="outline" data-size="icon" id="theme-toggle" aria-label="切换明暗主题">
+          {{ icon('moon', 'theme-icon-dark') }}{{ icon('sun', 'theme-icon-light') }}
+        </button>
+      </header>
+      {% endif %}
+      <main class="content">{% block content %}{% endblock %}</main>
+    </div>
+  </div>
+</body>
+</html>

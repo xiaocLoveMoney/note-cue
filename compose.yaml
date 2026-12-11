@@ -1,0 +1,118 @@
+name: note-cue
+
+# 用法：
+#   docker compose --profile demo up --build    无真实 QQ，模拟 OneBot 回放合成样例（演示 / 联调）
+#   docker compose --profile llbot up -d        真实 QQ：LuckyLilliaBot 有头模式 + note-cue
+#   docker compose --profile record up recorder M0 录制原始事件
+# 所有端口只绑定 127.0.0.1，远程访问请走 SSH 转发。
+
+x-app: &app
+  build: .
+  restart: unless-stopped
+  env_file:
+    - path: .env
+      required: false
+  volumes:
+    - ./data:/app/data
+
+services:
+  # ---------- 真实 QQ 接入层：LuckyLilliaBot（结构参照上游 script/install-llbot-docker.sh，PMHQ 模式） ----------
+  pmhq:
+    image: linyuchen/pmhq:9.0.6
+    profiles: ["llbot"]
+    # 上游要求特权模式运行 QQ 客户端
+    privileged: true
+    restart: unless-stopped
+    environment:
+      AUTO_LOGIN_QQ: ${QQ_ACCOUNT:-}
+      PMHQ_AUTH_TOKEN: ${LLBOT_AUTH_TOKEN:-}
+    volumes:
+      # QQ 登录会话，持久化后重启免扫码
+      - ./data/qq:/root/.config/QQ
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:13000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+  llbot:
+    image: linyuchen/llbot:8.3.2
+    profiles: ["llbot", "record"]
+    restart: unless-stopped
+    depends_on:
+      - pmhq
+    environment:
+      WEBUI_PORT: "3080"
+      PROTOCOL_MODE: pmhq
+      PMHQ_HOST: pmhq
+    ports:
+      - "127.0.0.1:3080:3080"
+      - "127.0.0.1:3001:3001"
+    volumes:
+      # LLBot 配置（config_<QQ号>.json、WebUI 口令等）
+      - ./data/llbot:/app/llbot/data:rw
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - node -e "fetch('http://127.0.0.1:'+(process.env.WEBUI_PORT||3080)).then(()=>process.exit(0),()=>process.exit(1))"
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+  app:
+    <<: *app
+    profiles: ["llbot"]
+    depends_on:
+      - llbot
+    environment:
+      ONEBOT_WS_URL: ws://llbot:3001
+      WEB_HOST: 0.0.0.0
+    volumes:
+      - ./data:/app/data
+      - ./config:/app/config:ro
+    ports:
+      - "127.0.0.1:8000:8000"
+
+  # ---------- 演示：模拟 OneBot 11 实现 + note-cue ----------
+  mock-onebot:
+    build: .
+    profiles: ["demo"]
+    environment:
+      ONEBOT_TOKEN: ${ONEBOT_TOKEN:-}
+    command: ["python", "-m", "note_cue.tools.mock_onebot_server", "--host", "0.0.0.0", "--port", "3001",
+              "--interval", "4"]
+
+  app-demo:
+    <<: *app
+    profiles: ["demo"]
+    depends_on:
+      - mock-onebot
+    environment:
+      ONEBOT_WS_URL: ws://mock-onebot:3001
+      WEB_HOST: 0.0.0.0
+      DATABASE_URL: sqlite+aiosqlite:///data/demo.db
+      PROFILE_PATH: config/profile.example.yaml
+      GROUPS_PATH: config/groups.example.yaml
+      AGGREGATE_WINDOW_SECONDS: "10"
+      QQ_PUSH_ENABLED: "false"
+    volumes:
+      - ./data:/app/data
+      - ./config:/app/config:ro
+    ports:
+      - "127.0.0.1:8000:8000"
+
+  # ---------- M0 录制工具 ----------
+  recorder:
+    build: .
+    profiles: ["record"]
+    depends_on:
+      - llbot
+    environment:
+      ONEBOT_WS_URL: ws://llbot:3001
+      ONEBOT_TOKEN: ${ONEBOT_TOKEN:-}
+      RECORD_DIR: /app/data/records
+    volumes:
+      - ./data/records:/app/data/records
+    command: ["python", "-m", "note_cue.tools.record_events"]

@@ -1,0 +1,19 @@
+# 个人画像：复制为 config/profile.yaml 后按自己情况填写（profile.yaml 已被 .gitignore 忽略）。
+# identity / roles / interests / ignore_topics 会写进发给模型的 system prompt；
+# alert_keywords 只在本地匹配，命中即直通，不会发给模型。
+
+identity:
+  - 计算机学院 2023 级本科生
+  - 软件工程专业 3 班
+roles:
+  - 学生会宣传部干事
+  - 程序设计竞赛队成员
+interests:
+  - 班会、考试、作业与材料提交截止
+  - 奖学金、评优与学院通知
+  - 编程竞赛与技术讲座
+ignore_topics:
+  - 二手交易、拼车、代取快递
+  - 抽奖、直播、广告
+alert_keywords:
+  - 软工3班

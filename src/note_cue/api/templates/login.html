@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}登录 · note-cue{% endblock %}
+{% block content %}
+<form method="post" action="/login" class="pk-card">
+  <div class="pk-card-header">
+    <div class="pk-card-title">登录 note-cue</div>
+    <div class="pk-card-description">输入看板口令继续。</div>
+  </div>
+  <div class="pk-card-content form-grid">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
+    {% if error %}
+    <div class="pk-alert" data-variant="destructive" role="alert">
+      <div class="pk-alert-title">{{ error }}</div>
+    </div>
+    {% endif %}
+    <div class="form-field">
+      <label class="pk-label" for="password">口令</label>
+      <input class="pk-input" id="password" type="password" name="password" required autofocus maxlength="256" autocomplete="current-password" {% if error %}aria-invalid="true"{% endif %}>
+    </div>
+    <button type="submit" class="pk-btn">登录</button>
+  </div>
+</form>
+{% endblock %}

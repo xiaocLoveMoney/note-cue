@@ -1,0 +1,186 @@
+"""看板表单校验（Web 层入参）。"""
+
+import re
+from datetime import datetime
+from decimal import Decimal
+from zoneinfo import ZoneInfo
+
+from pydantic import BaseModel, Field, field_validator
+
+from note_cue.clock import from_local
+from note_cue.consts.item_consts import MAX_ACTION_LENGTH, MAX_LOCATION_LENGTH, MAX_TITLE_LENGTH
+from note_cue.consts.notify_consts import DEFAULT_SMTP_PORT, SmtpSecurity
+from note_cue.consts.setting_consts import (
+    MAX_DAILY_BUDGET_USD,
+    MAX_EMAIL_LENGTH,
+    MAX_HOSTNAME_LENGTH,
+    MAX_MODEL_NAME_LENGTH,
+    MAX_SECRET_LENGTH,
+    MAX_URL_LENGTH,
+)
+from note_cue.consts.web_consts import DATETIME_INPUT_FORMAT
+from note_cue.service.feedback_service import ItemCorrection
+from note_cue.service.settings_service import (
+    BarkSettingsUpdate,
+    LlmSettingsUpdate,
+    SecretUpdate,
+    SmtpSettingsUpdate,
+)
+
+EMAIL_PATTERN = re.compile(r"[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){1,8}")
+"""收件地址格式：字符类互不重叠、重复次数有上限，不会回溯爆炸；也不可能匹配换行，杜绝邮件头注入。"""
+HTTP_URL_PATTERN = re.compile(r"https?://[A-Za-z0-9.-]{1,253}(?::[0-9]{1,5})?(?:/[A-Za-z0-9._~%/-]{0,190})?")
+"""只接受 http(s)，主机与路径的字符类不含冒号和斜杠以外的分隔符，无回溯风险。"""
+HOSTNAME_PATTERN = re.compile(r"[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){0,8}")
+MODEL_NAME_PATTERN = re.compile(r"[A-Za-z0-9._:-]{1,64}")
+PRINTABLE_TOKEN_PATTERN = re.compile(r"[\x21-\x7e]+")
+"""账号、密钥：可见 ASCII，不含空白与换行。"""
+
+
+def _check_pattern(value: str, pattern: re.Pattern[str], name: str, *, allow_empty: bool) -> str:
+    value = value.strip()
+    if not value and allow_empty:
+        return value
+    if pattern.fullmatch(value) is None:
+        raise ValueError(f"invalid {name}")
+    return value
+
+
+class CorrectionForm(BaseModel):
+    """纠正表单。时间字段为 ``datetime-local`` 输入框格式，空串表示清空。"""
+
+    title: str = Field(min_length=1, max_length=MAX_TITLE_LENGTH)
+    start_time: str = Field("", max_length=len("2026-12-31T23:59"))
+    deadline: str = Field("", max_length=len("2026-12-31T23:59"))
+    location: str = Field("", max_length=MAX_LOCATION_LENGTH)
+    action_required: str = Field("", max_length=MAX_ACTION_LENGTH)
+
+    @field_validator("title", "location", "action_required", "start_time", "deadline")
+    @classmethod
+    def _strip(cls, value: str) -> str:
+        return value.strip()
+
+    @field_validator("start_time", "deadline")
+    @classmethod
+    def _check_time(cls, value: str) -> str:
+        if value:
+            datetime.strptime(value, DATETIME_INPUT_FORMAT)
+        return value
+
+    def to_correction(self, tz: ZoneInfo) -> ItemCorrection:
+        """转为 Service 层的纠正对象。"""
+
+        def parse(value: str) -> int | None:
+            return from_local(datetime.strptime(value, DATETIME_INPUT_FORMAT), tz) if value else None
+
+        return ItemCorrection(
+            title=self.title,
+            start_at=parse(self.start_time),
+            deadline_at=parse(self.deadline),
+            location=self.location or None,
+            action_required=self.action_required or None,
+        )
+
+
+class MailSettingsForm(BaseModel):
+    """邮件设置表单。收件地址为空表示清空。"""
+
+    mail_to: str = Field("", max_length=MAX_EMAIL_LENGTH)
+    is_enabled: bool = False
+
+    @field_validator("mail_to")
+    @classmethod
+    def _check_mail_to(cls, value: str) -> str:
+        value = value.strip()
+        if value and EMAIL_PATTERN.fullmatch(value) is None:
+            raise ValueError("invalid email address")
+        return value
+
+
+class LlmSettingsForm(BaseModel):
+    """模型设置表单。API Key 留空表示保持不变。"""
+
+    base_url: str = Field(max_length=MAX_URL_LENGTH)
+    model: str = Field(max_length=MAX_MODEL_NAME_LENGTH)
+    daily_budget_usd: Decimal = Field(ge=0, le=MAX_DAILY_BUDGET_USD)
+    api_key: str = Field("", max_length=MAX_SECRET_LENGTH)
+    should_clear_api_key: bool = False
+
+    @field_validator("base_url")
+    @classmethod
+    def _check_base_url(cls, value: str) -> str:
+        return _check_pattern(value, HTTP_URL_PATTERN, "url", allow_empty=False)
+
+    @field_validator("model")
+    @classmethod
+    def _check_model(cls, value: str) -> str:
+        return _check_pattern(value, MODEL_NAME_PATTERN, "model name", allow_empty=False)
+
+    @field_validator("api_key")
+    @classmethod
+    def _check_api_key(cls, value: str) -> str:
+        return _check_pattern(value, PRINTABLE_TOKEN_PATTERN, "api key", allow_empty=True)
+
+    def to_update(self) -> LlmSettingsUpdate:
+        """转为 Service 层的修改对象。"""
+        return LlmSettingsUpdate(
+            base_url=self.base_url,
+            model=self.model,
+            daily_budget_usd=self.daily_budget_usd,
+            api_key=SecretUpdate(self.api_key, self.should_clear_api_key),
+        )
+
+
+class SmtpSettingsForm(BaseModel):
+    """SMTP 设置表单。主机留空表示不发邮件；授权码留空表示保持不变。"""
+
+    host: str = Field("", max_length=MAX_HOSTNAME_LENGTH)
+    port: int = Field(DEFAULT_SMTP_PORT, ge=1, le=65535)
+    security: SmtpSecurity = SmtpSecurity.SSL
+    user: str = Field("", max_length=MAX_EMAIL_LENGTH)
+    password: str = Field("", max_length=MAX_SECRET_LENGTH)
+    should_clear_password: bool = False
+
+    @field_validator("host")
+    @classmethod
+    def _check_host(cls, value: str) -> str:
+        return _check_pattern(value, HOSTNAME_PATTERN, "hostname", allow_empty=True)
+
+    @field_validator("user", "password")
+    @classmethod
+    def _check_token(cls, value: str) -> str:
+        return _check_pattern(value, PRINTABLE_TOKEN_PATTERN, "account", allow_empty=True)
+
+    def to_update(self) -> SmtpSettingsUpdate:
+        """转为 Service 层的修改对象。"""
+        return SmtpSettingsUpdate(
+            host=self.host,
+            port=self.port,
+            security=self.security,
+            user=self.user,
+            password=SecretUpdate(self.password, self.should_clear_password),
+        )
+
+
+class BarkSettingsForm(BaseModel):
+    """Bark 设置表单。设备 key 留空表示保持不变。"""
+
+    server: str = Field(max_length=MAX_URL_LENGTH)
+    device_key: str = Field("", max_length=MAX_SECRET_LENGTH)
+    should_clear_device_key: bool = False
+
+    @field_validator("server")
+    @classmethod
+    def _check_server(cls, value: str) -> str:
+        return _check_pattern(value, HTTP_URL_PATTERN, "url", allow_empty=False)
+
+    @field_validator("device_key")
+    @classmethod
+    def _check_device_key(cls, value: str) -> str:
+        return _check_pattern(value, PRINTABLE_TOKEN_PATTERN, "device key", allow_empty=True)
+
+    def to_update(self) -> BarkSettingsUpdate:
+        """转为 Service 层的修改对象。"""
+        return BarkSettingsUpdate(
+            server=self.server, device_key=SecretUpdate(self.device_key, self.should_clear_device_key)
+        )

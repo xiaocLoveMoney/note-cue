@@ -1,0 +1,73 @@
+"""raw_message 表数据访问。"""
+
+from collections.abc import Sequence
+from typing import Any
+
+from sqlalchemy import func, select, update
+from sqlalchemy.dialects.sqlite import insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from note_cue.consts.message_consts import PrefilterResult
+from note_cue.dao.errors import wrap_dao_errors
+from note_cue.model.orm import RawMessage
+
+PENDING_RESULTS = (PrefilterResult.DIRECT, PrefilterResult.CANDIDATE)
+
+
+@wrap_dao_errors
+async def insert_ignore_duplicate(session: AsyncSession, values: dict[str, Any]) -> int | None:
+    """插入一条消息；(group_id, message_id) 已存在时忽略。
+
+    Returns:
+        新行 id；重复消息返回 None。
+    """
+    statement = (
+        insert(RawMessage)
+        .values(**values)
+        .on_conflict_do_nothing(index_elements=[RawMessage.group_id, RawMessage.message_id])
+        .returning(RawMessage.id)
+    )
+    return (await session.execute(statement)).scalar_one_or_none()
+
+
+@wrap_dao_errors
+async def get_by_message_id(session: AsyncSession, group_id: int, message_id: str) -> RawMessage | None:
+    """按群号与消息 id 查询。"""
+    statement = select(RawMessage).where(RawMessage.group_id == group_id, RawMessage.message_id == message_id)
+    return await session.scalar(statement)
+
+
+@wrap_dao_errors
+async def list_pending(session: AsyncSession, sent_before: int, limit: int) -> list[RawMessage]:
+    """列出未处理且需要判断的消息，按发送时间升序。
+
+    Args:
+        sent_before: 只取早于该时间的消息（留出聚合窗口）。
+        limit: 最多返回条数。
+    """
+    statement = (
+        select(RawMessage)
+        .where(
+            RawMessage.is_processed.is_(False),
+            RawMessage.prefilter_result.in_(PENDING_RESULTS),
+            RawMessage.sent_at <= sent_before,
+        )
+        .order_by(RawMessage.sent_at, RawMessage.id)
+        .limit(limit)
+    )
+    return list(await session.scalars(statement))
+
+
+@wrap_dao_errors
+async def mark_processed(session: AsyncSession, ids: Sequence[int], now: int) -> None:
+    """把消息标记为已处理。"""
+    if not ids:
+        return
+    statement = update(RawMessage).where(RawMessage.id.in_(ids)).values(is_processed=True, gmt_modified=now)
+    await session.execute(statement)
+
+
+@wrap_dao_errors
+async def count_messages(session: AsyncSession) -> int:
+    """消息总数。"""
+    return int(await session.scalar(select(func.count()).select_from(RawMessage)) or 0)

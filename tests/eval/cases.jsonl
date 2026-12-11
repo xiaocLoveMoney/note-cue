@@ -1,0 +1,20 @@
+{"id": 1, "group_note": "班级群", "is_direct": true, "is_at_me": false, "text": "@全体成员 下周三下午2点在A301开班会，讨论寒假社会实践分组，请准时参加。", "expected_relevant": true}
+{"id": 2, "group_note": "班级群", "is_direct": true, "is_at_me": true, "text": "@你 奖学金申请材料还缺成绩单，周五中午12点前交到学院办公室302", "expected_relevant": true}
+{"id": 3, "group_note": "班级群", "is_direct": false, "is_at_me": false, "text": "今天食堂的麻辣烫还不错，推荐大家去试试", "expected_relevant": false}
+{"id": 4, "group_note": "班级群", "is_direct": false, "is_at_me": false, "text": "有没有人周末一起去爬山", "expected_relevant": false}
+{"id": 5, "group_note": "班级群", "is_direct": false, "is_at_me": false, "text": "计算机学院程序设计竞赛开始报名了，校内选拔赛12月20日上午9点在实验楼B201，报名截止12月18日22点", "expected_relevant": true}
+{"id": 6, "group_note": "班级群", "is_direct": false, "is_at_me": false, "text": "周五晚7点B站直播抽奖，关注就送周边", "expected_relevant": false}
+{"id": 7, "group_note": "年级通知群", "is_direct": true, "is_at_me": false, "text": "关于期末考试安排的通知：数据结构期末考试定于1月8日上午9:00在教学楼C105进行，请携带学生证。", "expected_relevant": true}
+{"id": 8, "group_note": "年级通知群", "is_direct": true, "is_at_me": false, "text": "@全体成员 2024级新生请于明天上午到体育馆领取军训服装", "expected_relevant": false}
+{"id": 9, "group_note": "班级群", "is_direct": true, "is_at_me": false, "text": "@全体成员 更正：班会改到周四下午3点，地点不变。", "expected_relevant": true}
+{"id": 10, "group_note": "班级群", "is_direct": false, "is_at_me": false, "text": "学习委员：本周软件工程作业是第五章习题，下周一上课前交纸质版", "expected_relevant": true}
+{"id": 11, "group_note": "社团群", "is_direct": false, "is_at_me": false, "text": "宣传部本周六上午10点在学生活动中心开例会，各位干事带电脑", "expected_relevant": true}
+{"id": 12, "group_note": "社团群", "is_direct": false, "is_at_me": false, "text": "篮球社招新，欢迎感兴趣的同学加群", "expected_relevant": false}
+{"id": 13, "group_note": "班级群", "is_direct": false, "is_at_me": false, "text": "出一台二手显示器，24寸，200块", "expected_relevant": false}
+{"id": 14, "group_note": "年级通知群", "is_direct": true, "is_at_me": false, "text": "@全体成员 请各班班长明天下班前提交本班体测名单", "expected_relevant": false}
+{"id": 15, "group_note": "班级群", "is_direct": false, "is_at_me": false, "text": "英语四级报名今晚12点截止，还没报的抓紧", "expected_relevant": true}
+{"id": 16, "group_note": "班级群", "is_direct": false, "is_at_me": false, "text": "哈哈哈哈这个表情包太好笑了", "expected_relevant": false}
+{"id": 17, "group_note": "年级通知群", "is_direct": true, "is_at_me": false, "text": "图书馆本周日闭馆维护一天", "expected_relevant": false}
+{"id": 18, "group_note": "班级群", "is_direct": true, "is_at_me": false, "text": "@全体成员 下周二的操作系统课调到周三下午第5-6节，教室改为C302", "expected_relevant": true}
+{"id": 19, "group_note": "社团群", "is_direct": false, "is_at_me": false, "text": "有人知道打印店几点关门吗", "expected_relevant": false}
+{"id": 20, "group_note": "年级通知群", "is_direct": true, "is_at_me": false, "text": "@全体成员 学院技术讲座：大模型应用开发，本周四晚7点报告厅，计入第二课堂学分", "expected_relevant": true}

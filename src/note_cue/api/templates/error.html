@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}出错了 · note-cue{% endblock %}
+{% block heading %}出错了{% endblock %}
+{% block content %}
+<div class="pk-alert" data-variant="destructive" role="alert">
+  {{ icon('alert') }}
+  <div class="pk-alert-title">{{ message }}</div>
+  <div class="pk-alert-description"><a class="link" href="/">返回事务列表</a></div>
+</div>
+{% endblock %}

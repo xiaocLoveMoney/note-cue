@@ -1,0 +1,90 @@
+{% extends "base.html" %}
+{% from "_icons.html" import badge %}
+{% block title %}事务 · note-cue{% endblock %}
+{% block heading %}事务{% endblock %}
+{% macro page_url(target_page, target_status=status) -%}
+/?page={{ target_page }}&page_size={{ page_size }}&sort={{ sort }}{% if target_status %}&status={{ target_status }}{% endif %}
+{%- endmacro %}
+{% block content %}
+<section class="stat-grid" aria-label="统计">
+  <div class="pk-card stat-card">
+    <div class="pk-card-header"><div class="pk-card-description">待确认</div></div>
+    <div class="pk-card-content"><div class="stat-value">{{ stats.status_counts.get('pending', 0) }}</div></div>
+  </div>
+  <div class="pk-card stat-card">
+    <div class="pk-card-header"><div class="pk-card-description">已确认</div></div>
+    <div class="pk-card-content"><div class="stat-value">{{ stats.status_counts.get('confirmed', 0) }}</div></div>
+  </div>
+  <div class="pk-card stat-card">
+    <div class="pk-card-header"><div class="pk-card-description">已收消息</div></div>
+    <div class="pk-card-content"><div class="stat-value">{{ '{:,}'.format(stats.message_count) }}</div></div>
+  </div>
+  <div class="pk-card stat-card">
+    <div class="pk-card-header">
+      <div class="pk-card-description">今日模型调用</div>
+      <div class="pk-card-action"><span class="pk-badge numeric" data-variant="secondary" title="今日估算费用">${{ '%.4f' % (stats.usage_today.cost_micro_usd / 1000000) }}</span></div>
+    </div>
+    <div class="pk-card-content"><div class="stat-value">{{ '{:,}'.format(stats.usage_today.calls) }}</div></div>
+  </div>
+</section>
+
+<section class="pk-card">
+  <div class="pk-card-header">
+    <div class="pk-card-title">全部事务</div>
+    <div class="pk-card-description">共 {{ total }} 条，由群消息与群公告整理而来。</div>
+    <div class="pk-card-action toolbar">
+      <nav class="pk-tabs-list" aria-label="按状态筛选">
+        <a class="pk-tabs-trigger" href="{{ page_url(1, none) }}" data-state="{{ 'active' if not status else 'inactive' }}">全部</a>
+        {% for value in statuses %}
+        <a class="pk-tabs-trigger" href="{{ page_url(1, value) }}" data-state="{{ 'active' if status == value else 'inactive' }}">{{ value | label }}</a>
+        {% endfor %}
+      </nav>
+      <form method="get" action="/" class="toolbar">
+        {% if status %}<input type="hidden" name="status" value="{{ status }}">{% endif %}
+        <label class="visually-hidden" for="sort">排序</label>
+        <select class="pk-select" id="sort" name="sort" data-autosubmit>
+          {% for value in sorts %}<option value="{{ value }}" {{ 'selected' if sort == value }}>按{{ value | sort_label }}</option>{% endfor %}
+        </select>
+        <button type="submit" class="pk-btn" data-variant="outline" data-js-hidden>排序</button>
+      </form>
+    </div>
+  </div>
+  <div class="pk-card-content table-wrap">
+    <table class="pk-table">
+      <thead><tr><th>事务</th><th>类别</th><th>开始</th><th>截止</th><th>地点</th><th>紧急度</th><th>状态</th></tr></thead>
+      <tbody>
+      {% for item in items %}
+        <tr>
+          <td class="cell-title">
+            <a class="link" href="/items/{{ item.id }}">{{ item.title }}</a>
+            {% if item.reschedule_count or item.is_direct %}
+            <span class="badge-row">
+              {% if item.reschedule_count %}<span class="pk-badge" data-variant="warning">改期 {{ item.reschedule_count }}</span>{% endif %}
+              {% if item.is_direct %}<span class="pk-badge" data-variant="outline">直通</span>{% endif %}
+            </span>
+            {% endif %}
+          </td>
+          <td>{{ item.category | label }}</td>
+          <td class="numeric">{{ item.start_at | display_time }}</td>
+          <td class="numeric">{{ item.deadline_at | display_time }}</td>
+          <td>{{ item.location or '—' }}</td>
+          <td>{{ badge(item.urgency) }}</td>
+          <td>{{ badge(item.status) }}</td>
+        </tr>
+      {% else %}
+        <tr><td colspan="7" class="empty">暂无事务。收到相关的群消息后会出现在这里。</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if page_count > 1 %}
+  <div class="pk-card-footer">
+    <nav class="pager" aria-label="分页">
+      <span class="muted numeric">第 {{ page }} / {{ page_count }} 页</span>
+      {% if page > 1 %}<a class="pk-btn" data-variant="outline" data-size="sm" href="{{ page_url(page - 1) }}">上一页</a>{% endif %}
+      {% if page < page_count %}<a class="pk-btn" data-variant="outline" data-size="sm" href="{{ page_url(page + 1) }}">下一页</a>{% endif %}
+    </nav>
+  </div>
+  {% endif %}
+</section>
+{% endblock %}

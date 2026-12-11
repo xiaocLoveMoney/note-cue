@@ -1,0 +1,19 @@
+# 运行数据：QQ 会话、NapCat 配置、录制的原始消息（含他人隐私，禁止入库）
+data/
+
+# 本地密钥
+.env
+
+# Python
+.venv/
+__pycache__/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# macOS
+.DS_Store
+
+# 本地个人配置（从 *.example.yaml 复制）
+config/profile.yaml
+config/groups.yaml

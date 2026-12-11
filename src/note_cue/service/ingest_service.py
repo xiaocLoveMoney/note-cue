@@ -1,0 +1,265 @@
+"""消息接入：把 OneBot 群消息、历史消息、群公告解析、预筛后落库，并维护群列表与同步进度。"""
+
+import html
+import logging
+from typing import Any
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from note_cue.clock import now_millis
+from note_cue.consts.group_consts import GroupTier
+from note_cue.consts.message_consts import (
+    ANNOUNCEMENT_MESSAGE_ID_PREFIX,
+    GROUP_MESSAGE_TYPE,
+    SegmentType,
+)
+from note_cue.consts.onebot_consts import PostType
+from note_cue.consts.time_consts import MILLIS_PER_SECOND
+from note_cue.dao import group_dao, raw_message_dao, sync_cursor_dao
+from note_cue.dao.database import SessionFactory
+from note_cue.model.orm import NAME_LENGTH, GroupInfo, SyncCursor
+from note_cue.model.schemas import GroupsConfig, ParsedMessage, ProfileConfig
+from note_cue.service.message_parser import parse_segments, segment_list
+from note_cue.service.prefilter_service import prefilter
+
+logger = logging.getLogger(__name__)
+
+ID_VISIBLE_DIGITS = 4
+UNKNOWN_SENDER_ID = 0
+
+
+def tail(value: int | str) -> str:
+    """ID 只保留尾号用于日志，如 ``*1234``。"""
+    return f"*{str(value)[-ID_VISIBLE_DIGITS:]}"
+
+
+def _int_or_none(value: Any) -> int | None:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+class IngestService:
+    """消息接入服务。``self_id`` 在连上 OneBot 后由 ``get_login_info`` 填入。"""
+
+    def __init__(self, session_factory: SessionFactory, profile: ProfileConfig, groups_config: GroupsConfig) -> None:
+        """
+        Args:
+            session_factory: 数据库会话工厂。
+            profile: 个人画像（使用其中的直通关键词）。
+            groups_config: 群分级配置文件内容。
+        """
+        self._session_factory = session_factory
+        self._profile = profile
+        self._groups_config = groups_config
+        self.self_id: int | None = None
+
+    async def sync_groups(self, groups: list[dict[str, Any]]) -> int:
+        """同步 ``get_group_list`` 结果：更新群名；配置文件中列出的群以配置为准，其余保留已有分级。
+
+        Returns:
+            同步的群数量。
+        """
+        now = now_millis()
+        async with self._session_factory() as session:
+            for entry in groups:
+                group_id = _int_or_none(entry.get("group_id"))
+                if group_id is None:
+                    continue
+                group = await self._ensure_group(session, group_id, now)
+                group.name = str(entry.get("group_name", ""))[:NAME_LENGTH]
+                group.gmt_modified = now
+            await session.commit()
+        return len(groups)
+
+    async def ingest_event(self, event: dict[str, Any]) -> int | None:
+        """处理一个 OneBot 事件；只接收群消息事件。
+
+        Returns:
+            新落库消息的 id；非群消息或重复消息返回 None。
+        """
+        is_group_message = event.get("post_type") == PostType.MESSAGE and (
+            event.get("message_type") == GROUP_MESSAGE_TYPE
+        )
+        if not is_group_message:
+            return None
+        async with self._session_factory() as session:
+            raw_id = await self._store_message(session, event)
+            await session.commit()
+        return raw_id
+
+    async def ingest_history(self, group_id: int, messages: list[dict[str, Any]]) -> int:
+        """补漏：落库 ``get_group_msg_history`` 返回的消息，已存在的自动跳过。
+
+        Returns:
+            新落库条数。
+        """
+        inserted = 0
+        max_seq = 0
+        async with self._session_factory() as session:
+            for message in messages:
+                message.setdefault("group_id", group_id)
+                if await self._store_message(session, message) is not None:
+                    inserted += 1
+                max_seq = max(max_seq, _int_or_none(message.get("message_seq")) or 0)
+            await self._advance_cursor(session, group_id, message_seq=max_seq)
+            await session.commit()
+        return inserted
+
+    async def ingest_announcements(self, group_id: int, notices: list[dict[str, Any]]) -> int:
+        """落库群公告。公告字段按 NapCat / LLBot 的 ``_get_group_notice`` 返回值解析。
+
+        TODO(xiaocLoveMoney, 2026-12-11): 接入层恢复后用真实返回值核对字段名。
+
+        Returns:
+            新落库条数。
+        """
+        inserted = 0
+        latest = 0
+        async with self._session_factory() as session:
+            tier = await self._tier_of(session, group_id)
+            for notice in notices:
+                notice_id = notice.get("notice_id") or notice.get("fid")
+                body = notice.get("message") or notice.get("msg") or {}
+                text = html.unescape(str(body.get("text", "") if isinstance(body, dict) else body)).strip()
+                published = _int_or_none(notice.get("publish_time")) or 0
+                if not notice_id or not text:
+                    continue
+                segments = [{"type": SegmentType.TEXT, "data": {"text": text}}]
+                parsed = parse_segments(segments, self.self_id)
+                values = self._row_values(
+                    group_id=group_id,
+                    message_id=f"{ANNOUNCEMENT_MESSAGE_ID_PREFIX}{notice_id}",
+                    message_seq=None,
+                    sender_id=_int_or_none(notice.get("sender_id")) or UNKNOWN_SENDER_ID,
+                    sent_at=published * MILLIS_PER_SECOND,
+                    segments=segments,
+                    parsed=parsed,
+                    is_announcement=True,
+                    tier=tier,
+                )
+                if await raw_message_dao.insert_ignore_duplicate(session, values) is not None:
+                    inserted += 1
+                latest = max(latest, published * MILLIS_PER_SECOND)
+            await self._advance_cursor(session, group_id, notice_at=latest)
+            await session.commit()
+        if inserted:
+            logger.info("stored announcements, group=%s, count=%d", tail(group_id), inserted)
+        return inserted
+
+    async def list_active_group_ids(self) -> list[int]:
+        """非 ignore 分级的群号，用于补漏与公告轮询。"""
+        async with self._session_factory() as session:
+            groups = await group_dao.list_groups(session)
+        return [group.group_id for group in groups if group.tier != GroupTier.IGNORE]
+
+    async def _store_message(self, session: AsyncSession, message: dict[str, Any]) -> int | None:
+        group_id = _int_or_none(message.get("group_id"))
+        message_id = message.get("message_id")
+        if group_id is None or message_id is None:
+            logger.warning("skip message without group_id or message_id")
+            return None
+        tier = await self._tier_of(session, group_id)
+        if tier == GroupTier.IGNORE:
+            return None
+        segments = segment_list(message.get("message"))
+        parsed = parse_segments(segments, self.self_id)
+        sender = message.get("sender") or {}
+        sender_id = _int_or_none(message.get("user_id")) or _int_or_none(sender.get("user_id")) or UNKNOWN_SENDER_ID
+        sent_at = (_int_or_none(message.get("time")) or 0) * MILLIS_PER_SECOND or now_millis()
+        values = self._row_values(
+            group_id=group_id,
+            message_id=str(message_id),
+            message_seq=_int_or_none(message.get("message_seq")),
+            sender_id=sender_id,
+            sent_at=sent_at,
+            segments=segments,
+            parsed=parsed,
+            is_announcement=False,
+            tier=tier,
+        )
+        raw_id = await raw_message_dao.insert_ignore_duplicate(session, values)
+        if raw_id is not None:
+            logger.info(
+                "stored message, group=%s, segments=%s, prefilter=%s",
+                tail(group_id),
+                list(parsed.segment_types),
+                values["prefilter_result"],
+            )
+        return raw_id
+
+    def _row_values(
+        self,
+        *,
+        group_id: int,
+        message_id: str,
+        message_seq: int | None,
+        sender_id: int,
+        sent_at: int,
+        segments: list[dict[str, Any]],
+        parsed: ParsedMessage,
+        is_announcement: bool,
+        tier: GroupTier,
+    ) -> dict[str, Any]:
+        now = now_millis()
+        result = prefilter(parsed, tier, is_announcement, self._profile.alert_keywords)
+        return {
+            "group_id": group_id,
+            "message_id": message_id,
+            "message_seq": message_seq,
+            "sender_id": sender_id,
+            "sent_at": sent_at,
+            "segments": segments,
+            "plain_text": parsed.plain_text,
+            "reply_to_message_id": parsed.reply_to_message_id,
+            "is_at_me": parsed.is_at_me,
+            "is_at_all": parsed.is_at_all,
+            "is_announcement": is_announcement,
+            "prefilter_result": result,
+            "is_processed": False,
+            "gmt_create": now,
+            "gmt_modified": now,
+        }
+
+    async def _tier_of(self, session: AsyncSession, group_id: int) -> GroupTier:
+        group = await self._ensure_group(session, group_id, now_millis())
+        return GroupTier(group.tier)
+
+    async def _ensure_group(self, session: AsyncSession, group_id: int, now: int) -> GroupInfo:
+        group = await group_dao.get_group(session, group_id)
+        rule = self._groups_config.rule_for(group_id)
+        if group is None:
+            group = GroupInfo(
+                group_id=group_id,
+                name="",
+                note=rule.note if rule else "",
+                tier=rule.tier if rule else self._groups_config.default_tier,
+                gmt_create=now,
+                gmt_modified=now,
+            )
+            session.add(group)
+            await session.flush()
+        return group
+
+    async def apply_config_rules(self) -> None:
+        """启动时把配置文件中的分级与备注写入数据库（配置文件优先于看板上的修改）。"""
+        now = now_millis()
+        async with self._session_factory() as session:
+            for rule in self._groups_config.groups:
+                group = await self._ensure_group(session, rule.group_id, now)
+                group.tier = rule.tier
+                group.note = rule.note
+                group.gmt_modified = now
+            await session.commit()
+
+    async def _advance_cursor(
+        self, session: AsyncSession, group_id: int, message_seq: int = 0, notice_at: int = 0
+    ) -> None:
+        cursor = await sync_cursor_dao.get_cursor(session, group_id)
+        if cursor is None:
+            cursor = SyncCursor(group_id=group_id, last_message_seq=0, last_notice_at=0, gmt_modified=now_millis())
+        cursor.last_message_seq = max(cursor.last_message_seq, message_seq)
+        cursor.last_notice_at = max(cursor.last_notice_at, notice_at)
+        cursor.gmt_modified = now_millis()
+        await sync_cursor_dao.save_cursor(session, cursor)
