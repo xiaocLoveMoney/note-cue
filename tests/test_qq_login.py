@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import secrets
 from pathlib import Path
 
 import httpx
@@ -29,6 +30,9 @@ QRCODE = (
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
 )
 BASE_URL = "http://llbot.test"
+# 测试用的 WebUI 口令在运行时随机生成，仓库里不出现口令字面量
+OWNED_PASSWORD = secrets.token_hex(8)
+OTHER_PASSWORD = secrets.token_hex(8)
 FAILURES_BEFORE_LOCK = 4
 
 
@@ -106,11 +110,11 @@ def _client(fake: FakeLlbot, password: str) -> LlbotClient:
 
 async def test_client_initializes_unset_password_and_stops_after_rejection() -> None:
     fake = FakeLlbot()
-    client = _client(fake, "note-cue-owned")
+    client = _client(fake, OWNED_PASSWORD)
     assert (await client.get_auth_token_status())["hasToken"] is False
-    assert fake.password == "note-cue-owned"
+    assert fake.password == OWNED_PASSWORD
 
-    wrong = _client(fake, "wrong-password")
+    wrong = _client(fake, OTHER_PASSWORD)
     for _ in range(3):
         with pytest.raises(LlbotPasswordRejectedError):
             await wrong.get_auth_token_status()
@@ -120,7 +124,7 @@ async def test_client_initializes_unset_password_and_stops_after_rejection() -> 
 
 async def test_login_flow_token_scan_quick_login_logout() -> None:
     fake = FakeLlbot()
-    service = QqLoginService(_client(fake, "pw"))
+    service = QqLoginService(_client(fake, OWNED_PASSWORD))
     assert (await service.view()).stage == QqLoginStage.NEED_AUTH_TOKEN
 
     await service.submit_auth_token(AUTH_TOKEN)
@@ -139,7 +143,7 @@ async def test_login_flow_token_scan_quick_login_logout() -> None:
 
 
 async def test_unexpected_qrcode_payload_is_dropped() -> None:
-    fake = FakeLlbot("pw")
+    fake = FakeLlbot(OWNED_PASSWORD)
     fake.auth_token, fake.validation = AUTH_TOKEN, "valid"
     original = fake._route
 
@@ -149,7 +153,7 @@ async def test_unexpected_qrcode_payload_is_dropped() -> None:
         return original(request, path)
 
     fake._route = evil_route
-    assert (await QqLoginService(_client(fake, "pw")).view()).qrcode == ""
+    assert (await QqLoginService(_client(fake, OWNED_PASSWORD)).view()).qrcode == ""
 
 
 async def test_unreachable_and_rejected_stages() -> None:
@@ -157,13 +161,13 @@ async def test_unreachable_and_rejected_stages() -> None:
         raise httpx.ConnectError("down")
 
     async def provider() -> str:
-        return "pw"
+        return OWNED_PASSWORD
 
     down = LlbotClient(BASE_URL, "default", provider, httpx.AsyncClient(transport=httpx.MockTransport(refuse)))
     assert (await QqLoginService(down).view()).stage == QqLoginStage.UNREACHABLE
 
-    fake = FakeLlbot("someone-elses")
-    view = await QqLoginService(_client(fake, "pw")).view()
+    fake = FakeLlbot(OTHER_PASSWORD)
+    view = await QqLoginService(_client(fake, OWNED_PASSWORD)).view()
     assert view.stage == QqLoginStage.WEBUI_PASSWORD_REJECTED and view.is_locked is False
 
 
@@ -244,10 +248,10 @@ async def test_qq_requires_login_and_csrf(qq_web) -> None:
 
 async def test_rejected_password_can_be_replaced(qq_web) -> None:
     client, fake = qq_web
-    fake.password = "set-by-hand"
+    fake.password = OTHER_PASSWORD
     page = (await client.get("/qq")).text
     assert 'action="/qq/password"' in page
     token = await _csrf(client, "/qq")
-    response = await client.post("/qq/password", data={"csrf_token": token, "password": "set-by-hand"})
+    response = await client.post("/qq/password", data={"csrf_token": token, "password": OTHER_PASSWORD})
     assert response.headers["location"] == "/qq?notice=password_saved"
     assert (await client.get("/qq/status")).json() == {"stage": "need_auth_token"}
