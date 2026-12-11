@@ -11,7 +11,8 @@ MESSAGE_SEPARATOR = "\n"
 
 def _can_extend(candidate: Candidate, message: RawMessage, window_millis: int, last_was_announcement: bool) -> bool:
     return (
-        not message.is_announcement
+        window_millis > 0
+        and not message.is_announcement
         and not last_was_announcement
         and candidate.group_id == message.group_id
         and candidate.sender_id == message.sender_id
@@ -29,7 +30,7 @@ def aggregate(
 
     Args:
         messages: 待处理消息，按发送时间升序。
-        window_millis: 聚合时间窗。
+        window_millis: 聚合时间窗；为 0 时不聚合。
         group_notes: 群号到群备注的映射。
         reply_texts: 被回复消息 id 到其文本的映射。
 

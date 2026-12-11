@@ -72,3 +72,5 @@ IMMEDIATE_WINDOW_HOURS = 48
 FINGERPRINT_LENGTH = 32
 FALLBACK_TITLE_LENGTH = 30
 """模型不可用时，用原文前若干字作为待确认事务的标题。"""
+RESCHEDULE_SIMILARITY_THRESHOLD = 0.5
+"""模型判为「安排变更」时，同群事务标题相似度或包含度达到该值即视为改期对象。"""
