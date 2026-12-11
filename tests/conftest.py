@@ -68,5 +68,3 @@ def stamp_now():
         return [{**event, "time": seconds} for event in events]
 
     return _stamp
-
-
