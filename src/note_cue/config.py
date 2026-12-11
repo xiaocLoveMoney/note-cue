@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from note_cue.consts.llbot_consts import DEFAULT_LLBOT_INSTANCE, DEFAULT_LLBOT_WEBUI_URL
 from note_cue.consts.llm_consts import DEFAULT_DAILY_BUDGET_USD, DEFAULT_LLM_BASE_URL, DEFAULT_LLM_MODEL
 from note_cue.consts.notify_consts import DEFAULT_BARK_SERVER, DEFAULT_DIGEST_HOUR, DEFAULT_SMTP_PORT, SmtpSecurity
 from note_cue.consts.time_consts import DEFAULT_TIMEZONE
@@ -30,6 +31,8 @@ class Settings(BaseSettings):
     Attributes:
         onebot_ws_url: OneBot 11 正向 WebSocket 地址。
         onebot_token: OneBot access token，为空表示 OneBot 实现未启用鉴权。
+        llbot_webui_url: LLBot WebUI 地址，看板「QQ 接入」页经它完成 Auth Token 录入与扫码登录。
+        llbot_instance: LLBot 实例名。
         record_dir: M0 原始事件录制目录（含隐私数据，已被 .gitignore 忽略）。
         database_url: SQLAlchemy 异步数据库地址。
         profile_path / groups_path: 个人画像与群分级配置文件。
@@ -45,6 +48,8 @@ class Settings(BaseSettings):
 
     onebot_ws_url: str = DEFAULT_ONEBOT_WS_URL
     onebot_token: SecretStr = SecretStr("")
+    llbot_webui_url: str = DEFAULT_LLBOT_WEBUI_URL
+    llbot_instance: str = Field(DEFAULT_LLBOT_INSTANCE, pattern=r"^[A-Za-z0-9_-]{1,32}$")
     record_dir: Path = DEFAULT_RECORD_DIR
 
     database_url: str = DEFAULT_DATABASE_URL

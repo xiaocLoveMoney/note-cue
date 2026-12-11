@@ -4,12 +4,14 @@ import logging
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 
+import httpx
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from note_cue.config import Settings
 from note_cue.config_loader import load_groups, load_profile
 from note_cue.consts.time_consts import MILLIS_PER_SECOND
 from note_cue.dao.database import SessionFactory, create_engine, create_session_factory
+from note_cue.manager.llbot_client import LlbotClient
 from note_cue.manager.llm_client import JsonCompleter, ReloadingLlmClient
 from note_cue.manager.notifier import BarkNotifier, EmailNotifier, Notifier, QQPrivateNotifier
 from note_cue.manager.secret_box import SecretBox
@@ -21,6 +23,7 @@ from note_cue.service.ingest_service import IngestService
 from note_cue.service.item_service import ItemService
 from note_cue.service.notify_service import NotifyService
 from note_cue.service.pipeline import Pipeline
+from note_cue.service.qq_login_service import QqLoginService
 from note_cue.service.settings_service import SettingsService
 from note_cue.service.sync_service import SyncService
 
@@ -50,6 +53,7 @@ class AppContext:
     dashboard: DashboardService
     app_settings: SettingsService
     pipeline: Pipeline
+    qq_login: QqLoginService
     closers: list[Closer] = field(default_factory=list)
 
     async def close(self) -> None:
@@ -78,6 +82,7 @@ def build_context(
     settings: Settings,
     completer: JsonCompleter | None = None,
     notifiers: Sequence[Notifier] | None = None,
+    llbot_http_client: httpx.AsyncClient | None = None,
 ) -> AppContext:
     """组装应用。
 
@@ -85,6 +90,7 @@ def build_context(
         settings: 配置。
         completer: 模型客户端；缺省创建按看板设置（或环境变量）现取配置的 DeepSeek 客户端。
         notifiers: 推送渠道；缺省按配置创建。
+        llbot_http_client: 访问 LLBot WebUI 的 HTTP 客户端；缺省新建，测试时可注入模拟传输层。
 
     Raises:
         ConfigFileError: 画像或群分级文件格式错误。
@@ -109,6 +115,10 @@ def build_context(
     classify = ClassifyService(
         session_factory, completer, profile, settings.llm_daily_budget_usd, tz, app_settings.get_daily_budget
     )
+    llbot = LlbotClient(
+        settings.llbot_webui_url, settings.llbot_instance, app_settings.get_llbot_password, llbot_http_client
+    )
+    closers.append(llbot.close)
     items = ItemService(session_factory, tz)
     notify = NotifyService(session_factory, notifiers, tz)
     pipeline = Pipeline(session_factory, classify, items, notify, settings.aggregate_window_seconds * MILLIS_PER_SECOND)
@@ -126,5 +136,6 @@ def build_context(
         dashboard=DashboardService(session_factory, tz),
         app_settings=app_settings,
         pipeline=pipeline,
+        qq_login=QqLoginService(llbot),
         closers=closers,
     )

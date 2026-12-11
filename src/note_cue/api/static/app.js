@@ -1,4 +1,4 @@
-// note-cue 看板的少量交互：明暗 / 强调色切换、顶部进度条、下拉框自动提交。
+// note-cue 看板的少量交互：明暗 / 强调色切换、顶部进度条、下拉框自动提交、QQ 接入页状态轮询。
 // 行为照 ProtoKit 的 ThemeToggle、AccentPicker、TopProgress 组件实现。
 (function () {
   "use strict";
@@ -151,8 +151,43 @@
     });
   }
 
+  // QQ 接入页：定时查询阶段，Token 校验完成、扫码成功或二维码过期时刷新页面
+  function initQqPolling() {
+    var panel = document.querySelector("[data-qq-poll]");
+    if (!panel || !window.fetch) {
+      return;
+    }
+    var stage = panel.getAttribute("data-stage");
+    var intervalMillis = Number(panel.getAttribute("data-poll-seconds")) * 1000;
+    var expireSeconds = Number(panel.getAttribute("data-qrcode-expire"));
+    if (expireSeconds > 0) {
+      window.setTimeout(function () {
+        window.location.reload();
+      }, expireSeconds * 1000);
+    }
+    function poll() {
+      window
+        .fetch("/qq/status", { credentials: "same-origin", headers: { Accept: "application/json" } })
+        .then(function (response) {
+          return response.ok ? response.json() : null;
+        })
+        .then(function (data) {
+          if (data && data.stage && data.stage !== stage) {
+            window.location.reload();
+            return;
+          }
+          window.setTimeout(poll, intervalMillis);
+        })
+        .catch(function () {
+          window.setTimeout(poll, intervalMillis);
+        });
+    }
+    window.setTimeout(poll, intervalMillis);
+  }
+
   initThemeToggle();
   initAccentPicker();
   initTopProgress();
   initAutoSubmit();
+  initQqPolling();
 })();

@@ -1,0 +1,129 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}QQ 接入 · note-cue{% endblock %}
+{% block heading %}QQ 接入{% endblock %}
+{% set NOTICES = {
+  'token_submitted': ('success', 'Auth Token 已提交', 'LLBot 正在校验，通过后这里会出现登录二维码。'),
+  'password_saved': ('success', '口令已保存', '已改用新的 LLBot 管理口令。'),
+  'qrcode_refreshed': ('success', '已换新二维码', '请用手机 QQ 扫码。'),
+  'quick_login_started': ('success', '正在登录', '登录成功后页面会自动刷新。'),
+  'logged_out': ('success', '已退出', '可以扫码登录其他账号了。'),
+  'invalid': ('destructive', '内容不合法', '请检查后重新填写，不要包含空格或换行。'),
+  'llbot_failed': ('destructive', 'LLBot 没有完成操作', '请稍后再试；下方状态里可能有具体原因。'),
+} %}
+{% set POLLING_STAGES = ('checking_auth_token', 'need_scan', 'unreachable') %}
+{% macro csrf_field() -%}
+<input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
+{%- endmacro %}
+{% block content %}
+{% if notice %}
+<div class="pk-alert" data-variant="{{ NOTICES[notice][0] }}" role="status">
+  {{ icon('alert') }}
+  <div class="pk-alert-title">{{ NOTICES[notice][1] }}</div>
+  <div class="pk-alert-description">{{ NOTICES[notice][2] }}</div>
+</div>
+{% endif %}
+<div class="qq-layout"{% if view.stage in POLLING_STAGES %} data-qq-poll data-stage="{{ view.stage }}" data-poll-seconds="{{ poll_seconds }}" data-qrcode-expire="{{ view.qrcode_expire_seconds }}"{% endif %}>
+  <section class="pk-card">
+    <div class="pk-card-header">
+      <div class="pk-card-title">登录状态</div>
+      <div class="pk-card-description">note-cue 通过 LuckyLilliaBot 只读接收你所在群的消息。QQ 号和 Auth Token 都不写进配置文件，可以随时退出换号。</div>
+      <div class="pk-card-action">
+        {% if view.stage == 'online' %}<span class="pk-badge" data-variant="success">已登录</span>
+        {% elif view.stage == 'unreachable' %}<span class="pk-badge" data-variant="destructive">连不上 LLBot</span>
+        {% elif view.stage == 'webui_password_rejected' %}<span class="pk-badge" data-variant="destructive">口令不一致</span>
+        {% elif view.stage == 'checking_auth_token' %}<span class="pk-badge" data-variant="secondary">校验中</span>
+        {% else %}<span class="pk-badge" data-variant="warning">未登录</span>{% endif %}
+      </div>
+    </div>
+    <div class="pk-card-content form-grid">
+      {% if view.stage == 'online' %}
+        <dl class="fields">
+          <dt>账号</dt><dd class="mono">{{ view.uin | mask_id if view.uin else '—' }}</dd>
+          <dt>昵称</dt><dd>{{ view.nick or '—' }}</dd>
+          <dt>消息接收</dt><dd>{{ '已连接' if onebot_connected else '等待 note-cue 连上 LLBot' }}</dd>
+        </dl>
+      {% elif view.stage == 'unreachable' %}
+        <p>没有连上 LLBot 的管理接口。请确认 LLBot 已启动：<code class="mono">docker compose --profile llbot up -d llbot</code>。连上后本页会自动刷新。</p>
+      {% elif view.stage == 'webui_password_rejected' %}
+        {% if view.is_locked %}
+        <p>LLBot 因口令连续错误暂时锁定了管理接口，请等锁定结束（最长 1 小时）后刷新本页。</p>
+        {% else %}
+        <p>这个 LLBot 之前被设置过别的管理口令。请填入那个口令（在 LLBot 数据目录的 <code class="mono">webui_token.txt</code> 里），note-cue 会加密保存。</p>
+        <form method="post" action="/qq/password" class="form-grid">
+          {{ csrf_field() }}
+          <div class="form-field">
+            <label class="pk-label" for="password">LLBot 管理口令</label>
+            <input class="pk-input" id="password" type="password" name="password" required maxlength="{{ max_token_length }}" autocomplete="off">
+          </div>
+          <div class="form-actions"><button type="submit" class="pk-btn">保存</button></div>
+        </form>
+        {% endif %}
+      {% elif view.stage == 'need_auth_token' %}
+        <p>先在 <a class="link" href="https://auth.luckylillia.com" target="_blank" rel="noopener noreferrer">auth.luckylillia.com</a> 获取 Auth Token，填到下面。Token 交给 LLBot 保存和校验，note-cue 不保存它。</p>
+        <form method="post" action="/qq/token" class="form-grid">
+          {{ csrf_field() }}
+          <div class="form-field">
+            <label class="pk-label" for="auth_token">Auth Token</label>
+            <input class="pk-input mono" id="auth_token" type="password" name="auth_token" required maxlength="{{ max_token_length }}" autocomplete="off" placeholder="粘贴 Auth Token">
+          </div>
+          <div class="form-actions"><button type="submit" class="pk-btn">验证并保存</button></div>
+        </form>
+      {% elif view.stage == 'checking_auth_token' %}
+        <p>LLBot 正在校验 Auth Token，通常几秒钟，完成后本页会自动刷新。</p>
+      {% elif view.stage == 'need_scan' %}
+        <p>用要接入的 QQ 号（可以先用小号）在手机 QQ 里扫码登录。登录成功后本页会自动刷新。</p>
+      {% endif %}
+      {% if view.message %}
+      <div class="pk-alert" data-variant="warning" role="status">
+        {{ icon('alert') }}
+        <div class="pk-alert-title">LLBot 的提示</div>
+        <div class="pk-alert-description">{{ view.message }}</div>
+      </div>
+      {% endif %}
+    </div>
+    {% if view.stage == 'online' %}
+    <div class="pk-card-footer form-actions">
+      <form method="post" action="/qq/logout">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">{{ icon('log-out') }} 退出并换号</button></form>
+    </div>
+    {% endif %}
+  </section>
+
+  {% if view.stage == 'need_scan' %}
+  <section class="pk-card">
+    <div class="pk-card-header">
+      <div class="pk-card-title">扫码登录</div>
+      <div class="pk-card-description">{% if view.qrcode %}二维码约 {{ view.qrcode_expire_seconds }} 秒后过期，过期后自动换新。{% else %}二维码暂时取不到，可以点下面的按钮重试。{% endif %}</div>
+    </div>
+    <div class="pk-card-content qq-qrcode">
+      {% if view.qrcode %}<img src="{{ view.qrcode }}" alt="QQ 登录二维码" width="220" height="220">{% else %}<p class="muted">暂无二维码</p>{% endif %}
+    </div>
+    <div class="pk-card-footer form-actions">
+      <form method="post" action="/qq/qrcode/refresh">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">{{ icon('refresh') }} 换一张</button></form>
+    </div>
+  </section>
+  {% if view.quick_accounts %}
+  <section class="pk-card">
+    <div class="pk-card-header">
+      <div class="pk-card-title">登录过的账号</div>
+      <div class="pk-card-description">免扫码直接登录。</div>
+    </div>
+    <div class="pk-card-content table-wrap">
+      <table class="pk-table">
+        <thead><tr><th>账号</th><th>昵称</th><th></th></tr></thead>
+        <tbody>
+        {% for account in view.quick_accounts %}
+          <tr>
+            <td class="mono">{{ account.uin | mask_id }}</td>
+            <td>{{ account.nick or '—' }}</td>
+            <td><form method="post" action="/qq/quick-login">{{ csrf_field() }}<input type="hidden" name="index" value="{{ loop.index0 }}"><button type="submit" class="pk-btn" data-size="sm">登录</button></form></td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+  {% endif %}
+  {% endif %}
+</div>
+{% endblock %}

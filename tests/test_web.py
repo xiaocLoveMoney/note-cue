@@ -30,7 +30,7 @@ CSRF_PATTERN = re.compile(r'name="csrf_token" value="([^"]+)"')
 XSS_TEXT = "<script>alert(1)</script> 周五晚7点直播"
 INLINE_SCRIPT_PATTERN = re.compile(r"<script(?![^>]*\bsrc=)[^>]*>")
 INLINE_STYLE_PATTERN = re.compile(r"<style|\sstyle=|\son[a-z]+=")
-PAGES = ("/", "/groups", "/settings")
+PAGES = ("/", "/groups", "/settings", "/qq")
 SMTP_USER = "sender@example.com"
 EXTERNAL_RESOURCE_PATTERN = re.compile(r"""(?:src|href|action)=["']?(?:https?:)?//""")
 

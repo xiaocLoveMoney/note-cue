@@ -20,9 +20,12 @@ class SettingKey(StrEnum):
     SMTP_PASSWORD = "smtp_password"  # noqa: S105 -- 设置项的键名，不是口令
     BARK_KEY = "bark_key"
     BARK_SERVER = "bark_server"
+    LLBOT_WEBUI_PASSWORD = "llbot_webui_password"  # noqa: S105 -- 设置项的键名，不是口令
 
 
-SECRET_SETTING_KEYS = frozenset({SettingKey.LLM_API_KEY, SettingKey.SMTP_PASSWORD, SettingKey.BARK_KEY})
+SECRET_SETTING_KEYS = frozenset(
+    {SettingKey.LLM_API_KEY, SettingKey.SMTP_PASSWORD, SettingKey.BARK_KEY, SettingKey.LLBOT_WEBUI_PASSWORD}
+)
 """这些设置项加密后入库，页面上从不回显。"""
 
 

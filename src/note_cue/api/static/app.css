@@ -188,3 +188,8 @@ ul { padding: 0; list-style: none; }
 @media (max-width: 768px) {
   .form-row { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* ---------------- QQ 接入 ---------------- */
+.qq-layout { display: grid; gap: var(--space-4); grid-template-columns: minmax(0, 1fr); max-width: 760px; }
+.qq-qrcode { display: flex; justify-content: center; }
+.qq-qrcode img { image-rendering: pixelated; background: #fff; padding: var(--space-2); border-radius: var(--radius-md, 8px); }

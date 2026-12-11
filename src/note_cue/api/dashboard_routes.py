@@ -1,13 +1,20 @@
-"""看板页面：登录、事务列表、详情与反馈、群分级管理、运行设置。全部页面服务端渲染。"""
+"""看板页面：登录、事务列表、详情与反馈、群分级管理、运行设置、QQ 接入。全部页面服务端渲染。"""
 
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Form, Path, Query, Request
-from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from pydantic import ValidationError
 
 from note_cue.api.deps import get_context
-from note_cue.api.forms import BarkSettingsForm, CorrectionForm, LlmSettingsForm, MailSettingsForm, SmtpSettingsForm
+from note_cue.api.forms import (
+    BarkSettingsForm,
+    CorrectionForm,
+    LlmSettingsForm,
+    MailSettingsForm,
+    SecretTokenForm,
+    SmtpSettingsForm,
+)
 from note_cue.api.security import (
     CooldownLimiter,
     LoginRateLimiter,
@@ -18,6 +25,7 @@ from note_cue.api.security import (
 )
 from note_cue.consts.group_consts import GroupTier
 from note_cue.consts.item_consts import FeedbackVerdict, ItemStatus
+from note_cue.consts.llbot_consts import MAX_AUTH_TOKEN_LENGTH, MAX_QUICK_LOGIN_ACCOUNTS, QQ_STATUS_POLL_SECONDS
 from note_cue.consts.notify_consts import NotifyChannel, SmtpSecurity
 from note_cue.consts.setting_consts import (
     MAX_EMAIL_LENGTH,
@@ -36,9 +44,11 @@ from note_cue.consts.web_consts import (
     TEST_ACTION_COOLDOWN_SECONDS,
     ItemSortField,
     NavKey,
+    QqNotice,
     SettingsNotice,
 )
 from note_cue.dao.item_dao import ItemQuery
+from note_cue.manager.llbot_client import LlbotError
 from note_cue.model.schemas import MAX_GROUP_ID, MIN_GROUP_ID
 from note_cue.service.classify_service import LlmCheckResult
 from note_cue.service.errors import InvalidInputError, ItemNotFoundError
@@ -367,6 +377,102 @@ async def send_test_bark(request: Request, csrf: CsrfField) -> RedirectResponse:
         return _settings_redirect(SettingsNotice.BARK_TEST_SKIPPED)
     is_sent = await context.notify.send_test(NotifyChannel.BARK)
     return _settings_redirect(SettingsNotice.BARK_TEST_SENT if is_sent else SettingsNotice.BARK_TEST_FAILED)
+
+
+def _qq_redirect(notice: QqNotice) -> RedirectResponse:
+    return _redirect(f"/qq?notice={notice.value}")
+
+
+@protected.get("/qq", response_class=HTMLResponse)
+async def qq_page(request: Request, notice: Annotated[QqNotice | None, Query()] = None) -> HTMLResponse:
+    """QQ 接入页：录入 Auth Token、扫码登录、快速登录登录过的账号、退出换号。"""
+    return _render(
+        request,
+        "qq.html",
+        {
+            "view": await get_context(request).qq_login.view(),
+            "notice": notice,
+            "max_token_length": MAX_AUTH_TOKEN_LENGTH,
+            "poll_seconds": QQ_STATUS_POLL_SECONDS,
+            "nav": NavKey.QQ,
+        },
+    )
+
+
+@protected.get("/qq/status")
+async def qq_status(request: Request) -> JSONResponse:
+    """当前阶段，供页面轮询：阶段变化（Token 校验完成、扫码成功等）时页面自动刷新。"""
+    stage = await get_context(request).qq_login.current_stage()
+    return JSONResponse({"stage": stage.value}, headers={"Cache-Control": "no-store"})
+
+
+TokenField = Annotated[str, Form(max_length=MAX_AUTH_TOKEN_LENGTH)]
+
+
+@protected.post("/qq/token")
+async def submit_auth_token(request: Request, csrf: CsrfField, auth_token: TokenField = "") -> RedirectResponse:
+    """把 Auth Token 交给 LLBot 保存并校验；note-cue 不保存它。"""
+    verify_csrf(request, csrf)
+    try:
+        form = SecretTokenForm(value=auth_token)
+    except ValidationError:
+        return _qq_redirect(QqNotice.INVALID)
+    try:
+        await get_context(request).qq_login.submit_auth_token(form.value)
+    except LlbotError:
+        return _qq_redirect(QqNotice.LLBOT_FAILED)
+    return _qq_redirect(QqNotice.TOKEN_SUBMITTED)
+
+
+@protected.post("/qq/password")
+async def update_llbot_password(request: Request, csrf: CsrfField, password: TokenField = "") -> RedirectResponse:
+    """LLBot 已被设置过其他 WebUI 口令时，在这里填入那个口令，加密保存。"""
+    verify_csrf(request, csrf)
+    try:
+        form = SecretTokenForm(value=password)
+    except ValidationError:
+        return _qq_redirect(QqNotice.INVALID)
+    await get_context(request).app_settings.update_llbot_password(form.value)
+    return _qq_redirect(QqNotice.PASSWORD_SAVED)
+
+
+@protected.post("/qq/qrcode/refresh")
+async def refresh_qrcode(request: Request, csrf: CsrfField) -> RedirectResponse:
+    """换一张登录二维码。"""
+    verify_csrf(request, csrf)
+    try:
+        await get_context(request).qq_login.refresh_qrcode()
+    except LlbotError:
+        return _qq_redirect(QqNotice.LLBOT_FAILED)
+    return _qq_redirect(QqNotice.QRCODE_REFRESHED)
+
+
+@protected.post("/qq/quick-login")
+async def quick_login(
+    request: Request,
+    csrf: CsrfField,
+    index: Annotated[int, Form(ge=0, lt=MAX_QUICK_LOGIN_ACCOUNTS)],
+) -> RedirectResponse:
+    """用登录过的账号免扫码登录。页面只提交序号，不提交 QQ 号。"""
+    verify_csrf(request, csrf)
+    try:
+        await get_context(request).qq_login.quick_login(index)
+    except InvalidInputError:
+        return _qq_redirect(QqNotice.INVALID)
+    except LlbotError:
+        return _qq_redirect(QqNotice.LLBOT_FAILED)
+    return _qq_redirect(QqNotice.QUICK_LOGIN_STARTED)
+
+
+@protected.post("/qq/logout")
+async def logout_qq(request: Request, csrf: CsrfField) -> RedirectResponse:
+    """退出当前 QQ 账号，之后可以扫码登录其他账号。"""
+    verify_csrf(request, csrf)
+    try:
+        await get_context(request).qq_login.logout()
+    except LlbotError:
+        return _qq_redirect(QqNotice.LLBOT_FAILED)
+    return _qq_redirect(QqNotice.LOGGED_OUT)
 
 
 router.include_router(protected)

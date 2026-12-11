@@ -17,6 +17,7 @@ class NavKey(StrEnum):
     ITEMS = "items"
     GROUPS = "groups"
     SETTINGS = "settings"
+    QQ = "qq"
 
 
 class SettingsNotice(StrEnum):
@@ -34,6 +35,18 @@ class SettingsNotice(StrEnum):
     LLM_TEST_OK = "llm_test_ok"
     LLM_TEST_SKIPPED = "llm_test_skipped"
     LLM_TEST_FAILED = "llm_test_failed"
+
+
+class QqNotice(StrEnum):
+    """QQ 接入页操作后的提示（经查询参数传递，取值走白名单）。"""
+
+    TOKEN_SUBMITTED = "token_submitted"
+    PASSWORD_SAVED = "password_saved"
+    QRCODE_REFRESHED = "qrcode_refreshed"
+    QUICK_LOGIN_STARTED = "quick_login_started"
+    LOGGED_OUT = "logged_out"
+    INVALID = "invalid"
+    LLBOT_FAILED = "llbot_failed"
 
 
 DEFAULT_PAGE_SIZE = 20

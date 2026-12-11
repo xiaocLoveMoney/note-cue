@@ -46,6 +46,9 @@ select = ["E", "F", "W", "I", "B", "UP", "S", "SIM"]
 [tool.ruff.lint.per-file-ignores]
 # 测试中允许 assert 与假 token
 "tests/**" = ["S101", "S105", "S106"]
+# 接口路径、请求头名与阶段枚举里含 token / password 字样，不是口令
+"src/note_cue/consts/llbot_consts.py" = ["S105"]
+"src/note_cue/consts/web_consts.py" = ["S105"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

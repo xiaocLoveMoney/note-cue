@@ -89,6 +89,10 @@ docker compose --profile llbot up -d
 
 ![设置](docs/screenshots/settings.png)
 
+## QQ 接入
+
+LLBot 以纯协议模式运行（单个容器、无需特权）。QQ 号和 LLBot Auth Token 都不写进配置文件：在看板「QQ 接入」页填入 Auth Token（交给 LLBot 保存与校验），扫码登录，之后可以随时退出换号，登录过的账号可以免扫码切回。LLBot 的 WebUI 口令由 note-cue 首次连接时自动生成，加密保存在本机数据库。详见 [docs/m0-runbook.md](docs/m0-runbook.md)。
+
 ## 运行设置
 
 模型（API Key、接口地址、模型名、每日费用上限）、邮件（收件地址、SMTP）和 Bark 都可以在看板「设置」页修改，保存后立即生效，不需要重启；`.env` 里的同名配置只是初始值。每一项都有测试按钮（测试模型连接、发送测试邮件、发送测试推送），每分钟最多一次。
