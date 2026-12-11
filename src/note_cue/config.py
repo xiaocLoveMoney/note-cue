@@ -8,7 +8,7 @@ from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from note_cue.consts.llm_consts import DEFAULT_DAILY_BUDGET_USD, DEFAULT_LLM_BASE_URL, DEFAULT_LLM_MODEL
-from note_cue.consts.notify_consts import DEFAULT_BARK_SERVER, DEFAULT_DIGEST_HOUR, DEFAULT_SMTP_PORT
+from note_cue.consts.notify_consts import DEFAULT_BARK_SERVER, DEFAULT_DIGEST_HOUR, DEFAULT_SMTP_PORT, SmtpSecurity
 from note_cue.consts.time_consts import DEFAULT_TIMEZONE
 
 DEFAULT_ONEBOT_WS_URL = "ws://127.0.0.1:3001"
@@ -37,6 +37,7 @@ class Settings(BaseSettings):
         aggregate_window_seconds: 同一发送者连续消息的聚合窗口；消息至少静置这么久才进入判断。
         deepseek_*: 模型调用配置；``llm_daily_budget_usd`` 为每日费用上限，超出后熔断降级。
         bark_* / smtp_* / qq_push_*: 推送渠道；未配置的渠道自动禁用，QQ 私聊默认关闭。
+        mail_to: 初始收件地址；在看板设置页保存过之后以数据库里的值为准。
         dashboard_password / session_secret / calendar_token: 看板口令、会话签名密钥、日历订阅 token。
     """
 
@@ -63,6 +64,7 @@ class Settings(BaseSettings):
     smtp_port: int = Field(DEFAULT_SMTP_PORT, ge=1, le=MAX_PORT)
     smtp_user: str = ""
     smtp_password: SecretStr = SecretStr("")
+    smtp_security: SmtpSecurity = SmtpSecurity.SSL
     mail_to: str = ""
     qq_push_enabled: bool = False
     qq_push_user_id: int | None = None

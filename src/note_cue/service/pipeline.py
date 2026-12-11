@@ -7,8 +7,8 @@ from dataclasses import asdict, dataclass
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from note_cue.clock import now_millis
-from note_cue.consts.item_consts import UpsertChange, Urgency
-from note_cue.consts.notify_consts import NotifyKind
+from note_cue.consts.item_consts import LOW_CONFIDENCE_THRESHOLD, UpsertChange, Urgency
+from note_cue.consts.notify_consts import EVERY_ITEM_CHANNELS, NotifyKind
 from note_cue.dao import group_dao, item_dao, raw_message_dao
 from note_cue.dao.database import SessionFactory
 from note_cue.model.orm import RawMessage
@@ -99,9 +99,15 @@ class Pipeline:
             return 0
         async with self._session_factory() as session:
             item = await item_dao.get_item(session, item_id)
-        if item is None or item.urgency != Urgency.IMMEDIATE:
+        if item is None:
             return 0
-        return await self._notify.notify_item(item_id, NotifyKind.IMMEDIATE)
+        if item.urgency == Urgency.IMMEDIATE:
+            return await self._notify.notify_item(item_id, NotifyKind.IMMEDIATE)
+        # 非紧急事务只发给邮件这类「全量」渠道；模型没判出来的降级事务留给每日摘要，不即时打扰
+        is_trusted = item.urgency == Urgency.DIGEST and item.confidence >= LOW_CONFIDENCE_THRESHOLD
+        if not is_trusted:
+            return 0
+        return await self._notify.notify_item(item_id, NotifyKind.IMMEDIATE, EVERY_ITEM_CHANNELS)
 
     @staticmethod
     async def _load_reply_texts(session: AsyncSession, messages: list[RawMessage]) -> dict[str, str]:

@@ -11,7 +11,7 @@ from note_cue.config_loader import load_groups, load_profile
 from note_cue.consts.time_consts import MILLIS_PER_SECOND
 from note_cue.dao.database import SessionFactory, create_engine, create_session_factory
 from note_cue.manager.llm_client import JsonCompleter, LlmClient
-from note_cue.manager.notifier import BarkNotifier, EmailNotifier, Notifier, QQPrivateNotifier
+from note_cue.manager.notifier import BarkNotifier, EmailNotifier, Notifier, QQPrivateNotifier, SmtpConfig
 from note_cue.service.calendar_service import CalendarService
 from note_cue.service.classify_service import ClassifyService
 from note_cue.service.dashboard_service import DashboardService
@@ -20,6 +20,7 @@ from note_cue.service.ingest_service import IngestService
 from note_cue.service.item_service import ItemService
 from note_cue.service.notify_service import NotifyService
 from note_cue.service.pipeline import Pipeline
+from note_cue.service.settings_service import SettingsService
 from note_cue.service.sync_service import SyncService
 
 logger = logging.getLogger(__name__)
@@ -46,6 +47,7 @@ class AppContext:
     calendar: CalendarService
     feedback: FeedbackService
     dashboard: DashboardService
+    app_settings: SettingsService
     pipeline: Pipeline
     closers: list[Closer] = field(default_factory=list)
 
@@ -56,21 +58,25 @@ class AppContext:
         await self.engine.dispose()
 
 
-def build_notifiers(settings: Settings, sync: SyncService) -> list[Notifier]:
-    """按配置启用推送渠道；未配置的渠道跳过。"""
+def is_smtp_configured(settings: Settings) -> bool:
+    """SMTP 主机与发件账号是否已在环境变量中配置。"""
+    return bool(settings.smtp_host and settings.smtp_user)
+
+
+def build_notifiers(settings: Settings, sync: SyncService, app_settings: SettingsService) -> list[Notifier]:
+    """按配置启用推送渠道；未配置的渠道跳过。邮件收件人由看板设置决定，发送时现取。"""
     notifiers: list[Notifier] = []
     if settings.bark_key.get_secret_value():
         notifiers.append(BarkNotifier(settings.bark_server, settings.bark_key.get_secret_value()))
-    if settings.smtp_host and settings.mail_to:
-        notifiers.append(
-            EmailNotifier(
-                settings.smtp_host,
-                settings.smtp_port,
-                settings.smtp_user,
-                settings.smtp_password.get_secret_value(),
-                settings.mail_to,
-            )
+    if is_smtp_configured(settings):
+        smtp = SmtpConfig(
+            host=settings.smtp_host,
+            port=settings.smtp_port,
+            user=settings.smtp_user,
+            password=settings.smtp_password.get_secret_value(),
+            security=settings.smtp_security,
         )
+        notifiers.append(EmailNotifier(smtp, app_settings.current_recipient))
     if settings.qq_push_enabled and settings.qq_push_user_id:
         notifiers.append(QQPrivateNotifier(sync.send_private_message, settings.qq_push_user_id))
     logger.info("notify channels enabled: %s", [notifier.channel.value for notifier in notifiers] or "none")
@@ -110,8 +116,9 @@ def build_context(
 
     ingest = IngestService(session_factory, profile, groups_config)
     sync = SyncService(ingest)
+    app_settings = SettingsService(session_factory, settings.mail_to)
     if notifiers is None:
-        notifiers = build_notifiers(settings, sync)
+        notifiers = build_notifiers(settings, sync, app_settings)
         closers.extend(notifier.close for notifier in notifiers if isinstance(notifier, BarkNotifier))
     classify = ClassifyService(session_factory, completer, profile, settings.llm_daily_budget_usd, tz)
     items = ItemService(session_factory, tz)
@@ -129,6 +136,7 @@ def build_context(
         calendar=CalendarService(session_factory, tz),
         feedback=FeedbackService(session_factory, tz),
         dashboard=DashboardService(session_factory, tz),
+        app_settings=app_settings,
         pipeline=pipeline,
         closers=closers,
     )

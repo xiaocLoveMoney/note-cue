@@ -1,0 +1,283 @@
+/* ProtoKit design tokens. Copied from the ProtoKit design system handoff (tokens/*.css);
+   only change: the Google Fonts import is dropped and system CJK fonts are added to --font-sans. */
+
+/* ============================================================
+   ProtoKit — Color System
+   ------------------------------------------------------------
+   Everything derives from two knobs:
+     --brand-h  (oklch hue)      --brand-c  (oklch chroma)
+   Switch the accent globally via [data-accent="…"] on <html>,
+   or override the two knobs directly.
+   Light/dark via [data-theme="dark"] or .dark on <html>.
+   All derived colors (charts included) adapt automatically.
+   ============================================================ */
+
+:root {
+  /* Brand knobs (default: blue) */
+  --brand-h: 252; /* @kind other */
+  --brand-c: 0.17; /* @kind other */
+
+  /* Lightness anchors (retuned per theme below) */
+  --primary-l: 0.55; /* @kind other */
+  --chart-l: 0.62; /* @kind other */
+  --chart-c: 0.14; /* @kind other */
+
+  /* Brand ramp (单一色调 monochrome scale) */
+  --brand-50:  oklch(0.977 calc(var(--brand-c) * 0.08) var(--brand-h));
+  --brand-100: oklch(0.93  calc(var(--brand-c) * 0.2)  var(--brand-h));
+  --brand-200: oklch(0.87  calc(var(--brand-c) * 0.4)  var(--brand-h));
+  --brand-300: oklch(0.79  calc(var(--brand-c) * 0.65) var(--brand-h));
+  --brand-400: oklch(0.69  calc(var(--brand-c) * 0.85) var(--brand-h));
+  --brand-500: oklch(0.60  var(--brand-c)              var(--brand-h));
+  --brand-600: oklch(0.52  var(--brand-c)              var(--brand-h));
+  --brand-700: oklch(0.45  calc(var(--brand-c) * 0.9)  var(--brand-h));
+  --brand-800: oklch(0.38  calc(var(--brand-c) * 0.75) var(--brand-h));
+  --brand-900: oklch(0.31  calc(var(--brand-c) * 0.6)  var(--brand-h));
+  --brand-950: oklch(0.22  calc(var(--brand-c) * 0.45) var(--brand-h));
+
+  /* Semantic surfaces & text (shadcn/ui new-york-v4 values) */
+  --background: oklch(1 0 0);
+  --foreground: oklch(0.145 0 0);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.145 0 0);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.145 0 0);
+  --primary: oklch(var(--primary-l) var(--brand-c) var(--brand-h));
+  --primary-foreground: oklch(0.985 0.005 var(--brand-h));
+  --secondary: oklch(0.97 0 0);
+  --secondary-foreground: oklch(0.205 0 0);
+  --muted: oklch(0.97 0 0);
+  --muted-foreground: oklch(0.556 0 0);
+  --accent: oklch(0.97 0 0);
+  --accent-foreground: oklch(0.205 0 0);
+  --border: oklch(0.922 0 0);
+  --input: oklch(0.922 0 0);
+  --ring: oklch(0.708 calc(var(--brand-c) * 0.55) var(--brand-h));
+  --surface: oklch(0.98 0 0);
+  --selection: var(--primary);
+  --selection-foreground: var(--primary-foreground);
+
+  /* Status */
+  --destructive: oklch(0.577 0.245 27.325);
+  --destructive-foreground: oklch(0.97 0.01 17);
+  --success: oklch(0.6 0.13 152);
+  --success-foreground: oklch(0.98 0.02 152);
+  --warning: oklch(0.72 0.15 75);
+  --warning-foreground: oklch(0.24 0.05 75);
+  --info: oklch(0.6 0.13 235);
+  --info-foreground: oklch(0.98 0.01 235);
+
+  /* Charts — 彩色 categorical palette: hues rotate FROM the brand hue,
+     so switching the accent re-tunes the whole palette. */
+  --chart-1: oklch(var(--chart-l) var(--chart-c) var(--brand-h));
+  --chart-2: oklch(var(--chart-l) var(--chart-c) calc(var(--brand-h) + 300));
+  --chart-3: oklch(var(--chart-l) var(--chart-c) calc(var(--brand-h) + 250));
+  --chart-4: oklch(var(--chart-l) var(--chart-c) calc(var(--brand-h) + 190));
+  --chart-5: oklch(var(--chart-l) var(--chart-c) calc(var(--brand-h) + 130));
+  --chart-6: oklch(var(--chart-l) var(--chart-c) calc(var(--brand-h) + 60));
+
+  /* Charts — 单一色调 monochrome ramp of the brand hue */
+  --chart-mono-1: oklch(0.38 calc(var(--brand-c) * 0.8)  var(--brand-h));
+  --chart-mono-2: oklch(0.50 calc(var(--brand-c) * 0.95) var(--brand-h));
+  --chart-mono-3: oklch(0.62 var(--brand-c)              var(--brand-h));
+  --chart-mono-4: oklch(0.74 calc(var(--brand-c) * 0.8)  var(--brand-h));
+  --chart-mono-5: oklch(0.86 calc(var(--brand-c) * 0.5)  var(--brand-h));
+
+  color-scheme: light;
+}
+
+/* ---------- Dark theme: neutrals flip, brand lightness re-anchors ---------- */
+[data-theme="dark"], .dark {
+  --primary-l: 0.72; /* @kind other */
+  --chart-l: 0.70; /* @kind other */
+  --chart-c: 0.15; /* @kind other */
+
+  --background: oklch(0.145 0 0);
+  --foreground: oklch(0.985 0 0);
+  --card: oklch(0.205 0 0);
+  --card-foreground: oklch(0.985 0 0);
+  --popover: oklch(0.205 0 0);
+  --popover-foreground: oklch(0.985 0 0);
+  --primary-foreground: oklch(0.16 calc(var(--brand-c) * 0.3) var(--brand-h));
+  --secondary: oklch(0.269 0 0);
+  --secondary-foreground: oklch(0.985 0 0);
+  --muted: oklch(0.269 0 0);
+  --muted-foreground: oklch(0.708 0 0);
+  --accent: oklch(0.371 0 0);
+  --accent-foreground: oklch(0.985 0 0);
+  --border: oklch(1 0 0 / 10%);
+  --input: oklch(1 0 0 / 15%);
+  --ring: oklch(0.556 calc(var(--brand-c) * 0.55) var(--brand-h));
+  --surface: oklch(0.2 0 0);
+
+  --destructive: oklch(0.704 0.191 22.216);
+  --destructive-foreground: oklch(0.25 0.07 22);
+  --success: oklch(0.72 0.14 152);
+  --success-foreground: oklch(0.22 0.05 152);
+  --warning: oklch(0.8 0.15 80);
+  --warning-foreground: oklch(0.26 0.06 80);
+  --info: oklch(0.72 0.13 235);
+  --info-foreground: oklch(0.2 0.05 235);
+
+  /* Brand ramp brightens in dark mode */
+  --brand-50:  oklch(0.25 calc(var(--brand-c) * 0.25) var(--brand-h));
+  --brand-100: oklch(0.30 calc(var(--brand-c) * 0.35) var(--brand-h));
+  --brand-200: oklch(0.38 calc(var(--brand-c) * 0.55) var(--brand-h));
+  --brand-300: oklch(0.47 calc(var(--brand-c) * 0.75) var(--brand-h));
+  --brand-400: oklch(0.56 calc(var(--brand-c) * 0.9)  var(--brand-h));
+  --brand-500: oklch(0.66 var(--brand-c)              var(--brand-h));
+  --brand-600: oklch(0.74 calc(var(--brand-c) * 0.9)  var(--brand-h));
+  --brand-700: oklch(0.81 calc(var(--brand-c) * 0.7)  var(--brand-h));
+  --brand-800: oklch(0.88 calc(var(--brand-c) * 0.45) var(--brand-h));
+  --brand-900: oklch(0.93 calc(var(--brand-c) * 0.25) var(--brand-h));
+  --brand-950: oklch(0.97 calc(var(--brand-c) * 0.1)  var(--brand-h));
+
+  --chart-mono-1: oklch(0.45 calc(var(--brand-c) * 0.85) var(--brand-h));
+  --chart-mono-2: oklch(0.56 var(--brand-c)              var(--brand-h));
+  --chart-mono-3: oklch(0.67 var(--brand-c)              var(--brand-h));
+  --chart-mono-4: oklch(0.78 calc(var(--brand-c) * 0.75) var(--brand-h));
+  --chart-mono-5: oklch(0.88 calc(var(--brand-c) * 0.45) var(--brand-h));
+
+  color-scheme: dark;
+}
+
+/* ---------- Accent presets (set data-accent on <html>) ---------- */
+[data-accent="neutral"] { --brand-h: 0; /* @kind other */  --brand-c: 0; /* @kind other */   --primary-l: 0.205; /* @kind other */ }
+[data-theme="dark"][data-accent="neutral"] { --primary-l: 0.922; /* @kind other */ }
+.dark[data-accent="neutral"] { --primary-l: 0.922; /* @kind other */ }
+[data-accent="blue"]   { --brand-h: 252; /* @kind other */ --brand-c: 0.17; /* @kind other */ }
+[data-accent="violet"] { --brand-h: 293; /* @kind other */ --brand-c: 0.19; /* @kind other */ }
+[data-accent="cyan"]   { --brand-h: 215; /* @kind other */ --brand-c: 0.13; /* @kind other */ }
+[data-accent="green"]  { --brand-h: 152; /* @kind other */ --brand-c: 0.13; /* @kind other */ }
+[data-accent="amber"]  { --brand-h: 75; /* @kind other */  --brand-c: 0.15; /* @kind other */ }
+[data-accent="orange"] { --brand-h: 50; /* @kind other */  --brand-c: 0.17; /* @kind other */ }
+[data-accent="rose"]   { --brand-h: 16; /* @kind other */  --brand-c: 0.19; /* @kind other */ }
+
+/* ProtoKit — Typography tokens
+   Latin: system stack. CJK: the system font (PingFang SC / Microsoft YaHei),
+   falling back to Noto Sans SC when installed. No web font is downloaded. */
+
+:root {
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Helvetica, Arial,
+    "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif,
+    "Apple Color Emoji", "Segoe UI Emoji";
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
+    "Liberation Mono", "Courier New", monospace;
+
+  /* Type scale (rem) — matches Tailwind sizes used by shadcn/ui */
+  --text-xs: 0.75rem;    --leading-xs: 1rem;
+  --text-sm: 0.875rem;   --leading-sm: 1.25rem;
+  --text-base: 1rem;     --leading-base: 1.5rem;
+  --text-lg: 1.125rem;   --leading-lg: 1.75rem;
+  --text-xl: 1.25rem;    --leading-xl: 1.75rem;
+  --text-2xl: 1.5rem;    --leading-2xl: 2rem;
+  --text-3xl: 1.875rem;  --leading-3xl: 2.25rem;
+  --text-4xl: 2.25rem;   --leading-4xl: 2.5rem;
+
+  --font-weight-normal: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+  --font-weight-bold: 700;
+
+  --tracking-tight: -0.025em;
+  --tracking-normal: 0;
+  --tracking-wide: 0.025em;
+}
+
+/* ProtoKit — Spacing & radius tokens */
+
+:root {
+  /* 4px base unit (Tailwind --spacing) */
+  --space-1: 0.25rem;
+  --space-1-5: 0.375rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.25rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+  --space-10: 2.5rem;
+  --space-12: 3rem;
+  --space-16: 4rem;
+
+  /* Radius — shadcn/ui v4: everything scales off --radius */
+  --radius: 0.625rem;                     /* 10px */
+  --radius-sm: calc(var(--radius) * 0.6); /* 6px  */
+  --radius-md: calc(var(--radius) * 0.8); /* 8px  */
+  --radius-lg: var(--radius);             /* 10px */
+  --radius-xl: calc(var(--radius) * 1.4); /* 14px */
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-full: 9999px;
+}
+
+/* ProtoKit — Shadow tokens (Tailwind v4 values used by shadcn/ui) */
+
+:root {
+  --shadow-xs: 0 1px 2px 0 rgb(0 0 0 / 0.05);
+  --shadow-sm: 0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1);
+  --shadow-md: 0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);
+  --shadow-lg: 0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);
+  --shadow-xl: 0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1);
+  --shadow-2xl: 0 25px 50px -12px rgb(0 0 0 / 0.25);
+}
+
+/* ProtoKit — Motion tokens
+   Conventions from GSAP (gsap-skills): power2 family is the default ease;
+   entrances use *out*, exits use *in*, moves use *inOut*. */
+
+:root {
+  --duration-fast: 150ms; /* @kind other */
+  --duration-base: 300ms; /* @kind other */
+  --duration-slow: 600ms; /* @kind other */
+  --duration-reveal: 800ms; /* @kind other */
+
+  /* CSS approximations of GSAP eases */
+  --ease-power1-out: cubic-bezier(0.25, 0.46, 0.45, 0.94); /* @kind other */
+  --ease-power2-out: cubic-bezier(0.215, 0.61, 0.355, 1); /* @kind other */ /* default entrance */
+  --ease-power3-out: cubic-bezier(0.165, 0.84, 0.44, 1); /* @kind other */
+  --ease-power2-in: cubic-bezier(0.55, 0.085, 0.68, 0.53); /* @kind other */ /* exits */
+  --ease-power2-in-out: cubic-bezier(0.455, 0.03, 0.515, 0.955); /* @kind other */ /* moves */
+  --ease-back-out: cubic-bezier(0.34, 1.56, 0.64, 1); /* @kind other */ /* playful pop */
+
+  --stagger-base: 60ms; /* @kind other */ /* per-item stagger for list/text reveals */
+}
+
+/* ProtoKit — base element styles */
+
+* { border-color: var(--border); }
+
+::selection {
+  background: var(--selection);
+  color: var(--selection-foreground);
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  font-synthesis-weight: none;
+}
+
+/* Theme-transition helper: add .theme-transition to <html> for a smooth
+   light/dark or accent switch (colors crossfade, nothing moves). */
+.theme-transition, .theme-transition * {
+  transition:
+    background-color var(--duration-base) var(--ease-power2-in-out),
+    border-color var(--duration-base) var(--ease-power2-in-out),
+    color var(--duration-base) var(--ease-power2-in-out),
+    fill var(--duration-base) var(--ease-power2-in-out);
+}
+
+/* Circular theme reveal (View Transitions API) — ThemeToggle animates
+   ::view-transition-new(root) with an expanding clip-path circle from the
+   button; disable the default crossfade so only the circle shows. */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+

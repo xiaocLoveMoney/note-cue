@@ -25,3 +25,15 @@ async def list_for_item(session: AsyncSession, item_id: int) -> list[Notificatio
     """某个事务的推送记录。"""
     statement = select(NotificationLog).where(NotificationLog.item_id == item_id).order_by(NotificationLog.id)
     return list(await session.scalars(statement))
+
+
+@wrap_dao_errors
+async def list_recent_by_channel(session: AsyncSession, channel: str, limit: int) -> list[NotificationLog]:
+    """某个渠道最近的推送记录，新的在前。"""
+    statement = (
+        select(NotificationLog)
+        .where(NotificationLog.channel == channel)
+        .order_by(NotificationLog.id.desc())
+        .limit(limit)
+    )
+    return list(await session.scalars(statement))

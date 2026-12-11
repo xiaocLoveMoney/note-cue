@@ -1,31 +1,37 @@
 {% extends "base.html" %}
 {% block title %}群分级 · note-cue{% endblock %}
+{% block heading %}群分级{% endblock %}
 {% block content %}
-<section class="card">
-  <h1>群分级</h1>
-  <p class="muted">全量分析：所有非闲聊消息交给模型；只看通知：仅 @全体、@我 与群公告；忽略：不落库。config/groups.yaml 中列出的群重启后以配置为准。</p>
-  <table class="items">
-    <thead><tr><th>群号</th><th>群名</th><th>备注</th><th>分级</th></tr></thead>
-    <tbody>
-    {% for group in groups %}
-      <tr>
-        <td>{{ group.group_id | mask_id }}</td>
-        <td>{{ group.name or '—' }}</td>
-        <td>{{ group.note or '—' }}</td>
-        <td>
-          <form method="post" action="/groups/{{ group.group_id }}/tier" class="inline">
-            <input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
-            <select name="tier">
-              {% for tier in tiers %}<option value="{{ tier }}" {{ 'selected' if group.tier == tier }}>{{ tier | label }}</option>{% endfor %}
-            </select>
-            <button type="submit" class="small">保存</button>
-          </form>
-        </td>
-      </tr>
-    {% else %}
-      <tr><td colspan="4" class="muted">尚未同步到群列表</td></tr>
-    {% endfor %}
-    </tbody>
-  </table>
+<section class="pk-card">
+  <div class="pk-card-header">
+    <div class="pk-card-title">群分级</div>
+    <div class="pk-card-description">全量分析：所有非闲聊消息交给模型。只看通知：仅 @全体、@我 与群公告。忽略：不落库。config/groups.yaml 中列出的群重启后以配置为准。</div>
+  </div>
+  <div class="pk-card-content table-wrap">
+    <table class="pk-table">
+      <thead><tr><th>群号</th><th>群名</th><th>备注</th><th>分级</th></tr></thead>
+      <tbody>
+      {% for group in groups %}
+        <tr>
+          <td class="mono">{{ group.group_id | mask_id }}</td>
+          <td>{{ group.name or '—' }}</td>
+          <td>{{ group.note or '—' }}</td>
+          <td>
+            <form method="post" action="/groups/{{ group.group_id }}/tier" class="inline-form">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
+              <label class="visually-hidden" for="tier-{{ loop.index }}">分级</label>
+              <select class="pk-select" id="tier-{{ loop.index }}" name="tier">
+                {% for tier in tiers %}<option value="{{ tier }}" {{ 'selected' if group.tier == tier }}>{{ tier | label }}</option>{% endfor %}
+              </select>
+              <button type="submit" class="pk-btn" data-variant="outline" data-size="sm">保存</button>
+            </form>
+          </td>
+        </tr>
+      {% else %}
+        <tr><td colspan="4" class="empty">尚未同步到群列表。连接 QQ 后会自动同步。</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
 </section>
 {% endblock %}

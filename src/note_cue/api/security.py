@@ -106,3 +106,23 @@ class LoginRateLimiter:
     def reset(self, client: str) -> None:
         """登录成功后清除记录。"""
         self._failures.pop(client, None)
+
+
+class CooldownLimiter:
+    """全局冷却：两次操作之间至少间隔一段时间。看板只有一个用户，不需要按来源区分。"""
+
+    def __init__(self, cooldown_seconds: int) -> None:
+        """
+        Args:
+            cooldown_seconds: 最小间隔秒数。
+        """
+        self._cooldown_seconds = cooldown_seconds
+        self._last_acquired: float | None = None
+
+    def try_acquire(self) -> bool:
+        """尝试占用一次；仍在冷却期内返回 False。"""
+        now = time.monotonic()
+        if self._last_acquired is not None and now - self._last_acquired < self._cooldown_seconds:
+            return False
+        self._last_acquired = now
+        return True

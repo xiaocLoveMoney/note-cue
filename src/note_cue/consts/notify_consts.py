@@ -18,6 +18,7 @@ class NotifyKind(StrEnum):
     RESCHEDULED = "rescheduled"
     REMINDER = "reminder"
     DIGEST = "digest"
+    TEST = "test"
 
 
 class NotifyResult(StrEnum):
@@ -26,6 +27,25 @@ class NotifyResult(StrEnum):
     SENT = "sent"
     FAILED = "failed"
 
+
+class SmtpSecurity(StrEnum):
+    """SMTP 连接加密方式。"""
+
+    SSL = "ssl"
+    STARTTLS = "starttls"
+    PLAIN = "plain"
+    """不加密，仅用于本机联调。"""
+
+
+EVERY_ITEM_CHANNELS = frozenset({NotifyChannel.EMAIL})
+"""不看紧急度、每条新事务都即时发送的渠道：邮件交给下游助手二次整理，需要完整的事务流。"""
+
+MAIL_SUBJECT_TAG = "[note-cue]"
+MAIL_HEADER_KIND = "X-Note-Cue-Kind"
+MAIL_HEADER_ITEM_ID = "X-Note-Cue-Item-Id"
+MAX_MAIL_SUBJECT_LENGTH = 150
+MAIL_LOG_LIMIT = 10
+"""设置页展示的最近邮件发送记录条数。"""
 
 DEFAULT_BARK_SERVER = "https://api.day.app"
 BARK_PUSH_PATH = "/push"

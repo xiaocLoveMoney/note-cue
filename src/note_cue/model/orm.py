@@ -7,6 +7,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 from note_cue.consts.group_consts import DEFAULT_GROUP_TIER
 from note_cue.consts.item_consts import FINGERPRINT_LENGTH, ItemStatus
+from note_cue.consts.setting_consts import SETTING_KEY_LENGTH
 
 SHORT_STRING_LENGTH = 32
 NAME_LENGTH = 128
@@ -159,3 +160,14 @@ class NotificationLog(Base):
     result: Mapped[str] = mapped_column(String(SHORT_STRING_LENGTH))
     error: Mapped[str] = mapped_column(Text, default="")
     gmt_create: Mapped[int] = mapped_column(BigInteger)
+
+
+class AppSetting(Base):
+    """看板可修改的运行设置（键值对）。密钥类配置不存这里，只来自环境变量。"""
+
+    __tablename__ = "app_setting"
+
+    key: Mapped[str] = mapped_column(String(SETTING_KEY_LENGTH), primary_key=True)
+    value: Mapped[str] = mapped_column(Text, default="")
+    gmt_create: Mapped[int] = mapped_column(BigInteger)
+    gmt_modified: Mapped[int] = mapped_column(BigInteger)

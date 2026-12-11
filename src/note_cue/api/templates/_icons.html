@@ -1,0 +1,20 @@
+{# Lucide 图标路径（24×24，2px 描边），与 ProtoKit 的图标规范一致。 #}
+{% set ICON_PATHS = {
+  'inbox': 'M22 12h-6l-2 3h-4l-2-3H2M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11Z',
+  'users': 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M22 21v-2a4 4 0 0 0-3-3.87',
+  'mail': 'M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM22 6l-10 7L2 6',
+  'log-out': 'M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9',
+  'arrow-left': 'M19 12H5M12 19l-7-7 7-7',
+  'check': 'M20 6 9 17l-5-5',
+  'x': 'M18 6 6 18M6 6l12 12',
+  'send': 'M22 2 11 13M22 2l-7 20-4-9-9-4 20-7Z',
+  'alert': 'M12 8v4M12 16h.01M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0Z',
+  'moon': 'M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z',
+  'sun': 'M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41',
+} %}
+{% macro icon(name, class='') -%}
+<svg class="icon {{ class }}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{ ICON_PATHS[name] }}"></path></svg>
+{%- endmacro %}
+{% macro badge(value) -%}
+<span class="pk-badge" data-variant="{{ value | badge_variant }}">{{ value | label }}</span>
+{%- endmacro %}

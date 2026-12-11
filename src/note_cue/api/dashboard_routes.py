@@ -1,4 +1,4 @@
-"""看板页面：登录、事务列表、详情与反馈、群分级管理。全部页面服务端渲染，无前端脚本。"""
+"""看板页面：登录、事务列表、详情与反馈、群分级管理、邮件设置。全部页面服务端渲染。"""
 
 from typing import Annotated
 
@@ -7,17 +7,31 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from pydantic import ValidationError
 
 from note_cue.api.deps import get_context
-from note_cue.api.forms import CorrectionForm
-from note_cue.api.security import LoginRateLimiter, require_login, secret_equals, start_session, verify_csrf
+from note_cue.api.forms import CorrectionForm, MailSettingsForm
+from note_cue.api.security import (
+    CooldownLimiter,
+    LoginRateLimiter,
+    require_login,
+    secret_equals,
+    start_session,
+    verify_csrf,
+)
+from note_cue.app_context import is_smtp_configured
 from note_cue.consts.group_consts import GroupTier
 from note_cue.consts.item_consts import FeedbackVerdict, ItemStatus
+from note_cue.consts.notify_consts import NotifyChannel
+from note_cue.consts.setting_consts import MAX_EMAIL_LENGTH
 from note_cue.consts.web_consts import (
+    CHECKBOX_ON,
     CSRF_FORM_FIELD,
     DEFAULT_PAGE_SIZE,
     MAX_PAGE_NUMBER,
     MAX_PAGE_SIZE,
     MAX_PASSWORD_LENGTH,
+    TEST_MAIL_COOLDOWN_SECONDS,
     ItemSortField,
+    NavKey,
+    SettingsNotice,
 )
 from note_cue.dao.item_dao import ItemQuery
 from note_cue.model.schemas import MAX_GROUP_ID, MIN_GROUP_ID
@@ -26,6 +40,7 @@ from note_cue.service.errors import InvalidInputError, ItemNotFoundError
 router = APIRouter()
 protected = APIRouter(dependencies=[Depends(require_login)])
 login_limiter = LoginRateLimiter()
+test_mail_limiter = CooldownLimiter(TEST_MAIL_COOLDOWN_SECONDS)
 
 HTTP_SEE_OTHER = 303
 HTTP_BAD_REQUEST = 400
@@ -38,7 +53,8 @@ CsrfField = Annotated[str, Form(alias=CSRF_FORM_FIELD, max_length=MAX_PASSWORD_L
 
 
 def _render(request: Request, name: str, context: dict | None = None, status_code: int = 200) -> HTMLResponse:
-    return request.app.state.templates.TemplateResponse(request, name, context or {}, status_code=status_code)
+    values = {"onebot_connected": get_context(request).sync.is_connected, **(context or {})}
+    return request.app.state.templates.TemplateResponse(request, name, values, status_code=status_code)
 
 
 def _redirect(url: str) -> RedirectResponse:
@@ -105,7 +121,7 @@ async def item_list(
             "statuses": list(ItemStatus),
             "sorts": list(ItemSortField),
             "stats": await context.dashboard.stats(),
-            "onebot_connected": context.sync.is_connected,
+            "nav": NavKey.ITEMS,
         },
     )
 
@@ -117,7 +133,7 @@ async def item_detail(request: Request, item_id: Annotated[int, Path(ge=1, le=MA
         detail = await get_context(request).dashboard.item_detail(item_id)
     except ItemNotFoundError:
         return _render(request, "error.html", {"message": "事务不存在"}, HTTP_NOT_FOUND)
-    return _render(request, "item_detail.html", {"detail": detail, "item": detail.item})
+    return _render(request, "item_detail.html", {"detail": detail, "item": detail.item, "nav": NavKey.ITEMS})
 
 
 @protected.post("/items/{item_id}/feedback")
@@ -159,7 +175,7 @@ async def submit_feedback(
 async def group_list(request: Request) -> HTMLResponse:
     """群分级管理页。"""
     groups = await get_context(request).dashboard.list_groups()
-    return _render(request, "groups.html", {"groups": groups, "tiers": list(GroupTier)})
+    return _render(request, "groups.html", {"groups": groups, "tiers": list(GroupTier), "nav": NavKey.GROUPS})
 
 
 @protected.post("/groups/{group_id}/tier")
@@ -176,6 +192,60 @@ async def update_group_tier(
     except InvalidInputError:
         return _render(request, "error.html", {"message": "群不存在"}, HTTP_NOT_FOUND)
     return _redirect("/groups")
+
+
+def _settings_redirect(notice: SettingsNotice) -> RedirectResponse:
+    return _redirect(f"/settings?notice={notice.value}")
+
+
+@protected.get("/settings", response_class=HTMLResponse)
+async def settings_page(request: Request, notice: Annotated[SettingsNotice | None, Query()] = None) -> HTMLResponse:
+    """设置页：邮件收件地址与开关、SMTP 配置状态、最近的邮件发送记录。"""
+    context = get_context(request)
+    return _render(
+        request,
+        "settings.html",
+        {
+            "mail": await context.app_settings.get_mail_settings(),
+            "mail_logs": await context.app_settings.list_recent_mail_logs(),
+            "smtp_configured": is_smtp_configured(context.settings),
+            "smtp_host": context.settings.smtp_host,
+            "smtp_user": context.settings.smtp_user,
+            "notice": notice,
+            "max_email_length": MAX_EMAIL_LENGTH,
+            "nav": NavKey.SETTINGS,
+        },
+    )
+
+
+@protected.post("/settings/mail")
+async def update_mail_settings(
+    request: Request,
+    csrf: CsrfField,
+    mail_to: Annotated[str, Form(max_length=MAX_EMAIL_LENGTH)] = "",
+    enabled: Annotated[str, Form(max_length=len(CHECKBOX_ON))] = "",
+) -> RedirectResponse:
+    """保存邮件收件地址与开关。"""
+    verify_csrf(request, csrf)
+    try:
+        form = MailSettingsForm(mail_to=mail_to, is_enabled=enabled == CHECKBOX_ON)
+    except ValidationError:
+        return _settings_redirect(SettingsNotice.INVALID)
+    await get_context(request).app_settings.update_mail_settings(form.mail_to, form.is_enabled)
+    return _settings_redirect(SettingsNotice.SAVED)
+
+
+@protected.post("/settings/mail/test")
+async def send_test_mail(request: Request, csrf: CsrfField) -> RedirectResponse:
+    """给当前收件地址发一封测试邮件；有冷却时间，不能连续触发。"""
+    verify_csrf(request, csrf)
+    if not test_mail_limiter.try_acquire():
+        return _settings_redirect(SettingsNotice.TEST_COOLDOWN)
+    context = get_context(request)
+    if await context.app_settings.current_recipient() is None or not context.notify.has_channel(NotifyChannel.EMAIL):
+        return _settings_redirect(SettingsNotice.TEST_SKIPPED)
+    is_sent = await context.notify.send_test(NotifyChannel.EMAIL)
+    return _settings_redirect(SettingsNotice.TEST_SENT if is_sent else SettingsNotice.TEST_FAILED)
 
 
 router.include_router(protected)

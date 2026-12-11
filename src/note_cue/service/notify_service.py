@@ -1,7 +1,7 @@
 """推送编排：即时推送、改期通知、截止前提醒、每日摘要；按去重键保证幂等。"""
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from datetime import timedelta
 from zoneinfo import ZoneInfo
 
@@ -9,8 +9,10 @@ from note_cue.clock import day_key, from_local, now_millis, to_local
 from note_cue.consts.item_consts import ItemStatus, Urgency
 from note_cue.consts.notify_consts import (
     DIGEST_MAX_ITEMS,
+    MAIL_SUBJECT_TAG,
     MAX_ERROR_TEXT_LENGTH,
     REMINDER_LEAD_HOURS,
+    NotifyChannel,
     NotifyKind,
     NotifyResult,
 )
@@ -18,8 +20,10 @@ from note_cue.consts.time_consts import MILLIS_PER_HOUR
 from note_cue.consts.web_consts import DATETIME_DISPLAY_FORMAT
 from note_cue.dao import item_dao, notification_dao
 from note_cue.dao.database import SessionFactory
-from note_cue.manager.notifier import Notifier, NotifyError
-from note_cue.model.orm import NoticeItem, NotificationLog
+from note_cue.labels import label
+from note_cue.manager.notifier import Notifier, NotifyError, NotifyMessage
+from note_cue.model.orm import NoticeItem, NotificationLog, RawMessage
+from note_cue.service.sanitizer import mask_text
 
 logger = logging.getLogger(__name__)
 
@@ -28,12 +32,27 @@ TITLE_PREFIX = {
     NotifyKind.RESCHEDULED: "【改期】",
     NotifyKind.REMINDER: "【即将开始】",
 }
+MAIL_KIND_LABEL = {
+    NotifyKind.IMMEDIATE: "新通知",
+    NotifyKind.RESCHEDULED: "改期",
+    NotifyKind.REMINDER: "即将开始",
+    NotifyKind.DIGEST: "每日摘要",
+    NotifyKind.TEST: "测试",
+}
 DIGEST_TITLE = "【今日通知摘要】{count} 条"
+DIGEST_MAIL_TITLE = "{count} 条"
 URGENT_KINDS = (NotifyKind.IMMEDIATE, NotifyKind.RESCHEDULED, NotifyKind.REMINDER)
+MAIL_EMPTY_VALUE = "—"
+MAIL_SOURCES_HEADING = "--- 来源消息（已脱敏）---"
+MAIL_ANNOUNCEMENT_MARK = "群公告"
+MAIL_MESSAGE_MARK = "群消息"
+MAIL_ITEM_SEPARATOR = "\n\n==========\n\n"
+TEST_TITLE = "测试邮件"
+TEST_BODY = "这是 note-cue 看板发出的测试邮件。收到它说明 SMTP 与收件地址配置正确。"
 
 
 def format_item(item: NoticeItem, tz: ZoneInfo) -> str:
-    """把事务渲染为推送正文。"""
+    """把事务渲染为手机推送用的短正文。"""
     lines: list[str] = []
     if item.start_at is not None:
         lines.append(f"时间：{to_local(item.start_at, tz).strftime(DATETIME_DISPLAY_FORMAT)}")
@@ -46,6 +65,53 @@ def format_item(item: NoticeItem, tz: ZoneInfo) -> str:
     if item.summary:
         lines.append(item.summary)
     return "\n".join(lines)
+
+
+def mail_subject(kind: NotifyKind, title: str) -> str:
+    """邮件主题：``[note-cue][类型] 标题``，固定前缀便于收件端按规则过滤。"""
+    return f"{MAIL_SUBJECT_TAG}[{MAIL_KIND_LABEL[kind]}] {title}"
+
+
+def _mail_time(millis: int | None, tz: ZoneInfo) -> str:
+    if millis is None:
+        return MAIL_EMPTY_VALUE
+    return f"{to_local(millis, tz).strftime(DATETIME_DISPLAY_FORMAT)} ({tz.key})"
+
+
+def format_item_mail(item: NoticeItem, kind: NotifyKind, sources: Sequence[RawMessage], tz: ZoneInfo) -> str:
+    """把事务渲染为邮件正文：每行一个固定标签的字段，后附脱敏的来源消息原文。
+
+    标签与顺序是给下游程序解析用的约定，修改时要同步 README 的「邮件对接」一节。
+
+    Args:
+        item: 事务。
+        kind: 推送类型。
+        sources: 来源消息；为空则不输出来源段。
+        tz: 本地时区。
+    """
+    fields = [
+        ("类型", MAIL_KIND_LABEL[kind]),
+        ("标题", item.title),
+        ("类别", label(item.category)),
+        ("开始", _mail_time(item.start_at, tz)),
+        ("截止", _mail_time(item.deadline_at, tz)),
+        ("地点", item.location or MAIL_EMPTY_VALUE),
+        ("需要做", item.action_required or MAIL_EMPTY_VALUE),
+        ("紧急度", label(item.urgency)),
+        ("状态", label(item.status)),
+        ("置信度", f"{item.confidence:.2f}"),
+        ("事务编号", str(item.id)),
+        ("改期次数", str(item.reschedule_count)),
+        ("摘要", item.summary or MAIL_EMPTY_VALUE),
+    ]
+    lines = [f"{name}: {value}" for name, value in fields]
+    if sources:
+        lines += ["", MAIL_SOURCES_HEADING]
+    for source in sorted(sources, key=lambda message: message.sent_at):
+        mark = MAIL_ANNOUNCEMENT_MARK if source.is_announcement else MAIL_MESSAGE_MARK
+        sent = to_local(source.sent_at, tz).strftime(DATETIME_DISPLAY_FORMAT)
+        lines += [f"[{sent}] {mark}", mask_text(source.plain_text), ""]
+    return "\n".join(lines).rstrip()
 
 
 class NotifyService:
@@ -62,19 +128,38 @@ class NotifyService:
         self._notifiers = list(notifiers)
         self._tz = tz
 
-    async def notify_item(self, item_id: int, kind: NotifyKind) -> int:
+    def has_channel(self, channel: NotifyChannel) -> bool:
+        """该渠道是否已启用。"""
+        return any(notifier.channel == channel for notifier in self._notifiers)
+
+    async def notify_item(
+        self, item_id: int, kind: NotifyKind, channels: Collection[NotifyChannel] | None = None
+    ) -> int:
         """推送单个事务；已忽略/已过期的事务不推送。
+
+        Args:
+            item_id: 事务 id。
+            kind: 推送类型。
+            channels: 只发给这些渠道；None 表示全部已启用的渠道。
 
         Returns:
             本次成功发送的渠道数。
         """
         async with self._session_factory() as session:
-            item = await item_dao.get_item(session, item_id)
+            item = await item_dao.get_item_with_sources(session, item_id)
         if item is None or item.status not in (ItemStatus.PENDING, ItemStatus.CONFIRMED):
             return 0
-        title = f"{TITLE_PREFIX[kind]}{item.title}"
-        key = f"{kind}:{item.id}:{item.reschedule_count}"
-        return await self._deliver(key, title, format_item(item, self._tz), kind, item.id)
+        sources = [source.raw_message for source in item.sources]
+        message = NotifyMessage(
+            title=f"{TITLE_PREFIX[kind]}{item.title}",
+            body=format_item(item, self._tz),
+            kind=kind,
+            is_urgent=kind in URGENT_KINDS,
+            item_id=item.id,
+            mail_subject=mail_subject(kind, item.title),
+            mail_body=format_item_mail(item, kind, sources, self._tz),
+        )
+        return await self._deliver(f"{kind}:{item.id}:{item.reschedule_count}", message, channels)
 
     async def send_reminders(self) -> int:
         """给 ``REMINDER_LEAD_HOURS`` 小时内开始或截止的相关事务发提醒。
@@ -103,32 +188,62 @@ class NotifyService:
             items = await item_dao.list_created_between(session, start, now + 1, urgencies, DIGEST_MAX_ITEMS)
         if not items:
             return 0
-        body = "\n\n".join(f"· {item.title}\n{format_item(item, self._tz)}" for item in items)
-        key = f"{NotifyKind.DIGEST}:{day_key(now, self._tz)}"
-        return await self._deliver(key, DIGEST_TITLE.format(count=len(items)), body, NotifyKind.DIGEST, None)
+        message = NotifyMessage(
+            title=DIGEST_TITLE.format(count=len(items)),
+            body="\n\n".join(f"· {item.title}\n{format_item(item, self._tz)}" for item in items),
+            kind=NotifyKind.DIGEST,
+            mail_subject=mail_subject(NotifyKind.DIGEST, DIGEST_MAIL_TITLE.format(count=len(items))),
+            mail_body=MAIL_ITEM_SEPARATOR.join(
+                format_item_mail(item, NotifyKind.DIGEST, (), self._tz) for item in items
+            ),
+        )
+        return await self._deliver(f"{NotifyKind.DIGEST}:{day_key(now, self._tz)}", message, None)
 
-    async def _deliver(self, key: str, title: str, body: str, kind: NotifyKind, item_id: int | None) -> int:
+    async def send_test(self, channel: NotifyChannel) -> bool:
+        """向指定渠道发一条测试消息，并写入推送记录。
+
+        Returns:
+            True 表示已发出；False 表示渠道未启用，或当前被关闭 / 未配置收件人。
+        """
+        message = NotifyMessage(
+            title=TEST_TITLE,
+            body=TEST_BODY,
+            kind=NotifyKind.TEST,
+            mail_subject=mail_subject(NotifyKind.TEST, TEST_TITLE),
+        )
+        return await self._deliver(f"{NotifyKind.TEST}:{now_millis()}", message, (channel,)) > 0
+
+    async def _deliver(self, key: str, message: NotifyMessage, channels: Collection[NotifyChannel] | None) -> int:
         sent = 0
         for notifier in self._notifiers:
+            if channels is not None and notifier.channel not in channels:
+                continue
             dedup_key = f"{key}:{notifier.channel}"
             async with self._session_factory() as session:
                 if await notification_dao.exists(session, dedup_key):
                     continue
             result, error = NotifyResult.SENT, ""
             try:
-                await notifier.send(title, body, kind in URGENT_KINDS)
+                if not await notifier.send(message):
+                    continue
                 sent += 1
             except NotifyError as e:
-                logger.warning("notify failed, channel=%s, kind=%s, item_id=%s: %s", notifier.channel, kind, item_id, e)
+                logger.warning(
+                    "notify failed, channel=%s, kind=%s, item_id=%s: %s",
+                    notifier.channel,
+                    message.kind,
+                    message.item_id,
+                    e,
+                )
                 result, error = NotifyResult.FAILED, str(e)[:MAX_ERROR_TEXT_LENGTH]
             now = now_millis()
             # 失败记录使用带时间的键，不占用去重键，下次还会重试
             stored_key = dedup_key if result == NotifyResult.SENT else f"{dedup_key}:failed:{now}"
             log = NotificationLog(
                 dedup_key=stored_key,
-                item_id=item_id,
+                item_id=message.item_id,
                 channel=notifier.channel,
-                kind=kind,
+                kind=message.kind,
                 result=result,
                 error=error,
                 gmt_create=now,

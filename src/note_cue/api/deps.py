@@ -5,15 +5,42 @@ from pathlib import Path
 from fastapi import Request
 from fastapi.templating import Jinja2Templates
 
-from note_cue.api.labels import label
 from note_cue.app_context import AppContext
 from note_cue.clock import to_local
+from note_cue.consts.item_consts import ItemStatus, Urgency
+from note_cue.consts.notify_consts import NotifyResult
 from note_cue.consts.web_consts import DATETIME_DISPLAY_FORMAT, DATETIME_INPUT_FORMAT
+from note_cue.labels import kind_label, label, sort_label
 
 TEMPLATE_DIR = Path(__file__).parent / "templates"
 STATIC_DIR = Path(__file__).parent / "static"
 ID_VISIBLE_DIGITS = 4
 EMPTY_DISPLAY = "—"
+EMAIL_SEPARATOR = "@"
+EMAIL_MASK = "***"
+DEFAULT_BADGE_VARIANT = "outline"
+BADGE_VARIANTS: dict[str, str] = {
+    Urgency.IMMEDIATE: "destructive",
+    Urgency.DIGEST: "warning",
+    ItemStatus.PENDING: "secondary",
+    ItemStatus.CONFIRMED: "success",
+    NotifyResult.SENT: "success",
+    NotifyResult.FAILED: "destructive",
+}
+"""枚举值对应的 ProtoKit 徽章样式；未列出的用描边样式。"""
+
+
+def mask_email(value: str) -> str:
+    """邮箱脱敏：只保留首字符与域名，如 ``a***@example.com``。"""
+    name, separator, domain = value.partition(EMAIL_SEPARATOR)
+    if not separator or not name:
+        return EMAIL_MASK
+    return f"{name[0]}{EMAIL_MASK}{EMAIL_SEPARATOR}{domain}"
+
+
+def badge_variant(value: str | None) -> str:
+    """枚举值对应的徽章样式名。"""
+    return BADGE_VARIANTS.get(value or "", DEFAULT_BADGE_VARIANT)
 
 
 def get_context(request: Request) -> AppContext:
@@ -39,4 +66,8 @@ def build_templates(context: AppContext) -> Jinja2Templates:
     templates.env.filters["input_time"] = input_time
     templates.env.filters["mask_id"] = mask_id
     templates.env.filters["label"] = label
+    templates.env.filters["kind_label"] = kind_label
+    templates.env.filters["sort_label"] = sort_label
+    templates.env.filters["mask_email"] = mask_email
+    templates.env.filters["badge_variant"] = badge_variant
     return templates

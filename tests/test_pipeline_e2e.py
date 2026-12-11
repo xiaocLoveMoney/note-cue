@@ -9,6 +9,7 @@ from websockets.asyncio.server import serve
 
 from note_cue.clock import now_millis, to_local
 from note_cue.consts.item_consts import ItemStatus
+from note_cue.consts.notify_consts import NotifyChannel, NotifyKind
 from note_cue.consts.time_consts import LLM_DATETIME_FORMAT, MILLIS_PER_DAY
 from note_cue.manager.onebot_client import OneBotClient
 from note_cue.model.orm import NoticeItem, RawMessage
@@ -64,7 +65,8 @@ async def test_replay_end_to_end(session_factory, profile, groups_config) -> Non
 
     completer = RuleCompleter(_rules())
     notifier = RecordingNotifier()
-    notify = NotifyService(session_factory, [notifier], TZ)
+    mail = RecordingNotifier(channel=NotifyChannel.EMAIL)
+    notify = NotifyService(session_factory, [notifier, mail], TZ)
     classify = ClassifyService(session_factory, completer, profile, Decimal("1"), TZ)
     pipeline = Pipeline(session_factory, classify, ItemService(session_factory, TZ), notify, window_millis=0)
     stats = await pipeline.run_once()
@@ -83,3 +85,9 @@ async def test_replay_end_to_end(session_factory, profile, groups_config) -> Non
     assert message_count == total_events - 1 + 1
     titles = [title for title, _, _ in notifier.sent]
     assert "【新通知】补交成绩单" in titles and "【改期】班会：寒假社会实践分组" in titles
+    # 邮件不看紧急度：每个新事务一封，改期再发一封；Bark 只收到紧急的
+    new_mails = {m.mail_subject for m in mail.messages if m.kind == NotifyKind.IMMEDIATE}
+    assert new_mails == {f"[note-cue][新通知] {title}" for title in items}
+    assert "[note-cue][改期] 班会：寒假社会实践分组" in {m.mail_subject for m in mail.messages}
+    assert len(notifier.messages) < len(mail.messages)
+    assert all("--- 来源消息（已脱敏）---" in m.mail_body for m in mail.messages)

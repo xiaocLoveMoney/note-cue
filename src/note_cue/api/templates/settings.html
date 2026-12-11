@@ -1,0 +1,110 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon, badge %}
+{% block title %}邮件设置 · note-cue{% endblock %}
+{% block heading %}邮件设置{% endblock %}
+{% set NOTICES = {
+  'saved': ('success', '已保存', '新的收件地址从下一封邮件开始生效。'),
+  'invalid': ('destructive', '收件地址格式不正确', '请填写形如 you@example.com 的地址。'),
+  'test_sent': ('success', '测试邮件已发出', '请到收件箱确认；没收到的话看看垃圾邮件。'),
+  'test_skipped': ('warning', '没有发送', '需要先在 .env 配好 SMTP、填写收件地址并打开开关。'),
+  'test_failed': ('destructive', '测试邮件发送失败', '错误类型见下方的发送记录。'),
+  'test_cooldown': ('warning', '操作太频繁', '两次测试邮件之间需要间隔一分钟。'),
+} %}
+{% block content %}
+{% if notice %}
+<div class="pk-alert" data-variant="{{ NOTICES[notice][0] }}" role="status">
+  {{ icon('alert') }}
+  <div class="pk-alert-title">{{ NOTICES[notice][1] }}</div>
+  <div class="pk-alert-description">{{ NOTICES[notice][2] }}</div>
+</div>
+{% endif %}
+<div class="split">
+  <div class="stack">
+    <section class="pk-card">
+      <div class="pk-card-header">
+        <div class="pk-card-title">收件设置</div>
+        <div class="pk-card-description">每条整理出的事务都会立即发到这个邮箱，改期、开始前提醒和每日摘要也会发。</div>
+      </div>
+      <div class="pk-card-content">
+        <form method="post" action="/settings/mail" class="form-grid" id="mail-form">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
+          <div class="form-field">
+            <label class="pk-label" for="mail_to">收件邮箱</label>
+            <input class="pk-input" id="mail_to" type="email" name="mail_to" value="{{ mail.mail_to }}" maxlength="{{ max_email_length }}" placeholder="you@example.com" autocomplete="email" {% if notice == 'invalid' %}aria-invalid="true"{% endif %}>
+            <p class="form-hint">留空则不发送邮件。</p>
+          </div>
+          <label class="pk-label"><input class="pk-switch" type="checkbox" name="enabled" {{ 'checked' if mail.is_enabled }}> 发送邮件</label>
+        </form>
+      </div>
+      <div class="pk-card-footer form-actions">
+        <button type="submit" class="pk-btn" form="mail-form">保存</button>
+        <form method="post" action="/settings/mail/test">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
+          <button type="submit" class="pk-btn" data-variant="outline">{{ icon('send') }} 发送测试邮件</button>
+        </form>
+      </div>
+    </section>
+
+    <section class="pk-card">
+      <div class="pk-card-header">
+        <div class="pk-card-title">最近的邮件</div>
+        <div class="pk-card-description">最近 {{ mail_logs | length }} 条发送记录。</div>
+      </div>
+      <div class="pk-card-content table-wrap">
+        <table class="pk-table">
+          <thead><tr><th>时间</th><th>类型</th><th>事务</th><th>结果</th><th>错误</th></tr></thead>
+          <tbody>
+          {% for log in mail_logs %}
+            <tr>
+              <td class="numeric">{{ log.gmt_create | display_time }}</td>
+              <td>{{ log.kind | kind_label }}</td>
+              <td>{% if log.item_id %}<a class="link mono" href="/items/{{ log.item_id }}">#{{ log.item_id }}</a>{% else %}—{% endif %}</td>
+              <td>{{ badge(log.result) }}</td>
+              <td class="muted">{{ log.error or '—' }}</td>
+            </tr>
+          {% else %}
+            <tr><td colspan="5" class="empty">还没有发过邮件。</td></tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <div class="stack">
+    <section class="pk-card">
+      <div class="pk-card-header">
+        <div class="pk-card-title">发件服务器</div>
+        <div class="pk-card-description">SMTP 账号与授权码只从 .env 读取，不在这里保存或显示。</div>
+        <div class="pk-card-action">
+          {% if smtp_configured %}<span class="pk-badge" data-variant="success">已配置</span>{% else %}<span class="pk-badge" data-variant="warning">未配置</span>{% endif %}
+        </div>
+      </div>
+      <div class="pk-card-content">
+        {% if smtp_configured %}
+        <dl class="field-list">
+          <dt>服务器</dt><dd class="mono">{{ smtp_host }}</dd>
+          <dt>发件账号</dt><dd class="mono">{{ smtp_user | mask_email }}</dd>
+        </dl>
+        {% else %}
+        <p class="muted">在 .env 填写 SMTP_HOST、SMTP_PORT、SMTP_USER、SMTP_PASSWORD 后重启程序。</p>
+        {% endif %}
+      </div>
+    </section>
+
+    <section class="pk-card">
+      <div class="pk-card-header">
+        <div class="pk-card-title">邮件格式</div>
+        <div class="pk-card-description">主题与正文字段固定，方便在收件端用规则或助手自动处理。</div>
+      </div>
+      <div class="pk-card-content form-grid">
+        <pre class="code-block">[note-cue][新通知] 标题
+[note-cue][改期] 标题
+[note-cue][即将开始] 标题
+[note-cue][每日摘要] N 条</pre>
+        <p class="muted">正文每行一个字段：类型、标题、类别、开始、截止、地点、需要做、紧急度、状态、置信度、事务编号、改期次数、摘要，之后是脱敏的来源消息原文。邮件头 X-Note-Cue-Kind 与 X-Note-Cue-Item-Id 可用于过滤。</p>
+      </div>
+    </section>
+  </div>
+</div>
+{% endblock %}

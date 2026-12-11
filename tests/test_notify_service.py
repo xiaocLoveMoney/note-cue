@@ -7,7 +7,7 @@ from note_cue.clock import now_millis
 from note_cue.consts.item_consts import ItemStatus, Urgency
 from note_cue.consts.notify_consts import NotifyChannel, NotifyKind, NotifyResult
 from note_cue.consts.time_consts import MILLIS_PER_HOUR
-from note_cue.manager.notifier import BarkNotifier, NotifyError
+from note_cue.manager.notifier import BarkNotifier, NotifyError, NotifyMessage
 from note_cue.model.orm import NoticeItem, NotificationLog
 from note_cue.service.notify_service import NotifyService
 
@@ -15,17 +15,28 @@ TZ = ZoneInfo("Asia/Shanghai")
 
 
 class RecordingNotifier:
-    channel = NotifyChannel.BARK
+    """记录收到的消息；可指定渠道、前几次失败、或模拟渠道被关闭。"""
 
-    def __init__(self, fail_times: int = 0) -> None:
-        self.sent: list[tuple[str, str, bool]] = []
+    def __init__(
+        self, fail_times: int = 0, channel: NotifyChannel = NotifyChannel.BARK, is_enabled: bool = True
+    ) -> None:
+        self.channel = channel
+        self.messages: list[NotifyMessage] = []
         self.fail_times = fail_times
+        self.is_enabled = is_enabled
 
-    async def send(self, title: str, body: str, is_urgent: bool) -> None:
+    @property
+    def sent(self) -> list[tuple[str, str, bool]]:
+        return [(message.title, message.body, message.is_urgent) for message in self.messages]
+
+    async def send(self, message: NotifyMessage) -> bool:
+        if not self.is_enabled:
+            return False
         if self.fail_times:
             self.fail_times -= 1
             raise NotifyError("boom")
-        self.sent.append((title, body, is_urgent))
+        self.messages.append(message)
+        return True
 
 
 async def _item(session_factory, **overrides) -> int:
@@ -85,7 +96,7 @@ async def test_bark_payload() -> None:
 
     client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     notifier = BarkNotifier("https://bark.example/", "device-key", client)
-    await notifier.send("标题", "正文", True)
+    await notifier.send(NotifyMessage("标题", "正文", NotifyKind.IMMEDIATE, is_urgent=True))
     assert captured["url"] == "https://bark.example/push"
     assert '"device_key":"device-key"' in captured["json"].replace(" ", "")
     assert "timeSensitive" in captured["json"]
@@ -96,7 +107,32 @@ async def test_bark_payload() -> None:
         httpx.AsyncClient(transport=httpx.MockTransport(lambda _request: httpx.Response(500))),
     )
     try:
-        await failing.send("t", "b", False)
+        await failing.send(NotifyMessage("t", "b", NotifyKind.DIGEST))
         raise AssertionError("expected NotifyError")
     except NotifyError:
         pass
+
+
+async def test_disabled_channel_is_skipped_without_log(session_factory) -> None:
+    item_id = await _item(session_factory)
+    mail = RecordingNotifier(channel=NotifyChannel.EMAIL, is_enabled=False)
+    service = NotifyService(session_factory, [mail], TZ)
+    assert await service.notify_item(item_id, NotifyKind.IMMEDIATE) == 0
+    async with session_factory() as session:
+        assert list(await session.scalars(select(NotificationLog))) == []
+    # 重新打开后同一事务仍会补发
+    mail.is_enabled = True
+    assert await service.notify_item(item_id, NotifyKind.IMMEDIATE) == 1
+
+
+async def test_channel_filter_and_test_message(session_factory) -> None:
+    item_id = await _item(session_factory)
+    bark, mail = RecordingNotifier(), RecordingNotifier(channel=NotifyChannel.EMAIL)
+    service = NotifyService(session_factory, [bark, mail], TZ)
+    assert await service.notify_item(item_id, NotifyKind.IMMEDIATE, {NotifyChannel.EMAIL}) == 1
+    assert bark.messages == [] and mail.messages[0].mail_subject == "[note-cue][新通知] 班会"
+    assert mail.messages[0].item_id == item_id
+    assert service.has_channel(NotifyChannel.EMAIL) and not service.has_channel(NotifyChannel.QQ)
+    assert await service.send_test(NotifyChannel.EMAIL) is True
+    assert mail.messages[-1].kind == NotifyKind.TEST and len(bark.messages) == 0
+    assert await service.send_test(NotifyChannel.QQ) is False

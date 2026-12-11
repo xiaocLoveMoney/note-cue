@@ -11,6 +11,25 @@ class ItemSortField(StrEnum):
     DEADLINE = "deadline"
 
 
+class NavKey(StrEnum):
+    """侧边栏导航项，用于高亮当前页面。"""
+
+    ITEMS = "items"
+    GROUPS = "groups"
+    SETTINGS = "settings"
+
+
+class SettingsNotice(StrEnum):
+    """设置页操作后的提示（经查询参数传递，取值走白名单）。"""
+
+    SAVED = "saved"
+    INVALID = "invalid"
+    TEST_SENT = "test_sent"
+    TEST_SKIPPED = "test_skipped"
+    TEST_FAILED = "test_failed"
+    TEST_COOLDOWN = "test_cooldown"
+
+
 DEFAULT_PAGE_SIZE = 20
 MAX_PAGE_SIZE = 100
 MAX_PAGE_NUMBER = 10_000
@@ -28,6 +47,11 @@ LOGIN_LOCK_SECONDS = 300
 LOGIN_TRACKED_CLIENTS_LIMIT = 1024
 """登录失败计数表的容量上限，防止伪造大量来源撑爆内存。"""
 
+TEST_MAIL_COOLDOWN_SECONDS = 60
+"""两次测试邮件之间的最小间隔，防止被当作发信接口滥用。"""
+CHECKBOX_ON = "on"
+"""浏览器提交已勾选复选框时的默认值。"""
+
 MIN_SECRET_LENGTH = 16
 """看板口令、会话密钥、日历 token 的最小长度。"""
 DATETIME_INPUT_FORMAT = "%Y-%m-%dT%H:%M"
@@ -36,5 +60,10 @@ SECURITY_HEADERS = {
     "X-Frame-Options": "DENY",
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "same-origin",
-    "Content-Security-Policy": "default-src 'self'; style-src 'self'; script-src 'none'; form-action 'self'",
+    # 只允许同源的脚本与样式文件：没有内联脚本、内联样式，也不加载任何第三方资源；
+    # data: 图片仅用于组件样式里内嵌的下拉箭头图标
+    "Content-Security-Policy": (
+        "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; "
+        "form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+    ),
 }
