@@ -3,7 +3,10 @@
 import logging
 from collections.abc import Collection, Sequence
 from datetime import timedelta
+from typing import Any
 from zoneinfo import ZoneInfo
+
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from note_cue.clock import day_key, from_local, now_millis, to_local
 from note_cue.consts.item_consts import ItemStatus, Urgency
@@ -18,12 +21,12 @@ from note_cue.consts.notify_consts import (
 )
 from note_cue.consts.time_consts import MILLIS_PER_HOUR
 from note_cue.consts.web_consts import DATETIME_DISPLAY_FORMAT
-from note_cue.dao import item_dao, notification_dao
+from note_cue.dao import group_dao, item_dao, notification_dao
 from note_cue.dao.database import SessionFactory
 from note_cue.labels import label
 from note_cue.manager.notifier import Notifier, NotifyError, NotifyMessage
 from note_cue.model.orm import NoticeItem, NotificationLog, RawMessage
-from note_cue.service.aggregate_service import speaker_labels
+from note_cue.service.mail_template_service import MailTemplateService, item_view, sample_context, source_speakers
 from note_cue.service.sanitizer import mask_text
 
 logger = logging.getLogger(__name__)
@@ -109,7 +112,7 @@ def format_item_mail(item: NoticeItem, kind: NotifyKind, sources: Sequence[RawMe
     if sources:
         lines += ["", MAIL_SOURCES_HEADING]
     ordered = sorted(sources, key=lambda message: (message.sent_at, message.id))
-    speakers = _source_speakers(ordered)
+    speakers = source_speakers(ordered)
     for source in ordered:
         mark = MAIL_ANNOUNCEMENT_MARK if source.is_announcement else f"{MAIL_MESSAGE_MARK} · {speakers[source.id]}"
         sent = to_local(source.sent_at, tz).strftime(DATETIME_DISPLAY_FORMAT)
@@ -117,31 +120,27 @@ def format_item_mail(item: NoticeItem, kind: NotifyKind, sources: Sequence[RawMe
     return "\n".join(lines).rstrip()
 
 
-def _source_speakers(ordered: Sequence[RawMessage]) -> dict[int, str]:
-    """来源消息 id 到发言人显示名：每个群里最早发言的是发起人；有昵称用昵称，没有则用代称。"""
-    by_group: dict[int, list[RawMessage]] = {}
-    for message in ordered:
-        by_group.setdefault(message.group_id, []).append(message)
-    speakers: dict[int, str] = {}
-    for messages in by_group.values():
-        labels = speaker_labels(messages, messages[0].sender_id)
-        speakers.update({message.id: labels[message.sender_id] for message in messages})
-    return speakers
-
-
 class NotifyService:
     """推送服务。没有配置任何渠道时所有方法都是空操作。"""
 
-    def __init__(self, session_factory: SessionFactory, notifiers: Sequence[Notifier], tz: ZoneInfo) -> None:
+    def __init__(
+        self,
+        session_factory: SessionFactory,
+        notifiers: Sequence[Notifier],
+        tz: ZoneInfo,
+        mail_templates: MailTemplateService | None = None,
+    ) -> None:
         """
         Args:
             session_factory: 数据库会话工厂。
             notifiers: 已启用的推送渠道。
             tz: 本地时区。
+            mail_templates: HTML 邮件渲染；None 时用默认模板。
         """
         self._session_factory = session_factory
         self._notifiers = list(notifiers)
         self._tz = tz
+        self._mail_templates = mail_templates or MailTemplateService()
 
     def has_channel(self, channel: NotifyChannel) -> bool:
         """该渠道是否已启用。"""
@@ -162,9 +161,11 @@ class NotifyService:
         """
         async with self._session_factory() as session:
             item = await item_dao.get_item_with_sources(session, item_id)
+            group_names = await self._group_names(session)
         if item is None or item.status not in (ItemStatus.PENDING, ItemStatus.CONFIRMED):
             return 0
         sources = [source.raw_message for source in item.sources]
+        view = item_view(item, kind, MAIL_KIND_LABEL[kind], sources, group_names, self._tz)
         message = NotifyMessage(
             title=f"{TITLE_PREFIX[kind]}{item.title}",
             body=format_item(item, self._tz),
@@ -173,6 +174,7 @@ class NotifyService:
             item_id=item.id,
             mail_subject=mail_subject(kind, item.title),
             mail_body=format_item_mail(item, kind, sources, self._tz),
+            mail_html=await self._mail_templates.render({"heading": MAIL_KIND_LABEL[kind], "items": [view]}),
         )
         return await self._deliver(f"{kind}:{item.id}:{item.reschedule_count}", message, channels)
 
@@ -211,8 +213,33 @@ class NotifyService:
             mail_body=MAIL_ITEM_SEPARATOR.join(
                 format_item_mail(item, NotifyKind.DIGEST, (), self._tz) for item in items
             ),
+            mail_html=await self._mail_templates.render(
+                {
+                    "heading": DIGEST_TITLE.format(count=len(items)),
+                    "items": [
+                        item_view(item, NotifyKind.DIGEST, label(item.urgency), (), {}, self._tz) for item in items
+                    ],
+                }
+            ),
         )
         return await self._deliver(f"{NotifyKind.DIGEST}:{day_key(now, self._tz)}", message, None)
+
+    async def preview_context(self) -> dict[str, Any]:
+        """模板预览用的数据：最新一条事务（含来源与讨论），没有事务时用示例数据。"""
+        async with self._session_factory() as session:
+            item_id = await item_dao.get_latest_item_id(session)
+            item = await item_dao.get_item_with_sources(session, item_id) if item_id is not None else None
+            group_names = await self._group_names(session)
+        if item is None:
+            return sample_context(self._tz)
+        sources = [source.raw_message for source in item.sources]
+        kind_label = MAIL_KIND_LABEL[NotifyKind.IMMEDIATE]
+        view = item_view(item, NotifyKind.IMMEDIATE, kind_label, sources, group_names, self._tz)
+        return {"heading": kind_label, "items": [view]}
+
+    @staticmethod
+    async def _group_names(session: AsyncSession) -> dict[int, str]:
+        return {group.group_id: group.name for group in await group_dao.list_groups(session)}
 
     async def send_test(self, channel: NotifyChannel) -> bool:
         """向指定渠道发一条测试消息，并写入推送记录。
@@ -225,6 +252,8 @@ class NotifyService:
             body=TEST_BODY,
             kind=NotifyKind.TEST,
             mail_subject=mail_subject(NotifyKind.TEST, TEST_TITLE),
+            # 测试邮件用示例事务渲染 HTML，顺便检查模板在邮箱里的显示效果
+            mail_html=await self._mail_templates.render(sample_context(self._tz)),
         )
         return await self._deliver(f"{NotifyKind.TEST}:{now_millis()}", message, (channel,)) > 0
 

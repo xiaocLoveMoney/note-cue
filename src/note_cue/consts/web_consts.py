@@ -35,6 +35,8 @@ class SettingsNotice(StrEnum):
     LLM_TEST_OK = "llm_test_ok"
     LLM_TEST_SKIPPED = "llm_test_skipped"
     LLM_TEST_FAILED = "llm_test_failed"
+    TEMPLATE_INVALID = "template_invalid"
+    TEMPLATE_RESET = "template_reset"
 
 
 class QqNotice(StrEnum):
@@ -75,6 +77,11 @@ MIN_SECRET_LENGTH = 16
 """看板口令、会话密钥、日历 token 的最小长度。"""
 DATETIME_INPUT_FORMAT = "%Y-%m-%dT%H:%M"
 DATETIME_DISPLAY_FORMAT = "%Y-%m-%d %H:%M"
+MAIL_PREVIEW_CSP = (
+    "default-src 'none'; style-src 'unsafe-inline'; img-src data:; "
+    "form-action 'none'; base-uri 'none'; frame-ancestors 'none'; sandbox"
+)
+"""邮件模板预览页的 CSP：页面是用户写的 HTML，邮件依赖内联样式，所以只放行内联样式，其余一律禁止。"""
 SECURITY_HEADERS = {
     "X-Frame-Options": "DENY",
     "X-Content-Type-Options": "nosniff",

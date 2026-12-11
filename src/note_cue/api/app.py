@@ -60,7 +60,9 @@ def create_app(context: AppContext) -> FastAPI:
     @app.middleware("http")
     async def security_headers(request: Request, call_next) -> Response:
         response = await call_next(request)
-        response.headers.update(SECURITY_HEADERS)
+        # 路由自己设置的头（如邮件预览页更严的 CSP）优先
+        for name, value in SECURITY_HEADERS.items():
+            response.headers.setdefault(name, value)
         return response
 
     @app.exception_handler(LoginRequiredError)

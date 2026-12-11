@@ -29,6 +29,7 @@ CALENDAR_TOKEN = "calendar-token-0123456789"
 CSRF_PATTERN = re.compile(r'name="csrf_token" value="([^"]+)"')
 XSS_TEXT = "<script>alert(1)</script> 周五晚7点直播"
 INLINE_SCRIPT_PATTERN = re.compile(r"<script(?![^>]*\bsrc=)[^>]*>")
+TEXTAREA_PATTERN = re.compile(r"<textarea.*?</textarea>", re.S)
 INLINE_STYLE_PATTERN = re.compile(r"<style|\sstyle=|\son[a-z]+=")
 PAGES = ("/", "/groups", "/settings", "/qq")
 SMTP_USER = "sender@example.com"
@@ -224,7 +225,8 @@ async def test_pages_follow_strict_csp(web) -> None:
     assert "script-src 'self'" in policy and "style-src 'self'" in policy and "unsafe" not in policy
     await _login(client)
     for path in (*PAGES, f"/items/{item_id}", "/login"):
-        page = (await client.get(path)).text
+        # 邮件模板编辑框里是转义后的模板源码（文本，不是标记），检查前去掉
+        page = TEXTAREA_PATTERN.sub("", (await client.get(path)).text)
         # 策略不允许内联脚本、内联样式和事件属性，页面里也不能出现
         assert INLINE_SCRIPT_PATTERN.search(page) is None, path
         assert INLINE_STYLE_PATTERN.search(page) is None, path
@@ -282,3 +284,34 @@ async def test_test_mail_skipped_without_recipient(web, mail_notifier: Recording
     token = await _csrf(client, "/settings")
     response = await client.post("/settings/mail/test", data={"csrf_token": token})
     assert response.headers["location"] == "/settings?notice=mail_test_skipped" and mail_notifier.messages == []
+
+
+async def test_mail_template_edit_preview_and_reset(web) -> None:
+    client, context, _ = web
+    await _login(client)
+    page = (await client.get("/settings")).text
+    assert "邮件模板" in page and "&lt;!DOCTYPE html&gt;" in page
+    token = await _csrf(client, "/settings")
+    assert (await client.post("/settings/mail/template", data={"csrf_token": "x", "template": "a"})).status_code == 403
+
+    # 出错或试图越出沙箱的模板不保存，错误与草稿留在页面上
+    for bad in ("{% for item in items %}", "{{ heading.__class__.__mro__ }}"):
+        response = await client.post("/settings/mail/template", data={"csrf_token": token, "template": bad})
+        assert response.status_code == 200 and "模板错误" in response.text, bad
+        assert await context.app_settings.get_mail_template() == ""
+
+    custom = "<p>{{ heading }}</p>{% for item in items %}<h1>{{ item.title }}</h1>{% endfor %}"
+    saved = await client.post("/settings/mail/template", data={"csrf_token": token, "template": custom})
+    assert saved.headers["location"] == "/settings?notice=saved"
+    assert await context.app_settings.get_mail_template() == custom
+
+    preview = await client.post(
+        "/settings/mail/template/preview", data={"csrf_token": token, "template": custom + "<script>x</script>"}
+    )
+    assert preview.status_code == 200 and "<h1>" in preview.text
+    policy = preview.headers["content-security-policy"]
+    assert "sandbox" in policy and "default-src 'none'" in policy and "script-src" not in policy
+
+    reset = await client.post("/settings/mail/template/reset", data={"csrf_token": token})
+    assert reset.headers["location"] == "/settings?notice=template_reset"
+    assert await context.app_settings.get_mail_template() == ""

@@ -1,0 +1,101 @@
+"""HTML 邮件模板：默认模板渲染、转义、沙箱拦截与出错回退。"""
+
+from email import message_from_bytes, policy
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from note_cue.clock import now_millis
+from note_cue.consts.item_consts import Urgency
+from note_cue.consts.notify_consts import NotifyKind
+from note_cue.manager.notifier import EmailNotifier, NotifyMessage
+from note_cue.model.orm import NoticeItem, RawMessage
+from note_cue.service.mail_template_service import (
+    MailTemplateError,
+    MailTemplateService,
+    default_template,
+    item_view,
+    render_template,
+    sample_context,
+)
+
+TZ = ZoneInfo("Asia/Shanghai")
+GROUP_ID = 900000002
+INITIATOR = 20002
+MEMBER = 30003
+
+
+def _item() -> NoticeItem:
+    return NoticeItem(
+        id=17,
+        title="访谈 <b>分组</b>",
+        summary="后天中午去商校",
+        category="activity",
+        urgency=Urgency.IMMEDIATE,
+        status="pending",
+        confidence=0.8,
+        reschedule_count=1,
+        start_at=now_millis(),
+        location="商校",
+        fingerprint="f",
+        group_id=GROUP_ID,
+    )
+
+
+def _sources() -> list[RawMessage]:
+    now = now_millis()
+    return [
+        RawMessage(id=1, group_id=GROUP_ID, sender_id=INITIATOR, sender_name="小王", sent_at=now,
+                   plain_text="后天中午记得搞访谈，电话 13800138000", is_announcement=False),
+        RawMessage(id=2, group_id=GROUP_ID, sender_id=MEMBER, sender_name="", sent_at=now + 1000,
+                   plain_text="<script>alert(1)</script>要不两两分吧", is_announcement=False),
+    ]  # fmt: skip
+
+
+def test_default_template_renders_item_with_sources() -> None:
+    view = item_view(_item(), NotifyKind.IMMEDIATE, "新通知", _sources(), {GROUP_ID: "软件工程 3 班"}, TZ)
+    html = render_template(default_template(), {"heading": "新通知", "items": [view]})
+    assert "软件工程 3 班" in html and "小王（发起人）" in html and "成员A" in html
+    assert "已改期 1 次" in html and "商校" in html
+    # 模型输出和群消息都会被转义，手机号脱敏，不含 QQ 号
+    assert "<script>" not in html and "&lt;script&gt;" in html and "<b>分组</b>" not in html
+    assert "13800138000" not in html and str(INITIATOR) not in html and str(GROUP_ID) not in html
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "{{ heading.__class__.__mro__ }}",
+        "{% for x in items %}",
+        "{{ ''.__class__.__base__.__subclasses__() }}",
+    ],
+)
+def test_bad_or_unsafe_templates_are_rejected(source: str) -> None:
+    with pytest.raises(MailTemplateError):
+        render_template(source, sample_context(TZ))
+
+
+async def test_broken_custom_template_falls_back_to_default() -> None:
+    async def broken() -> str:
+        return "{{ items[0].title.__class__.__mro__ }}"
+
+    html = await MailTemplateService(broken).render(sample_context(TZ))
+    assert "商校访谈分组" in html and "note-cue" in html
+
+
+async def test_custom_template_is_used() -> None:
+    async def custom() -> str:
+        return "<p>{{ heading }}：{% for item in items %}{{ item.title }}{% endfor %}</p>"
+
+    assert await MailTemplateService(custom).render(sample_context(TZ)) == "<p>新通知：商校访谈分组</p>"
+
+
+def test_email_has_text_and_html_parts() -> None:
+    message = NotifyMessage(
+        title="t", body="b", kind=NotifyKind.IMMEDIATE, mail_body="类型: 新通知", mail_html="<p>新通知</p>"
+    )
+    mail = EmailNotifier._build(message, "from@example.com", "to@example.com")
+    parsed = message_from_bytes(mail.as_bytes(), policy=policy.default)
+    assert parsed.get_content_type() == "multipart/alternative"
+    assert parsed.get_body(("plain",)).get_content().strip() == "类型: 新通知"
+    assert "<p>新通知</p>" in parsed.get_body(("html",)).get_content()

@@ -62,6 +62,12 @@ async def get_item_with_sources(session: AsyncSession, item_id: int) -> NoticeIt
 
 
 @wrap_dao_errors
+async def get_latest_item_id(session: AsyncSession) -> int | None:
+    """最新创建的事务 id，没有事务时为 None。"""
+    return await session.scalar(select(NoticeItem.id).order_by(NoticeItem.id.desc()).limit(1))
+
+
+@wrap_dao_errors
 async def find_by_fingerprint(session: AsyncSession, fingerprint: str) -> NoticeItem | None:
     """按文本指纹查找最早的事务（包括已忽略的，用于抑制重复推送）。"""
     statement = select(NoticeItem).where(NoticeItem.fingerprint == fingerprint).order_by(NoticeItem.id).limit(1)

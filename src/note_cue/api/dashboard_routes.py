@@ -30,6 +30,7 @@ from note_cue.consts.notify_consts import NotifyChannel, SmtpSecurity
 from note_cue.consts.setting_consts import (
     MAX_EMAIL_LENGTH,
     MAX_HOSTNAME_LENGTH,
+    MAX_MAIL_TEMPLATE_LENGTH,
     MAX_MODEL_NAME_LENGTH,
     MAX_SECRET_LENGTH,
     MAX_URL_LENGTH,
@@ -38,6 +39,7 @@ from note_cue.consts.web_consts import (
     CHECKBOX_ON,
     CSRF_FORM_FIELD,
     DEFAULT_PAGE_SIZE,
+    MAIL_PREVIEW_CSP,
     MAX_PAGE_NUMBER,
     MAX_PAGE_SIZE,
     MAX_PASSWORD_LENGTH,
@@ -52,6 +54,12 @@ from note_cue.manager.llbot_client import LlbotError
 from note_cue.model.schemas import MAX_GROUP_ID, MIN_GROUP_ID
 from note_cue.service.classify_service import LlmCheckResult
 from note_cue.service.errors import InvalidInputError, ItemNotFoundError
+from note_cue.service.mail_template_service import (
+    MailTemplateError,
+    default_template,
+    render_template,
+    sample_context,
+)
 
 router = APIRouter()
 protected = APIRouter(dependencies=[Depends(require_login)])
@@ -226,11 +234,24 @@ def _settings_redirect(notice: SettingsNotice) -> RedirectResponse:
 @protected.get("/settings", response_class=HTMLResponse)
 async def settings_page(request: Request, notice: Annotated[SettingsNotice | None, Query()] = None) -> HTMLResponse:
     """设置页：模型、邮件、Bark 的参数，以及最近的邮件发送记录。密钥只显示来源，不回显内容。"""
+    return await _render_settings(request, notice)
+
+
+async def _render_settings(
+    request: Request,
+    notice: SettingsNotice | None,
+    template_draft: str | None = None,
+    template_error: str = "",
+) -> HTMLResponse:
     context = get_context(request)
+    saved_template = await context.app_settings.get_mail_template()
     return _render(
         request,
         "settings.html",
         {
+            "mail_template": template_draft if template_draft is not None else saved_template or default_template(),
+            "is_custom_template": bool(saved_template.strip()),
+            "template_error": template_error,
             "overview": await context.app_settings.overview(),
             "mail_logs": await context.app_settings.list_recent_mail_logs(),
             "smtp_securities": list(SmtpSecurity),
@@ -241,6 +262,7 @@ async def settings_page(request: Request, notice: Annotated[SettingsNotice | Non
                 "hostname": MAX_HOSTNAME_LENGTH,
                 "model": MAX_MODEL_NAME_LENGTH,
                 "secret": MAX_SECRET_LENGTH,
+                "template": MAX_MAIL_TEMPLATE_LENGTH,
             },
             "nav": NavKey.SETTINGS,
         },
@@ -344,6 +366,48 @@ async def send_test_mail(request: Request, csrf: CsrfField) -> RedirectResponse:
         return _settings_redirect(SettingsNotice.MAIL_TEST_SKIPPED)
     is_sent = await context.notify.send_test(NotifyChannel.EMAIL)
     return _settings_redirect(SettingsNotice.MAIL_TEST_SENT if is_sent else SettingsNotice.MAIL_TEST_FAILED)
+
+
+TemplateField = Annotated[str, Form(max_length=MAX_MAIL_TEMPLATE_LENGTH)]
+
+
+@protected.post("/settings/mail/template", response_model=None)
+async def update_mail_template(
+    request: Request, csrf: CsrfField, template: TemplateField = ""
+) -> RedirectResponse | HTMLResponse:
+    """保存 HTML 邮件模板。先用示例数据在沙箱里渲染一遍，出错则不保存并把错误和草稿留在页面上。"""
+    verify_csrf(request, csrf)
+    context = get_context(request)
+    try:
+        render_template(template, sample_context(context.settings.tz))
+    except MailTemplateError as exc:
+        return await _render_settings(request, SettingsNotice.TEMPLATE_INVALID, template, str(exc))
+    is_default = template.strip() == default_template().strip()
+    await context.app_settings.update_mail_template("" if is_default else template)
+    return _settings_redirect(SettingsNotice.SAVED)
+
+
+@protected.post("/settings/mail/template/reset")
+async def reset_mail_template(request: Request, csrf: CsrfField) -> RedirectResponse:
+    """恢复默认 HTML 邮件模板。"""
+    verify_csrf(request, csrf)
+    await get_context(request).app_settings.update_mail_template("")
+    return _settings_redirect(SettingsNotice.TEMPLATE_RESET)
+
+
+@protected.post("/settings/mail/template/preview")
+async def preview_mail_template(request: Request, csrf: CsrfField, template: TemplateField = "") -> HTMLResponse:
+    """用最新一条事务（没有则用示例）渲染编辑框里的模板，在新标签页里预览，不保存。
+
+    预览页是用户自己写的 HTML，单独下发更严的 CSP：禁止脚本、表单、外部资源，只放行内联样式。
+    """
+    verify_csrf(request, csrf)
+    context = get_context(request)
+    try:
+        html = render_template(template or default_template(), await context.notify.preview_context())
+    except MailTemplateError as exc:
+        return _render(request, "error.html", {"message": f"模板无法渲染：{exc}"}, HTTP_BAD_REQUEST)
+    return HTMLResponse(html, headers={"Content-Security-Policy": MAIL_PREVIEW_CSP})
 
 
 @protected.post("/settings/bark")

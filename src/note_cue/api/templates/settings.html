@@ -15,6 +15,8 @@
   'llm_test_ok': ('success', '模型连接正常', '已用当前设置成功调用一次模型。'),
   'llm_test_skipped': ('warning', '没有测试', '需要先填写 API Key。'),
   'llm_test_failed': ('destructive', '模型连接失败', '请检查 API Key、接口地址和模型名。'),
+  'template_invalid': ('destructive', '邮件模板有错误，没有保存', '修改后再保存；你的草稿还在下面的编辑框里。'),
+  'template_reset': ('success', '已恢复默认邮件模板', '之后的邮件使用内置模板。'),
 } %}
 {% macro csrf_field() -%}
 <input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
@@ -175,9 +177,46 @@
 [note-cue][改期] 标题
 [note-cue][即将开始] 标题
 [note-cue][每日摘要] N 条</pre>
-        <p class="muted">正文每行一个字段：类型、标题、类别、开始、截止、地点、需要做、紧急度、状态、置信度、事务编号、改期次数、摘要，之后是脱敏的来源消息原文。邮件头 X-Note-Cue-Kind 与 X-Note-Cue-Item-Id 可用于过滤。</p>
+        <p class="muted">每封邮件同时带 HTML 和纯文本两个版本：邮箱里看到的是 HTML，纯文本版每行一个字段（类型、标题、类别、开始、截止、地点、需要做、紧急度、状态、置信度、事务编号、改期次数、摘要），之后是来源消息与群内讨论，供程序或助手解析。邮件头 X-Note-Cue-Kind 与 X-Note-Cue-Item-Id 可用于过滤。</p>
       </div>
     </section>
   </div>
 </div>
+
+<section class="pk-card" id="mail-template">
+  <div class="pk-card-header">
+    <div class="pk-card-title">邮件模板 <span class="pk-badge" data-variant="{{ 'default' if is_custom_template else 'secondary' }}">{{ '已自定义' if is_custom_template else '默认' }}</span></div>
+    <div class="pk-card-description">HTML 邮件的 Jinja 模板。预览用最新一条事务渲染，没有事务时用示例数据；测试邮件也会用这个模板。模板出错时邮件自动改用默认模板。</div>
+  </div>
+  <div class="pk-card-content form-grid">
+    {% if template_error %}
+    <div class="pk-alert" data-variant="destructive" role="alert">
+      {{ icon('alert') }}
+      <div class="pk-alert-title">模板错误</div>
+      <div class="pk-alert-description">{{ template_error }}</div>
+    </div>
+    {% endif %}
+    <form method="post" action="/settings/mail/template" id="template-form" class="form-grid">
+      {{ csrf_field() }}
+      <textarea class="pk-textarea template-editor" name="template" maxlength="{{ limits.template }}" spellcheck="false" aria-label="邮件模板">{{ mail_template }}</textarea>
+    </form>
+    <details>
+      <summary class="pk-label">可用变量</summary>
+      <pre class="code-block">heading            邮件标题，如「新通知」「今日通知摘要 3 条」
+items              事务列表（即时邮件 1 条，每日摘要多条），每条有：
+  title kind kind_color category summary
+  start deadline location action          （没有时为「—」）
+  fields             [(标签, 值), …] 开始、截止、地点、需要做
+  urgency status confidence id reschedule_count
+  sources            来源消息与讨论（每日摘要里为空），每条有：
+    time group speaker text is_announcement is_initiator</pre>
+      <p class="form-hint">变量会自动转义；模板在沙箱里渲染，只能使用这些数据。邮箱大多不支持 &lt;style&gt; 和脚本，样式请写在 style 属性里。</p>
+    </details>
+  </div>
+  <div class="pk-card-footer form-actions">
+    <button type="submit" class="pk-btn" form="template-form">保存</button>
+    <button type="submit" class="pk-btn" data-variant="outline" form="template-form" formaction="/settings/mail/template/preview" formtarget="_blank">{{ icon('eye') }} 在新标签页预览</button>
+    <form method="post" action="/settings/mail/template/reset">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="ghost">恢复默认</button></form>
+  </div>
+</section>
 {% endblock %}

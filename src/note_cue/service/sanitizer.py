@@ -10,6 +10,7 @@ import hashlib
 import re
 from typing import Any
 
+ID_VISIBLE_DIGITS = 4
 ID_FIELDS = frozenset({"user_id", "group_id", "self_id", "target_id", "operator_id", "sender_id", "peer_id", "qq"})
 NAME_FIELDS = frozenset({"nickname", "card", "group_name", "name", "title"})
 TEXT_FIELDS = frozenset({"text", "raw_message", "content"})
@@ -100,3 +101,8 @@ def mask_text(text: str) -> str:
         打码后的文本；日期、时间等短数字保留，以免破坏时间抽取测试。
     """
     return LONG_NUMBER_PATTERN.sub(MASKED_NUMBER, PHONE_PATTERN.sub(MASKED_PHONE, text))
+
+
+def mask_id(value: int | str) -> str:
+    """号码只保留尾号，如 ``*1234``。"""
+    return f"*{str(value)[-ID_VISIBLE_DIGITS:]}"

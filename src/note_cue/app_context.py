@@ -21,6 +21,7 @@ from note_cue.service.dashboard_service import DashboardService
 from note_cue.service.feedback_service import FeedbackService
 from note_cue.service.ingest_service import IngestService
 from note_cue.service.item_service import ItemService
+from note_cue.service.mail_template_service import MailTemplateService
 from note_cue.service.notify_service import NotifyService
 from note_cue.service.pipeline import Pipeline
 from note_cue.service.qq_login_service import QqLoginService
@@ -121,7 +122,7 @@ def build_context(
     )
     closers.append(llbot.close)
     items = ItemService(session_factory, tz)
-    notify = NotifyService(session_factory, notifiers, tz)
+    notify = NotifyService(session_factory, notifiers, tz, MailTemplateService(app_settings.get_mail_template))
     pipeline = Pipeline(session_factory, classify, items, notify, window_millis)
     return AppContext(
         settings=settings,
