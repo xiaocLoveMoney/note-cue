@@ -11,6 +11,7 @@ from note_cue.consts.group_consts import GroupTier
 from note_cue.consts.message_consts import (
     ANNOUNCEMENT_MESSAGE_ID_PREFIX,
     GROUP_MESSAGE_TYPE,
+    PENDING_RESULTS,
     PrefilterResult,
     SegmentType,
 )
@@ -22,20 +23,12 @@ from note_cue.model.orm import NAME_LENGTH, GroupInfo, SyncCursor
 from note_cue.model.schemas import GroupsConfig, ParsedMessage, ProfileConfig
 from note_cue.service.message_parser import parse_segments, segment_list
 from note_cue.service.prefilter_service import prefilter
+from note_cue.service.sanitizer import clean_display_name, mask_id
 
 logger = logging.getLogger(__name__)
 
 DROPPED_RESULTS = frozenset({PrefilterResult.DROPPED_TIER, PrefilterResult.DROPPED_NOISE})
-CHAINABLE_RESULTS = frozenset({PrefilterResult.DIRECT, PrefilterResult.CANDIDATE, PrefilterResult.FOLLOW_UP})
-"""上一条消息是这些结果之一时，紧跟其后的被丢弃消息可以作为跟进并入。"""
-
-ID_VISIBLE_DIGITS = 4
 UNKNOWN_SENDER_ID = 0
-
-
-def tail(value: int | str) -> str:
-    """ID 只保留尾号用于日志，如 ``*1234``。"""
-    return f"*{str(value)[-ID_VISIBLE_DIGITS:]}"
 
 
 def _int_or_none(value: Any) -> int | None:
@@ -159,7 +152,7 @@ class IngestService:
             await self._advance_cursor(session, group_id, notice_at=latest)
             await session.commit()
         if inserted:
-            logger.info("stored announcements, group=%s, count=%d", tail(group_id), inserted)
+            logger.info("stored announcements, group=%s, count=%d", mask_id(group_id), inserted)
         return inserted
 
     async def list_active_group_ids(self) -> list[int]:
@@ -182,7 +175,7 @@ class IngestService:
         sender = message.get("sender") or {}
         sender_id = _int_or_none(message.get("user_id")) or _int_or_none(sender.get("user_id")) or UNKNOWN_SENDER_ID
         sent_at = (_int_or_none(message.get("time")) or 0) * MILLIS_PER_SECOND or now_millis()
-        sender_name = str(sender.get("card") or sender.get("nickname") or "").strip()[:NAME_LENGTH]
+        sender_name = clean_display_name(str(sender.get("card") or sender.get("nickname") or ""))
         values = self._row_values(
             group_id=group_id,
             message_id=str(message_id),
@@ -201,7 +194,7 @@ class IngestService:
         if raw_id is not None:
             logger.info(
                 "stored message, group=%s, segments=%s, prefilter=%s",
-                tail(group_id),
+                mask_id(group_id),
                 list(parsed.segment_types),
                 values["prefilter_result"],
             )
@@ -219,7 +212,7 @@ class IngestService:
         previous = await raw_message_dao.get_latest_from_sender(
             session, values["group_id"], values["sender_id"], values["sent_at"]
         )
-        if previous is None or previous.is_processed or previous.prefilter_result not in CHAINABLE_RESULTS:
+        if previous is None or previous.is_processed or previous.prefilter_result not in PENDING_RESULTS:
             return False
         return values["sent_at"] - previous.sent_at <= self._follow_up_window_millis
 

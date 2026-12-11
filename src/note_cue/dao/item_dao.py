@@ -38,10 +38,13 @@ async def insert_item(session: AsyncSession, item: NoticeItem) -> NoticeItem:
 
 
 @wrap_dao_errors
-async def add_source(session: AsyncSession, item_id: int, raw_message_id: int, now: int) -> None:
-    """关联来源消息；已关联则跳过。"""
-    if await session.get(ItemSource, (item_id, raw_message_id)) is None:
-        session.add(ItemSource(item_id=item_id, raw_message_id=raw_message_id, gmt_create=now))
+async def add_sources(session: AsyncSession, item_id: int, raw_message_ids: Sequence[int], now: int) -> None:
+    """关联来源消息；已关联的跳过。"""
+    statement = select(ItemSource.raw_message_id).where(ItemSource.item_id == item_id)
+    existing = set(await session.scalars(statement))
+    for raw_message_id in dict.fromkeys(raw_message_ids):
+        if raw_message_id not in existing:
+            session.add(ItemSource(item_id=item_id, raw_message_id=raw_message_id, gmt_create=now))
 
 
 @wrap_dao_errors

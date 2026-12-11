@@ -252,8 +252,7 @@ class ItemService:
 
     async def _attach(self, session: AsyncSession, item: NoticeItem, candidate: Candidate, now: int) -> None:
         discussion_ids = [line.raw_message_id for line in candidate.discussion]
-        for raw_id in [*candidate.raw_message_ids, *discussion_ids]:
-            await item_dao.add_source(session, item.id, raw_id, now)
+        await item_dao.add_sources(session, item.id, [*candidate.raw_message_ids, *discussion_ids], now)
 
 
 def _source_text(candidate: Candidate, tz: ZoneInfo) -> str:

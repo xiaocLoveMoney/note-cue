@@ -71,8 +71,8 @@ class DashboardService:
                 raise ItemNotFoundError(f"item not found: {item_id}")
             feedbacks = await feedback_dao.list_for_item(session, item_id)
             notifications = await notification_dao.list_for_item(session, item_id)
-            groups = await group_dao.list_groups(session)
-        return ItemDetail(item, feedbacks, notifications, {group.group_id: group.name for group in groups})
+            group_names = await group_dao.get_group_names(session)
+        return ItemDetail(item, feedbacks, notifications, group_names)
 
     async def list_groups(self) -> list[GroupInfo]:
         """列出全部群。"""

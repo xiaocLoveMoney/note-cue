@@ -40,6 +40,16 @@ class SmtpSecurity(StrEnum):
 EVERY_ITEM_CHANNELS = frozenset({NotifyChannel.EMAIL})
 """不看紧急度、每条新事务都即时发送的渠道：邮件交给下游助手二次整理，需要完整的事务流。"""
 
+MAIL_KIND_LABEL = {
+    NotifyKind.IMMEDIATE: "新通知",
+    NotifyKind.RESCHEDULED: "改期",
+    NotifyKind.REMINDER: "即将开始",
+    NotifyKind.DIGEST: "每日摘要",
+    NotifyKind.TEST: "测试",
+}
+"""邮件主题与正文里的推送类型名称。"""
+MAIL_EMPTY_VALUE = "—"
+"""邮件里空字段的占位。"""
 MAIL_SUBJECT_TAG = "[note-cue]"
 MAIL_HEADER_KIND = "X-Note-Cue-Kind"
 MAIL_HEADER_ITEM_ID = "X-Note-Cue-Item-Id"

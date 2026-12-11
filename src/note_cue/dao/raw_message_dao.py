@@ -7,11 +7,9 @@ from sqlalchemy import func, select, update
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from note_cue.consts.message_consts import PrefilterResult
+from note_cue.consts.message_consts import PENDING_RESULTS
 from note_cue.dao.errors import wrap_dao_errors
 from note_cue.model.orm import RawMessage
-
-PENDING_RESULTS = (PrefilterResult.DIRECT, PrefilterResult.CANDIDATE, PrefilterResult.FOLLOW_UP)
 
 
 @wrap_dao_errors

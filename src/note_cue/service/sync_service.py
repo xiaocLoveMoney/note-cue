@@ -5,7 +5,8 @@ from typing import Any
 
 from note_cue.consts.onebot_consts import HISTORY_FETCH_COUNT, ActionName
 from note_cue.manager.onebot_client import OneBotClient, OneBotConnectionError, OneBotError
-from note_cue.service.ingest_service import IngestService, tail
+from note_cue.service.ingest_service import IngestService
+from note_cue.service.sanitizer import mask_id
 
 logger = logging.getLogger(__name__)
 
@@ -39,7 +40,7 @@ class SyncService:
         groups = await client.call(ActionName.GET_GROUP_LIST) or []
         await self._ingest.sync_groups(groups)
         self._client = client
-        logger.info("onebot ready, account=%s, groups=%d", tail(self._ingest.self_id or 0), len(groups))
+        logger.info("onebot ready, account=%s, groups=%d", mask_id(self._ingest.self_id or 0), len(groups))
         backfilled = 0
         for group_id in await self._ingest.list_active_group_ids():
             backfilled += await self._backfill_group(client, group_id)
@@ -87,5 +88,5 @@ class SyncService:
         try:
             return await client.call(action, params)
         except (OneBotError, TimeoutError) as e:
-            logger.warning("onebot action failed, action=%s, group=%s: %s", action, tail(params["group_id"]), e)
+            logger.warning("onebot action failed, action=%s, group=%s: %s", action, mask_id(params["group_id"]), e)
             return None

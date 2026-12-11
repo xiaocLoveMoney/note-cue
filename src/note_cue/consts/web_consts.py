@@ -82,13 +82,14 @@ MAIL_PREVIEW_CSP = (
     "form-action 'none'; base-uri 'none'; frame-ancestors 'none'; sandbox"
 )
 """邮件模板预览页的 CSP：页面是用户写的 HTML，邮件依赖内联样式，所以只放行内联样式，其余一律禁止。"""
+CSP_HEADER = "Content-Security-Policy"
 SECURITY_HEADERS = {
     "X-Frame-Options": "DENY",
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "same-origin",
     # 只允许同源的脚本与样式文件：没有内联脚本、内联样式，也不加载任何第三方资源；
     # data: 图片仅用于组件样式里内嵌的下拉箭头图标
-    "Content-Security-Policy": (
+    CSP_HEADER: (
         "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; "
         "form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
     ),

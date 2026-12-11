@@ -8,6 +8,7 @@ from note_cue.clock import to_local
 from note_cue.consts.message_consts import (
     DUPLICATE_DISCUSSION_NOTE,
     MAX_CANDIDATE_TEXT_LENGTH,
+    MAX_DISCUSSION_LINE_LENGTH,
     MAX_DISCUSSION_MESSAGES,
     MAX_DISCUSSION_TEXT_LENGTH,
     SPEAKER_INITIATOR,
@@ -18,6 +19,7 @@ from note_cue.consts.message_consts import (
 from note_cue.model.orm import RawMessage
 from note_cue.model.schemas import Candidate, DiscussionLine
 from note_cue.service.prefilter_service import discussion_key, is_discussion_noise
+from note_cue.service.sanitizer import clean_display_name
 
 MESSAGE_SEPARATOR = "\n"
 DISCUSSION_TIME_FORMAT = "%H:%M"
@@ -104,7 +106,7 @@ def speaker_labels(messages: Sequence[RawMessage], initiator_id: int) -> dict[in
     names: dict[int, str] = {}
     for message in messages:
         if not names.get(message.sender_id):
-            names[message.sender_id] = (message.sender_name or "").strip()
+            names[message.sender_id] = clean_display_name(message.sender_name or "")
     initiator_name = names.get(initiator_id, "")
     labels = {initiator_id: f"{initiator_name}（{SPEAKER_INITIATOR}）" if initiator_name else SPEAKER_INITIATOR}
     anonymous = 0
@@ -135,7 +137,7 @@ def collect_conversation(
         window_millis: 讨论窗口；每来一条有效发言重新计时。为 0 时不收集讨论。
 
     Returns:
-        对话结束时间与讨论发言（不含候选自身的消息，超出上限时保留最后的）。
+        对话结束时间与讨论发言（不含候选自身的消息；超出上限时先舍弃最早的其他成员发言，发起人的发言尽量保留）。
     """
     if window_millis <= 0:
         return Conversation(end_at=candidate.last_sent_at, discussion=[])
@@ -143,7 +145,7 @@ def collect_conversation(
     end_at = candidate.last_sent_at
     kept: list[RawMessage] = []
     duplicates: dict[str, int] = {}
-    first_by_key: dict[str, RawMessage] = {}
+    seen_keys: set[str] = set()
     for message in group_messages:
         if message.sent_at > end_at + window_millis:
             break
@@ -156,22 +158,35 @@ def collect_conversation(
             continue
         end_at = max(end_at, message.sent_at)
         key = discussion_key(text)
-        if not is_initiator and key in first_by_key:
+        if not is_initiator and key in seen_keys:
             duplicates[key] = duplicates.get(key, 0) + 1
             continue
-        first_by_key.setdefault(key, message)
+        seen_keys.add(key)
         kept.append(message)
-    kept = kept[-MAX_DISCUSSION_MESSAGES:]
+    kept = _trim_discussion(kept, candidate.sender_id)
     labels = speaker_labels(kept, candidate.sender_id)
     lines = [_discussion_line(message, labels, duplicates) for message in kept]
-    while lines and sum(len(line.text) for line in lines) > MAX_DISCUSSION_TEXT_LENGTH:
-        lines.pop(0)
     return Conversation(end_at=end_at, discussion=lines)
 
 
+def _line_text(message: RawMessage) -> str:
+    """单条发言压成一行并截断：换行会让一条消息在 prompt 里伪装成多条发言。"""
+    return " ".join(message.plain_text.split())[:MAX_DISCUSSION_LINE_LENGTH]
+
+
+def _trim_discussion(kept: list[RawMessage], initiator_id: int) -> list[RawMessage]:
+    """控制讨论的条数与总字数：先舍弃最早的其他成员发言，发起人的发言（多半是结论）留到最后才舍弃。"""
+    kept = list(kept)
+    total = sum(len(_line_text(message)) for message in kept)
+    while kept and (len(kept) > MAX_DISCUSSION_MESSAGES or total > MAX_DISCUSSION_TEXT_LENGTH):
+        index = next((i for i, message in enumerate(kept) if message.sender_id != initiator_id), 0)
+        total -= len(_line_text(kept.pop(index)))
+    return kept
+
+
 def _discussion_line(message: RawMessage, labels: Mapping[int, str], duplicates: Mapping[str, int]) -> DiscussionLine:
-    text = message.plain_text.strip()
-    repeat = duplicates.get(discussion_key(text), 0)
+    text = _line_text(message)
+    repeat = duplicates.get(discussion_key(message.plain_text.strip()), 0)
     if repeat:
         text += DUPLICATE_DISCUSSION_NOTE.format(count=repeat)
     return DiscussionLine(message.id, labels[message.sender_id], message.sent_at, text)

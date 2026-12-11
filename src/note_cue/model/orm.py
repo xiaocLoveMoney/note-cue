@@ -40,6 +40,8 @@ class RawMessage(Base):
     __table_args__ = (
         UniqueConstraint("group_id", "message_id", name="uq_raw_message_group_message"),
         Index("idx_raw_message_pending", "is_processed", "prefilter_result", "sent_at"),
+        Index("idx_raw_message_group_sent", "group_id", "sent_at"),
+        Index("idx_raw_message_group_sender_sent", "group_id", "sender_id", "sent_at"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)

@@ -6,12 +6,12 @@ from datetime import timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from note_cue.clock import day_key, from_local, now_millis, to_local
 from note_cue.consts.item_consts import ItemStatus, Urgency
 from note_cue.consts.notify_consts import (
     DIGEST_MAX_ITEMS,
+    MAIL_EMPTY_VALUE,
+    MAIL_KIND_LABEL,
     MAIL_SUBJECT_TAG,
     MAX_ERROR_TEXT_LENGTH,
     REMINDER_LEAD_HOURS,
@@ -26,7 +26,14 @@ from note_cue.dao.database import SessionFactory
 from note_cue.labels import label
 from note_cue.manager.notifier import Notifier, NotifyError, NotifyMessage
 from note_cue.model.orm import NoticeItem, NotificationLog, RawMessage
-from note_cue.service.mail_template_service import MailTemplateService, item_view, sample_context, source_speakers
+from note_cue.service.mail_template_service import (
+    MailTemplateService,
+    display_time,
+    item_view,
+    sample_context,
+    sort_sources,
+    source_speakers,
+)
 from note_cue.service.sanitizer import mask_text
 
 logger = logging.getLogger(__name__)
@@ -36,17 +43,9 @@ TITLE_PREFIX = {
     NotifyKind.RESCHEDULED: "【改期】",
     NotifyKind.REMINDER: "【即将开始】",
 }
-MAIL_KIND_LABEL = {
-    NotifyKind.IMMEDIATE: "新通知",
-    NotifyKind.RESCHEDULED: "改期",
-    NotifyKind.REMINDER: "即将开始",
-    NotifyKind.DIGEST: "每日摘要",
-    NotifyKind.TEST: "测试",
-}
 DIGEST_TITLE = "【今日通知摘要】{count} 条"
 DIGEST_MAIL_TITLE = "{count} 条"
 URGENT_KINDS = (NotifyKind.IMMEDIATE, NotifyKind.RESCHEDULED, NotifyKind.REMINDER)
-MAIL_EMPTY_VALUE = "—"
 MAIL_SOURCES_HEADING = "--- 来源消息（已脱敏）---"
 MAIL_ANNOUNCEMENT_MARK = "群公告"
 MAIL_MESSAGE_MARK = "群消息"
@@ -77,9 +76,8 @@ def mail_subject(kind: NotifyKind, title: str) -> str:
 
 
 def _mail_time(millis: int | None, tz: ZoneInfo) -> str:
-    if millis is None:
-        return MAIL_EMPTY_VALUE
-    return f"{to_local(millis, tz).strftime(DATETIME_DISPLAY_FORMAT)} ({tz.key})"
+    shown = display_time(millis, tz)
+    return shown if millis is None else f"{shown} ({tz.key})"
 
 
 def format_item_mail(item: NoticeItem, kind: NotifyKind, sources: Sequence[RawMessage], tz: ZoneInfo) -> str:
@@ -90,7 +88,7 @@ def format_item_mail(item: NoticeItem, kind: NotifyKind, sources: Sequence[RawMe
     Args:
         item: 事务。
         kind: 推送类型。
-        sources: 来源消息；为空则不输出来源段。
+        sources: 来源消息，须已按 ``sort_sources`` 排序；为空则不输出来源段。
         tz: 本地时区。
     """
     fields = [
@@ -111,12 +109,11 @@ def format_item_mail(item: NoticeItem, kind: NotifyKind, sources: Sequence[RawMe
     lines = [f"{name}: {value}" for name, value in fields]
     if sources:
         lines += ["", MAIL_SOURCES_HEADING]
-    ordered = sorted(sources, key=lambda message: (message.sent_at, message.id))
-    speakers = source_speakers(ordered)
-    for source in ordered:
-        mark = MAIL_ANNOUNCEMENT_MARK if source.is_announcement else f"{MAIL_MESSAGE_MARK} · {speakers[source.id]}"
-        sent = to_local(source.sent_at, tz).strftime(DATETIME_DISPLAY_FORMAT)
-        lines += [f"[{sent}] {mark}", mask_text(source.plain_text), ""]
+    speakers = source_speakers(sources)
+    for source in sources:
+        speaker = speakers[source.id].label
+        mark = MAIL_ANNOUNCEMENT_MARK if source.is_announcement else f"{MAIL_MESSAGE_MARK} · {speaker}"
+        lines += [f"[{display_time(source.sent_at, tz)}] {mark}", mask_text(source.plain_text), ""]
     return "\n".join(lines).rstrip()
 
 
@@ -161,11 +158,10 @@ class NotifyService:
         """
         async with self._session_factory() as session:
             item = await item_dao.get_item_with_sources(session, item_id)
-            group_names = await self._group_names(session)
+            group_names = await group_dao.get_group_names(session)
         if item is None or item.status not in (ItemStatus.PENDING, ItemStatus.CONFIRMED):
             return 0
-        sources = [source.raw_message for source in item.sources]
-        view = item_view(item, kind, MAIL_KIND_LABEL[kind], sources, group_names, self._tz)
+        sources = sort_sources([source.raw_message for source in item.sources])
         message = NotifyMessage(
             title=f"{TITLE_PREFIX[kind]}{item.title}",
             body=format_item(item, self._tz),
@@ -174,7 +170,7 @@ class NotifyService:
             item_id=item.id,
             mail_subject=mail_subject(kind, item.title),
             mail_body=format_item_mail(item, kind, sources, self._tz),
-            mail_html=await self._mail_templates.render({"heading": MAIL_KIND_LABEL[kind], "items": [view]}),
+            mail_html=await self._mail_templates.render(self._item_context(item, kind, sources, group_names)),
         )
         return await self._deliver(f"{kind}:{item.id}:{item.reschedule_count}", message, channels)
 
@@ -229,17 +225,17 @@ class NotifyService:
         async with self._session_factory() as session:
             item_id = await item_dao.get_latest_item_id(session)
             item = await item_dao.get_item_with_sources(session, item_id) if item_id is not None else None
-            group_names = await self._group_names(session)
+            group_names = await group_dao.get_group_names(session)
         if item is None:
             return sample_context(self._tz)
-        sources = [source.raw_message for source in item.sources]
-        kind_label = MAIL_KIND_LABEL[NotifyKind.IMMEDIATE]
-        view = item_view(item, NotifyKind.IMMEDIATE, kind_label, sources, group_names, self._tz)
-        return {"heading": kind_label, "items": [view]}
+        sources = sort_sources([source.raw_message for source in item.sources])
+        return self._item_context(item, NotifyKind.IMMEDIATE, sources, group_names)
 
-    @staticmethod
-    async def _group_names(session: AsyncSession) -> dict[int, str]:
-        return {group.group_id: group.name for group in await group_dao.list_groups(session)}
+    def _item_context(
+        self, item: NoticeItem, kind: NotifyKind, sources: Sequence[RawMessage], group_names: dict[int, str]
+    ) -> dict[str, Any]:
+        heading = MAIL_KIND_LABEL[kind]
+        return {"heading": heading, "items": [item_view(item, kind, heading, sources, group_names, self._tz)]}
 
     async def send_test(self, channel: NotifyChannel) -> bool:
         """向指定渠道发一条测试消息，并写入推送记录。

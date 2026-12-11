@@ -31,6 +31,8 @@ class PrefilterResult(StrEnum):
     """过短、纯表情、纯图片等闲聊。"""
 
 
+PENDING_RESULTS = (PrefilterResult.DIRECT, PrefilterResult.CANDIDATE, PrefilterResult.FOLLOW_UP)
+"""需要交给流水线判断的预筛结果。"""
 AT_ALL_QQ = "all"
 GROUP_MESSAGE_TYPE = "group"
 ANNOUNCEMENT_MESSAGE_ID_PREFIX = "notice:"
@@ -49,10 +51,15 @@ MIN_MEANINGFUL_TEXT_LENGTH = 6
 MAX_STORED_TEXT_LENGTH = 4000
 """单条消息纯文本落库上限，防止超长消息撑大数据库与 prompt。"""
 MAX_CANDIDATE_TEXT_LENGTH = 2000
+"""聚合后发给模型的文本上限。"""
 MAX_DISCUSSION_MESSAGES = 20
 """随候选一起交给模型的群内讨论最多条数；超出时保留最后的（结论通常在后面）。"""
 MAX_DISCUSSION_TEXT_LENGTH = 2000
-"""群内讨论渲染后的最大字数，超出时从最早的讨论开始舍弃。"""
+"""群内讨论渲染后的最大字数，超出时从最早的其他成员发言开始舍弃。"""
+MAX_DISCUSSION_LINE_LENGTH = 300
+"""单条讨论发言的最大字数；防止一条超长消息把其余讨论全部挤掉。"""
+MAX_SENDER_NAME_LENGTH = 32
+"""发言人昵称 / 群名片的最大显示长度。"""
 DUPLICATE_DISCUSSION_NOTE = "（另有 {count} 人发了相同内容）"
 MAX_CONVERSATION_MILLIS = 15 * 60 * 1000
 """一段对话从首条消息起最多等这么久；群里一直有人说话时到点也会处理，避免永远等不到安静。"""
@@ -95,4 +102,3 @@ MIN_DISCUSSION_KEY_LENGTH = 2
 SPEAKER_INITIATOR = "发起人"
 SPEAKER_MEMBER_PREFIX = "成员"
 SPEAKER_LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
-"""聚合后发给模型的文本上限。"""

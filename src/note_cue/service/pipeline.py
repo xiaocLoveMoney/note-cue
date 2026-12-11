@@ -108,6 +108,10 @@ class Pipeline:
         ready: list[Candidate] = []
         async with self._session_factory() as session:
             for candidate in candidates:
+                has_waited_too_long = now - candidate.first_sent_at >= MAX_CONVERSATION_MILLIS
+                if candidate.last_sent_at > cutoff and not has_waited_too_long:
+                    # 候选自己的最后一条消息都还在窗口内，对话不可能已经安静，省掉这次查询
+                    continue
                 group_messages = await raw_message_dao.list_group_messages_between(
                     session,
                     candidate.group_id,
@@ -117,7 +121,6 @@ class Pipeline:
                 )
                 conversation = collect_conversation(candidate, group_messages, self._window_millis)
                 is_quiet = conversation.end_at <= cutoff
-                has_waited_too_long = now - candidate.first_sent_at >= MAX_CONVERSATION_MILLIS
                 if not (is_quiet or has_waited_too_long):
                     continue
                 candidate.discussion = conversation.discussion

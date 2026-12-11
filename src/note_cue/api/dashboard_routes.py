@@ -37,6 +37,7 @@ from note_cue.consts.setting_consts import (
 )
 from note_cue.consts.web_consts import (
     CHECKBOX_ON,
+    CSP_HEADER,
     CSRF_FORM_FIELD,
     DEFAULT_PAGE_SIZE,
     MAIL_PREVIEW_CSP,
@@ -57,8 +58,8 @@ from note_cue.service.errors import InvalidInputError, ItemNotFoundError
 from note_cue.service.mail_template_service import (
     MailTemplateError,
     default_template,
+    normalize_template,
     render_template,
-    sample_context,
 )
 
 router = APIRouter()
@@ -379,11 +380,10 @@ async def update_mail_template(
     verify_csrf(request, csrf)
     context = get_context(request)
     try:
-        render_template(template, sample_context(context.settings.tz))
+        normalized = normalize_template(template, context.settings.tz)
     except MailTemplateError as exc:
         return await _render_settings(request, SettingsNotice.TEMPLATE_INVALID, template, str(exc))
-    is_default = template.strip() == default_template().strip()
-    await context.app_settings.update_mail_template("" if is_default else template)
+    await context.app_settings.update_mail_template(normalized)
     return _settings_redirect(SettingsNotice.SAVED)
 
 
@@ -407,7 +407,7 @@ async def preview_mail_template(request: Request, csrf: CsrfField, template: Tem
         html = render_template(template or default_template(), await context.notify.preview_context())
     except MailTemplateError as exc:
         return _render(request, "error.html", {"message": f"模板无法渲染：{exc}"}, HTTP_BAD_REQUEST)
-    return HTMLResponse(html, headers={"Content-Security-Policy": MAIL_PREVIEW_CSP})
+    return HTMLResponse(html, headers={CSP_HEADER: MAIL_PREVIEW_CSP})
 
 
 @protected.post("/settings/bark")

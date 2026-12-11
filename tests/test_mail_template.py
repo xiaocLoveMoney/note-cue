@@ -99,3 +99,24 @@ def test_email_has_text_and_html_parts() -> None:
     assert parsed.get_content_type() == "multipart/alternative"
     assert parsed.get_body(("plain",)).get_content().strip() == "类型: 新通知"
     assert "<p>新通知</p>" in parsed.get_body(("html",)).get_content()
+
+
+@pytest.mark.parametrize(
+    "source", ["{{ 1 // items[0].reschedule_count }}", "{% include 'x' %}", "{{ items[0].id + 'a' }}"]
+)
+async def test_runtime_error_in_custom_template_falls_back(source: str) -> None:
+    context = sample_context(TZ)
+    with pytest.raises(MailTemplateError):
+        render_template(source, context)
+
+    async def custom() -> str:
+        return source
+
+    assert "商校访谈分组" in await MailTemplateService(custom).render(context)
+
+
+def test_nickname_is_masked_in_mail() -> None:
+    sources = _sources()
+    sources[1].sender_name = "李四 13800138000"
+    view = item_view(_item(), NotifyKind.IMMEDIATE, "新通知", sources, {}, TZ)
+    assert "13800138000" not in view["sources"][1]["speaker"]
