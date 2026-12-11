@@ -1,0 +1,62 @@
+name: note-cue
+
+# OneBot 11 接入层：LuckyLilliaBot（LLBot）有头模式。
+# 结构参照上游安装脚本 LLOneBot/LuckyLilliaBot script/install-llbot-docker.sh（PMHQ 模式）。
+# pmhq = 容器内运行的真实 QQ 客户端；llbot = OneBot 11 协议层 + WebUI。
+services:
+  pmhq:
+    image: linyuchen/pmhq:9.0.6
+    # 上游要求特权模式运行 QQ 客户端
+    privileged: true
+    restart: unless-stopped
+    environment:
+      AUTO_LOGIN_QQ: ${QQ_ACCOUNT:?请在 .env 中设置 QQ_ACCOUNT}
+      PMHQ_AUTH_TOKEN: ${LLBOT_AUTH_TOKEN:?请在 .env 中设置 LLBOT_AUTH_TOKEN}
+    volumes:
+      # QQ 登录会话，持久化后重启免扫码
+      - ./data/qq:/root/.config/QQ
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:13000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+  llbot:
+    image: linyuchen/llbot:8.3.2
+    restart: unless-stopped
+    depends_on:
+      - pmhq
+    environment:
+      WEBUI_PORT: "3080"
+      PROTOCOL_MODE: pmhq
+      PMHQ_HOST: pmhq
+    ports:
+      # 只绑定本机；远程访问走 SSH 转发
+      - "127.0.0.1:3080:3080"
+      - "127.0.0.1:3001:3001"
+    volumes:
+      # LLBot 配置（config_<QQ号>.json、WebUI 口令等）
+      - ./data/llbot:/app/llbot/data:rw
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - node -e "fetch('http://127.0.0.1:'+(process.env.WEBUI_PORT||3080)).then(()=>process.exit(0),()=>process.exit(1))"
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+  # M0 录制工具；M1 起替换为常驻主程序。按需启动：docker compose --profile record up recorder
+  recorder:
+    build: .
+    profiles: ["record"]
+    depends_on:
+      - llbot
+    environment:
+      ONEBOT_WS_URL: ws://llbot:3001
+      ONEBOT_TOKEN: ${ONEBOT_TOKEN:-}
+      RECORD_DIR: /app/data/records
+    volumes:
+      - ./data/records:/app/data/records
+    command: ["python", "-m", "note_cue.tools.record_events"]
