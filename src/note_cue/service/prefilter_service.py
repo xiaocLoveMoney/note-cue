@@ -1,0 +1,52 @@
+"""规则预筛：不花钱地决定一条消息是直通、交给模型，还是丢弃。"""
+
+import re
+
+from note_cue.consts.group_consts import GroupTier
+from note_cue.consts.message_consts import MIN_MEANINGFUL_TEXT_LENGTH, SEGMENT_PLACEHOLDERS, PrefilterResult
+from note_cue.model.schemas import ParsedMessage
+
+_PLACEHOLDER_PATTERN = re.compile("|".join(re.escape(text) for text in SEGMENT_PLACEHOLDERS.values()))
+_WHITESPACE_PATTERN = re.compile(r"\s+")
+
+
+def meaningful_length(text: str) -> int:
+    """去掉占位符与空白后的文本长度。"""
+    return len(_WHITESPACE_PATTERN.sub("", _PLACEHOLDER_PATTERN.sub("", text)))
+
+
+def contains_alert_keyword(text: str, keywords: list[str]) -> bool:
+    """文本是否包含任一关注关键词（大小写不敏感）。"""
+    lowered = text.lower()
+    return any(keyword and keyword.lower() in lowered for keyword in keywords)
+
+
+def prefilter(
+    parsed: ParsedMessage, tier: GroupTier, is_announcement: bool, alert_keywords: list[str]
+) -> PrefilterResult:
+    """按群分级与消息特征预筛。
+
+    规则：``ignore`` 群一律丢弃；@我、@全体、群公告、命中关键词直通；
+    ``notice_only`` 群其余消息丢弃；``full`` 群丢弃过短或只有表情/图片的消息，其余交给模型。
+
+    Args:
+        parsed: 解析后的消息。
+        tier: 所在群分级。
+        is_announcement: 是否为群公告。
+        alert_keywords: 个人画像中的直通关键词。
+    """
+    if tier == GroupTier.IGNORE:
+        return PrefilterResult.DROPPED_TIER
+    is_direct = (
+        parsed.is_at_me
+        or parsed.is_at_all
+        or is_announcement
+        or contains_alert_keyword(parsed.plain_text, alert_keywords)
+    )
+    if is_direct:
+        return PrefilterResult.DIRECT
+    if tier == GroupTier.NOTICE_ONLY:
+        return PrefilterResult.DROPPED_TIER
+    if meaningful_length(parsed.plain_text) < MIN_MEANINGFUL_TEXT_LENGTH:
+        return PrefilterResult.DROPPED_NOISE
+    return PrefilterResult.CANDIDATE

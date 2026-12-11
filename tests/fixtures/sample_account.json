@@ -1,0 +1,21 @@
+{
+  "self_id": 800000001,
+  "nickname": "note-cue-demo",
+  "groups": [
+    {
+      "group_id": 900000001,
+      "group_name": "虚构-软工3班",
+      "member_count": 45
+    },
+    {
+      "group_id": 900000002,
+      "group_name": "虚构-2023级通知群",
+      "member_count": 300
+    },
+    {
+      "group_id": 900000003,
+      "group_name": "虚构-二手交易",
+      "member_count": 500
+    }
+  ]
+}

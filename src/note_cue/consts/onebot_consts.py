@@ -15,6 +15,7 @@ class ActionName(StrEnum):
     GET_GROUP_MSG_HISTORY = "get_group_msg_history"
     GET_GROUP_NOTICE = "_get_group_notice"
     GET_FORWARD_MSG = "get_forward_msg"
+    SEND_PRIVATE_MSG = "send_private_msg"
 
 
 class PostType(StrEnum):
@@ -37,3 +38,6 @@ ACTION_TIMEOUT_SECONDS = 15.0
 RECONNECT_INITIAL_DELAY_SECONDS = 1.0
 RECONNECT_MAX_DELAY_SECONDS = 60.0
 RECONNECT_BACKOFF_FACTOR = 2.0
+
+HISTORY_FETCH_COUNT = 50
+"""每次连上后每个群拉取的最近历史消息条数，用于补漏。"""

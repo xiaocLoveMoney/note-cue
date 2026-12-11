@@ -9,8 +9,10 @@ import logging
 from typing import Any
 
 from note_cue.config import Settings
+from note_cue.consts.message_consts import AT_ALL_QQ, SegmentType
 from note_cue.consts.onebot_consts import META_EVENT_HEARTBEAT, ActionName, PostType
 from note_cue.manager.onebot_client import OneBotClient
+from note_cue.service.message_parser import segment_list
 from note_cue.service.record_store import RecordStore
 
 logger = logging.getLogger(__name__)
@@ -33,10 +35,11 @@ def summarize_event(event: dict[str, Any]) -> str:
     sub_type = event.get("message_type") or event.get("notice_type") or event.get("meta_event_type") or ""
     group_id = event.get("group_id")
     group_part = f" group=*{str(group_id)[-ID_VISIBLE_DIGITS:]}" if group_id else ""
-    message = event.get("message")
-    segment_list = message if isinstance(message, list) else []
-    segments = [seg.get("type", "?") for seg in segment_list]
-    is_at_all = any(seg.get("type") == "at" and seg.get("data", {}).get("qq") == "all" for seg in segment_list)
+    message_segments = segment_list(event.get("message"))
+    segments = [seg.get("type", "?") for seg in message_segments]
+    is_at_all = any(
+        seg.get("type") == SegmentType.AT and seg.get("data", {}).get("qq") == AT_ALL_QQ for seg in message_segments
+    )
     segment_part = f" segments={segments}" if segments else ""
     at_all_part = " AT_ALL" if is_at_all else ""
     return f"{post_type}/{sub_type}{group_part}{segment_part}{at_all_part}"
