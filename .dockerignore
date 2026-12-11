@@ -2,8 +2,12 @@
 data
 .env
 .git
-tests
+.github
 docs
 **/__pycache__
 .pytest_cache
 .ruff_cache
+tests/*.py
+tests/eval
+config/*.yaml
+!config/*.example.yaml

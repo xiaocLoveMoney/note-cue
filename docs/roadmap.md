@@ -12,7 +12,15 @@
 - 输出：QQ 私聊推送、日历 (ICS)、Web 看板、Bark/邮件推送
 - 模型：DeepSeek（已核对官方文档，见下）
 
-仓库现状：空仓库（仅 Initial commit），全新搭建。
+## 进度（2026-12-11）
+
+- M1–M5 已实现，测试全部通过；演示环境用 `mock_onebot_server` 回放合成样例，跑通从接入到推送的全流程
+- M0（真实 QQ 接入实测）与 M6（运维加固）待接入层恢复后进行
+- 实现时的取舍：
+  - 群公告没有推送事件，改为每 15 分钟轮询 `_get_group_notice`，字段名待真实返回值核对
+  - 历史补漏每群拉最近 50 条，按 (group_id, message_id) 去重；断线超过 50 条消息的缺口暂不覆盖
+  - 改期识别：模型判为 schedule_change 时，在同群事务里按标题包含度匹配；其余情况按标题相似度（≥0.8）匹配
+  - config/groups.yaml 中列出的群，重启后分级以配置文件为准；看板上的修改只对未列出的群持久
 
 ## 已核对 / 未核对的事实
 
@@ -73,7 +81,7 @@ LLBot (Docker) ──WS──> ingest ──> 原始消息库 ──> 规则预�
 6. **推送**：按紧急度分级——即时推送 / 每日摘要 / 仅进看板
 7. **反馈**：看板上标记「相关/无关/纠正字段」，沉淀为 few-shot 样例与评测集
 
-技术栈：Python 3.12 + venv（依赖锁定在 requirements.lock）、FastAPI、SQLite (SQLAlchemy + Alembic)、`websockets`、`openai` SDK、APScheduler、pydantic-settings、`icalendar`、pytest、ruff。整体 docker compose 部署（pmhq + llbot + app 三个服务）。
+技术栈：Python 3.12 + venv（依赖锁定在 requirements.lock / requirements-dev.lock）、FastAPI + Jinja2、SQLite (SQLAlchemy 2 async + aiosqlite + Alembic)、`websockets`、`openai` SDK、APScheduler 3、pydantic-settings、`icalendar`、pytest、ruff。docker compose 分三个 profile：`llbot`（pmhq + llbot + app）、`demo`（mock-onebot + app-demo）、`record`（M0 录制）。
 
 目录结构（遵循分层规约：Web → Service → Manager → DAO）：
 

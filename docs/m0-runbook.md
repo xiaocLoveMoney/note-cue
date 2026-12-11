@@ -13,8 +13,8 @@ python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"
 ## 2. 启动并登录
 
 ```bash
-docker compose up -d pmhq llbot
-docker compose logs -f pmhq llbot
+docker compose --profile llbot up -d pmhq llbot
+docker compose --profile llbot logs -f pmhq llbot
 ```
 
 打开 WebUI <http://127.0.0.1:3080>：
@@ -23,7 +23,7 @@ docker compose logs -f pmhq llbot
 2. 用手机 QQ 扫码登录（二维码也可能出现在 `pmhq`/`llbot` 日志中）
 3. 在 OneBot 11 配置中新增 **WebSocket 正向**连接：端口 `3001`，host 留空（监听所有地址，容器外由 compose 限制为本机），**token 填 `.env` 里的 `ONEBOT_TOKEN`**，消息格式 `array`，不上报自身消息
 
-验证会话持久化：`docker compose restart pmhq llbot` 后应无需重新扫码。
+验证会话持久化：`docker compose --profile llbot restart pmhq llbot` 后应无需重新扫码。
 
 ## 3. 录制事件
 
