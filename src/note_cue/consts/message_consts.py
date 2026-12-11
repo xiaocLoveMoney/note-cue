@@ -23,6 +23,8 @@ class PrefilterResult(StrEnum):
     """@我 / @全体 / 群公告 / 命中关键词：必定生成事务。"""
     CANDIDATE = "candidate"
     """交给模型判断是否相关。"""
+    FOLLOW_UP = "follow_up"
+    """本身会被丢弃，但同一发送者在聚合窗口内紧接着上一条待处理消息发出：作为补充说明并入同一候选。"""
     DROPPED_TIER = "dropped_tier"
     """群分级不需要这条消息。"""
     DROPPED_NOISE = "dropped_noise"

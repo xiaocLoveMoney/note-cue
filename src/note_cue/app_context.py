@@ -102,7 +102,8 @@ def build_context(
     session_factory = create_session_factory(engine)
     closers: list[Closer] = []
 
-    ingest = IngestService(session_factory, profile, groups_config)
+    window_millis = settings.aggregate_window_seconds * MILLIS_PER_SECOND
+    ingest = IngestService(session_factory, profile, groups_config, window_millis)
     sync = SyncService(ingest)
     app_settings = SettingsService(session_factory, settings, SecretBox(settings.session_secret.get_secret_value()))
     if completer is None:
@@ -121,7 +122,7 @@ def build_context(
     closers.append(llbot.close)
     items = ItemService(session_factory, tz)
     notify = NotifyService(session_factory, notifiers, tz)
-    pipeline = Pipeline(session_factory, classify, items, notify, settings.aggregate_window_seconds * MILLIS_PER_SECOND)
+    pipeline = Pipeline(session_factory, classify, items, notify, window_millis)
     return AppContext(
         settings=settings,
         engine=engine,

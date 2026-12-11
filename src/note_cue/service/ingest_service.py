@@ -11,6 +11,7 @@ from note_cue.consts.group_consts import GroupTier
 from note_cue.consts.message_consts import (
     ANNOUNCEMENT_MESSAGE_ID_PREFIX,
     GROUP_MESSAGE_TYPE,
+    PrefilterResult,
     SegmentType,
 )
 from note_cue.consts.onebot_consts import PostType
@@ -23,6 +24,10 @@ from note_cue.service.message_parser import parse_segments, segment_list
 from note_cue.service.prefilter_service import prefilter
 
 logger = logging.getLogger(__name__)
+
+DROPPED_RESULTS = frozenset({PrefilterResult.DROPPED_TIER, PrefilterResult.DROPPED_NOISE})
+CHAINABLE_RESULTS = frozenset({PrefilterResult.DIRECT, PrefilterResult.CANDIDATE, PrefilterResult.FOLLOW_UP})
+"""上一条消息是这些结果之一时，紧跟其后的被丢弃消息可以作为跟进并入。"""
 
 ID_VISIBLE_DIGITS = 4
 UNKNOWN_SENDER_ID = 0
@@ -43,16 +48,24 @@ def _int_or_none(value: Any) -> int | None:
 class IngestService:
     """消息接入服务。``self_id`` 在连上 OneBot 后由 ``get_login_info`` 填入。"""
 
-    def __init__(self, session_factory: SessionFactory, profile: ProfileConfig, groups_config: GroupsConfig) -> None:
+    def __init__(
+        self,
+        session_factory: SessionFactory,
+        profile: ProfileConfig,
+        groups_config: GroupsConfig,
+        follow_up_window_millis: int = 0,
+    ) -> None:
         """
         Args:
             session_factory: 数据库会话工厂。
             profile: 个人画像（使用其中的直通关键词）。
             groups_config: 群分级配置文件内容。
+            follow_up_window_millis: 跟进窗口，与聚合窗口一致；为 0 时不识别跟进消息。
         """
         self._session_factory = session_factory
         self._profile = profile
         self._groups_config = groups_config
+        self._follow_up_window_millis = follow_up_window_millis
         self.self_id: int | None = None
 
     async def sync_groups(self, groups: list[dict[str, Any]]) -> int:
@@ -179,6 +192,8 @@ class IngestService:
             is_announcement=False,
             tier=tier,
         )
+        if await self._is_follow_up(session, values):
+            values["prefilter_result"] = PrefilterResult.FOLLOW_UP
         raw_id = await raw_message_dao.insert_ignore_duplicate(session, values)
         if raw_id is not None:
             logger.info(
@@ -188,6 +203,22 @@ class IngestService:
                 values["prefilter_result"],
             )
         return raw_id
+
+    async def _is_follow_up(self, session: AsyncSession, values: dict[str, Any]) -> bool:
+        """被丢弃的消息若紧跟同一发送者的上一条待处理消息（且尚未处理），视为补充说明。
+
+        例：「@我 明天下午三点半开会」之后接着发「大概到五点半」「晚上一起吃饭」，后两条没有 @，
+        在只看通知的群里本会被丢弃。
+        """
+        is_dropped = values["prefilter_result"] in DROPPED_RESULTS
+        if self._follow_up_window_millis <= 0 or not is_dropped or not values["plain_text"].strip():
+            return False
+        previous = await raw_message_dao.get_latest_from_sender(
+            session, values["group_id"], values["sender_id"], values["sent_at"]
+        )
+        if previous is None or previous.is_processed or previous.prefilter_result not in CHAINABLE_RESULTS:
+            return False
+        return values["sent_at"] - previous.sent_at <= self._follow_up_window_millis
 
     def _row_values(
         self,

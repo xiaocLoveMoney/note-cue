@@ -11,7 +11,7 @@ from note_cue.consts.message_consts import PrefilterResult
 from note_cue.dao.errors import wrap_dao_errors
 from note_cue.model.orm import RawMessage
 
-PENDING_RESULTS = (PrefilterResult.DIRECT, PrefilterResult.CANDIDATE)
+PENDING_RESULTS = (PrefilterResult.DIRECT, PrefilterResult.CANDIDATE, PrefilterResult.FOLLOW_UP)
 
 
 @wrap_dao_errors
@@ -38,11 +38,30 @@ async def get_by_message_id(session: AsyncSession, group_id: int, message_id: st
 
 
 @wrap_dao_errors
+async def get_latest_from_sender(
+    session: AsyncSession, group_id: int, sender_id: int, sent_at_or_before: int
+) -> RawMessage | None:
+    """同群同发送者在给定时刻（含）之前的最近一条非公告消息。"""
+    statement = (
+        select(RawMessage)
+        .where(
+            RawMessage.group_id == group_id,
+            RawMessage.sender_id == sender_id,
+            RawMessage.is_announcement.is_(False),
+            RawMessage.sent_at <= sent_at_or_before,
+        )
+        .order_by(RawMessage.sent_at.desc(), RawMessage.id.desc())
+        .limit(1)
+    )
+    return await session.scalar(statement)
+
+
+@wrap_dao_errors
 async def list_pending(session: AsyncSession, sent_before: int, limit: int) -> list[RawMessage]:
     """列出未处理且需要判断的消息，按发送时间升序。
 
     Args:
-        sent_before: 只取早于该时间的消息（留出聚合窗口）。
+        sent_before: 只取不晚于该时间的消息。
         limit: 最多返回条数。
     """
     statement = (

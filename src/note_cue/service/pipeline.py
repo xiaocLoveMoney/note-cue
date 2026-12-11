@@ -70,16 +70,25 @@ class Pipeline:
 
     async def _run(self) -> PipelineStats:
         stats = PipelineStats()
-        cutoff = now_millis() - self._window_millis
+        now = now_millis()
+        cutoff = now - self._window_millis
         async with self._session_factory() as session:
-            messages = await raw_message_dao.list_pending(session, cutoff, PIPELINE_BATCH_SIZE)
+            messages = await raw_message_dao.list_pending(session, now, PIPELINE_BATCH_SIZE)
             groups = await group_dao.list_groups(session)
             reply_texts = await self._load_reply_texts(session, messages)
         if not messages:
             return stats
         notes = {group.group_id: group.note for group in groups}
-        candidates = aggregate(messages, self._window_millis, notes, reply_texts)
-        stats.messages, stats.candidates = len(messages), len(candidates)
+        # 发送者最后一条消息静置满一个窗口才处理整段，避免还在接着说时被拆成几条事务
+        candidates = [
+            candidate
+            for candidate in aggregate(messages, self._window_millis, notes, reply_texts)
+            if candidate.last_sent_at <= cutoff
+        ]
+        if not candidates:
+            return stats
+        stats.messages = sum(len(candidate.raw_message_ids) for candidate in candidates)
+        stats.candidates = len(candidates)
         for candidate in candidates:
             outcome = await self._classify.classify(candidate)
             result = await self._items.upsert(candidate, outcome)
