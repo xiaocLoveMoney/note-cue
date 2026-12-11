@@ -1,4 +1,4 @@
-"""看板页面：登录、事务列表、详情与反馈、群分级管理、邮件设置。全部页面服务端渲染。"""
+"""看板页面：登录、事务列表、详情与反馈、群分级管理、运行设置。全部页面服务端渲染。"""
 
 from typing import Annotated
 
@@ -7,7 +7,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from pydantic import ValidationError
 
 from note_cue.api.deps import get_context
-from note_cue.api.forms import CorrectionForm, MailSettingsForm
+from note_cue.api.forms import BarkSettingsForm, CorrectionForm, LlmSettingsForm, MailSettingsForm, SmtpSettingsForm
 from note_cue.api.security import (
     CooldownLimiter,
     LoginRateLimiter,
@@ -16,11 +16,16 @@ from note_cue.api.security import (
     start_session,
     verify_csrf,
 )
-from note_cue.app_context import is_smtp_configured
 from note_cue.consts.group_consts import GroupTier
 from note_cue.consts.item_consts import FeedbackVerdict, ItemStatus
-from note_cue.consts.notify_consts import NotifyChannel
-from note_cue.consts.setting_consts import MAX_EMAIL_LENGTH
+from note_cue.consts.notify_consts import NotifyChannel, SmtpSecurity
+from note_cue.consts.setting_consts import (
+    MAX_EMAIL_LENGTH,
+    MAX_HOSTNAME_LENGTH,
+    MAX_MODEL_NAME_LENGTH,
+    MAX_SECRET_LENGTH,
+    MAX_URL_LENGTH,
+)
 from note_cue.consts.web_consts import (
     CHECKBOX_ON,
     CSRF_FORM_FIELD,
@@ -28,19 +33,29 @@ from note_cue.consts.web_consts import (
     MAX_PAGE_NUMBER,
     MAX_PAGE_SIZE,
     MAX_PASSWORD_LENGTH,
-    TEST_MAIL_COOLDOWN_SECONDS,
+    TEST_ACTION_COOLDOWN_SECONDS,
     ItemSortField,
     NavKey,
     SettingsNotice,
 )
 from note_cue.dao.item_dao import ItemQuery
 from note_cue.model.schemas import MAX_GROUP_ID, MIN_GROUP_ID
+from note_cue.service.classify_service import LlmCheckResult
 from note_cue.service.errors import InvalidInputError, ItemNotFoundError
 
 router = APIRouter()
 protected = APIRouter(dependencies=[Depends(require_login)])
 login_limiter = LoginRateLimiter()
-test_mail_limiter = CooldownLimiter(TEST_MAIL_COOLDOWN_SECONDS)
+test_mail_limiter = CooldownLimiter(TEST_ACTION_COOLDOWN_SECONDS)
+test_bark_limiter = CooldownLimiter(TEST_ACTION_COOLDOWN_SECONDS)
+test_llm_limiter = CooldownLimiter(TEST_ACTION_COOLDOWN_SECONDS)
+CHECKBOX_LENGTH = len(CHECKBOX_ON)
+NUMBER_FIELD_LENGTH = 16
+LLM_CHECK_NOTICES = {
+    LlmCheckResult.OK: SettingsNotice.LLM_TEST_OK,
+    LlmCheckResult.NOT_CONFIGURED: SettingsNotice.LLM_TEST_SKIPPED,
+    LlmCheckResult.FAILED: SettingsNotice.LLM_TEST_FAILED,
+}
 
 HTTP_SEE_OTHER = 303
 HTTP_BAD_REQUEST = 400
@@ -200,22 +215,66 @@ def _settings_redirect(notice: SettingsNotice) -> RedirectResponse:
 
 @protected.get("/settings", response_class=HTMLResponse)
 async def settings_page(request: Request, notice: Annotated[SettingsNotice | None, Query()] = None) -> HTMLResponse:
-    """设置页：邮件收件地址与开关、SMTP 配置状态、最近的邮件发送记录。"""
+    """设置页：模型、邮件、Bark 的参数，以及最近的邮件发送记录。密钥只显示来源，不回显内容。"""
     context = get_context(request)
     return _render(
         request,
         "settings.html",
         {
-            "mail": await context.app_settings.get_mail_settings(),
+            "overview": await context.app_settings.overview(),
             "mail_logs": await context.app_settings.list_recent_mail_logs(),
-            "smtp_configured": is_smtp_configured(context.settings),
-            "smtp_host": context.settings.smtp_host,
-            "smtp_user": context.settings.smtp_user,
+            "smtp_securities": list(SmtpSecurity),
             "notice": notice,
-            "max_email_length": MAX_EMAIL_LENGTH,
+            "limits": {
+                "email": MAX_EMAIL_LENGTH,
+                "url": MAX_URL_LENGTH,
+                "hostname": MAX_HOSTNAME_LENGTH,
+                "model": MAX_MODEL_NAME_LENGTH,
+                "secret": MAX_SECRET_LENGTH,
+            },
             "nav": NavKey.SETTINGS,
         },
     )
+
+
+CheckboxField = Annotated[str, Form(max_length=CHECKBOX_LENGTH)]
+SecretField = Annotated[str, Form(max_length=MAX_SECRET_LENGTH)]
+
+
+@protected.post("/settings/llm")
+async def update_llm_settings(
+    request: Request,
+    csrf: CsrfField,
+    base_url: Annotated[str, Form(max_length=MAX_URL_LENGTH)],
+    model: Annotated[str, Form(max_length=MAX_MODEL_NAME_LENGTH)],
+    daily_budget_usd: Annotated[str, Form(max_length=NUMBER_FIELD_LENGTH)],
+    api_key: SecretField = "",
+    clear_api_key: CheckboxField = "",
+) -> RedirectResponse:
+    """保存模型设置。API Key 留空保持不变，勾选清除则删除看板上保存的 Key。"""
+    verify_csrf(request, csrf)
+    try:
+        form = LlmSettingsForm(
+            base_url=base_url,
+            model=model,
+            daily_budget_usd=daily_budget_usd,
+            api_key=api_key,
+            should_clear_api_key=clear_api_key == CHECKBOX_ON,
+        )
+    except ValidationError:
+        return _settings_redirect(SettingsNotice.INVALID)
+    await get_context(request).app_settings.update_llm_settings(form.to_update())
+    return _settings_redirect(SettingsNotice.SAVED)
+
+
+@protected.post("/settings/llm/test")
+async def test_llm(request: Request, csrf: CsrfField) -> RedirectResponse:
+    """用当前设置发一个极短的模型请求；有冷却时间。"""
+    verify_csrf(request, csrf)
+    if not test_llm_limiter.try_acquire():
+        return _settings_redirect(SettingsNotice.COOLDOWN)
+    result = await get_context(request).classify.check_connection()
+    return _settings_redirect(LLM_CHECK_NOTICES[result])
 
 
 @protected.post("/settings/mail")
@@ -223,7 +282,7 @@ async def update_mail_settings(
     request: Request,
     csrf: CsrfField,
     mail_to: Annotated[str, Form(max_length=MAX_EMAIL_LENGTH)] = "",
-    enabled: Annotated[str, Form(max_length=len(CHECKBOX_ON))] = "",
+    enabled: CheckboxField = "",
 ) -> RedirectResponse:
     """保存邮件收件地址与开关。"""
     verify_csrf(request, csrf)
@@ -235,17 +294,79 @@ async def update_mail_settings(
     return _settings_redirect(SettingsNotice.SAVED)
 
 
+@protected.post("/settings/smtp")
+async def update_smtp_settings(
+    request: Request,
+    csrf: CsrfField,
+    smtp_host: Annotated[str, Form(max_length=MAX_HOSTNAME_LENGTH)] = "",
+    smtp_port: Annotated[str, Form(max_length=NUMBER_FIELD_LENGTH)] = "",
+    smtp_security: Annotated[str, Form(max_length=MAX_HOSTNAME_LENGTH)] = "",
+    smtp_user: Annotated[str, Form(max_length=MAX_EMAIL_LENGTH)] = "",
+    smtp_password: SecretField = "",
+    clear_smtp_password: CheckboxField = "",
+) -> RedirectResponse:
+    """保存 SMTP 设置。授权码留空保持不变。"""
+    verify_csrf(request, csrf)
+    try:
+        form = SmtpSettingsForm(
+            host=smtp_host,
+            port=smtp_port,
+            security=smtp_security,
+            user=smtp_user,
+            password=smtp_password,
+            should_clear_password=clear_smtp_password == CHECKBOX_ON,
+        )
+    except ValidationError:
+        return _settings_redirect(SettingsNotice.INVALID)
+    await get_context(request).app_settings.update_smtp_settings(form.to_update())
+    return _settings_redirect(SettingsNotice.SAVED)
+
+
 @protected.post("/settings/mail/test")
 async def send_test_mail(request: Request, csrf: CsrfField) -> RedirectResponse:
     """给当前收件地址发一封测试邮件；有冷却时间，不能连续触发。"""
     verify_csrf(request, csrf)
     if not test_mail_limiter.try_acquire():
-        return _settings_redirect(SettingsNotice.TEST_COOLDOWN)
+        return _settings_redirect(SettingsNotice.COOLDOWN)
     context = get_context(request)
-    if await context.app_settings.current_recipient() is None or not context.notify.has_channel(NotifyChannel.EMAIL):
-        return _settings_redirect(SettingsNotice.TEST_SKIPPED)
+    is_ready = await context.app_settings.get_smtp_config() is not None
+    if not is_ready or await context.app_settings.current_recipient() is None:
+        return _settings_redirect(SettingsNotice.MAIL_TEST_SKIPPED)
     is_sent = await context.notify.send_test(NotifyChannel.EMAIL)
-    return _settings_redirect(SettingsNotice.TEST_SENT if is_sent else SettingsNotice.TEST_FAILED)
+    return _settings_redirect(SettingsNotice.MAIL_TEST_SENT if is_sent else SettingsNotice.MAIL_TEST_FAILED)
+
+
+@protected.post("/settings/bark")
+async def update_bark_settings(
+    request: Request,
+    csrf: CsrfField,
+    bark_server: Annotated[str, Form(max_length=MAX_URL_LENGTH)],
+    bark_key: SecretField = "",
+    clear_bark_key: CheckboxField = "",
+) -> RedirectResponse:
+    """保存 Bark 设置。设备 key 留空保持不变。"""
+    verify_csrf(request, csrf)
+    try:
+        form = BarkSettingsForm(
+            server=bark_server, device_key=bark_key, should_clear_device_key=clear_bark_key == CHECKBOX_ON
+        )
+    except ValidationError:
+        return _settings_redirect(SettingsNotice.INVALID)
+    await get_context(request).app_settings.update_bark_settings(form.to_update())
+    return _settings_redirect(SettingsNotice.SAVED)
+
+
+@protected.post("/settings/bark/test")
+async def send_test_bark(request: Request, csrf: CsrfField) -> RedirectResponse:
+    """发一条 Bark 测试推送；有冷却时间。"""
+    verify_csrf(request, csrf)
+    if not test_bark_limiter.try_acquire():
+        return _settings_redirect(SettingsNotice.COOLDOWN)
+    context = get_context(request)
+    if await context.app_settings.get_bark_config() is None:
+        return _settings_redirect(SettingsNotice.BARK_TEST_SKIPPED)
+    is_sent = await context.notify.send_test(NotifyChannel.BARK)
+    return _settings_redirect(SettingsNotice.BARK_TEST_SENT if is_sent else SettingsNotice.BARK_TEST_FAILED)
 
 
 router.include_router(protected)

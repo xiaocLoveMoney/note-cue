@@ -2,8 +2,10 @@
 
 import json
 import logging
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from decimal import ROUND_CEILING, Decimal
+from enum import StrEnum
 from zoneinfo import ZoneInfo
 
 from pydantic import ValidationError
@@ -22,7 +24,7 @@ from note_cue.consts.llm_consts import (
 from note_cue.consts.time_consts import LLM_DATETIME_FORMAT
 from note_cue.dao import feedback_dao, llm_usage_dao
 from note_cue.dao.database import SessionFactory
-from note_cue.manager.llm_client import JsonCompleter, LlmCompletion, LlmError
+from note_cue.manager.llm_client import JsonCompleter, LlmCompletion, LlmError, LlmNotConfiguredError
 from note_cue.model.orm import Feedback, LlmUsage
 from note_cue.model.schemas import Candidate, LlmJudgement, ProfileConfig
 from note_cue.service.sanitizer import mask_text
@@ -32,6 +34,21 @@ logger = logging.getLogger(__name__)
 FAILURE_BUDGET_EXCEEDED = "今日模型费用已达上限，未调用模型"
 FAILURE_INVALID_OUTPUT = "模型多次返回空白或无效 JSON"
 FAILURE_REQUEST = "模型调用失败"
+FAILURE_NOT_CONFIGURED = "未配置模型 API Key，未调用模型"
+PING_SYSTEM_PROMPT = '你在做连通性测试。只返回一个 JSON 对象，例如 {"ok": true}。'
+PING_USER_PROMPT = "ping，请返回 json"
+
+BudgetProvider = Callable[[], Awaitable[Decimal]]
+
+
+class LlmCheckResult(StrEnum):
+    """模型连通性测试结果。"""
+
+    OK = "ok"
+    NOT_CONFIGURED = "not_configured"
+    FAILED = "failed"
+
+
 NONE_TEXT = "（无）"
 
 SYSTEM_PROMPT_TEMPLATE = """你是一名帮用户整理 QQ 群通知的助手。\
@@ -151,6 +168,7 @@ class ClassifyService:
         profile: ProfileConfig,
         daily_budget_usd: Decimal,
         tz: ZoneInfo,
+        budget_provider: BudgetProvider | None = None,
     ) -> None:
         """
         Args:
@@ -159,12 +177,18 @@ class ClassifyService:
             profile: 个人画像。
             daily_budget_usd: 每日费用上限，达到后不再调用模型。
             tz: 本地时区。
+            budget_provider: 返回当前费用上限；提供时优先于 ``daily_budget_usd``，用于看板上的修改即时生效。
         """
         self._session_factory = session_factory
         self._completer = completer
         self._profile = profile
-        self._budget_micro_usd = int(daily_budget_usd * MICRO_USD_PER_USD)
+        self._daily_budget_usd = daily_budget_usd
+        self._budget_provider = budget_provider
         self._tz = tz
+
+    async def _budget_micro_usd(self) -> int:
+        budget = await self._budget_provider() if self._budget_provider else self._daily_budget_usd
+        return int(budget * MICRO_USD_PER_USD)
 
     async def classify(self, candidate: Candidate) -> ClassifyOutcome:
         """判断一个候选。不抛出模型相关异常，失败时返回带原因的降级结果。
@@ -177,7 +201,7 @@ class ClassifyService:
         async with self._session_factory() as session:
             spent = (await llm_usage_dao.summarize_day(session, today)).cost_micro_usd
             feedbacks = await feedback_dao.list_recent(session, FEW_SHOT_LIMIT)
-        if spent >= self._budget_micro_usd:
+        if spent >= await self._budget_micro_usd():
             logger.warning("llm daily budget reached, spent_micro_usd=%d", spent)
             return ClassifyOutcome(None, FAILURE_BUDGET_EXCEEDED)
 
@@ -187,6 +211,9 @@ class ClassifyService:
         for attempt in range(1, MAX_CLASSIFY_ATTEMPTS + 1):
             try:
                 completion = await self._completer.complete_json(system_prompt, user_prompt)
+            except LlmNotConfiguredError:
+                logger.warning("llm api key is not configured, item saved without judgement")
+                return ClassifyOutcome(None, FAILURE_NOT_CONFIGURED)
             except LlmError as e:
                 logger.warning("llm call failed, attempt=%d/%d: %s", attempt, MAX_CLASSIFY_ATTEMPTS, e)
                 failure = FAILURE_REQUEST
@@ -198,6 +225,27 @@ class ClassifyService:
             logger.warning("llm returned invalid json, attempt=%d/%d", attempt, MAX_CLASSIFY_ATTEMPTS)
             failure = FAILURE_INVALID_OUTPUT
         return ClassifyOutcome(None, failure)
+
+    async def check_connection(self) -> LlmCheckResult:
+        """用一个极短的请求测试模型是否可用，并记录用量。不抛出模型相关异常。
+
+        Raises:
+            DAOError: 记录用量失败。
+        """
+        try:
+            completion = await self._completer.complete_json(PING_SYSTEM_PROMPT, PING_USER_PROMPT)
+        except LlmNotConfiguredError:
+            return LlmCheckResult.NOT_CONFIGURED
+        except LlmError as e:
+            logger.warning("llm connection check failed: %s", e)
+            return LlmCheckResult.FAILED
+        try:
+            json.loads(completion.content)
+            is_valid = True
+        except json.JSONDecodeError:
+            is_valid = False
+        await self._record_usage(completion, day_key(now_millis(), self._tz), is_success=is_valid)
+        return LlmCheckResult.OK if is_valid else LlmCheckResult.FAILED
 
     async def _record_usage(self, completion: LlmCompletion, today: str, is_success: bool) -> None:
         usage = LlmUsage(

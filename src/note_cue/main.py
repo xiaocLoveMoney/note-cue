@@ -1,6 +1,7 @@
 """主程序：迁移数据库，启动 OneBot 监听、定时任务与 Web 看板。
 
-运行：``python -m note_cue.main``。所有配置来自环境变量 / .env，见 .env.example。
+运行：``python -m note_cue.main``。启动配置来自环境变量 / .env（见 .env.example）；
+模型、邮件、Bark 等参数也可以在看板「设置」页修改，修改后立即生效。
 """
 
 import asyncio
@@ -39,7 +40,6 @@ async def run(settings: Settings) -> None:
     """运行直到 Web 服务退出（Ctrl+C / SIGTERM）。
 
     Raises:
-        MissingConfigError: 未配置 DEEPSEEK_API_KEY。
         ConfigFileError: 画像或群分级文件格式错误。
     """
     await upgrade_to_head(settings.database_url)

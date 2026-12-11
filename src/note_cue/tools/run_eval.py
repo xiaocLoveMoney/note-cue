@@ -17,10 +17,13 @@ from note_cue.config_loader import load_profile
 from note_cue.consts.llm_consts import MICRO_USD_PER_USD
 from note_cue.dao import llm_usage_dao
 from note_cue.dao.database import create_engine, create_session_factory
-from note_cue.manager.llm_client import LlmClient
+from note_cue.dao.migration import upgrade_to_head
+from note_cue.manager.llm_client import LlmClient, LlmConfig
+from note_cue.manager.secret_box import SecretBox
 from note_cue.model.orm import Base
 from note_cue.model.schemas import Candidate
 from note_cue.service.classify_service import ClassifyService
+from note_cue.service.settings_service import SettingsService
 
 logger = logging.getLogger(__name__)
 
@@ -28,7 +31,7 @@ DEFAULT_CASES_PATH = Path("tests/eval/cases.jsonl")
 DEFAULT_PROFILE_PATH = Path("config/profile.example.yaml")
 EVAL_SENDER_ID = 0
 EVAL_GROUP_ID = 0
-EXIT_MISSING_KEY = "DEEPSEEK_API_KEY 未配置，无法运行评测"
+EXIT_MISSING_KEY = "未配置模型 API Key（看板「设置」页或 .env 的 DEEPSEEK_API_KEY），无法运行评测"
 
 
 @dataclass(slots=True)
@@ -76,17 +79,28 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+async def load_llm_config(settings: Settings) -> LlmConfig:
+    """读取与主程序相同的模型配置：看板上保存的值优先，否则用环境变量。"""
+    await upgrade_to_head(settings.database_url)
+    engine = create_engine(settings.database_url)
+    try:
+        box = SecretBox(settings.session_secret.get_secret_value())
+        return await SettingsService(create_session_factory(engine), settings, box).get_llm_config()
+    finally:
+        await engine.dispose()
+
+
 async def main(argv: list[str] | None = None) -> int:
     """评测入口，返回进程退出码。"""
     args = parse_args(argv)
     settings = Settings()
-    api_key = settings.deepseek_api_key.get_secret_value()
-    if not api_key:
+    llm_config = await load_llm_config(settings)
+    if not llm_config.api_key:
         logger.error(EXIT_MISSING_KEY)
         return 1
     cases = [json.loads(line) for line in args.cases.read_text(encoding="utf-8").splitlines() if line.strip()]
     profile = load_profile(args.profile)
-    client = LlmClient(api_key, settings.deepseek_base_url, settings.deepseek_model)
+    client = LlmClient(llm_config.api_key, llm_config.base_url, llm_config.model)
     counts = EvalCounts()
     with tempfile.TemporaryDirectory() as tmp:
         engine = create_engine(f"sqlite+aiosqlite:///{Path(tmp) / 'eval.db'}")

@@ -5,9 +5,11 @@ from email import message_from_bytes, policy
 from zoneinfo import ZoneInfo
 
 from note_cue.clock import now_millis
+from note_cue.config import Settings
 from note_cue.consts.item_consts import Urgency
 from note_cue.consts.notify_consts import NotifyKind, SmtpSecurity
 from note_cue.manager.notifier import EmailNotifier, NotifyError, NotifyMessage, SmtpConfig
+from note_cue.manager.secret_box import SecretBox
 from note_cue.model.orm import NoticeItem, RawMessage
 from note_cue.service.notify_service import format_item_mail, mail_subject
 from note_cue.service.settings_service import SettingsService
@@ -111,8 +113,11 @@ async def test_email_notifier_delivers_to_current_recipient() -> None:
         return recipient[0]
 
     async with FakeSmtpServer() as server:
-        config = SmtpConfig("127.0.0.1", server.port, SENDER, "", SmtpSecurity.PLAIN)
-        notifier = EmailNotifier(config, provider)
+
+        async def smtp() -> SmtpConfig | None:
+            return SmtpConfig("127.0.0.1", server.port, SENDER, "", SmtpSecurity.PLAIN)
+
+        notifier = EmailNotifier(smtp, provider)
         message = NotifyMessage(
             title="【新通知】班会",
             body="短正文",
@@ -142,7 +147,11 @@ async def test_email_notifier_reports_connection_failure() -> None:
 
     async with FakeSmtpServer() as server:
         closed_port = server.port
-    notifier = EmailNotifier(SmtpConfig("127.0.0.1", closed_port, SENDER, "", SmtpSecurity.PLAIN), provider)
+
+    async def smtp() -> SmtpConfig | None:
+        return SmtpConfig("127.0.0.1", closed_port, SENDER, "", SmtpSecurity.PLAIN)
+
+    notifier = EmailNotifier(smtp, provider)
     try:
         await notifier.send(NotifyMessage("t", "b", NotifyKind.TEST))
         raise AssertionError("expected NotifyError")
@@ -151,7 +160,8 @@ async def test_email_notifier_reports_connection_failure() -> None:
 
 
 async def test_settings_service_fallback_update_and_disable(session_factory) -> None:
-    service = SettingsService(session_factory, "env@example.com")
+    env = Settings(_env_file=None, mail_to="env@example.com")
+    service = SettingsService(session_factory, env, SecretBox("k" * 32))
     assert await service.current_recipient() == "env@example.com"
     await service.update_mail_settings("new@example.com", True)
     assert await service.current_recipient() == "new@example.com"

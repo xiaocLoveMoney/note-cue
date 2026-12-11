@@ -15,7 +15,8 @@ from note_cue.clock import now_millis
 from note_cue.config import Settings
 from note_cue.consts.group_consts import GroupTier
 from note_cue.consts.item_consts import FeedbackVerdict, ItemCategory, ItemStatus, Urgency
-from note_cue.consts.notify_consts import NotifyChannel, NotifyKind, NotifyResult
+from note_cue.consts.notify_consts import NotifyChannel, NotifyKind, NotifyResult, SmtpSecurity
+from note_cue.consts.setting_consts import SecretSource
 from note_cue.consts.time_consts import MILLIS_PER_DAY
 from note_cue.consts.web_consts import ItemSortField
 from note_cue.labels import KIND_LABELS, LABELS, SORT_LABELS, kind_label, label, sort_label
@@ -30,6 +31,8 @@ XSS_TEXT = "<script>alert(1)</script> 周五晚7点直播"
 INLINE_SCRIPT_PATTERN = re.compile(r"<script(?![^>]*\bsrc=)[^>]*>")
 INLINE_STYLE_PATTERN = re.compile(r"<style|\sstyle=|\son[a-z]+=")
 PAGES = ("/", "/groups", "/settings")
+SMTP_USER = "sender@example.com"
+EXTERNAL_RESOURCE_PATTERN = re.compile(r"""(?:src|href|action)=["']?(?:https?:)?//""")
 
 
 def _settings(tmp_path: Path, **overrides) -> Settings:
@@ -51,8 +54,9 @@ def mail_notifier() -> RecordingNotifier:
 
 @pytest.fixture
 async def web(tmp_path: Path, mail_notifier: RecordingNotifier, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(dashboard_routes, "test_mail_limiter", CooldownLimiter(60))
-    settings = _settings(tmp_path, mail_to="env@example.com")
+    for name in ("test_mail_limiter", "test_bark_limiter", "test_llm_limiter"):
+        monkeypatch.setattr(dashboard_routes, name, CooldownLimiter(60))
+    settings = _settings(tmp_path, mail_to="env@example.com", smtp_host="smtp.example.com", smtp_user=SMTP_USER)
     context = build_context(settings, completer=ScriptedCompleter(["{}"]), notifiers=[mail_notifier])
     async with context.engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
@@ -205,7 +209,7 @@ async def test_weak_secrets_rejected(tmp_path: Path) -> None:
 
 def test_label_tables_have_no_colliding_values() -> None:
     # StrEnum 的值相同就是同一个字典键：同一张表里出现重名会悄悄互相覆盖
-    general = [GroupTier, ItemStatus, Urgency, ItemCategory, FeedbackVerdict, NotifyResult]
+    general = [GroupTier, ItemStatus, Urgency, ItemCategory, FeedbackVerdict, NotifyResult, SecretSource, SmtpSecurity]
     values = [member.value for enum in general for member in enum]
     assert len(values) == len(set(values)) == len(LABELS)
     assert set(KIND_LABELS) == set(NotifyKind) and set(SORT_LABELS) == set(ItemSortField)
@@ -224,7 +228,7 @@ async def test_pages_follow_strict_csp(web) -> None:
         # 策略不允许内联脚本、内联样式和事件属性，页面里也不能出现
         assert INLINE_SCRIPT_PATTERN.search(page) is None, path
         assert INLINE_STYLE_PATTERN.search(page) is None, path
-        assert "https://" not in page and "http://" not in page, path
+        assert EXTERNAL_RESOURCE_PATTERN.search(page) is None, path
     for asset in ("app.css", "app.js", "theme-init.js", "protokit/tokens.css", "protokit/components.css"):
         assert (await client.get(f"/static/{asset}")).status_code == 200, asset
 
@@ -234,7 +238,7 @@ async def test_mail_settings_validation_and_save(web) -> None:
     assert (await client.get("/settings")).headers["location"] == "/login"
     await _login(client)
     page = (await client.get("/settings")).text
-    assert 'value="env@example.com"' in page and "未配置" in page
+    assert 'value="env@example.com"' in page and "可用" in page and SMTP_USER in page
     rejected = await client.post("/settings/mail", data={"csrf_token": "x", "mail_to": "a@example.com"})
     assert rejected.status_code == 403
     token = await _csrf(client, "/settings")
@@ -263,9 +267,9 @@ async def test_test_mail_is_rate_limited(web, mail_notifier: RecordingNotifier) 
     token = await _csrf(client, "/settings")
     assert (await client.post("/settings/mail/test", data={"csrf_token": "x"})).status_code == 403
     first = await client.post("/settings/mail/test", data={"csrf_token": token})
-    assert first.headers["location"] == "/settings?notice=test_sent"
+    assert first.headers["location"] == "/settings?notice=mail_test_sent"
     second = await client.post("/settings/mail/test", data={"csrf_token": token})
-    assert second.headers["location"] == "/settings?notice=test_cooldown"
+    assert second.headers["location"] == "/settings?notice=cooldown"
     assert [message.kind for message in mail_notifier.messages] == [NotifyKind.TEST]
     page = (await client.get("/settings")).text
     assert "测试邮件" in page and "成功" in page
@@ -277,4 +281,4 @@ async def test_test_mail_skipped_without_recipient(web, mail_notifier: Recording
     await context.app_settings.update_mail_settings("", True)
     token = await _csrf(client, "/settings")
     response = await client.post("/settings/mail/test", data={"csrf_token": token})
-    assert response.headers["location"] == "/settings?notice=test_skipped" and mail_notifier.messages == []
+    assert response.headers["location"] == "/settings?notice=mail_test_skipped" and mail_notifier.messages == []

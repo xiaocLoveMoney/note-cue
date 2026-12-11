@@ -24,10 +24,16 @@ class SettingsNotice(StrEnum):
 
     SAVED = "saved"
     INVALID = "invalid"
-    TEST_SENT = "test_sent"
-    TEST_SKIPPED = "test_skipped"
-    TEST_FAILED = "test_failed"
-    TEST_COOLDOWN = "test_cooldown"
+    COOLDOWN = "cooldown"
+    MAIL_TEST_SENT = "mail_test_sent"
+    MAIL_TEST_SKIPPED = "mail_test_skipped"
+    MAIL_TEST_FAILED = "mail_test_failed"
+    BARK_TEST_SENT = "bark_test_sent"
+    BARK_TEST_SKIPPED = "bark_test_skipped"
+    BARK_TEST_FAILED = "bark_test_failed"
+    LLM_TEST_OK = "llm_test_ok"
+    LLM_TEST_SKIPPED = "llm_test_skipped"
+    LLM_TEST_FAILED = "llm_test_failed"
 
 
 DEFAULT_PAGE_SIZE = 20
@@ -47,8 +53,8 @@ LOGIN_LOCK_SECONDS = 300
 LOGIN_TRACKED_CLIENTS_LIMIT = 1024
 """登录失败计数表的容量上限，防止伪造大量来源撑爆内存。"""
 
-TEST_MAIL_COOLDOWN_SECONDS = 60
-"""两次测试邮件之间的最小间隔，防止被当作发信接口滥用。"""
+TEST_ACTION_COOLDOWN_SECONDS = 60
+"""测试邮件、测试推送、测试模型连接各自两次之间的最小间隔，防止被当作发信 / 计费接口滥用。"""
 CHECKBOX_ON = "on"
 """浏览器提交已勾选复选框时的默认值。"""
 

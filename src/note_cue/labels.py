@@ -2,7 +2,8 @@
 
 from note_cue.consts.group_consts import GroupTier
 from note_cue.consts.item_consts import FeedbackVerdict, ItemCategory, ItemStatus, Urgency
-from note_cue.consts.notify_consts import NotifyKind, NotifyResult
+from note_cue.consts.notify_consts import NotifyKind, NotifyResult, SmtpSecurity
+from note_cue.consts.setting_consts import SecretSource
 from note_cue.consts.web_consts import ItemSortField
 
 LABELS: dict[str, str] = {
@@ -28,6 +29,13 @@ LABELS: dict[str, str] = {
     FeedbackVerdict.CORRECTED: "已纠正",
     NotifyResult.SENT: "成功",
     NotifyResult.FAILED: "失败",
+    SecretSource.DASHBOARD: "已在看板设置",
+    SecretSource.ENV: "来自 .env",
+    SecretSource.UNSET: "未设置",
+    SecretSource.UNREADABLE: "无法解密，请重填",
+    SmtpSecurity.SSL: "SSL（通常 465 端口）",
+    SmtpSecurity.STARTTLS: "STARTTLS（通常 587 端口）",
+    SmtpSecurity.PLAIN: "不加密（仅本机调试）",
 }
 KIND_LABELS: dict[str, str] = {
     NotifyKind.IMMEDIATE: "即时推送",

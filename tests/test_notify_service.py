@@ -7,7 +7,7 @@ from note_cue.clock import now_millis
 from note_cue.consts.item_consts import ItemStatus, Urgency
 from note_cue.consts.notify_consts import NotifyChannel, NotifyKind, NotifyResult
 from note_cue.consts.time_consts import MILLIS_PER_HOUR
-from note_cue.manager.notifier import BarkNotifier, NotifyError, NotifyMessage
+from note_cue.manager.notifier import BarkConfig, BarkNotifier, NotifyError, NotifyMessage
 from note_cue.model.orm import NoticeItem, NotificationLog
 from note_cue.service.notify_service import NotifyService
 
@@ -95,15 +95,24 @@ async def test_bark_payload() -> None:
         return httpx.Response(200, json={"code": 200})
 
     client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    notifier = BarkNotifier("https://bark.example/", "device-key", client)
-    await notifier.send(NotifyMessage("标题", "正文", NotifyKind.IMMEDIATE, is_urgent=True))
+    config: list[BarkConfig | None] = [BarkConfig("https://bark.example/", "device-key")]
+
+    async def provider() -> BarkConfig | None:
+        return config[0]
+
+    notifier = BarkNotifier(provider, client)
+    assert await notifier.send(NotifyMessage("标题", "正文", NotifyKind.IMMEDIATE, is_urgent=True)) is True
     assert captured["url"] == "https://bark.example/push"
     assert '"device_key":"device-key"' in captured["json"].replace(" ", "")
     assert "timeSensitive" in captured["json"]
 
+    assert "device-key" not in repr(config[0])
+    # 看板上清除设备 key 后跳过发送
+    config[0] = None
+    assert await notifier.send(NotifyMessage("t", "b", NotifyKind.DIGEST)) is False
+    config[0] = BarkConfig("https://bark.example", "k")
     failing = BarkNotifier(
-        "https://bark.example",
-        "k",
+        provider,
         httpx.AsyncClient(transport=httpx.MockTransport(lambda _request: httpx.Response(500))),
     )
     try:

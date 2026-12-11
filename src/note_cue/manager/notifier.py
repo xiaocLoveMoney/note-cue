@@ -5,7 +5,7 @@ import re
 import smtplib
 import ssl
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from email.message import EmailMessage
 from typing import Protocol
 
@@ -73,20 +73,29 @@ class Notifier(Protocol):
         ...
 
 
+@dataclass(frozen=True, slots=True)
+class BarkConfig:
+    """Bark 连接参数。"""
+
+    server: str
+    device_key: str = field(repr=False)
+
+
+BarkConfigProvider = Callable[[], Awaitable[BarkConfig | None]]
+
+
 class BarkNotifier:
-    """Bark（iOS）推送，使用 bark-server V2 的 ``POST /push`` JSON 接口。"""
+    """Bark（iOS）推送，使用 bark-server V2 的 ``POST /push`` JSON 接口。配置每次发送前现取。"""
 
     channel = NotifyChannel.BARK
 
-    def __init__(self, server: str, device_key: str, client: httpx.AsyncClient | None = None) -> None:
+    def __init__(self, config: BarkConfigProvider, client: httpx.AsyncClient | None = None) -> None:
         """
         Args:
-            server: Bark 服务地址，如 ``https://api.day.app``。
-            device_key: 设备 key（来自环境变量）。
+            config: 返回当前 Bark 配置；返回 None 表示未配置。
             client: 可注入的 HTTP 客户端，便于测试。
         """
-        self._url = server.rstrip("/") + BARK_PUSH_PATH
-        self._device_key = device_key
+        self._config = config
         self._client = client or httpx.AsyncClient(timeout=HTTP_TIMEOUT_SECONDS)
 
     async def send(self, message: NotifyMessage) -> bool:
@@ -95,15 +104,18 @@ class BarkNotifier:
         Raises:
             NotifyError: 网络错误或服务端返回非 200。
         """
+        config = await self._config()
+        if config is None:
+            return False
         payload = {
-            "device_key": self._device_key,
+            "device_key": config.device_key,
             "title": message.title,
             "body": message.body,
             "group": BARK_GROUP,
             "level": BARK_LEVEL_TIME_SENSITIVE if message.is_urgent else BARK_LEVEL_ACTIVE,
         }
         try:
-            response = await self._client.post(self._url, json=payload)
+            response = await self._client.post(config.server.rstrip("/") + BARK_PUSH_PATH, json=payload)
         except httpx.HTTPError as e:
             raise NotifyError(f"bark request failed: {type(e).__name__}") from e
         if response.status_code != HTTP_OK:
@@ -125,19 +137,22 @@ class SmtpConfig:
     host: str
     port: int
     user: str
-    password: str
+    password: str = field(repr=False)
     security: SmtpSecurity = SmtpSecurity.SSL
 
 
+SmtpConfigProvider = Callable[[], Awaitable[SmtpConfig | None]]
+
+
 class EmailNotifier:
-    """SMTP 邮件推送。收件人每次发送前现取，看板上改了立即生效。"""
+    """SMTP 邮件推送。SMTP 配置与收件人每次发送前现取，看板上改了立即生效。"""
 
     channel = NotifyChannel.EMAIL
 
-    def __init__(self, config: SmtpConfig, recipient: RecipientProvider) -> None:
+    def __init__(self, config: SmtpConfigProvider, recipient: RecipientProvider) -> None:
         """
         Args:
-            config: SMTP 连接参数。
+            config: 返回当前 SMTP 配置；返回 None 表示未配置。
             recipient: 返回当前收件地址；返回 None 表示未配置或已关闭。
         """
         self._config = config
@@ -149,22 +164,24 @@ class EmailNotifier:
         Raises:
             NotifyError: 连接、登录或发送失败，或地址不合法。
         """
+        config = await self._config()
         mail_to = await self._recipient()
-        if mail_to is None:
+        if config is None or mail_to is None:
             return False
         try:
-            mail = self._build(message, mail_to)
-            await asyncio.to_thread(self._send_blocking, mail)
+            mail = self._build(message, config.user, mail_to)
+            await asyncio.to_thread(self._send_blocking, config, mail)
         except (smtplib.SMTPException, OSError, ValueError) as e:
             raise NotifyError(f"smtp send failed: {type(e).__name__}") from e
         return True
 
-    def _build(self, message: NotifyMessage, mail_to: str) -> EmailMessage:
+    @staticmethod
+    def _build(message: NotifyMessage, sender: str, mail_to: str) -> EmailMessage:
         # 主题里的事务标题来自模型输出，压掉换行等空白，避免邮件头注入
         subject = WHITESPACE_PATTERN.sub(" ", message.mail_subject or message.title).strip()
         mail = EmailMessage()
         mail["Subject"] = subject[:MAX_MAIL_SUBJECT_LENGTH]
-        mail["From"] = self._config.user
+        mail["From"] = sender
         mail["To"] = mail_to
         mail[MAIL_HEADER_KIND] = message.kind.value
         if message.item_id is not None:
@@ -172,17 +189,17 @@ class EmailNotifier:
         mail.set_content(message.mail_body or message.body)
         return mail
 
-    def _send_blocking(self, mail: EmailMessage) -> None:
-        config = self._config
-        with self._connect() as smtp:
+    @staticmethod
+    def _send_blocking(config: SmtpConfig, mail: EmailMessage) -> None:
+        with EmailNotifier._connect(config) as smtp:
             if config.security == SmtpSecurity.STARTTLS:
                 smtp.starttls(context=ssl.create_default_context())
             if config.password:
                 smtp.login(config.user, config.password)
             smtp.send_message(mail)
 
-    def _connect(self) -> smtplib.SMTP:
-        config = self._config
+    @staticmethod
+    def _connect(config: SmtpConfig) -> smtplib.SMTP:
         if config.security == SmtpSecurity.SSL:
             return smtplib.SMTP_SSL(
                 config.host, config.port, context=ssl.create_default_context(), timeout=SMTP_TIMEOUT_SECONDS

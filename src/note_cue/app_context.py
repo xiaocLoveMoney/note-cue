@@ -10,8 +10,9 @@ from note_cue.config import Settings
 from note_cue.config_loader import load_groups, load_profile
 from note_cue.consts.time_consts import MILLIS_PER_SECOND
 from note_cue.dao.database import SessionFactory, create_engine, create_session_factory
-from note_cue.manager.llm_client import JsonCompleter, LlmClient
-from note_cue.manager.notifier import BarkNotifier, EmailNotifier, Notifier, QQPrivateNotifier, SmtpConfig
+from note_cue.manager.llm_client import JsonCompleter, ReloadingLlmClient
+from note_cue.manager.notifier import BarkNotifier, EmailNotifier, Notifier, QQPrivateNotifier
+from note_cue.manager.secret_box import SecretBox
 from note_cue.service.calendar_service import CalendarService
 from note_cue.service.classify_service import ClassifyService
 from note_cue.service.dashboard_service import DashboardService
@@ -58,28 +59,18 @@ class AppContext:
         await self.engine.dispose()
 
 
-def is_smtp_configured(settings: Settings) -> bool:
-    """SMTP 主机与发件账号是否已在环境变量中配置。"""
-    return bool(settings.smtp_host and settings.smtp_user)
-
-
 def build_notifiers(settings: Settings, sync: SyncService, app_settings: SettingsService) -> list[Notifier]:
-    """按配置启用推送渠道；未配置的渠道跳过。邮件收件人由看板设置决定，发送时现取。"""
-    notifiers: list[Notifier] = []
-    if settings.bark_key.get_secret_value():
-        notifiers.append(BarkNotifier(settings.bark_server, settings.bark_key.get_secret_value()))
-    if is_smtp_configured(settings):
-        smtp = SmtpConfig(
-            host=settings.smtp_host,
-            port=settings.smtp_port,
-            user=settings.smtp_user,
-            password=settings.smtp_password.get_secret_value(),
-            security=settings.smtp_security,
-        )
-        notifiers.append(EmailNotifier(smtp, app_settings.current_recipient))
+    """创建推送渠道。Bark 与邮件总是注册，配置在看板「设置」页修改、发送时现取；未配置时跳过发送。
+
+    QQ 私聊会增加风控暴露，仍只由环境变量开启。
+    """
+    notifiers: list[Notifier] = [
+        BarkNotifier(app_settings.get_bark_config),
+        EmailNotifier(app_settings.get_smtp_config, app_settings.current_recipient),
+    ]
     if settings.qq_push_enabled and settings.qq_push_user_id:
         notifiers.append(QQPrivateNotifier(sync.send_private_message, settings.qq_push_user_id))
-    logger.info("notify channels enabled: %s", [notifier.channel.value for notifier in notifiers] or "none")
+    logger.info("notify channels registered: %s", [notifier.channel.value for notifier in notifiers])
     return notifiers
 
 
@@ -92,11 +83,10 @@ def build_context(
 
     Args:
         settings: 配置。
-        completer: 模型客户端；缺省按配置创建 DeepSeek 客户端。
+        completer: 模型客户端；缺省创建按看板设置（或环境变量）现取配置的 DeepSeek 客户端。
         notifiers: 推送渠道；缺省按配置创建。
 
     Raises:
-        MissingConfigError: 未提供模型客户端且未配置 DEEPSEEK_API_KEY。
         ConfigFileError: 画像或群分级文件格式错误。
     """
     tz = settings.tz
@@ -106,21 +96,19 @@ def build_context(
     session_factory = create_session_factory(engine)
     closers: list[Closer] = []
 
-    if completer is None:
-        api_key = settings.deepseek_api_key.get_secret_value()
-        if not api_key:
-            raise MissingConfigError("DEEPSEEK_API_KEY is not configured")
-        client = LlmClient(api_key, settings.deepseek_base_url, settings.deepseek_model)
-        closers.append(client.close)
-        completer = client
-
     ingest = IngestService(session_factory, profile, groups_config)
     sync = SyncService(ingest)
-    app_settings = SettingsService(session_factory, settings.mail_to)
+    app_settings = SettingsService(session_factory, settings, SecretBox(settings.session_secret.get_secret_value()))
+    if completer is None:
+        client = ReloadingLlmClient(app_settings.get_llm_config)
+        closers.append(client.close)
+        completer = client
     if notifiers is None:
         notifiers = build_notifiers(settings, sync, app_settings)
         closers.extend(notifier.close for notifier in notifiers if isinstance(notifier, BarkNotifier))
-    classify = ClassifyService(session_factory, completer, profile, settings.llm_daily_budget_usd, tz)
+    classify = ClassifyService(
+        session_factory, completer, profile, settings.llm_daily_budget_usd, tz, app_settings.get_daily_budget
+    )
     items = ItemService(session_factory, tz)
     notify = NotifyService(session_factory, notifiers, tz)
     pipeline = Pipeline(session_factory, classify, items, notify, settings.aggregate_window_seconds * MILLIS_PER_SECOND)

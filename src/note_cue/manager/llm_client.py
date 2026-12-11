@@ -1,6 +1,7 @@
 """DeepSeek 模型调用封装（OpenAI SDK 兼容接口）。"""
 
-from dataclasses import dataclass
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
 from typing import Protocol
 
 import openai
@@ -18,6 +19,22 @@ from note_cue.consts.llm_consts import (
 
 class LlmError(Exception):
     """模型调用失败（网络、鉴权、限流、服务端错误）。"""
+
+
+class LlmNotConfiguredError(LlmError):
+    """没有配置 API Key，未发起调用。"""
+
+
+@dataclass(frozen=True, slots=True)
+class LlmConfig:
+    """模型连接参数。``api_key`` 不参与 repr，打印对象不会泄露。"""
+
+    api_key: str = field(repr=False)
+    base_url: str
+    model: str
+
+
+LlmConfigProvider = Callable[[], Awaitable[LlmConfig]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,3 +113,46 @@ class LlmClient:
     async def close(self) -> None:
         """关闭底层 HTTP 连接。"""
         await self._client.close()
+
+
+class ReloadingLlmClient:
+    """每次调用前读取当前配置；看板上改了 Key、地址或模型后，下一次调用自动换用新客户端。"""
+
+    def __init__(self, provider: LlmConfigProvider) -> None:
+        """
+        Args:
+            provider: 返回当前模型配置。
+        """
+        self._provider = provider
+        self._config: LlmConfig | None = None
+        self._client: LlmClient | None = None
+        self.model = ""
+
+    async def complete_json(self, system_prompt: str, user_prompt: str) -> LlmCompletion:
+        """按当前配置调用模型。
+
+        Raises:
+            LlmNotConfiguredError: 没有配置 API Key。
+            LlmError: 调用失败。
+        """
+        client = await self._current_client()
+        return await client.complete_json(system_prompt, user_prompt)
+
+    async def _current_client(self) -> LlmClient:
+        config = await self._provider()
+        if not config.api_key:
+            raise LlmNotConfiguredError("llm api key is not configured")
+        if self._client is not None and config == self._config:
+            return self._client
+        if self._client is not None:
+            await self._client.close()
+        self._client = LlmClient(config.api_key, config.base_url, config.model)
+        self._config = config
+        self.model = config.model
+        return self._client
+
+    async def close(self) -> None:
+        """关闭当前客户端。"""
+        if self._client is not None:
+            await self._client.close()
+            self._client = None

@@ -9,6 +9,7 @@ from note_cue.app_context import AppContext
 from note_cue.clock import to_local
 from note_cue.consts.item_consts import ItemStatus, Urgency
 from note_cue.consts.notify_consts import NotifyResult
+from note_cue.consts.setting_consts import SecretSource
 from note_cue.consts.web_consts import DATETIME_DISPLAY_FORMAT, DATETIME_INPUT_FORMAT
 from note_cue.labels import kind_label, label, sort_label
 
@@ -26,6 +27,10 @@ BADGE_VARIANTS: dict[str, str] = {
     ItemStatus.CONFIRMED: "success",
     NotifyResult.SENT: "success",
     NotifyResult.FAILED: "destructive",
+    SecretSource.DASHBOARD: "success",
+    SecretSource.ENV: "secondary",
+    SecretSource.UNSET: "warning",
+    SecretSource.UNREADABLE: "destructive",
 }
 """枚举值对应的 ProtoKit 徽章样式；未列出的用描边样式。"""
 
