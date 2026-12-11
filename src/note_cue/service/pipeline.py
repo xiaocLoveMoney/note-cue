@@ -13,9 +13,10 @@ from note_cue.consts.notify_consts import EVERY_ITEM_CHANNELS, NotifyKind
 from note_cue.dao import group_dao, item_dao, raw_message_dao
 from note_cue.dao.database import SessionFactory
 from note_cue.model.orm import RawMessage
-from note_cue.model.schemas import Candidate
+from note_cue.model.schemas import Candidate, RelatedItem
 from note_cue.service.aggregate_service import aggregate, collect_conversation
 from note_cue.service.classify_service import ClassifyService
+from note_cue.service.correction_service import find_correction_target
 from note_cue.service.item_service import ItemService
 from note_cue.service.notify_service import NotifyService
 
@@ -124,8 +125,25 @@ class Pipeline:
                 if not (is_quiet or has_waited_too_long):
                     continue
                 candidate.discussion = conversation.discussion
+                candidate.related_item = await self._related_item(session, candidate, now)
                 ready.append(candidate)
         return ready
+
+    @staticmethod
+    async def _related_item(session: AsyncSession, candidate: Candidate, now: int) -> RelatedItem | None:
+        """候选可能在修改的已有事务：交给模型时带上它，模型判定是修改的话直接更新它而不是另建一条。"""
+        item = await find_correction_target(
+            session,
+            group_id=candidate.group_id,
+            sender_id=candidate.sender_id,
+            reply_to_message_id=candidate.reply_to_message_id,
+            text=candidate.text,
+            is_wording_trusted=not candidate.is_direct,
+            now=now,
+        )
+        if item is None:
+            return None
+        return RelatedItem(item.id, item.title, item.summary or "", item.start_at, item.deadline_at, item.location)
 
     async def _notify_change(self, item_id: int, change: UpsertChange) -> int:
         if change == UpsertChange.RESCHEDULED:

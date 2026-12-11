@@ -89,6 +89,8 @@ class LlmJudgement(BaseModel):
     location: str | None = Field(None, max_length=MAX_LOCATION_LENGTH)
     action_required: str | None = Field(None, max_length=MAX_ACTION_LENGTH)
     reason: str = Field("", max_length=MAX_REASON_LENGTH)
+    is_update: bool = False
+    """这条消息是在补充或修改 prompt 里给出的「可能相关的已有事务」。"""
 
     @field_validator("category", mode="before")
     @classmethod
@@ -123,6 +125,18 @@ class DiscussionLine:
     text: str
 
 
+@dataclass(frozen=True, slots=True)
+class RelatedItem:
+    """候选可能在补充或修改的已有事务，随候选一起交给模型判断。"""
+
+    item_id: int
+    title: str
+    summary: str
+    start_at: int | None
+    deadline_at: int | None
+    location: str | None
+
+
 @dataclass(slots=True)
 class Candidate:
     """聚合后的待判断候选：同群同发送者在时间窗内的连续消息。"""
@@ -137,6 +151,9 @@ class Candidate:
     is_at_me: bool
     group_note: str = ""
     reply_text: str = ""
+    reply_to_message_id: str | None = None
+    """候选首条消息回复的消息 id。"""
+    related_item: RelatedItem | None = None
     discussion: list[DiscussionLine] = field(default_factory=list)
     """同群其他人（以及发起人未被并入的发言）在这段对话里的讨论，可能修改了原通知。"""
     extra: dict[str, str] = field(default_factory=dict)

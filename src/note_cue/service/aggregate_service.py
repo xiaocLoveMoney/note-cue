@@ -78,6 +78,7 @@ def aggregate(
                 is_at_me=message.is_at_me,
                 group_note=group_notes.get(message.group_id, ""),
                 reply_text=reply_texts.get(message.reply_to_message_id or "", ""),
+                reply_to_message_id=message.reply_to_message_id,
             )
             result.append(candidate)
         open_candidates[key] = (candidate, message.is_announcement)

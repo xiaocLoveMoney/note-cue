@@ -25,13 +25,20 @@ class PrefilterResult(StrEnum):
     """交给模型判断是否相关。"""
     FOLLOW_UP = "follow_up"
     """本身会被丢弃，但同一发送者在聚合窗口内紧接着上一条待处理消息发出：作为补充说明并入同一候选。"""
+    CORRECTION = "correction"
+    """本身会被丢弃，但看起来在补充或修改一个已有的事务（回复了它的来源消息，或由发通知的人事后更正）。"""
     DROPPED_TIER = "dropped_tier"
     """群分级不需要这条消息。"""
     DROPPED_NOISE = "dropped_noise"
     """过短、纯表情、纯图片等闲聊。"""
 
 
-PENDING_RESULTS = (PrefilterResult.DIRECT, PrefilterResult.CANDIDATE, PrefilterResult.FOLLOW_UP)
+PENDING_RESULTS = (
+    PrefilterResult.DIRECT,
+    PrefilterResult.CANDIDATE,
+    PrefilterResult.FOLLOW_UP,
+    PrefilterResult.CORRECTION,
+)
 """需要交给流水线判断的预筛结果。"""
 AT_ALL_QQ = "all"
 GROUP_MESSAGE_TYPE = "group"

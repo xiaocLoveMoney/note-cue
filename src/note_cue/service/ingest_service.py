@@ -21,6 +21,7 @@ from note_cue.dao import group_dao, raw_message_dao, sync_cursor_dao
 from note_cue.dao.database import SessionFactory
 from note_cue.model.orm import NAME_LENGTH, GroupInfo, SyncCursor
 from note_cue.model.schemas import GroupsConfig, ParsedMessage, ProfileConfig
+from note_cue.service.correction_service import find_correction_target
 from note_cue.service.message_parser import parse_segments, segment_list
 from note_cue.service.prefilter_service import prefilter
 from note_cue.service.sanitizer import clean_display_name, mask_id
@@ -190,6 +191,8 @@ class IngestService:
         )
         if await self._is_follow_up(session, values):
             values["prefilter_result"] = PrefilterResult.FOLLOW_UP
+        elif await self._is_correction(session, values):
+            values["prefilter_result"] = PrefilterResult.CORRECTION
         raw_id = await raw_message_dao.insert_ignore_duplicate(session, values)
         if raw_id is not None:
             logger.info(
@@ -215,6 +218,25 @@ class IngestService:
         if previous is None or previous.is_processed or previous.prefilter_result not in PENDING_RESULTS:
             return False
         return values["sent_at"] - previous.sent_at <= self._follow_up_window_millis
+
+    @staticmethod
+    async def _is_correction(session: AsyncSession, values: dict[str, Any]) -> bool:
+        """被丢弃的消息若像是在修改一个进行中的事务，留给模型判断，而不是直接丢掉。
+
+        例：通知发出十分钟后，发通知的人又说一句「时间改到三点」，没有 @ 任何人。
+        """
+        if values["prefilter_result"] not in DROPPED_RESULTS or not values["plain_text"].strip():
+            return False
+        target = await find_correction_target(
+            session,
+            group_id=values["group_id"],
+            sender_id=values["sender_id"],
+            reply_to_message_id=values["reply_to_message_id"],
+            text=values["plain_text"],
+            is_wording_trusted=True,
+            now=now_millis(),
+        )
+        return target is not None
 
     def _row_values(
         self,

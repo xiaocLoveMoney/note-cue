@@ -1,6 +1,7 @@
 """推送编排：即时推送、改期通知、截止前提醒、每日摘要；按去重键保证幂等。"""
 
 import logging
+from collections import Counter
 from collections.abc import Collection, Sequence
 from datetime import timedelta
 from typing import Any
@@ -14,6 +15,8 @@ from note_cue.consts.notify_consts import (
     MAIL_KIND_LABEL,
     MAIL_SUBJECT_TAG,
     MAX_ERROR_TEXT_LENGTH,
+    MAX_NOTIFY_ATTEMPTS,
+    NOTIFY_RETRY_WINDOW_HOURS,
     REMINDER_LEAD_HOURS,
     NotifyChannel,
     NotifyKind,
@@ -46,6 +49,8 @@ TITLE_PREFIX = {
 DIGEST_TITLE = "【今日通知摘要】{count} 条"
 DIGEST_MAIL_TITLE = "{count} 条"
 URGENT_KINDS = (NotifyKind.IMMEDIATE, NotifyKind.RESCHEDULED, NotifyKind.REMINDER)
+RETRIED_KINDS = (NotifyKind.IMMEDIATE, NotifyKind.RESCHEDULED)
+"""只发一次的推送类型；提醒和摘要由各自的定时任务反复尝试，不需要补发。"""
 MAIL_SOURCES_HEADING = "--- 来源消息（已脱敏）---"
 MAIL_ANNOUNCEMENT_MARK = "群公告"
 MAIL_MESSAGE_MARK = "群消息"
@@ -188,6 +193,25 @@ class NotifyService:
             sent += await self.notify_item(item.id, NotifyKind.REMINDER)
         return sent
 
+    async def retry_failed(self) -> int:
+        """重发近期失败的即时 / 改期推送；同一条在同一渠道最多尝试 ``MAX_NOTIFY_ATTEMPTS`` 次。
+
+        已成功补发过的由去重键挡住，不会重复发送。
+
+        Returns:
+            本次补发成功的推送数。
+        """
+        since = now_millis() - NOTIFY_RETRY_WINDOW_HOURS * MILLIS_PER_HOUR
+        async with self._session_factory() as session:
+            failures = await notification_dao.list_failed_since(session, since, RETRIED_KINDS)
+        attempts = Counter((log.item_id, log.kind, log.channel) for log in failures)
+        sent = 0
+        for (item_id, kind, channel), failed_count in attempts.items():
+            if item_id is None or failed_count >= MAX_NOTIFY_ATTEMPTS:
+                continue
+            sent += await self.notify_item(item_id, NotifyKind(kind), (NotifyChannel(channel),))
+        return sent
+
     async def send_digest(self) -> int:
         """发送过去 24 小时新增的摘要级事务。每天每个渠道最多一次。
 
@@ -277,7 +301,7 @@ class NotifyService:
                 )
                 result, error = NotifyResult.FAILED, str(e)[:MAX_ERROR_TEXT_LENGTH]
             now = now_millis()
-            # 失败记录使用带时间的键，不占用去重键，下次还会重试
+            # 失败记录使用带时间的键，不占用去重键，retry_failed 才能补发
             stored_key = dedup_key if result == NotifyResult.SENT else f"{dedup_key}:failed:{now}"
             log = NotificationLog(
                 dedup_key=stored_key,
