@@ -30,11 +30,13 @@ from note_cue.dao import item_dao
 from note_cue.dao.database import SessionFactory
 from note_cue.model.orm import NoticeItem
 from note_cue.model.schemas import Candidate
+from note_cue.service.aggregate_service import render_discussion
 from note_cue.service.classify_service import ClassifyOutcome
 from note_cue.service.sanitizer import mask_text
 
 logger = logging.getLogger(__name__)
 
+DISCUSSION_SEPARATOR = "\n--- 群内讨论 ---\n"
 _NORMALIZE_PATTERN = re.compile(r"[\s\W_]+", re.UNICODE)
 
 
@@ -148,7 +150,7 @@ class ItemService:
 
     def _build_draft(self, candidate: Candidate, outcome: ClassifyOutcome, now: int) -> NoticeItem:
         judgement = outcome.judgement
-        masked_text = mask_text(candidate.text)
+        masked_text = mask_text(_source_text(candidate, self._tz))
         if judgement is None:
             return NoticeItem(
                 title=masked_text[:FALLBACK_TITLE_LENGTH] or "（无文本）",
@@ -249,8 +251,16 @@ class ItemService:
         return best
 
     async def _attach(self, session: AsyncSession, item: NoticeItem, candidate: Candidate, now: int) -> None:
-        for raw_id in candidate.raw_message_ids:
+        discussion_ids = [line.raw_message_id for line in candidate.discussion]
+        for raw_id in [*candidate.raw_message_ids, *discussion_ids]:
             await item_dao.add_source(session, item.id, raw_id, now)
+
+
+def _source_text(candidate: Candidate, tz: ZoneInfo) -> str:
+    """事务原文：候选消息，附群内讨论（反馈纠错时作为 few-shot 原文，需要看到讨论才能理解结论）。"""
+    if not candidate.discussion:
+        return candidate.text
+    return f"{candidate.text}{DISCUSSION_SEPARATOR}{render_discussion(candidate.discussion, tz)}"
 
 
 def judgement_category(outcome: ClassifyOutcome) -> ItemCategory | None:

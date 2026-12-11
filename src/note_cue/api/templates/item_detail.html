@@ -33,13 +33,13 @@
     <section class="pk-card">
       <div class="pk-card-header">
         <h2 class="pk-card-title">来源消息</h2>
-        <div class="pk-card-description">共 {{ item.sources | length }} 条。群号与发送者只显示尾号。</div>
+        <div class="pk-card-description">共 {{ item.sources | length }} 条。没有群名或昵称时只显示号码尾号。</div>
       </div>
       <div class="pk-card-content">
         <ul class="source-list">
         {% for source in item.sources | sort(attribute='raw_message.sent_at') %}
           <li>
-            <div class="source-meta numeric">{{ source.raw_message.sent_at | display_time }} · 群 {{ source.raw_message.group_id | mask_id }} · 发送者 {{ source.raw_message.sender_id | mask_id }}{% if source.raw_message.is_announcement %} · 群公告{% endif %}</div>
+            <div class="source-meta numeric">{{ source.raw_message.sent_at | display_time }} · {{ detail.group_names.get(source.raw_message.group_id) or ('群 ' ~ (source.raw_message.group_id | mask_id)) }} · {{ source.raw_message.sender_name or (source.raw_message.sender_id | mask_id) }}{% if source.raw_message.is_announcement %} · 群公告{% endif %}</div>
             <pre class="source-text">{{ source.raw_message.plain_text }}</pre>
           </li>
         {% endfor %}

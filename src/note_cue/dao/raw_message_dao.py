@@ -57,6 +57,25 @@ async def get_latest_from_sender(
 
 
 @wrap_dao_errors
+async def list_group_messages_between(
+    session: AsyncSession, group_id: int, sent_from: int, sent_to: int, limit: int
+) -> list[RawMessage]:
+    """某群在时间段内（含两端）的非公告消息，不论预筛结果，按发送时间升序。"""
+    statement = (
+        select(RawMessage)
+        .where(
+            RawMessage.group_id == group_id,
+            RawMessage.is_announcement.is_(False),
+            RawMessage.sent_at >= sent_from,
+            RawMessage.sent_at <= sent_to,
+        )
+        .order_by(RawMessage.sent_at, RawMessage.id)
+        .limit(limit)
+    )
+    return list(await session.scalars(statement))
+
+
+@wrap_dao_errors
 async def list_pending(session: AsyncSession, sent_before: int, limit: int) -> list[RawMessage]:
     """列出未处理且需要判断的消息，按发送时间升序。
 

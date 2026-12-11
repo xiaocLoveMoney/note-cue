@@ -1,12 +1,26 @@
-"""上下文聚合：把同群同发送者在时间窗内的连续消息合并为一个候选。"""
+"""上下文聚合：把同群同发送者在时间窗内的连续消息合并为一个候选，并收集候选所在的群内讨论。"""
 
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from zoneinfo import ZoneInfo
 
-from note_cue.consts.message_consts import MAX_CANDIDATE_TEXT_LENGTH, PrefilterResult
+from note_cue.clock import to_local
+from note_cue.consts.message_consts import (
+    DUPLICATE_DISCUSSION_NOTE,
+    MAX_CANDIDATE_TEXT_LENGTH,
+    MAX_DISCUSSION_MESSAGES,
+    MAX_DISCUSSION_TEXT_LENGTH,
+    SPEAKER_INITIATOR,
+    SPEAKER_LETTERS,
+    SPEAKER_MEMBER_PREFIX,
+    PrefilterResult,
+)
 from note_cue.model.orm import RawMessage
-from note_cue.model.schemas import Candidate
+from note_cue.model.schemas import Candidate, DiscussionLine
+from note_cue.service.prefilter_service import discussion_key, is_discussion_noise
 
 MESSAGE_SEPARATOR = "\n"
+DISCUSSION_TIME_FORMAT = "%H:%M"
 
 
 def _can_extend(candidate: Candidate, message: RawMessage, window_millis: int, last_was_announcement: bool) -> bool:
@@ -66,3 +80,105 @@ def aggregate(
             result.append(candidate)
         open_candidates[key] = (candidate, message.is_announcement)
     return result
+
+
+@dataclass(frozen=True, slots=True)
+class Conversation:
+    """候选所在的一段群对话。"""
+
+    end_at: int
+    """对话最后一条消息的时间；此后群里安静满一个窗口才算讨论结束。"""
+    discussion: list[DiscussionLine]
+
+
+def speaker_labels(messages: Sequence[RawMessage], initiator_id: int) -> dict[int, str]:
+    """发言人显示名：优先用群名片 / 昵称，发起人后面标「（发起人）」；没有昵称时退回代称「发起人」「成员A」……
+
+    Args:
+        messages: 按时间升序的消息，用来取昵称与首次发言顺序。
+        initiator_id: 发起人 QQ 号。
+
+    Returns:
+        发送者 QQ 号到显示名的映射（总包含发起人）。
+    """
+    names: dict[int, str] = {}
+    for message in messages:
+        if not names.get(message.sender_id):
+            names[message.sender_id] = (message.sender_name or "").strip()
+    initiator_name = names.get(initiator_id, "")
+    labels = {initiator_id: f"{initiator_name}（{SPEAKER_INITIATOR}）" if initiator_name else SPEAKER_INITIATOR}
+    anonymous = 0
+    for sender_id, name in names.items():
+        if sender_id in labels:
+            continue
+        if name:
+            labels[sender_id] = name
+            continue
+        suffix = SPEAKER_LETTERS[anonymous] if anonymous < len(SPEAKER_LETTERS) else str(anonymous + 1)
+        labels[sender_id] = SPEAKER_MEMBER_PREFIX + suffix
+        anonymous += 1
+    return labels
+
+
+def collect_conversation(
+    candidate: Candidate, group_messages: Sequence[RawMessage], window_millis: int
+) -> Conversation:
+    """从候选首条消息起，沿群内消息滑动计时：相邻两条有效发言间隔不超过窗口就算同一段讨论。
+
+    去噪：其他成员的「收到」「好的」「1」、纯表情 / 图片、单字既不进讨论，也不让窗口重新计时，
+    否则大群里一串「收到」会把讨论一直拖着；多人发的相同内容只保留第一条并注明人数。
+    发起人自己的发言不去噪（发起人回一句「好」可能就是同意了修改）。
+
+    Args:
+        candidate: 候选。
+        group_messages: 同群从候选首条消息起的消息，按发送时间升序，可以包含候选自身的消息。
+        window_millis: 讨论窗口；每来一条有效发言重新计时。为 0 时不收集讨论。
+
+    Returns:
+        对话结束时间与讨论发言（不含候选自身的消息，超出上限时保留最后的）。
+    """
+    if window_millis <= 0:
+        return Conversation(end_at=candidate.last_sent_at, discussion=[])
+    own_ids = set(candidate.raw_message_ids)
+    end_at = candidate.last_sent_at
+    kept: list[RawMessage] = []
+    duplicates: dict[str, int] = {}
+    first_by_key: dict[str, RawMessage] = {}
+    for message in group_messages:
+        if message.sent_at > end_at + window_millis:
+            break
+        if message.id in own_ids:
+            end_at = max(end_at, message.sent_at)
+            continue
+        text = message.plain_text.strip()
+        is_initiator = message.sender_id == candidate.sender_id
+        if not text or (not is_initiator and is_discussion_noise(text)):
+            continue
+        end_at = max(end_at, message.sent_at)
+        key = discussion_key(text)
+        if not is_initiator and key in first_by_key:
+            duplicates[key] = duplicates.get(key, 0) + 1
+            continue
+        first_by_key.setdefault(key, message)
+        kept.append(message)
+    kept = kept[-MAX_DISCUSSION_MESSAGES:]
+    labels = speaker_labels(kept, candidate.sender_id)
+    lines = [_discussion_line(message, labels, duplicates) for message in kept]
+    while lines and sum(len(line.text) for line in lines) > MAX_DISCUSSION_TEXT_LENGTH:
+        lines.pop(0)
+    return Conversation(end_at=end_at, discussion=lines)
+
+
+def _discussion_line(message: RawMessage, labels: Mapping[int, str], duplicates: Mapping[str, int]) -> DiscussionLine:
+    text = message.plain_text.strip()
+    repeat = duplicates.get(discussion_key(text), 0)
+    if repeat:
+        text += DUPLICATE_DISCUSSION_NOTE.format(count=repeat)
+    return DiscussionLine(message.id, labels[message.sender_id], message.sent_at, text)
+
+
+def render_discussion(lines: Sequence[DiscussionLine], tz: ZoneInfo) -> str:
+    """渲染为「[HH:MM] 成员A: 文本」逐行文本，供 prompt 与事务原文使用（未脱敏，调用方负责）。"""
+    return "\n".join(
+        f"[{to_local(line.sent_at, tz).strftime(DISCUSSION_TIME_FORMAT)}] {line.speaker}: {line.text}" for line in lines
+    )

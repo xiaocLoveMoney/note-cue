@@ -8,11 +8,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from note_cue.clock import now_millis
 from note_cue.consts.item_consts import LOW_CONFIDENCE_THRESHOLD, UpsertChange, Urgency
+from note_cue.consts.message_consts import MAX_CONVERSATION_MILLIS
 from note_cue.consts.notify_consts import EVERY_ITEM_CHANNELS, NotifyKind
 from note_cue.dao import group_dao, item_dao, raw_message_dao
 from note_cue.dao.database import SessionFactory
 from note_cue.model.orm import RawMessage
-from note_cue.service.aggregate_service import aggregate
+from note_cue.model.schemas import Candidate
+from note_cue.service.aggregate_service import aggregate, collect_conversation
 from note_cue.service.classify_service import ClassifyService
 from note_cue.service.item_service import ItemService
 from note_cue.service.notify_service import NotifyService
@@ -20,6 +22,7 @@ from note_cue.service.notify_service import NotifyService
 logger = logging.getLogger(__name__)
 
 PIPELINE_BATCH_SIZE = 200
+CONVERSATION_MESSAGE_LIMIT = 500
 
 
 @dataclass(slots=True)
@@ -71,7 +74,6 @@ class Pipeline:
     async def _run(self) -> PipelineStats:
         stats = PipelineStats()
         now = now_millis()
-        cutoff = now - self._window_millis
         async with self._session_factory() as session:
             messages = await raw_message_dao.list_pending(session, now, PIPELINE_BATCH_SIZE)
             groups = await group_dao.list_groups(session)
@@ -79,12 +81,7 @@ class Pipeline:
         if not messages:
             return stats
         notes = {group.group_id: group.note for group in groups}
-        # 发送者最后一条消息静置满一个窗口才处理整段，避免还在接着说时被拆成几条事务
-        candidates = [
-            candidate
-            for candidate in aggregate(messages, self._window_millis, notes, reply_texts)
-            if candidate.last_sent_at <= cutoff
-        ]
+        candidates = await self._ready_candidates(aggregate(messages, self._window_millis, notes, reply_texts), now)
         if not candidates:
             return stats
         stats.messages = sum(len(candidate.raw_message_ids) for candidate in candidates)
@@ -100,6 +97,32 @@ class Pipeline:
                 stats.notified += await self._notify_change(result.item_id, result.change)
         logger.info("pipeline round, %s", asdict(stats))
         return stats
+
+    async def _ready_candidates(self, candidates: list[Candidate], now: int) -> list[Candidate]:
+        """筛出讨论已结束的候选并附上群内讨论。
+
+        讨论窗口滑动计时：群里每来一条新消息就重新计时，安静满一个窗口才处理，避免讨论还没完就把通知发出去；
+        从首条消息起超过 ``MAX_CONVERSATION_MILLIS`` 仍有人在说，也照常处理。
+        """
+        cutoff = now - self._window_millis
+        ready: list[Candidate] = []
+        async with self._session_factory() as session:
+            for candidate in candidates:
+                group_messages = await raw_message_dao.list_group_messages_between(
+                    session,
+                    candidate.group_id,
+                    candidate.first_sent_at,
+                    candidate.first_sent_at + MAX_CONVERSATION_MILLIS,
+                    CONVERSATION_MESSAGE_LIMIT,
+                )
+                conversation = collect_conversation(candidate, group_messages, self._window_millis)
+                is_quiet = conversation.end_at <= cutoff
+                has_waited_too_long = now - candidate.first_sent_at >= MAX_CONVERSATION_MILLIS
+                if not (is_quiet or has_waited_too_long):
+                    continue
+                candidate.discussion = conversation.discussion
+                ready.append(candidate)
+        return ready
 
     async def _notify_change(self, item_id: int, change: UpsertChange) -> int:
         if change == UpsertChange.RESCHEDULED:

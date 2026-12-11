@@ -49,4 +49,50 @@ MIN_MEANINGFUL_TEXT_LENGTH = 6
 MAX_STORED_TEXT_LENGTH = 4000
 """单条消息纯文本落库上限，防止超长消息撑大数据库与 prompt。"""
 MAX_CANDIDATE_TEXT_LENGTH = 2000
+MAX_DISCUSSION_MESSAGES = 20
+"""随候选一起交给模型的群内讨论最多条数；超出时保留最后的（结论通常在后面）。"""
+MAX_DISCUSSION_TEXT_LENGTH = 2000
+"""群内讨论渲染后的最大字数，超出时从最早的讨论开始舍弃。"""
+DUPLICATE_DISCUSSION_NOTE = "（另有 {count} 人发了相同内容）"
+MAX_CONVERSATION_MILLIS = 15 * 60 * 1000
+"""一段对话从首条消息起最多等这么久；群里一直有人说话时到点也会处理，避免永远等不到安静。"""
+ACKNOWLEDGEMENT_TEXTS = frozenset(
+    {
+        "收到",
+        "收到收到",
+        "收到谢谢",
+        "收到谢谢老师",
+        "好",
+        "好的",
+        "好滴",
+        "好嘞",
+        "好的好的",
+        "嗯",
+        "嗯嗯",
+        "ok",
+        "okk",
+        "okay",
+        "1",
+        "11",
+        "111",
+        "1111",
+        "了解",
+        "明白",
+        "知道了",
+        "已阅",
+        "谢谢",
+        "谢谢老师",
+        "辛苦了",
+        "辛苦啦",
+        "收",
+        "行",
+        "可以",
+    }
+)
+"""群内讨论里其他成员的这类回复（归一化后）不交给模型，也不让讨论窗口重新计时。"""
+MIN_DISCUSSION_KEY_LENGTH = 2
+"""归一化后短于该长度的讨论发言（单字、纯表情、纯图片）视为噪声。"""
+SPEAKER_INITIATOR = "发起人"
+SPEAKER_MEMBER_PREFIX = "成员"
+SPEAKER_LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 """聚合后发给模型的文本上限。"""

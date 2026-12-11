@@ -23,6 +23,7 @@ from note_cue.dao.database import SessionFactory
 from note_cue.labels import label
 from note_cue.manager.notifier import Notifier, NotifyError, NotifyMessage
 from note_cue.model.orm import NoticeItem, NotificationLog, RawMessage
+from note_cue.service.aggregate_service import speaker_labels
 from note_cue.service.sanitizer import mask_text
 
 logger = logging.getLogger(__name__)
@@ -107,11 +108,25 @@ def format_item_mail(item: NoticeItem, kind: NotifyKind, sources: Sequence[RawMe
     lines = [f"{name}: {value}" for name, value in fields]
     if sources:
         lines += ["", MAIL_SOURCES_HEADING]
-    for source in sorted(sources, key=lambda message: message.sent_at):
-        mark = MAIL_ANNOUNCEMENT_MARK if source.is_announcement else MAIL_MESSAGE_MARK
+    ordered = sorted(sources, key=lambda message: (message.sent_at, message.id))
+    speakers = _source_speakers(ordered)
+    for source in ordered:
+        mark = MAIL_ANNOUNCEMENT_MARK if source.is_announcement else f"{MAIL_MESSAGE_MARK} · {speakers[source.id]}"
         sent = to_local(source.sent_at, tz).strftime(DATETIME_DISPLAY_FORMAT)
         lines += [f"[{sent}] {mark}", mask_text(source.plain_text), ""]
     return "\n".join(lines).rstrip()
+
+
+def _source_speakers(ordered: Sequence[RawMessage]) -> dict[int, str]:
+    """来源消息 id 到发言人显示名：每个群里最早发言的是发起人；有昵称用昵称，没有则用代称。"""
+    by_group: dict[int, list[RawMessage]] = {}
+    for message in ordered:
+        by_group.setdefault(message.group_id, []).append(message)
+    speakers: dict[int, str] = {}
+    for messages in by_group.values():
+        labels = speaker_labels(messages, messages[0].sender_id)
+        speakers.update({message.id: labels[message.sender_id] for message in messages})
+    return speakers
 
 
 class NotifyService:

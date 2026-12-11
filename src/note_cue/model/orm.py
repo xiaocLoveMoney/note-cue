@@ -47,6 +47,8 @@ class RawMessage(Base):
     message_id: Mapped[str] = mapped_column(String(MESSAGE_ID_LENGTH))
     message_seq: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     sender_id: Mapped[int] = mapped_column(BigInteger)
+    sender_name: Mapped[str] = mapped_column(String(NAME_LENGTH), default="")
+    """发送者群名片，没有则为 QQ 昵称；用于看板与邮件展示（昵称不视为敏感信息）。"""
     sent_at: Mapped[int] = mapped_column(BigInteger)
     segments: Mapped[list[dict[str, Any]]] = mapped_column(JSON)
     plain_text: Mapped[str] = mapped_column(Text, default="")

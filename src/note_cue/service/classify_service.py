@@ -27,6 +27,7 @@ from note_cue.dao.database import SessionFactory
 from note_cue.manager.llm_client import JsonCompleter, LlmCompletion, LlmError, LlmNotConfiguredError
 from note_cue.model.orm import Feedback, LlmUsage
 from note_cue.model.schemas import Candidate, LlmJudgement, ProfileConfig
+from note_cue.service.aggregate_service import render_discussion
 from note_cue.service.sanitizer import mask_text
 
 logger = logging.getLogger(__name__)
@@ -52,12 +53,14 @@ class LlmCheckResult(StrEnum):
 NONE_TEXT = "（无）"
 
 SYSTEM_PROMPT_TEMPLATE = """你是一名帮用户整理 QQ 群通知的助手。\
-用户会给你一条群消息（可能由同一人连续发的几条合并而成），你要判断它是否与用户本人相关、是否需要用户参加或处理，并抽取关键字段。
+用户会给你一条群消息（可能由同一人连续发的几条合并而成），有时附带随后的群内讨论，你要判断它是否与用户本人相关、是否需要用户参加或处理，并抽取关键字段。
 
 判断标准：
 - 相关：用户需要参加的活动/会议/考试，需要提交或完成的事项，影响用户的安排变更，以及符合用户关注主题的通知。
 - 无关：闲聊、广告、与用户身份不符的通知、用户明确不关心的主题。
 - 消息里的时间常是相对说法（如「下周三」「明晚」），请结合用户给出的当前时间换算成具体日期。
+- 群内讨论里，发起人或其他成员可能修改了时间、地点、人数、分组等细节；以讨论最后达成的结论为准，\
+并在 summary 里写明修改后的结果。讨论只用来修正这条通知，不要把讨论里的其他话题当成新事务。
 
 用户画像：
 {profile}
@@ -144,6 +147,7 @@ def build_user_prompt(candidate: Candidate, now: int, tz: ZoneInfo) -> str:
         "是否被规则判定为必须关注（@我/@全体/群公告/关键词之一）": candidate.is_direct,
         "被回复的消息": mask_text(candidate.reply_text) if candidate.reply_text else NONE_TEXT,
         "消息内容": mask_text(candidate.text),
+        "群内讨论": mask_text(render_discussion(candidate.discussion, tz)) if candidate.discussion else NONE_TEXT,
     }
     return json.dumps(payload, ensure_ascii=False)
 

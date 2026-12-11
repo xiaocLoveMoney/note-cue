@@ -146,6 +146,7 @@ class IngestService:
                     message_id=f"{ANNOUNCEMENT_MESSAGE_ID_PREFIX}{notice_id}",
                     message_seq=None,
                     sender_id=_int_or_none(notice.get("sender_id")) or UNKNOWN_SENDER_ID,
+                    sender_name="",
                     sent_at=published * MILLIS_PER_SECOND,
                     segments=segments,
                     parsed=parsed,
@@ -181,11 +182,13 @@ class IngestService:
         sender = message.get("sender") or {}
         sender_id = _int_or_none(message.get("user_id")) or _int_or_none(sender.get("user_id")) or UNKNOWN_SENDER_ID
         sent_at = (_int_or_none(message.get("time")) or 0) * MILLIS_PER_SECOND or now_millis()
+        sender_name = str(sender.get("card") or sender.get("nickname") or "").strip()[:NAME_LENGTH]
         values = self._row_values(
             group_id=group_id,
             message_id=str(message_id),
             message_seq=_int_or_none(message.get("message_seq")),
             sender_id=sender_id,
+            sender_name=sender_name,
             sent_at=sent_at,
             segments=segments,
             parsed=parsed,
@@ -227,6 +230,7 @@ class IngestService:
         message_id: str,
         message_seq: int | None,
         sender_id: int,
+        sender_name: str,
         sent_at: int,
         segments: list[dict[str, Any]],
         parsed: ParsedMessage,
@@ -240,6 +244,7 @@ class IngestService:
             "message_id": message_id,
             "message_seq": message_seq,
             "sender_id": sender_id,
+            "sender_name": sender_name,
             "sent_at": sent_at,
             "segments": segments,
             "plain_text": parsed.plain_text,

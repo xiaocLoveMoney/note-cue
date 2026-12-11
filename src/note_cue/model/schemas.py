@@ -113,6 +113,16 @@ class ParsedMessage:
     segment_types: tuple[str, ...]
 
 
+@dataclass(frozen=True, slots=True)
+class DiscussionLine:
+    """候选之后群内的一条讨论发言；发言人只用代称，不带 QQ 号。"""
+
+    raw_message_id: int
+    speaker: str
+    sent_at: int
+    text: str
+
+
 @dataclass(slots=True)
 class Candidate:
     """聚合后的待判断候选：同群同发送者在时间窗内的连续消息。"""
@@ -127,4 +137,6 @@ class Candidate:
     is_at_me: bool
     group_note: str = ""
     reply_text: str = ""
+    discussion: list[DiscussionLine] = field(default_factory=list)
+    """同群其他人（以及发起人未被并入的发言）在这段对话里的讨论，可能修改了原通知。"""
     extra: dict[str, str] = field(default_factory=dict)

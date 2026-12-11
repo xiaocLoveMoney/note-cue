@@ -3,16 +3,34 @@
 import re
 
 from note_cue.consts.group_consts import GroupTier
-from note_cue.consts.message_consts import MIN_MEANINGFUL_TEXT_LENGTH, SEGMENT_PLACEHOLDERS, PrefilterResult
+from note_cue.consts.message_consts import (
+    ACKNOWLEDGEMENT_TEXTS,
+    MIN_DISCUSSION_KEY_LENGTH,
+    MIN_MEANINGFUL_TEXT_LENGTH,
+    SEGMENT_PLACEHOLDERS,
+    PrefilterResult,
+)
 from note_cue.model.schemas import ParsedMessage
 
 _PLACEHOLDER_PATTERN = re.compile("|".join(re.escape(text) for text in SEGMENT_PLACEHOLDERS.values()))
 _WHITESPACE_PATTERN = re.compile(r"\s+")
+_NON_WORD_PATTERN = re.compile(r"[\W_]+", re.UNICODE)
 
 
 def meaningful_length(text: str) -> int:
     """去掉占位符与空白后的文本长度。"""
     return len(_WHITESPACE_PATTERN.sub("", _PLACEHOLDER_PATTERN.sub("", text)))
+
+
+def discussion_key(text: str) -> str:
+    """讨论发言的归一化键：去掉占位符、标点、表情与空白并转小写，用于识别「收到」类回复和刷屏重复。"""
+    return _NON_WORD_PATTERN.sub("", _PLACEHOLDER_PATTERN.sub("", text)).lower()
+
+
+def is_discussion_noise(text: str) -> bool:
+    """其他成员的讨论发言是否是噪声：纯表情/图片、单字、或「收到」「好的」「1」这类回复。"""
+    key = discussion_key(text)
+    return len(key) < MIN_DISCUSSION_KEY_LENGTH or key in ACKNOWLEDGEMENT_TEXTS
 
 
 def contains_alert_keyword(text: str, keywords: list[str]) -> bool:
