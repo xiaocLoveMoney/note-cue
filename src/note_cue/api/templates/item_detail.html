@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% block title %}{{ item.title }} · note-cue{% endblock %}
+{% block content %}
+<p><a href="/">← 返回列表</a></p>
+<section class="card">
+  <h1>{{ item.title }}</h1>
+  <p class="meta">
+    <span class="tag">{{ item.category | label }}</span>
+    <span class="tag urgency-{{ item.urgency }}">{{ item.urgency | label }}</span>
+    <span class="tag">{{ item.status | label }}</span>
+    {% if item.is_direct %}<span class="tag">直通</span>{% endif %}
+    <span class="muted">置信度 {{ '%.2f' % item.confidence }}</span>
+  </p>
+  <dl class="fields">
+    <dt>开始</dt><dd>{{ item.start_at | display_time }}</dd>
+    <dt>截止</dt><dd>{{ item.deadline_at | display_time }}</dd>
+    <dt>地点</dt><dd>{{ item.location or '—' }}</dd>
+    <dt>需要做</dt><dd>{{ item.action_required or '—' }}</dd>
+    <dt>摘要</dt><dd>{{ item.summary or '—' }}</dd>
+    <dt>判断理由</dt><dd>{{ item.reason or '—' }}</dd>
+    {% if item.reschedule_count %}<dt>改期次数</dt><dd>{{ item.reschedule_count }}</dd>{% endif %}
+  </dl>
+</section>
+
+<section class="card">
+  <h2>来源消息（{{ item.sources | length }}）</h2>
+  <ul class="sources">
+  {% for source in item.sources | sort(attribute='raw_message.sent_at') %}
+    <li>
+      <div class="muted">{{ source.raw_message.sent_at | display_time }} · 群 {{ source.raw_message.group_id | mask_id }} · 发送者 {{ source.raw_message.sender_id | mask_id }}{% if source.raw_message.is_announcement %} · 群公告{% endif %}</div>
+      <pre>{{ source.raw_message.plain_text }}</pre>
+    </li>
+  {% endfor %}
+  </ul>
+</section>
+
+<section class="card">
+  <h2>反馈</h2>
+  <div class="actions">
+    <form method="post" action="/items/{{ item.id }}/feedback" class="inline">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
+      <input type="hidden" name="verdict" value="relevant">
+      <button type="submit">相关，确认</button>
+    </form>
+    <form method="post" action="/items/{{ item.id }}/feedback" class="inline">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
+      <input type="hidden" name="verdict" value="irrelevant">
+      <button type="submit" class="secondary">无关，忽略</button>
+    </form>
+  </div>
+  <details>
+    <summary>纠正字段</summary>
+    <form method="post" action="/items/{{ item.id }}/feedback" class="grid">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
+      <input type="hidden" name="verdict" value="corrected">
+      <label>标题 <input name="title" value="{{ item.title }}" required maxlength="60"></label>
+      <label>开始 <input type="datetime-local" name="start_time" value="{{ item.start_at | input_time }}"></label>
+      <label>截止 <input type="datetime-local" name="deadline" value="{{ item.deadline_at | input_time }}"></label>
+      <label>地点 <input name="location" value="{{ item.location or '' }}" maxlength="100"></label>
+      <label>需要做 <input name="action_required" value="{{ item.action_required or '' }}" maxlength="200"></label>
+      <button type="submit">保存纠正</button>
+    </form>
+  </details>
+  {% if detail.feedbacks %}
+  <ul class="history">
+    {% for feedback in detail.feedbacks %}<li>{{ feedback.gmt_create | display_time }} · {{ feedback.verdict | label }}</li>{% endfor %}
+  </ul>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2>推送记录</h2>
+  {% if detail.notifications %}
+  <ul class="history">
+    {% for log in detail.notifications %}<li>{{ log.gmt_create | display_time }} · {{ log.channel }} · {{ log.kind | label }} · {{ log.result | label }}{% if log.error %} · {{ log.error }}{% endif %}</li>{% endfor %}
+  </ul>
+  {% else %}<p class="muted">暂无</p>{% endif %}
+</section>
+{% endblock %}

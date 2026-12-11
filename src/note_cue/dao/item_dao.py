@@ -103,7 +103,7 @@ async def list_page(session: AsyncSession, query: ItemQuery) -> tuple[list[Notic
 async def count_by_status(session: AsyncSession) -> dict[str, int]:
     """各状态事务数量。"""
     rows = await session.execute(select(NoticeItem.status, func.count()).group_by(NoticeItem.status))
-    return {status: count for status, count in rows.tuples()}
+    return {status: count for status, count in rows}
 
 
 def _time_until(cutoff: int) -> Select[tuple[NoticeItem]]:

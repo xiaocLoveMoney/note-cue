@@ -63,6 +63,11 @@ class OneBotClient:
         self._pending: dict[str, asyncio.Future[Any]] = {}
         self._stopping = False
 
+    @property
+    def is_connected(self) -> bool:
+        """当前 WebSocket 连接是否可用。"""
+        return self._ws is not None
+
     async def call(self, action: ActionName | str, params: dict[str, Any] | None = None) -> Any:
         """调用一个 OneBot 动作并等待响应。
 

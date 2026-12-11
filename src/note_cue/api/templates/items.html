@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}事务 · note-cue{% endblock %}
+{% block content %}
+<section class="stats">
+  <div class="stat"><span class="num">{{ stats.status_counts.get('pending', 0) }}</span><span>待确认</span></div>
+  <div class="stat"><span class="num">{{ stats.status_counts.get('confirmed', 0) }}</span><span>已确认</span></div>
+  <div class="stat"><span class="num">{{ stats.message_count }}</span><span>已收消息</span></div>
+  <div class="stat"><span class="num">{{ stats.usage_today.calls }}</span><span>今日模型调用</span></div>
+  <div class="stat"><span class="num">${{ '%.4f' % (stats.usage_today.cost_micro_usd / 1000000) }}</span><span>今日费用（估）</span></div>
+  <div class="stat"><span class="dot {{ 'on' if onebot_connected else 'off' }}"></span><span>{{ 'QQ 已连接' if onebot_connected else 'QQ 未连接' }}</span></div>
+</section>
+
+<form method="get" action="/" class="filters">
+  <label>状态
+    <select name="status">
+      <option value="">全部</option>
+      {% for value in statuses %}<option value="{{ value }}" {{ 'selected' if status == value }}>{{ value | label }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>排序
+    <select name="sort">
+      {% for value in sorts %}<option value="{{ value }}" {{ 'selected' if sort == value }}>{{ value | label }}</option>{% endfor %}
+    </select>
+  </label>
+  <button type="submit">筛选</button>
+  <span class="muted">共 {{ total }} 条</span>
+</form>
+
+<table class="items">
+  <thead><tr><th>事务</th><th>类别</th><th>开始</th><th>截止</th><th>地点</th><th>紧急度</th><th>状态</th></tr></thead>
+  <tbody>
+  {% for item in items %}
+    <tr class="status-{{ item.status }}">
+      <td><a href="/items/{{ item.id }}">{{ item.title }}</a>{% if item.reschedule_count %} <span class="tag warn">改期 {{ item.reschedule_count }}</span>{% endif %}{% if item.is_direct %} <span class="tag">直通</span>{% endif %}</td>
+      <td>{{ item.category | label }}</td>
+      <td>{{ item.start_at | display_time }}</td>
+      <td>{{ item.deadline_at | display_time }}</td>
+      <td>{{ item.location or '—' }}</td>
+      <td><span class="tag urgency-{{ item.urgency }}">{{ item.urgency | label }}</span></td>
+      <td>{{ item.status | label }}</td>
+    </tr>
+  {% else %}
+    <tr><td colspan="7" class="muted">暂无事务</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+
+{% if page_count > 1 %}
+<nav class="pager">
+  {% if page > 1 %}<a href="/?page={{ page - 1 }}&page_size={{ page_size }}&sort={{ sort }}{% if status %}&status={{ status }}{% endif %}">上一页</a>{% endif %}
+  <span>{{ page }} / {{ page_count }}</span>
+  {% if page < page_count %}<a href="/?page={{ page + 1 }}&page_size={{ page_size }}&sort={{ sort }}{% if status %}&status={{ status }}{% endif %}">下一页</a>{% endif %}
+</nav>
+{% endif %}
+{% endblock %}

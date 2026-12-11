@@ -26,7 +26,7 @@ class SyncService:
     @property
     def is_connected(self) -> bool:
         """当前是否已连上 OneBot 并完成登录信息获取。"""
-        return self._client is not None
+        return self._client is not None and self._client.is_connected
 
     async def on_connected(self, client: OneBotClient) -> None:
         """每次（重新）连上后调用：获取登录账号、同步群列表、补漏历史消息与公告。
@@ -46,10 +46,6 @@ class SyncService:
         logger.info("history backfill done, new_messages=%d", backfilled)
         await self.poll_announcements()
 
-    def on_disconnected(self) -> None:
-        """连接断开时清除客户端引用，避免定时任务在断线期间调用。"""
-        self._client = None
-
     async def poll_announcements(self) -> int:
         """轮询所有活跃群的公告（OneBot 11 没有新公告事件）。未连接时跳过。
 
@@ -57,7 +53,7 @@ class SyncService:
             新落库的公告条数。
         """
         client = self._client
-        if client is None:
+        if client is None or not client.is_connected:
             return 0
         inserted = 0
         for group_id in await self._ingest.list_active_group_ids():
@@ -74,7 +70,7 @@ class SyncService:
             OneBotError: 发送失败。
         """
         client = self._client
-        if client is None:
+        if client is None or not client.is_connected:
             raise OneBotConnectionError("onebot not connected")
         await client.call(ActionName.SEND_PRIVATE_MSG, {"user_id": user_id, "message": text})
 

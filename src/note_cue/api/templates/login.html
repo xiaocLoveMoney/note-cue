@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}登录 · note-cue{% endblock %}
+{% block content %}
+<section class="card narrow">
+  <h1>登录看板</h1>
+  {% if error %}<p class="error">{{ error }}</p>{% endif %}
+  <form method="post" action="/login">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
+    <label>口令 <input type="password" name="password" required maxlength="256" autocomplete="current-password"></label>
+    <button type="submit">登录</button>
+  </form>
+</section>
+{% endblock %}
