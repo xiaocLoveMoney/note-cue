@@ -141,7 +141,7 @@ def build_user_prompt(candidate: Candidate, now: int, tz: ZoneInfo) -> str:
         "消息发出时间": to_local(candidate.first_sent_at, tz).strftime(LLM_DATETIME_FORMAT),
         "群备注": candidate.group_note or NONE_TEXT,
         "是否@了用户本人": candidate.is_at_me,
-        "是否为@全体/群公告/关键词命中": candidate.is_direct,
+        "是否被规则判定为必须关注（@我/@全体/群公告/关键词之一）": candidate.is_direct,
         "被回复的消息": mask_text(candidate.reply_text) if candidate.reply_text else NONE_TEXT,
         "消息内容": mask_text(candidate.text),
     }
