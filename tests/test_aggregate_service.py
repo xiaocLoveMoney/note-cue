@@ -6,10 +6,14 @@ from note_cue.service.sanitizer import clean_display_name
 WINDOW = 60_000
 
 
-def _msg(raw_id: int, sender: int, sent_at: int, text: str, *, direct=False, announcement=False, reply=None, name=""):
+def _msg(
+    raw_id: int, sender: int, sent_at: int, text: str, *, direct=False, announcement=False, reply=None, name="", at=None
+):
     return RawMessage(
         id=raw_id,
         group_id=1,
+        message_id=f"m{raw_id}",
+        segments=[{"type": "at", "data": {"qq": str(at)}}] if at else [],
         sender_id=sender,
         sender_name=name,
         sent_at=sent_at,
@@ -66,3 +70,26 @@ def test_flood_does_not_push_out_initiator_reply() -> None:
     assert lines and lines[0].raw_message_id == agreed.id
     assert len(lines) <= MAX_DISCUSSION_MESSAGES
     assert all(len(line.text) <= MAX_DISCUSSION_LINE_LENGTH for line in lines)
+
+
+def test_unrelated_chatter_does_not_extend_window() -> None:
+    chatter = [_msg(i, 20 + i, (i - 1) * 40_000, f"今晚吃什么 {i}", name=f"同学{i}") for i in range(2, 8)]
+    conversation = _conversation(chatter)
+    assert conversation.end_at == 0
+    # 窗口内的闲聊照样交给模型判断，窗口外的不再收
+    assert [line.raw_message_id for line in conversation.discussion] == [2]
+
+
+def test_related_messages_extend_window() -> None:
+    conversation = _conversation(
+        [
+            _msg(2, 20, 50_000, "老师三点有课，能改吗", reply="m1", name="小李"),
+            _msg(3, 30, 100_000, "我也有课", reply="m2", name="小王"),
+            _msg(4, 40, 150_000, "老师改到四点行吗", at=10, name="小赵"),
+            _msg(5, 10, 200_000, "行，改到四点", name="张老师"),
+            _msg(6, 50, 250_000, "今晚吃什么", name="小孙"),
+            _msg(7, 50, 300_000, "有人打球吗", name="小孙"),
+        ]
+    )
+    assert conversation.end_at == 200_000
+    assert [line.raw_message_id for line in conversation.discussion] == [2, 3, 4, 5, 6]

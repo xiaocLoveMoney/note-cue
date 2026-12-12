@@ -15,6 +15,7 @@ from note_cue.consts.message_consts import (
     SPEAKER_LETTERS,
     SPEAKER_MEMBER_PREFIX,
     PrefilterResult,
+    SegmentType,
 )
 from note_cue.model.orm import RawMessage
 from note_cue.model.schemas import Candidate, DiscussionLine
@@ -126,16 +127,20 @@ def speaker_labels(messages: Sequence[RawMessage], initiator_id: int) -> dict[in
 def collect_conversation(
     candidate: Candidate, group_messages: Sequence[RawMessage], window_millis: int
 ) -> Conversation:
-    """从候选首条消息起，沿群内消息滑动计时：相邻两条有效发言间隔不超过窗口就算同一段讨论。
+    """从候选首条消息起收集群内讨论，并算出这段对话何时结束。
 
-    去噪：其他成员的「收到」「好的」「1」、纯表情 / 图片、单字既不进讨论，也不让窗口重新计时，
-    否则大群里一串「收到」会把讨论一直拖着；多人发的相同内容只保留第一条并注明人数。
+    计时规则：只有和这条通知有关的发言才让窗口重新计时——发起人自己的发言、回复这段对话里某条消息的发言、
+    @发起人 的发言。其余发言只要落在窗口内照样进讨论（是否相关交给模型判断），但不延长窗口，
+    否则活跃大群里的无关闲聊会把通知一直拖到上限才发出去。
+
+    去噪：其他成员的「收到」「好的」「1」、纯表情 / 图片、单字既不进讨论，也不让窗口重新计时；
+    多人发的相同内容只保留第一条并注明人数。
     发起人自己的发言不去噪（发起人回一句「好」可能就是同意了修改）。
 
     Args:
         candidate: 候选。
         group_messages: 同群从候选首条消息起的消息，按发送时间升序，可以包含候选自身的消息。
-        window_millis: 讨论窗口；每来一条有效发言重新计时。为 0 时不收集讨论。
+        window_millis: 讨论窗口；每来一条相关发言重新计时。为 0 时不收集讨论。
 
     Returns:
         对话结束时间与讨论发言（不含候选自身的消息；超出上限时先舍弃最早的其他成员发言，发起人的发言尽量保留）。
@@ -143,7 +148,9 @@ def collect_conversation(
     if window_millis <= 0:
         return Conversation(end_at=candidate.last_sent_at, discussion=[])
     own_ids = set(candidate.raw_message_ids)
+    initiator_target = str(candidate.sender_id)
     end_at = candidate.last_sent_at
+    thread_message_ids: set[str] = set()
     kept: list[RawMessage] = []
     duplicates: dict[str, int] = {}
     seen_keys: set[str] = set()
@@ -152,12 +159,20 @@ def collect_conversation(
             break
         if message.id in own_ids:
             end_at = max(end_at, message.sent_at)
+            _remember(thread_message_ids, message)
             continue
         text = message.plain_text.strip()
         is_initiator = message.sender_id == candidate.sender_id
         if not text or (not is_initiator and is_discussion_noise(text)):
             continue
-        end_at = max(end_at, message.sent_at)
+        is_related = (
+            is_initiator
+            or message.reply_to_message_id in thread_message_ids
+            or initiator_target in _at_targets(message)
+        )
+        if is_related:
+            end_at = max(end_at, message.sent_at)
+            _remember(thread_message_ids, message)
         key = discussion_key(text)
         if not is_initiator and key in seen_keys:
             duplicates[key] = duplicates.get(key, 0) + 1
@@ -168,6 +183,21 @@ def collect_conversation(
     labels = speaker_labels(kept, candidate.sender_id)
     lines = [_discussion_line(message, labels, duplicates) for message in kept]
     return Conversation(end_at=end_at, discussion=lines)
+
+
+def _remember(thread_message_ids: set[str], message: RawMessage) -> None:
+    """把消息记进这段对话，之后回复它的发言也算相关。"""
+    if message.message_id:
+        thread_message_ids.add(message.message_id)
+
+
+def _at_targets(message: RawMessage) -> set[str]:
+    """消息 @ 到的 QQ 号。"""
+    return {
+        str((segment.get("data") or {}).get("qq", ""))
+        for segment in message.segments or []
+        if segment.get("type") == SegmentType.AT
+    }
 
 
 def _line_text(message: RawMessage) -> str:

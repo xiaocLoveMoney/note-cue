@@ -28,9 +28,18 @@ SECOND = 1000
 
 
 def _event(
-    message_id: int, sender: int, sent_at_millis: int, text: str, *, is_at_me: bool = False, name: str = ""
+    message_id: int,
+    sender: int,
+    sent_at_millis: int,
+    text: str,
+    *,
+    is_at_me: bool = False,
+    name: str = "",
+    reply_to: int | None = None,
 ) -> dict:
     segments = [{"type": "at", "data": {"qq": str(SELF_ID)}}] if is_at_me else []
+    if reply_to is not None:
+        segments.append({"type": "reply", "data": {"id": str(reply_to)}})
     segments.append({"type": "text", "data": {"text": text}})
     return {
         "post_type": "message",
@@ -170,15 +179,27 @@ async def test_discussion_window_restarts_on_each_reply(session_factory, profile
     now = now_millis()
     events = [
         _event(1, SENDER, now - 300 * SECOND, "周五晚上七点开班会", is_at_me=True),
-        _event(2, OTHER_SENDER, now - 220 * SECOND, "能改到八点吗"),
-        _event(3, MEMBER_BASE, now - 140 * SECOND, "八点我也可以"),
-        # 讨论还在继续：距最后一条有效发言不到一个窗口
-        _event(4, MEMBER_BASE + 1, now - 60 * SECOND, "那就八点吧"),
+        _event(2, OTHER_SENDER, now - 220 * SECOND, "能改到八点吗", reply_to=1),
+        _event(3, MEMBER_BASE, now - 140 * SECOND, "八点我也可以", reply_to=2),
+        # 讨论还在继续：距最后一条相关发言不到一个窗口
+        _event(4, MEMBER_BASE + 1, now - 60 * SECOND, "那就八点吧", reply_to=3),
     ]
     await _ingest_all(session_factory, profile, groups_config, events)
     completer = ScriptedCompleter([json.dumps(DEFAULT_JUDGEMENT)])
     stats = await _pipeline(session_factory, profile, completer).run_once()
     assert stats.candidates == 0 and completer.calls == []
+
+
+async def test_unrelated_chatter_does_not_keep_window_open(session_factory, profile, groups_config) -> None:
+    now = now_millis()
+    events = [_event(1, SENDER, now - 300 * SECOND, "周五晚上七点开班会", is_at_me=True)]
+    # 活跃大群：没人回复这条通知，闲聊一直持续到现在
+    events += [_event(10 + i, MEMBER_BASE + i, now - (280 - i * 20) * SECOND, f"今晚吃什么 {i}") for i in range(14)]
+    await _ingest_all(session_factory, profile, groups_config, events)
+    completer = ScriptedCompleter([json.dumps(DEFAULT_JUDGEMENT)])
+    stats = await _pipeline(session_factory, profile, completer).run_once()
+    assert stats.created == 1
+    assert "今晚吃什么 13" not in json.loads(completer.calls[0][1])["群内讨论"]
 
 
 async def test_acknowledgements_do_not_keep_window_open(session_factory, profile, groups_config) -> None:
@@ -197,7 +218,8 @@ async def test_long_discussion_is_processed_after_max_wait(session_factory, prof
     start = now - 16 * 60 * SECOND
     events = [_event(1, SENDER, start, "周五晚上七点开班会", is_at_me=True)]
     events += [
-        _event(10 + i, MEMBER_BASE + i, start + (i + 1) * 60 * SECOND, f"第{i}个问题：要带什么") for i in range(16)
+        _event(10 + i, MEMBER_BASE + i, start + (i + 1) * 60 * SECOND, f"第{i}个问题：要带什么", reply_to=1)
+        for i in range(16)
     ]
     await _ingest_all(session_factory, profile, groups_config, events)
     completer = ScriptedCompleter([json.dumps(DEFAULT_JUDGEMENT)])

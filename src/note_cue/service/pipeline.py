@@ -102,7 +102,8 @@ class Pipeline:
     async def _ready_candidates(self, candidates: list[Candidate], now: int) -> list[Candidate]:
         """筛出讨论已结束的候选并附上群内讨论。
 
-        讨论窗口滑动计时：群里每来一条新消息就重新计时，安静满一个窗口才处理，避免讨论还没完就把通知发出去；
+        讨论窗口滑动计时：每来一条和通知有关的发言（发起人发言、回复、@发起人）就重新计时，安静满一个窗口才处理，
+        避免讨论还没完就把通知发出去；
         从首条消息起超过 ``MAX_CONVERSATION_MILLIS`` 仍有人在说，也照常处理。
         """
         cutoff = now - self._window_millis
