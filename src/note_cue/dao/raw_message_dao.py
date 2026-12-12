@@ -55,6 +55,26 @@ async def get_latest_from_sender(
 
 
 @wrap_dao_errors
+async def list_recent_from_sender(
+    session: AsyncSession, group_id: int, sender_id: int, before_message_id: str, sent_at_or_before: int, limit: int
+) -> list[RawMessage]:
+    """同群同发送者在某条消息之前（发送时间不晚于它，不含它自身）的最近几条非公告消息，按发送时间降序。"""
+    statement = (
+        select(RawMessage)
+        .where(
+            RawMessage.group_id == group_id,
+            RawMessage.sender_id == sender_id,
+            RawMessage.is_announcement.is_(False),
+            RawMessage.message_id != before_message_id,
+            RawMessage.sent_at <= sent_at_or_before,
+        )
+        .order_by(RawMessage.sent_at.desc(), RawMessage.id.desc())
+        .limit(limit)
+    )
+    return list(await session.scalars(statement))
+
+
+@wrap_dao_errors
 async def list_group_messages_between(
     session: AsyncSession, group_id: int, sent_from: int, sent_to: int, limit: int
 ) -> list[RawMessage]:

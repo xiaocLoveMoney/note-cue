@@ -25,6 +25,8 @@ class PrefilterResult(StrEnum):
     """交给模型判断是否相关。"""
     FOLLOW_UP = "follow_up"
     """本身会被丢弃，但同一发送者在聚合窗口内紧接着上一条待处理消息发出：作为补充说明并入同一候选。"""
+    LEAD_IN = "lead_in"
+    """本身会被丢弃，但同一发送者紧接着发了 @我 / @全体：先说内容、再 @ 人，作为通知正文并入同一候选。"""
     CORRECTION = "correction"
     """本身会被丢弃，但看起来在补充或修改一个已有的事务（回复了它的来源消息，或由发通知的人事后更正）。"""
     DROPPED_TIER = "dropped_tier"
@@ -37,6 +39,7 @@ PENDING_RESULTS = (
     PrefilterResult.DIRECT,
     PrefilterResult.CANDIDATE,
     PrefilterResult.FOLLOW_UP,
+    PrefilterResult.LEAD_IN,
     PrefilterResult.CORRECTION,
 )
 """需要交给流水线判断的预筛结果。"""
@@ -59,6 +62,8 @@ MAX_STORED_TEXT_LENGTH = 4000
 """单条消息纯文本落库上限，防止超长消息撑大数据库与 prompt。"""
 MAX_CANDIDATE_TEXT_LENGTH = 2000
 """聚合后发给模型的文本上限。"""
+MAX_LEAD_IN_MESSAGES = 5
+"""@ 之前最多往回并入同一发送者的几条消息。"""
 MAX_DISCUSSION_MESSAGES = 20
 """随候选一起交给模型的群内讨论最多条数；超出时保留最后的（结论通常在后面）。"""
 MAX_DISCUSSION_TEXT_LENGTH = 2000

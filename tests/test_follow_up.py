@@ -96,6 +96,36 @@ async def test_follow_ups_in_notice_only_group_join_the_item(session_factory, pr
         assert len(list(await session.scalars(select(NoticeItem)))) == 1
 
 
+async def test_content_sent_before_the_mention_joins_the_item(session_factory, profile, groups_config) -> None:
+    ingest = IngestService(session_factory, profile, groups_config, WINDOW_MILLIS)
+    ingest.self_id = SELF_ID
+    start = now_millis() - 600 * SECOND
+    events = [
+        # 距下一条超过窗口：不算这次通知的内容
+        _event(1, SENDER, start - 300 * SECOND, "今天天气不错"),
+        _event(2, SENDER, start, "明天下午三点在 A301 开班会"),
+        _event(3, OTHER_SENDER, start + 5 * SECOND, "晚上一起打球吗"),
+        _event(4, SENDER, start + 20 * SECOND, "记得带学生证"),
+        # 只有 @，没有正文
+        _event(5, SENDER, start + 40 * SECOND, "", is_at_me=True),
+    ]
+    for event in events:
+        await ingest.ingest_event(event)
+
+    results = await _results(session_factory)
+    assert results["今天天气不错"] == PrefilterResult.DROPPED_TIER
+    assert results["明天下午三点在 A301 开班会"] == PrefilterResult.LEAD_IN
+    assert results["记得带学生证"] == PrefilterResult.LEAD_IN
+    assert results["晚上一起打球吗"] == PrefilterResult.DROPPED_TIER
+    assert results[""] == PrefilterResult.DIRECT
+
+    completer = ScriptedCompleter([json.dumps(DEFAULT_JUDGEMENT)])
+    stats = await _pipeline(session_factory, profile, completer).run_once()
+    assert stats.candidates == 1 and stats.created == 1 and stats.messages == 3
+    content = json.loads(completer.calls[0][1])["消息内容"]
+    assert "明天下午三点在 A301 开班会" in content and "记得带学生证" in content and "今天天气不错" not in content
+
+
 async def test_chain_waits_until_sender_is_quiet(session_factory, profile, groups_config) -> None:
     ingest = IngestService(session_factory, profile, groups_config, WINDOW_MILLIS)
     ingest.self_id = SELF_ID

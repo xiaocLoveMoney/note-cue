@@ -11,6 +11,7 @@ from note_cue.consts.group_consts import GroupTier
 from note_cue.consts.message_consts import (
     ANNOUNCEMENT_MESSAGE_ID_PREFIX,
     GROUP_MESSAGE_TYPE,
+    MAX_LEAD_IN_MESSAGES,
     PENDING_RESULTS,
     PrefilterResult,
     SegmentType,
@@ -195,6 +196,7 @@ class IngestService:
             values["prefilter_result"] = PrefilterResult.CORRECTION
         raw_id = await raw_message_dao.insert_ignore_duplicate(session, values)
         if raw_id is not None:
+            await self._promote_lead_in(session, values)
             logger.info(
                 "stored message, group=%s, segments=%s, prefilter=%s",
                 mask_id(group_id),
@@ -218,6 +220,34 @@ class IngestService:
         if previous is None or previous.is_processed or previous.prefilter_result not in PENDING_RESULTS:
             return False
         return values["sent_at"] - previous.sent_at <= self._follow_up_window_millis
+
+    async def _promote_lead_in(self, session: AsyncSession, values: dict[str, Any]) -> None:
+        """@我 / @全体 之前，同一发送者刚发的、本会被丢弃的消息改为待处理，与这条 @ 并入同一候选。
+
+        例：管理员先发「明天下午三点 A301 开会」，紧接着单独发一条「@全体成员」。
+        在只看通知的群里，前一条没有 @ 会被丢弃，后一条又没有内容。
+        往回逐条看：相邻两条间隔不超过聚合窗口才继续，与聚合时的合并条件一致。
+        """
+        is_mention = values["is_at_me"] or values["is_at_all"]
+        if self._follow_up_window_millis <= 0 or not is_mention:
+            return
+        previous_messages = await raw_message_dao.list_recent_from_sender(
+            session,
+            values["group_id"],
+            values["sender_id"],
+            values["message_id"],
+            values["sent_at"],
+            MAX_LEAD_IN_MESSAGES,
+        )
+        next_sent_at = values["sent_at"]
+        now = now_millis()
+        for previous in previous_messages:
+            if previous.is_processed or next_sent_at - previous.sent_at > self._follow_up_window_millis:
+                break
+            next_sent_at = previous.sent_at
+            if previous.prefilter_result in DROPPED_RESULTS and previous.plain_text.strip():
+                previous.prefilter_result = PrefilterResult.LEAD_IN
+                previous.gmt_modified = now
 
     @staticmethod
     async def _is_correction(session: AsyncSession, values: dict[str, Any]) -> bool:
