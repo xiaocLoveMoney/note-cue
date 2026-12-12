@@ -22,7 +22,6 @@ from note_cue.service.settings_service import SettingsService
 from tests.test_notify_service import RecordingNotifier
 from tests.test_web import _csrf, _login, _settings
 
-AUTH_TOKEN = "llbot-auth-token-0123456789"
 UIN = "1234567890"
 OTHER_UIN = "987654321"
 QRCODE = (
@@ -30,7 +29,8 @@ QRCODE = (
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
 )
 BASE_URL = "http://llbot.test"
-# 测试用的 WebUI 口令在运行时随机生成，仓库里不出现口令字面量
+# 测试用的 Auth Token 与 WebUI 口令在运行时随机生成，仓库里不出现凭据字面量
+AUTH_TOKEN = secrets.token_hex(16)
 OWNED_PASSWORD = secrets.token_hex(8)
 OTHER_PASSWORD = secrets.token_hex(8)
 FAILURES_BEFORE_LOCK = 4
