@@ -36,18 +36,26 @@ def _event(
     is_at_me: bool = False,
     name: str = "",
     reply_to: int | None = None,
+    role: str = "member",
+    segments: list[dict] | None = None,
 ) -> dict:
+    if segments is not None:
+        return _wrap(message_id, sender, sent_at_millis, name, role, segments)
     segments = [{"type": "at", "data": {"qq": str(SELF_ID)}}] if is_at_me else []
     if reply_to is not None:
         segments.append({"type": "reply", "data": {"id": str(reply_to)}})
     segments.append({"type": "text", "data": {"text": text}})
+    return _wrap(message_id, sender, sent_at_millis, name, role, segments)
+
+
+def _wrap(message_id: int, sender: int, sent_at_millis: int, name: str, role: str, segments: list[dict]) -> dict:
     return {
         "post_type": "message",
         "message_type": "group",
         "group_id": NOTICE_GROUP,
         "message_id": message_id,
         "user_id": sender,
-        "sender": {"user_id": sender, "nickname": name, "card": ""},
+        "sender": {"user_id": sender, "nickname": name, "card": "", "role": role},
         "time": sent_at_millis // SECOND,
         "message": segments,
     }
@@ -256,3 +264,68 @@ async def test_long_discussion_is_processed_after_max_wait(session_factory, prof
     stats = await _pipeline(session_factory, profile, completer).run_once()
     assert stats.created == 1
     assert "第14个问题" in json.loads(completer.calls[0][1])["群内讨论"]
+
+
+FORWARDED_NOTICE = "@全体成员 明天下午三点在 A301 开年级大会，务必参加"
+
+
+async def test_forwarded_at_all_text_is_not_dropped(session_factory, profile, groups_config) -> None:
+    start = now_millis() - 600 * SECOND
+    events = [
+        # 逐条转发：@全体 变成了字面文本，在本群不提醒任何人
+        _event(1, SENDER, start, FORWARDED_NOTICE, role="admin"),
+        # 普通成员谁都能打出这几个字：交给模型判断，不直通
+        _event(2, OTHER_SENDER, start + 200 * SECOND, FORWARDED_NOTICE + "（转）"),
+        _event(3, MEMBER_BASE, start + 400 * SECOND, "今天食堂的麻辣烫还不错"),
+    ]
+    await _ingest_all(session_factory, profile, groups_config, events)
+    results = await _results(session_factory)
+    assert results[FORWARDED_NOTICE] == PrefilterResult.DIRECT
+    assert results[FORWARDED_NOTICE + "（转）"] == PrefilterResult.CANDIDATE
+    assert results["今天食堂的麻辣烫还不错"] == PrefilterResult.DROPPED_TIER
+
+
+async def test_merged_forward_is_expanded(session_factory, profile, groups_config) -> None:
+    ingest = IngestService(session_factory, profile, groups_config, WINDOW_MILLIS)
+    ingest.self_id = SELF_ID
+    calls: list[str] = []
+
+    async def resolver(forward_id: str):
+        calls.append(forward_id)
+        return [
+            {
+                "sender": {"nickname": "教务处"},
+                "message": [
+                    {"type": "at", "data": {"qq": "all"}},
+                    {"type": "text", "data": {"text": "明天下午三点在 A301 开年级大会"}},
+                ],
+            },
+            {"sender": {"nickname": "教务处"}, "content": "务必参加"},
+            "看不懂的条目",
+        ]
+
+    ingest.forward_resolver = resolver
+    start = now_millis() - 600 * SECOND
+    event = _event(1, SENDER, start, "", role="owner", segments=[{"type": "forward", "data": {"id": "res-1"}}])
+    await ingest.ingest_event(event)
+    # 补漏时再次遇到同一条：不重复取
+    await ingest.ingest_event(event)
+    assert calls == ["res-1"]
+
+    async with session_factory() as session:
+        row = await session.scalar(select(RawMessage))
+    assert row.prefilter_result == PrefilterResult.DIRECT
+    assert row.plain_text == "[合并转发]\n教务处: @全体成员 明天下午三点在 A301 开年级大会\n教务处: 务必参加"
+
+    completer = ScriptedCompleter([json.dumps(DEFAULT_JUDGEMENT)])
+    stats = await _pipeline(session_factory, profile, completer).run_once()
+    assert stats.created == 1
+    assert "年级大会" in json.loads(completer.calls[0][1])["消息内容"]
+
+
+async def test_merged_forward_without_resolver_keeps_placeholder(session_factory, profile, groups_config) -> None:
+    event = _event(1, SENDER, now_millis(), "", segments=[{"type": "forward", "data": {"id": "res-1"}}])
+    await _ingest_all(session_factory, profile, groups_config, [event])
+    async with session_factory() as session:
+        row = await session.scalar(select(RawMessage))
+    assert row.plain_text == "[合并转发]" and row.prefilter_result == PrefilterResult.DROPPED_TIER

@@ -44,6 +44,13 @@ PENDING_RESULTS = (
 )
 """需要交给流水线判断的预筛结果。"""
 AT_ALL_QQ = "all"
+AT_ALL_TEXT = "@全体成员"
+"""@全体 被转发或复制后留下的字面文本：转到别的群后不再是 @ 消息段，也不会提醒任何人。"""
+ADMIN_ROLES = frozenset({"owner", "admin"})
+"""OneBot ``sender.role`` 中的群主与管理员。"""
+MAX_FORWARD_NODES = 20
+"""合并转发最多展开的消息条数。"""
+FORWARD_NODE_SEPARATOR = ": "
 GROUP_MESSAGE_TYPE = "group"
 ANNOUNCEMENT_MESSAGE_ID_PREFIX = "notice:"
 """群公告与普通消息共用 raw_message 表，用前缀区分 message_id。"""

@@ -1,9 +1,13 @@
-"""OneBot 11 消息段解析：纯文本、@ 标记、回复引用。"""
+"""OneBot 11 消息段解析：纯文本、@ 标记、回复引用、合并转发。"""
 
+from collections.abc import Mapping
 from typing import Any
 
 from note_cue.consts.message_consts import (
     AT_ALL_QQ,
+    AT_ALL_TEXT,
+    FORWARD_NODE_SEPARATOR,
+    MAX_FORWARD_NODES,
     MAX_STORED_TEXT_LENGTH,
     SEGMENT_PLACEHOLDERS,
     SegmentType,
@@ -18,12 +22,59 @@ def segment_list(message: Any) -> list[dict[str, Any]]:
     return [segment for segment in message if isinstance(segment, dict)]
 
 
-def parse_segments(segments: list[dict[str, Any]], self_id: int | None) -> ParsedMessage:
+def forward_ids(segments: list[dict[str, Any]]) -> list[str]:
+    """消息里合并转发段的 id。"""
+    ids = [
+        str((segment.get("data") or {}).get("id", ""))
+        for segment in segments
+        if segment.get("type") == SegmentType.FORWARD
+    ]
+    return [forward_id for forward_id in ids if forward_id]
+
+
+def render_forward(nodes: Any) -> str:
+    """把合并转发里的消息逐条渲染成「昵称: 文本」。
+
+    ``get_forward_msg`` 的返回值各实现略有出入：单条消息的内容可能在 ``message`` 或 ``content`` 里，
+    可能是消息段数组也可能是字符串，这里都接受；认不出的条目跳过。原消息里真正的 @全体 写成字面文本。
+
+    Args:
+        nodes: 转发里的消息列表。
+
+    Returns:
+        多行文本；没有可读内容时为空串。
+    """
+    if not isinstance(nodes, list):
+        return ""
+    lines: list[str] = []
+    for node in nodes[:MAX_FORWARD_NODES]:
+        if not isinstance(node, dict):
+            continue
+        inner = node.get("data") if isinstance(node.get("data"), dict) else node
+        content = inner.get("message") or inner.get("content")
+        if isinstance(content, list):
+            parsed = parse_segments(segment_list(content), None)
+            text = (AT_ALL_TEXT + " " if parsed.is_at_all else "") + parsed.plain_text
+        else:
+            text = str(content or "")
+        text = " ".join(text.split())
+        if not text:
+            continue
+        sender = inner.get("sender") if isinstance(inner.get("sender"), dict) else {}
+        name = str(sender.get("card") or sender.get("nickname") or inner.get("nickname") or "").strip()
+        lines.append(f"{name}{FORWARD_NODE_SEPARATOR}{text}" if name else text)
+    return "\n".join(lines)
+
+
+def parse_segments(
+    segments: list[dict[str, Any]], self_id: int | None, forward_texts: Mapping[str, str] | None = None
+) -> ParsedMessage:
     """解析消息段。
 
     Args:
         segments: array 格式消息段。
         self_id: 当前登录账号；为 None 时不识别 @我。
+        forward_texts: 合并转发 id 到其展开文本的映射；有的话接在占位符后面。
 
     Returns:
         解析结果；纯文本已截断到 ``MAX_STORED_TEXT_LENGTH``。
@@ -45,6 +96,10 @@ def parse_segments(segments: list[dict[str, Any]], self_id: int | None) -> Parse
             reply_to = str(data.get("id", "")) or None
         elif segment_type in SEGMENT_PLACEHOLDERS:
             parts.append(SEGMENT_PLACEHOLDERS[segment_type])
+            forward_text = (forward_texts or {}).get(str(data.get("id", "")), "")
+            if segment_type == SegmentType.FORWARD and forward_text:
+                parts.append("\n" + forward_text)
     plain_text = "".join(parts).strip()[:MAX_STORED_TEXT_LENGTH]
     segment_types = tuple(str(segment.get("type", "")) for segment in segments)
-    return ParsedMessage(plain_text, reply_to, is_at_me, is_at_all, segment_types)
+    has_at_all_text = not is_at_all and AT_ALL_TEXT in plain_text
+    return ParsedMessage(plain_text, reply_to, is_at_me, is_at_all, segment_types, has_at_all_text)

@@ -17,6 +17,7 @@ from note_cue.consts.onebot_consts import (
     ACTION_TIMEOUT_SECONDS,
     AUTH_HEADER,
     AUTH_SCHEME,
+    EVENT_QUEUE_SIZE,
     RECONNECT_BACKOFF_FACTOR,
     RECONNECT_INITIAL_DELAY_SECONDS,
     RECONNECT_MAX_DELAY_SECONDS,
@@ -129,12 +130,17 @@ class OneBotClient:
             self._ws = ws
             logger.info("onebot connected, url=%s", self._ws_url)
             init_task = asyncio.create_task(self._run_on_connected(on_connected)) if on_connected else None
+            events: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue(EVENT_QUEUE_SIZE)
+            event_task = asyncio.create_task(self._handle_events(events, on_event))
             try:
                 async for raw in ws:
-                    await self._dispatch(raw, on_event)
+                    await self._dispatch(raw, events)
             finally:
                 self._ws = None
                 self._fail_pending()
+                # 已收到的事件处理完再退出；此时连接已断，回调里再调用动作会立即失败而不是等待
+                await events.put(None)
+                await event_task
                 if init_task is not None and not init_task.done():
                     init_task.cancel()
             logger.info("onebot disconnected, url=%s", self._ws_url)
@@ -145,7 +151,24 @@ class OneBotClient:
         except (OneBotError, OneBotConnectionError, TimeoutError):
             logger.exception("on_connected handler failed")
 
-    async def _dispatch(self, raw: str | bytes, on_event: EventHandler) -> None:
+    @staticmethod
+    async def _handle_events(events: asyncio.Queue[dict[str, Any] | None], on_event: EventHandler) -> None:
+        """按到达顺序逐个处理事件，取到 None 时结束。
+
+        不在接收循环里直接处理：事件回调可能要调用动作（如展开合并转发），而动作的响应也靠接收循环读取，
+        在循环里等响应会把自己卡到超时。
+        """
+        while True:
+            payload = await events.get()
+            if payload is None:
+                return
+            try:
+                await on_event(payload)
+            except Exception:
+                # 事件处理是业务回调，任何异常都不应打断连接；记录堆栈与事件类型便于排查
+                logger.exception("event handler failed, post_type=%s", payload.get("post_type"))
+
+    async def _dispatch(self, raw: str | bytes, events: asyncio.Queue[dict[str, Any] | None]) -> None:
         try:
             payload = json.loads(raw)
         except json.JSONDecodeError:
@@ -157,11 +180,7 @@ class OneBotClient:
             if future is not None and not future.done():
                 future.set_result(payload)
             return
-        try:
-            await on_event(payload)
-        except Exception:
-            # 事件处理是业务回调，任何异常都不应打断连接；记录堆栈与事件类型便于排查
-            logger.exception("event handler failed, post_type=%s", payload.get("post_type"))
+        await events.put(payload)
 
     def _fail_pending(self) -> None:
         for future in self._pending.values():

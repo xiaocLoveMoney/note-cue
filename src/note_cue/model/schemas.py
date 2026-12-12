@@ -113,6 +113,8 @@ class ParsedMessage:
     is_at_me: bool
     is_at_all: bool
     segment_types: tuple[str, ...]
+    has_at_all_text: bool = False
+    """正文里有字面的「@全体成员」而不是真正的 @：多半是从别的群转发 / 复制过来的通知。"""
 
 
 @dataclass(frozen=True, slots=True)

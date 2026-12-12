@@ -11,6 +11,7 @@ from note_cue.service.sanitizer import mask_id
 logger = logging.getLogger(__name__)
 
 HISTORY_MESSAGES_KEY = "messages"
+FORWARD_MESSAGES_KEYS = ("messages", "message")
 
 
 class SyncService:
@@ -40,6 +41,7 @@ class SyncService:
         groups = await client.call(ActionName.GET_GROUP_LIST) or []
         await self._ingest.sync_groups(groups)
         self._client = client
+        self._ingest.forward_resolver = self._fetch_forward
         logger.info("onebot ready, account=%s, groups=%d", mask_id(self._ingest.self_id or 0), len(groups))
         backfilled = 0
         for group_id in await self._ingest.list_active_group_ids():
@@ -74,6 +76,24 @@ class SyncService:
         if client is None or not client.is_connected:
             raise OneBotConnectionError("onebot not connected")
         await client.call(ActionName.SEND_PRIVATE_MSG, {"user_id": user_id, "message": text})
+
+    async def _fetch_forward(self, forward_id: str) -> Any:
+        """取回合并转发里的消息列表；未连接或失败时返回 None，消息照常落库，只是没有展开内容。"""
+        client = self._client
+        if client is None or not client.is_connected:
+            return None
+        try:
+            data = await client.call(ActionName.GET_FORWARD_MSG, {"message_id": forward_id, "id": forward_id})
+        except (OneBotError, OneBotConnectionError, TimeoutError) as e:
+            logger.warning("onebot action failed, action=%s: %s", ActionName.GET_FORWARD_MSG, e)
+            return None
+        if isinstance(data, list):
+            return data
+        if not isinstance(data, dict):
+            return None
+        nodes = next((data[key] for key in FORWARD_MESSAGES_KEYS if isinstance(data.get(key), list)), None)
+        logger.info("forward fetched, keys=%s, nodes=%d", sorted(data), len(nodes or []))
+        return nodes
 
     async def _backfill_group(self, client: OneBotClient, group_id: int) -> int:
         params = {"group_id": group_id, "count": HISTORY_FETCH_COUNT}

@@ -2,6 +2,7 @@
 
 import html
 import logging
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -9,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from note_cue.clock import now_millis
 from note_cue.consts.group_consts import GroupTier
 from note_cue.consts.message_consts import (
+    ADMIN_ROLES,
     ANNOUNCEMENT_MESSAGE_ID_PREFIX,
     GROUP_MESSAGE_TYPE,
     MAX_LEAD_IN_MESSAGES,
@@ -23,11 +25,14 @@ from note_cue.dao.database import SessionFactory
 from note_cue.model.orm import NAME_LENGTH, GroupInfo, SyncCursor
 from note_cue.model.schemas import GroupsConfig, ParsedMessage, ProfileConfig
 from note_cue.service.correction_service import find_correction_target
-from note_cue.service.message_parser import parse_segments, segment_list
+from note_cue.service.message_parser import forward_ids, parse_segments, render_forward, segment_list
 from note_cue.service.prefilter_service import prefilter
 from note_cue.service.sanitizer import clean_display_name, mask_id
 
 logger = logging.getLogger(__name__)
+
+ForwardResolver = Callable[[str], Awaitable[Any]]
+"""按合并转发 id 取回其中的消息列表；取不到时返回 None。"""
 
 DROPPED_RESULTS = frozenset({PrefilterResult.DROPPED_TIER, PrefilterResult.DROPPED_NOISE})
 UNKNOWN_SENDER_ID = 0
@@ -62,6 +67,8 @@ class IngestService:
         self._groups_config = groups_config
         self._follow_up_window_millis = follow_up_window_millis
         self.self_id: int | None = None
+        self.forward_resolver: ForwardResolver | None = None
+        """连上 OneBot 后由同步服务填入；为 None 时合并转发只留占位符。"""
 
     async def sync_groups(self, groups: list[dict[str, Any]]) -> int:
         """同步 ``get_group_list`` 结果：更新群名；配置文件中列出的群以配置为准，其余保留已有分级。
@@ -173,7 +180,8 @@ class IngestService:
         if tier == GroupTier.IGNORE:
             return None
         segments = segment_list(message.get("message"))
-        parsed = parse_segments(segments, self.self_id)
+        forward_texts = await self._forward_texts(session, group_id, str(message_id), segments)
+        parsed = parse_segments(segments, self.self_id, forward_texts)
         sender = message.get("sender") or {}
         sender_id = _int_or_none(message.get("user_id")) or _int_or_none(sender.get("user_id")) or UNKNOWN_SENDER_ID
         sent_at = (_int_or_none(message.get("time")) or 0) * MILLIS_PER_SECOND or now_millis()
@@ -189,6 +197,7 @@ class IngestService:
             parsed=parsed,
             is_announcement=False,
             tier=tier,
+            is_sender_admin=sender.get("role") in ADMIN_ROLES,
         )
         if await self._is_follow_up(session, values):
             values["prefilter_result"] = PrefilterResult.FOLLOW_UP
@@ -204,6 +213,24 @@ class IngestService:
                 values["prefilter_result"],
             )
         return raw_id
+
+    async def _forward_texts(
+        self, session: AsyncSession, group_id: int, message_id: str, segments: list[dict[str, Any]]
+    ) -> dict[str, str]:
+        """展开消息里的合并转发：管理员把别的群的通知合并转发过来时，内容不在消息本身里。
+
+        补漏时同一条消息会反复出现，已落库的不再取。
+        """
+        ids = forward_ids(segments)
+        resolver = self.forward_resolver
+        if not ids or resolver is None:
+            return {}
+        if await raw_message_dao.get_by_message_id(session, group_id, message_id) is not None:
+            return {}
+        texts: dict[str, str] = {}
+        for forward_id in ids:
+            texts[forward_id] = render_forward(await resolver(forward_id))
+        return texts
 
     async def _is_follow_up(self, session: AsyncSession, values: dict[str, Any]) -> bool:
         """被丢弃的消息若紧跟同一发送者的上一条待处理消息（且尚未处理），视为补充说明。
@@ -281,9 +308,10 @@ class IngestService:
         parsed: ParsedMessage,
         is_announcement: bool,
         tier: GroupTier,
+        is_sender_admin: bool = False,
     ) -> dict[str, Any]:
         now = now_millis()
-        result = prefilter(parsed, tier, is_announcement, self._profile.alert_keywords)
+        result = prefilter(parsed, tier, is_announcement, self._profile.alert_keywords, is_sender_admin)
         return {
             "group_id": group_id,
             "message_id": message_id,
