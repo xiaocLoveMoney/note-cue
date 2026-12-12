@@ -1,29 +1,33 @@
 # M0 本地运行手册
 
-接入层为 LuckyLilliaBot（LLBot）有头模式：`pmhq` 容器运行真实 QQ 客户端，`llbot` 容器提供 OneBot 11 接口与 WebUI。
+接入层为 LuckyLilliaBot（LLBot）9.0.13 纯协议模式：单个 `llbot` 容器，加载 NTQQ 协议与 OneBot 11 两个插件。
+QQ 号与 Auth Token 都不写进配置文件，在 note-cue 看板「QQ 接入」页完成录入、扫码与换号。
 
 ## 1. 准备
 
 ```bash
 cp .env.example .env
-# 填写 QQ_ACCOUNT、LLBOT_AUTH_TOKEN（https://auth.luckylillia.com 获取）、ONEBOT_TOKEN（openssl rand -hex 16）
+# 填写 ONEBOT_TOKEN（openssl rand -hex 16）、DASHBOARD_PASSWORD、SESSION_SECRET、CALENDAR_TOKEN
 python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"
 ```
 
 ## 2. 启动并登录
 
 ```bash
-docker compose --profile llbot up -d pmhq llbot
-docker compose --profile llbot logs -f pmhq llbot
+docker compose --profile llbot up -d llbot      # 只起 LLBot，note-cue 在宿主机跑时用
+docker compose --profile llbot up -d            # LLBot + note-cue 一起起
 ```
 
-打开 WebUI <http://127.0.0.1:3080>：
+打开看板 <http://127.0.0.1:8000/qq>：
 
-1. 首次进入设置 WebUI 口令
-2. 用手机 QQ 扫码登录（二维码也可能出现在 `pmhq`/`llbot` 日志中）
-3. 在 OneBot 11 配置中新增 **WebSocket 正向**连接：端口 `3001`，host 留空（监听所有地址，容器外由 compose 限制为本机），**token 填 `.env` 里的 `ONEBOT_TOKEN`**，消息格式 `array`，不上报自身消息
+1. note-cue 首次连上 LLBot 时自动生成并设置 WebUI 口令（加密存在 note-cue 数据库），无需手动设置
+2. 在 <https://auth.luckylillia.com> 获取 Auth Token，填进「QQ 接入」页；Token 交给 LLBot 保存和校验，note-cue 不保存
+3. 校验通过后页面出现二维码，用要接入的 QQ 号（可以先用小号）在手机 QQ 扫码
+4. 换号：点「退出并换号」，再扫码；登录过的账号可以在「登录过的账号」里免扫码登录
 
-验证会话持久化：`docker compose --profile llbot restart pmhq llbot` 后应无需重新扫码。
+OneBot 11 正向 WebSocket（端口 3001，token 为 `.env` 的 `ONEBOT_TOKEN`）由 compose 的环境变量配置，无需在 LLBot WebUI 里手动添加。
+
+验证会话持久化：`docker compose --profile llbot restart llbot` 后应无需重新扫码。
 
 ## 3. 录制事件
 
@@ -66,7 +70,8 @@ docker compose --profile record up --build recorder
 ## 安全注意
 
 - `data/` 含 QQ 会话与他人消息，已被 `.gitignore` 忽略，切勿提交或外传
-- 3080/3001 只绑定 127.0.0.1；上云后同样不开放公网，经 SSH 转发访问：
-  `ssh -L 3080:127.0.0.1:3080 user@server`
-- `pmhq` 以特权模式运行（上游要求），镜像版本已固定，升级前先看上游变更
-- 上云时在服务器上重新扫码，不要拷贝本地 `data/qq`
+- 3080/3001 只绑定 127.0.0.1；上云后同样不开放公网，看板经 SSH 转发访问：
+  `ssh -L 8000:127.0.0.1:8000 user@server`
+- LLBot 镜像版本与摘要已固定，升级前先看上游变更
+- 纯协议模式由代码模拟 QQ 协议，被风控的概率一般高于官方客户端；先用小号验证
+- 上云时在服务器上重新扫码，不要拷贝本地 `data/llbot`（含登录会话与 Auth Token）

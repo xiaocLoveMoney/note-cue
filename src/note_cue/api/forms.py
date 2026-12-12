@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from note_cue.clock import from_local
 from note_cue.consts.item_consts import MAX_ACTION_LENGTH, MAX_LOCATION_LENGTH, MAX_TITLE_LENGTH
+from note_cue.consts.llbot_consts import MAX_AUTH_TOKEN_LENGTH
 from note_cue.consts.notify_consts import DEFAULT_SMTP_PORT, SmtpSecurity
 from note_cue.consts.setting_consts import (
     MAX_DAILY_BUDGET_USD,
@@ -184,3 +185,14 @@ class BarkSettingsForm(BaseModel):
         return BarkSettingsUpdate(
             server=self.server, device_key=SecretUpdate(self.device_key, self.should_clear_device_key)
         )
+
+
+class SecretTokenForm(BaseModel):
+    """单个密钥类输入（LLBot Auth Token、WebUI 口令）：可见 ASCII，不含空白与换行。"""
+
+    value: str = Field(min_length=1, max_length=MAX_AUTH_TOKEN_LENGTH)
+
+    @field_validator("value")
+    @classmethod
+    def _check_value(cls, value: str) -> str:
+        return _check_pattern(value, PRINTABLE_TOKEN_PATTERN, "token", allow_empty=False)

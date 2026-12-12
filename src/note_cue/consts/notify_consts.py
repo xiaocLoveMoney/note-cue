@@ -40,6 +40,16 @@ class SmtpSecurity(StrEnum):
 EVERY_ITEM_CHANNELS = frozenset({NotifyChannel.EMAIL})
 """不看紧急度、每条新事务都即时发送的渠道：邮件交给下游助手二次整理，需要完整的事务流。"""
 
+MAIL_KIND_LABEL = {
+    NotifyKind.IMMEDIATE: "新通知",
+    NotifyKind.RESCHEDULED: "改期",
+    NotifyKind.REMINDER: "即将开始",
+    NotifyKind.DIGEST: "每日摘要",
+    NotifyKind.TEST: "测试",
+}
+"""邮件主题与正文里的推送类型名称。"""
+MAIL_EMPTY_VALUE = "—"
+"""邮件里空字段的占位。"""
 MAIL_SUBJECT_TAG = "[note-cue]"
 MAIL_HEADER_KIND = "X-Note-Cue-Kind"
 MAIL_HEADER_ITEM_ID = "X-Note-Cue-Item-Id"
@@ -63,6 +73,11 @@ DEFAULT_DIGEST_HOUR = 20
 """每日摘要的发送时刻（本地时区，小时）。"""
 PIPELINE_INTERVAL_SECONDS = 20
 REMINDER_SCAN_MINUTES = 10
+NOTIFY_RETRY_MINUTES = 5
+NOTIFY_RETRY_WINDOW_HOURS = 6
+"""只重试这段时间内失败的推送，更早的不再打扰。"""
+MAX_NOTIFY_ATTEMPTS = 4
+"""同一条推送在同一渠道最多尝试的次数（含第一次）。"""
 NOTICE_POLL_MINUTES = 15
 EXPIRE_SCAN_MINUTES = 60
 DIGEST_MAX_ITEMS = 20

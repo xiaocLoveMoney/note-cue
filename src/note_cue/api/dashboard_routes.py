@@ -1,13 +1,20 @@
-"""看板页面：登录、事务列表、详情与反馈、群分级管理、运行设置。全部页面服务端渲染。"""
+"""看板页面：登录、事务列表、详情与反馈、群分级管理、运行设置、QQ 接入。全部页面服务端渲染。"""
 
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Form, Path, Query, Request
-from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from pydantic import ValidationError
 
 from note_cue.api.deps import get_context
-from note_cue.api.forms import BarkSettingsForm, CorrectionForm, LlmSettingsForm, MailSettingsForm, SmtpSettingsForm
+from note_cue.api.forms import (
+    BarkSettingsForm,
+    CorrectionForm,
+    LlmSettingsForm,
+    MailSettingsForm,
+    SecretTokenForm,
+    SmtpSettingsForm,
+)
 from note_cue.api.security import (
     CooldownLimiter,
     LoginRateLimiter,
@@ -18,30 +25,42 @@ from note_cue.api.security import (
 )
 from note_cue.consts.group_consts import GroupTier
 from note_cue.consts.item_consts import FeedbackVerdict, ItemStatus
+from note_cue.consts.llbot_consts import MAX_AUTH_TOKEN_LENGTH, MAX_QUICK_LOGIN_ACCOUNTS, QQ_STATUS_POLL_SECONDS
 from note_cue.consts.notify_consts import NotifyChannel, SmtpSecurity
 from note_cue.consts.setting_consts import (
     MAX_EMAIL_LENGTH,
     MAX_HOSTNAME_LENGTH,
+    MAX_MAIL_TEMPLATE_LENGTH,
     MAX_MODEL_NAME_LENGTH,
     MAX_SECRET_LENGTH,
     MAX_URL_LENGTH,
 )
 from note_cue.consts.web_consts import (
     CHECKBOX_ON,
+    CSP_HEADER,
     CSRF_FORM_FIELD,
     DEFAULT_PAGE_SIZE,
+    MAIL_PREVIEW_CSP,
     MAX_PAGE_NUMBER,
     MAX_PAGE_SIZE,
     MAX_PASSWORD_LENGTH,
     TEST_ACTION_COOLDOWN_SECONDS,
     ItemSortField,
     NavKey,
+    QqNotice,
     SettingsNotice,
 )
 from note_cue.dao.item_dao import ItemQuery
+from note_cue.manager.llbot_client import LlbotError
 from note_cue.model.schemas import MAX_GROUP_ID, MIN_GROUP_ID
 from note_cue.service.classify_service import LlmCheckResult
 from note_cue.service.errors import InvalidInputError, ItemNotFoundError
+from note_cue.service.mail_template_service import (
+    MailTemplateError,
+    default_template,
+    normalize_template,
+    render_template,
+)
 
 router = APIRouter()
 protected = APIRouter(dependencies=[Depends(require_login)])
@@ -216,11 +235,24 @@ def _settings_redirect(notice: SettingsNotice) -> RedirectResponse:
 @protected.get("/settings", response_class=HTMLResponse)
 async def settings_page(request: Request, notice: Annotated[SettingsNotice | None, Query()] = None) -> HTMLResponse:
     """设置页：模型、邮件、Bark 的参数，以及最近的邮件发送记录。密钥只显示来源，不回显内容。"""
+    return await _render_settings(request, notice)
+
+
+async def _render_settings(
+    request: Request,
+    notice: SettingsNotice | None,
+    template_draft: str | None = None,
+    template_error: str = "",
+) -> HTMLResponse:
     context = get_context(request)
+    saved_template = await context.app_settings.get_mail_template()
     return _render(
         request,
         "settings.html",
         {
+            "mail_template": template_draft if template_draft is not None else saved_template or default_template(),
+            "is_custom_template": bool(saved_template.strip()),
+            "template_error": template_error,
             "overview": await context.app_settings.overview(),
             "mail_logs": await context.app_settings.list_recent_mail_logs(),
             "smtp_securities": list(SmtpSecurity),
@@ -231,6 +263,7 @@ async def settings_page(request: Request, notice: Annotated[SettingsNotice | Non
                 "hostname": MAX_HOSTNAME_LENGTH,
                 "model": MAX_MODEL_NAME_LENGTH,
                 "secret": MAX_SECRET_LENGTH,
+                "template": MAX_MAIL_TEMPLATE_LENGTH,
             },
             "nav": NavKey.SETTINGS,
         },
@@ -336,6 +369,47 @@ async def send_test_mail(request: Request, csrf: CsrfField) -> RedirectResponse:
     return _settings_redirect(SettingsNotice.MAIL_TEST_SENT if is_sent else SettingsNotice.MAIL_TEST_FAILED)
 
 
+TemplateField = Annotated[str, Form(max_length=MAX_MAIL_TEMPLATE_LENGTH)]
+
+
+@protected.post("/settings/mail/template", response_model=None)
+async def update_mail_template(
+    request: Request, csrf: CsrfField, template: TemplateField = ""
+) -> RedirectResponse | HTMLResponse:
+    """保存 HTML 邮件模板。先用示例数据在沙箱里渲染一遍，出错则不保存并把错误和草稿留在页面上。"""
+    verify_csrf(request, csrf)
+    context = get_context(request)
+    try:
+        normalized = normalize_template(template, context.settings.tz)
+    except MailTemplateError as exc:
+        return await _render_settings(request, SettingsNotice.TEMPLATE_INVALID, template, str(exc))
+    await context.app_settings.update_mail_template(normalized)
+    return _settings_redirect(SettingsNotice.SAVED)
+
+
+@protected.post("/settings/mail/template/reset")
+async def reset_mail_template(request: Request, csrf: CsrfField) -> RedirectResponse:
+    """恢复默认 HTML 邮件模板。"""
+    verify_csrf(request, csrf)
+    await get_context(request).app_settings.update_mail_template("")
+    return _settings_redirect(SettingsNotice.TEMPLATE_RESET)
+
+
+@protected.post("/settings/mail/template/preview")
+async def preview_mail_template(request: Request, csrf: CsrfField, template: TemplateField = "") -> HTMLResponse:
+    """用最新一条事务（没有则用示例）渲染编辑框里的模板，在新标签页里预览，不保存。
+
+    预览页是用户自己写的 HTML，单独下发更严的 CSP：禁止脚本、表单、外部资源，只放行内联样式。
+    """
+    verify_csrf(request, csrf)
+    context = get_context(request)
+    try:
+        html = render_template(template or default_template(), await context.notify.preview_context())
+    except MailTemplateError as exc:
+        return _render(request, "error.html", {"message": f"模板无法渲染：{exc}"}, HTTP_BAD_REQUEST)
+    return HTMLResponse(html, headers={CSP_HEADER: MAIL_PREVIEW_CSP})
+
+
 @protected.post("/settings/bark")
 async def update_bark_settings(
     request: Request,
@@ -367,6 +441,102 @@ async def send_test_bark(request: Request, csrf: CsrfField) -> RedirectResponse:
         return _settings_redirect(SettingsNotice.BARK_TEST_SKIPPED)
     is_sent = await context.notify.send_test(NotifyChannel.BARK)
     return _settings_redirect(SettingsNotice.BARK_TEST_SENT if is_sent else SettingsNotice.BARK_TEST_FAILED)
+
+
+def _qq_redirect(notice: QqNotice) -> RedirectResponse:
+    return _redirect(f"/qq?notice={notice.value}")
+
+
+@protected.get("/qq", response_class=HTMLResponse)
+async def qq_page(request: Request, notice: Annotated[QqNotice | None, Query()] = None) -> HTMLResponse:
+    """QQ 接入页：录入 Auth Token、扫码登录、快速登录登录过的账号、退出换号。"""
+    return _render(
+        request,
+        "qq.html",
+        {
+            "view": await get_context(request).qq_login.view(),
+            "notice": notice,
+            "max_token_length": MAX_AUTH_TOKEN_LENGTH,
+            "poll_seconds": QQ_STATUS_POLL_SECONDS,
+            "nav": NavKey.QQ,
+        },
+    )
+
+
+@protected.get("/qq/status")
+async def qq_status(request: Request) -> JSONResponse:
+    """当前阶段，供页面轮询：阶段变化（Token 校验完成、扫码成功等）时页面自动刷新。"""
+    stage = await get_context(request).qq_login.current_stage()
+    return JSONResponse({"stage": stage.value}, headers={"Cache-Control": "no-store"})
+
+
+TokenField = Annotated[str, Form(max_length=MAX_AUTH_TOKEN_LENGTH)]
+
+
+@protected.post("/qq/token")
+async def submit_auth_token(request: Request, csrf: CsrfField, auth_token: TokenField = "") -> RedirectResponse:
+    """把 Auth Token 交给 LLBot 保存并校验；note-cue 不保存它。"""
+    verify_csrf(request, csrf)
+    try:
+        form = SecretTokenForm(value=auth_token)
+    except ValidationError:
+        return _qq_redirect(QqNotice.INVALID)
+    try:
+        await get_context(request).qq_login.submit_auth_token(form.value)
+    except LlbotError:
+        return _qq_redirect(QqNotice.LLBOT_FAILED)
+    return _qq_redirect(QqNotice.TOKEN_SUBMITTED)
+
+
+@protected.post("/qq/password")
+async def update_llbot_password(request: Request, csrf: CsrfField, password: TokenField = "") -> RedirectResponse:
+    """LLBot 已被设置过其他 WebUI 口令时，在这里填入那个口令，加密保存。"""
+    verify_csrf(request, csrf)
+    try:
+        form = SecretTokenForm(value=password)
+    except ValidationError:
+        return _qq_redirect(QqNotice.INVALID)
+    await get_context(request).app_settings.update_llbot_password(form.value)
+    return _qq_redirect(QqNotice.PASSWORD_SAVED)
+
+
+@protected.post("/qq/qrcode/refresh")
+async def refresh_qrcode(request: Request, csrf: CsrfField) -> RedirectResponse:
+    """换一张登录二维码。"""
+    verify_csrf(request, csrf)
+    try:
+        await get_context(request).qq_login.refresh_qrcode()
+    except LlbotError:
+        return _qq_redirect(QqNotice.LLBOT_FAILED)
+    return _qq_redirect(QqNotice.QRCODE_REFRESHED)
+
+
+@protected.post("/qq/quick-login")
+async def quick_login(
+    request: Request,
+    csrf: CsrfField,
+    index: Annotated[int, Form(ge=0, lt=MAX_QUICK_LOGIN_ACCOUNTS)],
+) -> RedirectResponse:
+    """用登录过的账号免扫码登录。页面只提交序号，不提交 QQ 号。"""
+    verify_csrf(request, csrf)
+    try:
+        await get_context(request).qq_login.quick_login(index)
+    except InvalidInputError:
+        return _qq_redirect(QqNotice.INVALID)
+    except LlbotError:
+        return _qq_redirect(QqNotice.LLBOT_FAILED)
+    return _qq_redirect(QqNotice.QUICK_LOGIN_STARTED)
+
+
+@protected.post("/qq/logout")
+async def logout_qq(request: Request, csrf: CsrfField) -> RedirectResponse:
+    """退出当前 QQ 账号，之后可以扫码登录其他账号。"""
+    verify_csrf(request, csrf)
+    try:
+        await get_context(request).qq_login.logout()
+    except LlbotError:
+        return _qq_redirect(QqNotice.LLBOT_FAILED)
+    return _qq_redirect(QqNotice.LOGGED_OUT)
 
 
 router.include_router(protected)

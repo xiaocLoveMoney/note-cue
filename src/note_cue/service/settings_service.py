@@ -5,11 +5,13 @@
 """
 
 import logging
+import secrets
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 
 from note_cue.clock import now_millis
 from note_cue.config import Settings
+from note_cue.consts.llbot_consts import WEBUI_PASSWORD_BYTES
 from note_cue.consts.notify_consts import MAIL_LOG_LIMIT, NotifyChannel, SmtpSecurity
 from note_cue.consts.setting_consts import SETTING_FALSE, SETTING_TRUE, SecretSource, SettingKey
 from note_cue.dao import app_setting_dao, notification_dao
@@ -266,6 +268,28 @@ class SettingsService:
             SettingKey.SMTP_USER: update.user,
         }
         await self._save(values, {SettingKey.SMTP_PASSWORD: update.password})
+
+    async def get_mail_template(self) -> str:
+        """看板上保存的 HTML 邮件模板；空串表示使用默认模板。"""
+        return (await self._resolve()).text(SettingKey.MAIL_HTML_TEMPLATE, "")
+
+    async def update_mail_template(self, source: str) -> None:
+        """保存 HTML 邮件模板（调用方已校验能渲染），空串表示恢复默认。"""
+        await self._save({SettingKey.MAIL_HTML_TEMPLATE: source}, {})
+
+    async def get_llbot_password(self) -> str:
+        """note-cue 保管的 LLBot WebUI 口令；尚未生成时随机生成并加密入库。"""
+        resolved = await self._resolve()
+        password, _ = resolved.secret(SettingKey.LLBOT_WEBUI_PASSWORD, "")
+        if password:
+            return password
+        password = secrets.token_urlsafe(WEBUI_PASSWORD_BYTES)
+        await self._save({}, {SettingKey.LLBOT_WEBUI_PASSWORD: SecretUpdate(password)})
+        return password
+
+    async def update_llbot_password(self, password: str) -> None:
+        """改用用户在看板上填写的 LLBot WebUI 口令（LLBot 此前已被设置过其他口令时使用）。"""
+        await self._save({}, {SettingKey.LLBOT_WEBUI_PASSWORD: SecretUpdate(password)})
 
     async def update_bark_settings(self, update: BarkSettingsUpdate) -> None:
         """保存 Bark 设置。"""

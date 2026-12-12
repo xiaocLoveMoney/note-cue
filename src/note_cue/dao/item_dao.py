@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from note_cue.consts.item_consts import ACTIVE_STATUSES, ItemStatus
+from note_cue.consts.message_consts import PrefilterResult
 from note_cue.consts.web_consts import ItemSortField
 from note_cue.dao.errors import wrap_dao_errors
 from note_cue.model.orm import ItemSource, NoticeItem, RawMessage
@@ -38,10 +39,13 @@ async def insert_item(session: AsyncSession, item: NoticeItem) -> NoticeItem:
 
 
 @wrap_dao_errors
-async def add_source(session: AsyncSession, item_id: int, raw_message_id: int, now: int) -> None:
-    """关联来源消息；已关联则跳过。"""
-    if await session.get(ItemSource, (item_id, raw_message_id)) is None:
-        session.add(ItemSource(item_id=item_id, raw_message_id=raw_message_id, gmt_create=now))
+async def add_sources(session: AsyncSession, item_id: int, raw_message_ids: Sequence[int], now: int) -> None:
+    """关联来源消息；已关联的跳过。"""
+    statement = select(ItemSource.raw_message_id).where(ItemSource.item_id == item_id)
+    existing = set(await session.scalars(statement))
+    for raw_message_id in dict.fromkeys(raw_message_ids):
+        if raw_message_id not in existing:
+            session.add(ItemSource(item_id=item_id, raw_message_id=raw_message_id, gmt_create=now))
 
 
 @wrap_dao_errors
@@ -62,9 +66,59 @@ async def get_item_with_sources(session: AsyncSession, item_id: int) -> NoticeIt
 
 
 @wrap_dao_errors
-async def find_by_fingerprint(session: AsyncSession, fingerprint: str) -> NoticeItem | None:
-    """按文本指纹查找最早的事务（包括已忽略的，用于抑制重复推送）。"""
-    statement = select(NoticeItem).where(NoticeItem.fingerprint == fingerprint).order_by(NoticeItem.id).limit(1)
+async def get_latest_item_id(session: AsyncSession) -> int | None:
+    """最新创建的事务 id，没有事务时为 None。"""
+    return await session.scalar(select(NoticeItem.id).order_by(NoticeItem.id.desc()).limit(1))
+
+
+@wrap_dao_errors
+async def find_by_fingerprint(session: AsyncSession, fingerprint: str, created_after: int) -> NoticeItem | None:
+    """按文本指纹查找近期最早的事务。
+
+    包括已忽略的（抑制重复推送），不包括已过期的：每周重复的同一句通知应当是新事务。
+    """
+    statement = (
+        select(NoticeItem)
+        .where(
+            NoticeItem.fingerprint == fingerprint,
+            NoticeItem.status != ItemStatus.EXPIRED,
+            NoticeItem.gmt_create >= created_after,
+        )
+        .order_by(NoticeItem.id)
+        .limit(1)
+    )
+    return await session.scalar(statement)
+
+
+def _active_items_from_group_messages(group_id: int) -> Select[tuple[NoticeItem]]:
+    return (
+        select(NoticeItem)
+        .join(ItemSource, ItemSource.item_id == NoticeItem.id)
+        .join(RawMessage, RawMessage.id == ItemSource.raw_message_id)
+        .where(NoticeItem.status.in_(ACTIVE_STATUSES), RawMessage.group_id == group_id)
+        .order_by(NoticeItem.id.desc())
+        .limit(1)
+    )
+
+
+@wrap_dao_errors
+async def find_active_by_source_message(session: AsyncSession, group_id: int, message_id: str) -> NoticeItem | None:
+    """来源里包含某条群消息的最新活跃事务。"""
+    statement = _active_items_from_group_messages(group_id).where(RawMessage.message_id == message_id)
+    return await session.scalar(statement)
+
+
+@wrap_dao_errors
+async def find_active_by_notice_sender(
+    session: AsyncSession, group_id: int, sender_id: int, created_after: int
+) -> NoticeItem | None:
+    """某人在某群发的通知（直通消息）所生成的最新活跃事务。"""
+    statement = _active_items_from_group_messages(group_id).where(
+        RawMessage.sender_id == sender_id,
+        RawMessage.is_announcement.is_(False),
+        RawMessage.prefilter_result == PrefilterResult.DIRECT,
+        NoticeItem.gmt_create >= created_after,
+    )
     return await session.scalar(statement)
 
 

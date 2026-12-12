@@ -45,6 +45,7 @@ class NotifyMessage:
         is_urgent: 是否紧急（Bark 用它决定是否突破专注模式）。
         item_id: 对应的事务；摘要与测试消息为 None。
         mail_subject / mail_body: 邮件用的主题与结构化正文；为空时回退到 title / body。
+        mail_html: 邮件的 HTML 版本；非空时与纯文本正文一起作为 multipart/alternative 发出。
     """
 
     title: str
@@ -54,6 +55,7 @@ class NotifyMessage:
     item_id: int | None = None
     mail_subject: str = ""
     mail_body: str = ""
+    mail_html: str = ""
 
 
 class Notifier(Protocol):
@@ -186,7 +188,10 @@ class EmailNotifier:
         mail[MAIL_HEADER_KIND] = message.kind.value
         if message.item_id is not None:
             mail[MAIL_HEADER_ITEM_ID] = str(message.item_id)
+        # 纯文本保留固定标签格式供下游程序解析，HTML 给人看
         mail.set_content(message.mail_body or message.body)
+        if message.mail_html:
+            mail.add_alternative(message.mail_html, subtype="html")
         return mail
 
     @staticmethod

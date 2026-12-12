@@ -40,6 +40,8 @@ class RawMessage(Base):
     __table_args__ = (
         UniqueConstraint("group_id", "message_id", name="uq_raw_message_group_message"),
         Index("idx_raw_message_pending", "is_processed", "prefilter_result", "sent_at"),
+        Index("idx_raw_message_group_sent", "group_id", "sent_at"),
+        Index("idx_raw_message_group_sender_sent", "group_id", "sender_id", "sent_at"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
@@ -47,6 +49,8 @@ class RawMessage(Base):
     message_id: Mapped[str] = mapped_column(String(MESSAGE_ID_LENGTH))
     message_seq: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     sender_id: Mapped[int] = mapped_column(BigInteger)
+    sender_name: Mapped[str] = mapped_column(String(NAME_LENGTH), default="")
+    """发送者群名片，没有则为 QQ 昵称；用于看板与邮件展示（昵称不视为敏感信息）。"""
     sent_at: Mapped[int] = mapped_column(BigInteger)
     segments: Mapped[list[dict[str, Any]]] = mapped_column(JSON)
     plain_text: Mapped[str] = mapped_column(Text, default="")

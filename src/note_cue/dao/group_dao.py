@@ -21,6 +21,13 @@ async def list_groups(session: AsyncSession) -> list[GroupInfo]:
 
 
 @wrap_dao_errors
+async def get_group_names(session: AsyncSession) -> dict[int, str]:
+    """群号到群名的映射。"""
+    rows = await session.execute(select(GroupInfo.group_id, GroupInfo.name))
+    return {group_id: name for group_id, name in rows}
+
+
+@wrap_dao_errors
 async def save_group(session: AsyncSession, group: GroupInfo) -> None:
     """新增或更新一个群（调用方负责提交）。"""
     await session.merge(group)
