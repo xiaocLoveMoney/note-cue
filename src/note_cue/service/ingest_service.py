@@ -2,6 +2,7 @@
 
 import html
 import logging
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -9,8 +10,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from note_cue.clock import now_millis
 from note_cue.consts.group_consts import GroupTier
 from note_cue.consts.message_consts import (
+    ADMIN_ROLES,
     ANNOUNCEMENT_MESSAGE_ID_PREFIX,
     GROUP_MESSAGE_TYPE,
+    MAX_LEAD_IN_MESSAGES,
+    PENDING_RESULTS,
+    PrefilterResult,
     SegmentType,
 )
 from note_cue.consts.onebot_consts import PostType
@@ -19,18 +24,18 @@ from note_cue.dao import group_dao, raw_message_dao, sync_cursor_dao
 from note_cue.dao.database import SessionFactory
 from note_cue.model.orm import NAME_LENGTH, GroupInfo, SyncCursor
 from note_cue.model.schemas import GroupsConfig, ParsedMessage, ProfileConfig
-from note_cue.service.message_parser import parse_segments, segment_list
+from note_cue.service.correction_service import find_correction_target
+from note_cue.service.message_parser import forward_ids, parse_segments, render_forward, segment_list
 from note_cue.service.prefilter_service import prefilter
+from note_cue.service.sanitizer import clean_display_name, mask_id
 
 logger = logging.getLogger(__name__)
 
-ID_VISIBLE_DIGITS = 4
+ForwardResolver = Callable[[str], Awaitable[Any]]
+"""按合并转发 id 取回其中的消息列表；取不到时返回 None。"""
+
+DROPPED_RESULTS = frozenset({PrefilterResult.DROPPED_TIER, PrefilterResult.DROPPED_NOISE})
 UNKNOWN_SENDER_ID = 0
-
-
-def tail(value: int | str) -> str:
-    """ID 只保留尾号用于日志，如 ``*1234``。"""
-    return f"*{str(value)[-ID_VISIBLE_DIGITS:]}"
 
 
 def _int_or_none(value: Any) -> int | None:
@@ -43,17 +48,27 @@ def _int_or_none(value: Any) -> int | None:
 class IngestService:
     """消息接入服务。``self_id`` 在连上 OneBot 后由 ``get_login_info`` 填入。"""
 
-    def __init__(self, session_factory: SessionFactory, profile: ProfileConfig, groups_config: GroupsConfig) -> None:
+    def __init__(
+        self,
+        session_factory: SessionFactory,
+        profile: ProfileConfig,
+        groups_config: GroupsConfig,
+        follow_up_window_millis: int = 0,
+    ) -> None:
         """
         Args:
             session_factory: 数据库会话工厂。
             profile: 个人画像（使用其中的直通关键词）。
             groups_config: 群分级配置文件内容。
+            follow_up_window_millis: 跟进窗口，与聚合窗口一致；为 0 时不识别跟进消息。
         """
         self._session_factory = session_factory
         self._profile = profile
         self._groups_config = groups_config
+        self._follow_up_window_millis = follow_up_window_millis
         self.self_id: int | None = None
+        self.forward_resolver: ForwardResolver | None = None
+        """连上 OneBot 后由同步服务填入；为 None 时合并转发只留占位符。"""
 
     async def sync_groups(self, groups: list[dict[str, Any]]) -> int:
         """同步 ``get_group_list`` 结果：更新群名；配置文件中列出的群以配置为准，其余保留已有分级。
@@ -133,6 +148,7 @@ class IngestService:
                     message_id=f"{ANNOUNCEMENT_MESSAGE_ID_PREFIX}{notice_id}",
                     message_seq=None,
                     sender_id=_int_or_none(notice.get("sender_id")) or UNKNOWN_SENDER_ID,
+                    sender_name="",
                     sent_at=published * MILLIS_PER_SECOND,
                     segments=segments,
                     parsed=parsed,
@@ -145,7 +161,7 @@ class IngestService:
             await self._advance_cursor(session, group_id, notice_at=latest)
             await session.commit()
         if inserted:
-            logger.info("stored announcements, group=%s, count=%d", tail(group_id), inserted)
+            logger.info("stored announcements, group=%s, count=%d", mask_id(group_id), inserted)
         return inserted
 
     async def list_active_group_ids(self) -> list[int]:
@@ -164,30 +180,120 @@ class IngestService:
         if tier == GroupTier.IGNORE:
             return None
         segments = segment_list(message.get("message"))
-        parsed = parse_segments(segments, self.self_id)
+        forward_texts = await self._forward_texts(session, group_id, str(message_id), segments)
+        parsed = parse_segments(segments, self.self_id, forward_texts)
         sender = message.get("sender") or {}
         sender_id = _int_or_none(message.get("user_id")) or _int_or_none(sender.get("user_id")) or UNKNOWN_SENDER_ID
         sent_at = (_int_or_none(message.get("time")) or 0) * MILLIS_PER_SECOND or now_millis()
+        sender_name = clean_display_name(str(sender.get("card") or sender.get("nickname") or ""))
         values = self._row_values(
             group_id=group_id,
             message_id=str(message_id),
             message_seq=_int_or_none(message.get("message_seq")),
             sender_id=sender_id,
+            sender_name=sender_name,
             sent_at=sent_at,
             segments=segments,
             parsed=parsed,
             is_announcement=False,
             tier=tier,
+            is_sender_admin=sender.get("role") in ADMIN_ROLES,
         )
+        if await self._is_follow_up(session, values):
+            values["prefilter_result"] = PrefilterResult.FOLLOW_UP
+        elif await self._is_correction(session, values):
+            values["prefilter_result"] = PrefilterResult.CORRECTION
         raw_id = await raw_message_dao.insert_ignore_duplicate(session, values)
         if raw_id is not None:
+            await self._promote_lead_in(session, values)
             logger.info(
                 "stored message, group=%s, segments=%s, prefilter=%s",
-                tail(group_id),
+                mask_id(group_id),
                 list(parsed.segment_types),
                 values["prefilter_result"],
             )
         return raw_id
+
+    async def _forward_texts(
+        self, session: AsyncSession, group_id: int, message_id: str, segments: list[dict[str, Any]]
+    ) -> dict[str, str]:
+        """展开消息里的合并转发：管理员把别的群的通知合并转发过来时，内容不在消息本身里。
+
+        补漏时同一条消息会反复出现，已落库的不再取。
+        """
+        ids = forward_ids(segments)
+        resolver = self.forward_resolver
+        if not ids or resolver is None:
+            return {}
+        if await raw_message_dao.get_by_message_id(session, group_id, message_id) is not None:
+            return {}
+        texts: dict[str, str] = {}
+        for forward_id in ids:
+            texts[forward_id] = render_forward(await resolver(forward_id))
+        return texts
+
+    async def _is_follow_up(self, session: AsyncSession, values: dict[str, Any]) -> bool:
+        """被丢弃的消息若紧跟同一发送者的上一条待处理消息（且尚未处理），视为补充说明。
+
+        例：「@我 明天下午三点半开会」之后接着发「大概到五点半」「晚上一起吃饭」，后两条没有 @，
+        在只看通知的群里本会被丢弃。
+        """
+        is_dropped = values["prefilter_result"] in DROPPED_RESULTS
+        if self._follow_up_window_millis <= 0 or not is_dropped or not values["plain_text"].strip():
+            return False
+        previous = await raw_message_dao.get_latest_from_sender(
+            session, values["group_id"], values["sender_id"], values["sent_at"]
+        )
+        if previous is None or previous.is_processed or previous.prefilter_result not in PENDING_RESULTS:
+            return False
+        return values["sent_at"] - previous.sent_at <= self._follow_up_window_millis
+
+    async def _promote_lead_in(self, session: AsyncSession, values: dict[str, Any]) -> None:
+        """@我 / @全体 之前，同一发送者刚发的、本会被丢弃的消息改为待处理，与这条 @ 并入同一候选。
+
+        例：管理员先发「明天下午三点 A301 开会」，紧接着单独发一条「@全体成员」。
+        在只看通知的群里，前一条没有 @ 会被丢弃，后一条又没有内容。
+        往回逐条看：相邻两条间隔不超过聚合窗口才继续，与聚合时的合并条件一致。
+        """
+        is_mention = values["is_at_me"] or values["is_at_all"]
+        if self._follow_up_window_millis <= 0 or not is_mention:
+            return
+        previous_messages = await raw_message_dao.list_recent_from_sender(
+            session,
+            values["group_id"],
+            values["sender_id"],
+            values["message_id"],
+            values["sent_at"],
+            MAX_LEAD_IN_MESSAGES,
+        )
+        next_sent_at = values["sent_at"]
+        now = now_millis()
+        for previous in previous_messages:
+            if previous.is_processed or next_sent_at - previous.sent_at > self._follow_up_window_millis:
+                break
+            next_sent_at = previous.sent_at
+            if previous.prefilter_result in DROPPED_RESULTS and previous.plain_text.strip():
+                previous.prefilter_result = PrefilterResult.LEAD_IN
+                previous.gmt_modified = now
+
+    @staticmethod
+    async def _is_correction(session: AsyncSession, values: dict[str, Any]) -> bool:
+        """被丢弃的消息若像是在修改一个进行中的事务，留给模型判断，而不是直接丢掉。
+
+        例：通知发出十分钟后，发通知的人又说一句「时间改到三点」，没有 @ 任何人。
+        """
+        if values["prefilter_result"] not in DROPPED_RESULTS or not values["plain_text"].strip():
+            return False
+        target = await find_correction_target(
+            session,
+            group_id=values["group_id"],
+            sender_id=values["sender_id"],
+            reply_to_message_id=values["reply_to_message_id"],
+            text=values["plain_text"],
+            is_wording_trusted=True,
+            now=now_millis(),
+        )
+        return target is not None
 
     def _row_values(
         self,
@@ -196,19 +302,22 @@ class IngestService:
         message_id: str,
         message_seq: int | None,
         sender_id: int,
+        sender_name: str,
         sent_at: int,
         segments: list[dict[str, Any]],
         parsed: ParsedMessage,
         is_announcement: bool,
         tier: GroupTier,
+        is_sender_admin: bool = False,
     ) -> dict[str, Any]:
         now = now_millis()
-        result = prefilter(parsed, tier, is_announcement, self._profile.alert_keywords)
+        result = prefilter(parsed, tier, is_announcement, self._profile.alert_keywords, is_sender_admin)
         return {
             "group_id": group_id,
             "message_id": message_id,
             "message_seq": message_seq,
             "sender_id": sender_id,
+            "sender_name": sender_name,
             "sent_at": sent_at,
             "segments": segments,
             "plain_text": parsed.plain_text,

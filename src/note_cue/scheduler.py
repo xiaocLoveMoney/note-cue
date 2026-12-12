@@ -8,6 +8,7 @@ from note_cue.app_context import AppContext
 from note_cue.consts.notify_consts import (
     EXPIRE_SCAN_MINUTES,
     NOTICE_POLL_MINUTES,
+    NOTIFY_RETRY_MINUTES,
     PIPELINE_INTERVAL_SECONDS,
     REMINDER_SCAN_MINUTES,
 )
@@ -24,6 +25,7 @@ def build_scheduler(context: AppContext) -> AsyncIOScheduler:
         context.sync.poll_announcements, IntervalTrigger(minutes=NOTICE_POLL_MINUTES), id="poll_announcements"
     )
     scheduler.add_job(context.notify.send_reminders, IntervalTrigger(minutes=REMINDER_SCAN_MINUTES), id="reminders")
+    scheduler.add_job(context.notify.retry_failed, IntervalTrigger(minutes=NOTIFY_RETRY_MINUTES), id="notify_retry")
     scheduler.add_job(context.items.expire_items, IntervalTrigger(minutes=EXPIRE_SCAN_MINUTES), id="expire")
     scheduler.add_job(
         context.notify.send_digest, CronTrigger(hour=context.settings.digest_hour, timezone=tz), id="digest"

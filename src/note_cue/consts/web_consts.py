@@ -17,6 +17,7 @@ class NavKey(StrEnum):
     ITEMS = "items"
     GROUPS = "groups"
     SETTINGS = "settings"
+    QQ = "qq"
 
 
 class SettingsNotice(StrEnum):
@@ -34,6 +35,20 @@ class SettingsNotice(StrEnum):
     LLM_TEST_OK = "llm_test_ok"
     LLM_TEST_SKIPPED = "llm_test_skipped"
     LLM_TEST_FAILED = "llm_test_failed"
+    TEMPLATE_INVALID = "template_invalid"
+    TEMPLATE_RESET = "template_reset"
+
+
+class QqNotice(StrEnum):
+    """QQ 接入页操作后的提示（经查询参数传递，取值走白名单）。"""
+
+    TOKEN_SUBMITTED = "token_submitted"
+    PASSWORD_SAVED = "password_saved"
+    QRCODE_REFRESHED = "qrcode_refreshed"
+    QUICK_LOGIN_STARTED = "quick_login_started"
+    LOGGED_OUT = "logged_out"
+    INVALID = "invalid"
+    LLBOT_FAILED = "llbot_failed"
 
 
 DEFAULT_PAGE_SIZE = 20
@@ -62,13 +77,19 @@ MIN_SECRET_LENGTH = 16
 """看板口令、会话密钥、日历 token 的最小长度。"""
 DATETIME_INPUT_FORMAT = "%Y-%m-%dT%H:%M"
 DATETIME_DISPLAY_FORMAT = "%Y-%m-%d %H:%M"
+MAIL_PREVIEW_CSP = (
+    "default-src 'none'; style-src 'unsafe-inline'; img-src data:; "
+    "form-action 'none'; base-uri 'none'; frame-ancestors 'none'; sandbox"
+)
+"""邮件模板预览页的 CSP：页面是用户写的 HTML，邮件依赖内联样式，所以只放行内联样式，其余一律禁止。"""
+CSP_HEADER = "Content-Security-Policy"
 SECURITY_HEADERS = {
     "X-Frame-Options": "DENY",
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "same-origin",
     # 只允许同源的脚本与样式文件：没有内联脚本、内联样式，也不加载任何第三方资源；
     # data: 图片仅用于组件样式里内嵌的下拉箭头图标
-    "Content-Security-Policy": (
+    CSP_HEADER: (
         "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; "
         "form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
     ),

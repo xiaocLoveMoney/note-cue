@@ -8,8 +8,12 @@
 import copy
 import hashlib
 import re
+import unicodedata
 from typing import Any
 
+from note_cue.consts.message_consts import MAX_SENDER_NAME_LENGTH, SPEAKER_INITIATOR
+
+ID_VISIBLE_DIGITS = 4
 ID_FIELDS = frozenset({"user_id", "group_id", "self_id", "target_id", "operator_id", "sender_id", "peer_id", "qq"})
 NAME_FIELDS = frozenset({"nickname", "card", "group_name", "name", "title"})
 TEXT_FIELDS = frozenset({"text", "raw_message", "content"})
@@ -26,6 +30,8 @@ PSEUDO_ID_HEX_DIGITS = 12
 
 PHONE_PATTERN = re.compile(r"(?<!\d)1[3-9]\d{9}(?!\d)")
 LONG_NUMBER_PATTERN = re.compile(r"(?<!\d)\d{5,}(?!\d)")
+EMPTY_BRACKETS_PATTERN = re.compile(r"[（(]\s*[)）]")
+UNICODE_CONTROL_CATEGORY = "C"
 
 
 class EventSanitizer:
@@ -100,3 +106,25 @@ def mask_text(text: str) -> str:
         打码后的文本；日期、时间等短数字保留，以免破坏时间抽取测试。
     """
     return LONG_NUMBER_PATTERN.sub(MASKED_NUMBER, PHONE_PATTERN.sub(MASKED_PHONE, text))
+
+
+def mask_id(value: int | str) -> str:
+    """号码只保留尾号，如 ``*1234``。"""
+    return f"*{str(value)[-ID_VISIBLE_DIGITS:]}"
+
+
+def clean_display_name(name: str) -> str:
+    """清洗昵称 / 群名片，使它只能当作一个名字显示。
+
+    昵称由群成员任意设置，会原样进入 prompt 与邮件：去掉控制字符与换行（防止伪造出一行新的发言）、
+    去掉「发起人」字样（该标记只由系统按 QQ 号添加，防止冒充发起人），并限制长度。
+
+    Args:
+        name: 原始昵称。
+
+    Returns:
+        清洗后的昵称，可能为空串。
+    """
+    visible = "".join(" " if unicodedata.category(char).startswith(UNICODE_CONTROL_CATEGORY) else char for char in name)
+    without_role = EMPTY_BRACKETS_PATTERN.sub("", visible.replace(SPEAKER_INITIATOR, ""))
+    return " ".join(without_role.split())[:MAX_SENDER_NAME_LENGTH].strip()

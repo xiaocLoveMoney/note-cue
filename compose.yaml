@@ -16,41 +16,28 @@ x-app: &app
     - ./data:/app/data
 
 services:
-  # ---------- 真实 QQ 接入层：LuckyLilliaBot（结构参照上游 script/install-llbot-docker.sh，PMHQ 模式） ----------
-  pmhq:
-    image: linyuchen/pmhq:9.0.6
-    profiles: ["llbot"]
-    # 上游要求特权模式运行 QQ 客户端
-    privileged: true
-    restart: unless-stopped
-    environment:
-      AUTO_LOGIN_QQ: ${QQ_ACCOUNT:-}
-      PMHQ_AUTH_TOKEN: ${LLBOT_AUTH_TOKEN:-}
-    volumes:
-      # QQ 登录会话，持久化后重启免扫码
-      - ./data/qq:/root/.config/QQ
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:13000/health"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 40s
-
+  # ---------- 真实 QQ 接入层：LuckyLilliaBot 纯协议模式（结构参照上游 script/install-llbot-docker.sh） ----------
+  # 不写 QQ 号、不写 Auth Token：都在 note-cue 看板「QQ 接入」页完成（录入 Token、扫码、换号）。
+  # WebUI 口令由 note-cue 首次连接时生成并设置，加密保存在 note-cue 数据库。
   llbot:
-    image: linyuchen/llbot:8.3.2
+    image: linyuchen/llbot:9.0.13@sha256:24e9a9e37773391769a78e4f67d195f39a07e2ea6890cf8825760622daba4f71
     profiles: ["llbot", "record"]
+    init: true
+    stop_grace_period: 30s
     restart: unless-stopped
-    depends_on:
-      - pmhq
+    # 首次启动时安装这两个插件；插件随数据目录持久化
+    command: ["--plugin", "@luckylillia-dev/plugin-nt-protocol", "--plugin", "@luckylillia-dev/plugin-onebot11"]
     environment:
       WEBUI_PORT: "3080"
-      PROTOCOL_MODE: pmhq
-      PMHQ_HOST: pmhq
+      NTQQ_MODE: direct
+      ONEBOT_WS_HOST: 0.0.0.0
+      ONEBOT_WS_PORT: "3001"
+      ONEBOT_WS_TOKEN: ${ONEBOT_TOKEN:-}
     ports:
       - "127.0.0.1:3080:3080"
       - "127.0.0.1:3001:3001"
     volumes:
-      # LLBot 配置（config_<QQ号>.json、WebUI 口令等）
+      # LLBot 数据：插件、Auth Token、登录会话、WebUI 口令
       - ./data/llbot:/app/llbot/data:rw
     healthcheck:
       test:
@@ -68,6 +55,7 @@ services:
       - llbot
     environment:
       ONEBOT_WS_URL: ws://llbot:3001
+      LLBOT_WEBUI_URL: http://llbot:3080
       WEB_HOST: 0.0.0.0
     volumes:
       - ./data:/app/data

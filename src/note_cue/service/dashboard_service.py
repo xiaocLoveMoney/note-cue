@@ -29,6 +29,8 @@ class ItemDetail:
     item: NoticeItem
     feedbacks: list[Feedback]
     notifications: list[NotificationLog]
+    group_names: dict[int, str]
+    """群号到群名，来源消息展示用。"""
 
 
 class DashboardService:
@@ -69,7 +71,8 @@ class DashboardService:
                 raise ItemNotFoundError(f"item not found: {item_id}")
             feedbacks = await feedback_dao.list_for_item(session, item_id)
             notifications = await notification_dao.list_for_item(session, item_id)
-        return ItemDetail(item, feedbacks, notifications)
+            group_names = await group_dao.get_group_names(session)
+        return ItemDetail(item, feedbacks, notifications, group_names)
 
     async def list_groups(self) -> list[GroupInfo]:
         """列出全部群。"""

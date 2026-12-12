@@ -20,9 +20,13 @@ class SettingKey(StrEnum):
     SMTP_PASSWORD = "smtp_password"  # noqa: S105 -- 设置项的键名，不是口令
     BARK_KEY = "bark_key"
     BARK_SERVER = "bark_server"
+    LLBOT_WEBUI_PASSWORD = "llbot_webui_password"  # noqa: S105 -- 设置项的键名，不是口令
+    MAIL_HTML_TEMPLATE = "mail_html_template"
 
 
-SECRET_SETTING_KEYS = frozenset({SettingKey.LLM_API_KEY, SettingKey.SMTP_PASSWORD, SettingKey.BARK_KEY})
+SECRET_SETTING_KEYS = frozenset(
+    {SettingKey.LLM_API_KEY, SettingKey.SMTP_PASSWORD, SettingKey.BARK_KEY, SettingKey.LLBOT_WEBUI_PASSWORD}
+)
 """这些设置项加密后入库，页面上从不回显。"""
 
 
@@ -39,6 +43,7 @@ class SecretSource(StrEnum):
 SETTING_KEY_LENGTH = 64
 MAX_EMAIL_LENGTH = 254
 """RFC 5321 规定的邮箱地址长度上限。"""
+MAX_MAIL_TEMPLATE_LENGTH = 65536
 MAX_URL_LENGTH = 200
 MAX_HOSTNAME_LENGTH = 253
 MAX_MODEL_NAME_LENGTH = 64

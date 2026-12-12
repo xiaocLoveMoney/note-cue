@@ -12,10 +12,10 @@ from note_cue.consts.notify_consts import NotifyResult
 from note_cue.consts.setting_consts import SecretSource
 from note_cue.consts.web_consts import DATETIME_DISPLAY_FORMAT, DATETIME_INPUT_FORMAT
 from note_cue.labels import kind_label, label, sort_label
+from note_cue.service.sanitizer import mask_id
 
 TEMPLATE_DIR = Path(__file__).parent / "templates"
 STATIC_DIR = Path(__file__).parent / "static"
-ID_VISIBLE_DIGITS = 4
 EMPTY_DISPLAY = "—"
 EMAIL_SEPARATOR = "@"
 EMAIL_MASK = "***"
@@ -63,9 +63,6 @@ def build_templates(context: AppContext) -> Jinja2Templates:
 
     def input_time(millis: int | None) -> str:
         return to_local(millis, tz).strftime(DATETIME_INPUT_FORMAT) if millis is not None else ""
-
-    def mask_id(value: int | str) -> str:
-        return f"*{str(value)[-ID_VISIBLE_DIGITS:]}"
 
     templates.env.filters["display_time"] = display_time
     templates.env.filters["input_time"] = input_time

@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from note_cue.clock import from_local, now_millis
 from note_cue.consts.item_consts import (
+    ACTIVE_STATUSES,
     FALLBACK_TITLE_LENGTH,
     FINGERPRINT_LENGTH,
     IMMEDIATE_WINDOW_HOURS,
@@ -30,11 +31,16 @@ from note_cue.dao import item_dao
 from note_cue.dao.database import SessionFactory
 from note_cue.model.orm import NoticeItem
 from note_cue.model.schemas import Candidate
+from note_cue.service.aggregate_service import render_discussion
 from note_cue.service.classify_service import ClassifyOutcome
+from note_cue.service.correction_service import is_future_or_untimed
+from note_cue.service.prefilter_service import meaningful_length
 from note_cue.service.sanitizer import mask_text
 
 logger = logging.getLogger(__name__)
 
+DISCUSSION_SEPARATOR = "\n--- 群内讨论 ---\n"
+UNREADABLE_NOTICE_HINT = "（通知只有图片 / 文件 / 转发，内容需到群里查看原消息）"
 _NORMALIZE_PATTERN = re.compile(r"[\s\W_]+", re.UNICODE)
 
 
@@ -89,11 +95,6 @@ def decide_urgency(
     return Urgency.DIGEST if confidence >= LOW_CONFIDENCE_THRESHOLD else Urgency.BOARD_ONLY
 
 
-def _is_future_or_untimed(item: NoticeItem, now: int) -> bool:
-    times = [value for value in (item.start_at, item.deadline_at) if value is not None]
-    return not times or max(times) >= now
-
-
 class ItemService:
     """事务整理服务。"""
 
@@ -109,8 +110,9 @@ class ItemService:
     async def upsert(self, candidate: Candidate, outcome: ClassifyOutcome) -> UpsertResult:
         """把一个候选的判断结果写入事务库。
 
-        规则：模型高置信度判为无关且非直通 → 跳过；文本指纹相同 → 合并（含已忽略事务，抑制重复推送）；
-        标题相似且时间一致 → 合并；标题相似但时间不同，或模型判为安排变更 → 改期；否则新建。
+        规则：模型高置信度判为无关且非直通 → 跳过；模型判定是在修改某个已有事务 → 直接更新它；
+        近期文本指纹相同 → 合并（含已忽略事务，抑制重复推送）；
+        标题相似且时间一致 → 合并；标题相似但时间不同，或模型判为安排变更且地点不同 → 改期；否则新建。
         模型失败时降级为待确认事务，宁滥勿缺。
 
         Raises:
@@ -126,7 +128,7 @@ class ItemService:
         now = now_millis()
         draft = self._build_draft(candidate, outcome, now)
         async with self._session_factory() as session:
-            result = await self._merge_or_create(session, candidate, draft, judgement_category(outcome), now)
+            result = await self._merge_or_create(session, candidate, draft, outcome, now)
             await session.commit()
         logger.info("item upsert, change=%s, item_id=%s, urgency=%s", result.change, result.item_id, draft.urgency)
         return result
@@ -148,7 +150,7 @@ class ItemService:
 
     def _build_draft(self, candidate: Candidate, outcome: ClassifyOutcome, now: int) -> NoticeItem:
         judgement = outcome.judgement
-        masked_text = mask_text(candidate.text)
+        masked_text = mask_text(_source_text(candidate, self._tz))
         if judgement is None:
             return NoticeItem(
                 title=masked_text[:FALLBACK_TITLE_LENGTH] or "（无文本）",
@@ -169,9 +171,23 @@ class ItemService:
             )
         start_at = parse_local_time(judgement.start_time, self._tz)
         deadline_at = parse_local_time(judgement.deadline, self._tz)
+        urgency = decide_urgency(
+            is_relevant=judgement.is_relevant,
+            confidence=judgement.confidence,
+            is_at_me=candidate.is_at_me,
+            start_at=start_at,
+            deadline_at=deadline_at,
+            now=now,
+        )
+        summary = judgement.summary
+        # @全体 / @我 发的纯图片、文件、转发，模型看不到内容，多半判成无关；至少进每日摘要，提醒去看原消息
+        is_unreadable_notice = candidate.is_direct and not meaningful_length(candidate.text)
+        if is_unreadable_notice:
+            urgency = Urgency.DIGEST if urgency == Urgency.BOARD_ONLY else urgency
+            summary = f"{UNREADABLE_NOTICE_HINT}{summary}"[:MAX_SUMMARY_LENGTH]
         return NoticeItem(
             title=judgement.title,
-            summary=judgement.summary,
+            summary=summary,
             category=judgement.category,
             start_at=start_at,
             deadline_at=deadline_at,
@@ -181,14 +197,7 @@ class ItemService:
             is_relevant=judgement.is_relevant,
             is_direct=candidate.is_direct,
             confidence=judgement.confidence,
-            urgency=decide_urgency(
-                is_relevant=judgement.is_relevant,
-                confidence=judgement.confidence,
-                is_at_me=candidate.is_at_me,
-                start_at=start_at,
-                deadline_at=deadline_at,
-                now=now,
-            ),
+            urgency=urgency,
             status=ItemStatus.PENDING,
             fingerprint=fingerprint(candidate.text),
             source_text=masked_text,
@@ -199,34 +208,81 @@ class ItemService:
         )
 
     async def _merge_or_create(
-        self, session: AsyncSession, candidate: Candidate, draft: NoticeItem, category: ItemCategory | None, now: int
+        self, session: AsyncSession, candidate: Candidate, draft: NoticeItem, outcome: ClassifyOutcome, now: int
     ) -> UpsertResult:
-        same_text = await item_dao.find_by_fingerprint(session, draft.fingerprint)
-        if same_text is not None:
-            await self._attach(session, same_text, candidate, now)
-            return UpsertResult(same_text.id, UpsertChange.MERGED)
+        updated = await self._related_target(session, candidate, outcome)
+        if updated is not None:
+            return await self._apply(session, updated, candidate, draft, now, is_explicit_update=True)
 
-        target = await self._find_similar(session, draft, category, now)
+        # 只有图片 / 文件 / 转发的消息文本全是占位符：指纹都一样，模型起的标题也都差不多，
+        # 不能据此判定是同一条通知，一律单独成为事务
+        has_text = meaningful_length(candidate.text) > 0
+        if has_text:
+            created_after = now - MERGE_LOOKBACK_DAYS * MILLIS_PER_DAY
+            same_text = await item_dao.find_by_fingerprint(session, draft.fingerprint, created_after)
+            if same_text is not None:
+                await self._attach(session, same_text, candidate, now)
+                return UpsertResult(same_text.id, UpsertChange.MERGED)
+
+        category = judgement_category(outcome)
+        target = await self._find_similar(session, draft, category, now) if has_text else None
         if target is None:
             await item_dao.insert_item(session, draft)
             await self._attach(session, draft, candidate, now)
             return UpsertResult(draft.id, UpsertChange.CREATED)
+        return await self._apply(session, target, candidate, draft, now, is_explicit_update=False)
 
+    @staticmethod
+    async def _related_target(
+        session: AsyncSession, candidate: Candidate, outcome: ClassifyOutcome
+    ) -> NoticeItem | None:
+        """模型判定候选是在修改给它看过的那个已有事务时，返回该事务（仍需是活跃状态）。"""
+        related, judgement = candidate.related_item, outcome.judgement
+        if related is None or judgement is None or not judgement.is_update:
+            return None
+        target = await item_dao.get_item(session, related.item_id)
+        return target if target is not None and target.status in ACTIVE_STATUSES else None
+
+    async def _apply(
+        self,
+        session: AsyncSession,
+        target: NoticeItem,
+        candidate: Candidate,
+        draft: NoticeItem,
+        now: int,
+        *,
+        is_explicit_update: bool,
+    ) -> UpsertResult:
+        """把新判断并入已有事务：安排变了算改期并重新通知，否则只补全空缺字段。
+
+        Args:
+            is_explicit_update: 模型明确判定这是对该事务的修改。此时地点、摘要（如取消）的变化也算变更；
+                仅凭标题相似找到的事务只认时间变化，或安排变更类通知里的地点变化，
+                以免同一通知在别的群被转述得略有不同就重复通知。
+        """
         has_new_time = draft.start_at is not None or draft.deadline_at is not None
         is_time_changed = has_new_time and (draft.start_at, draft.deadline_at) != (target.start_at, target.deadline_at)
+        is_location_changed = bool(draft.location) and bool(target.location) and draft.location != target.location
+        is_summary_changed = bool(draft.summary) and draft.summary != target.summary
+        is_change_notice = draft.category == ItemCategory.SCHEDULE_CHANGE
+        is_changed = (
+            is_time_changed
+            or (is_location_changed and (is_explicit_update or is_change_notice))
+            or (is_summary_changed and is_explicit_update)
+        )
         await self._attach(session, target, candidate, now)
-        if not is_time_changed:
+        target.gmt_modified = now
+        if not is_changed:
             target.location = target.location or draft.location
             target.action_required = target.action_required or draft.action_required
-            target.gmt_modified = now
             return UpsertResult(target.id, UpsertChange.MERGED)
         target.start_at = draft.start_at if draft.start_at is not None else target.start_at
         target.deadline_at = draft.deadline_at if draft.deadline_at is not None else target.deadline_at
         target.location = draft.location or target.location
+        target.action_required = draft.action_required or target.action_required
         target.summary = draft.summary or target.summary
         target.reschedule_count += 1
         target.urgency = draft.urgency if draft.urgency != Urgency.BOARD_ONLY else target.urgency
-        target.gmt_modified = now
         return UpsertResult(target.id, UpsertChange.RESCHEDULED)
 
     async def _find_similar(
@@ -237,7 +293,7 @@ class ItemService:
         best: NoticeItem | None = None
         best_score = 0.0
         for item in recent:
-            if not _is_future_or_untimed(item, now):
+            if not is_future_or_untimed(item, now):
                 continue
             score = title_similarity(item.title, draft.title)
             threshold = TITLE_SIMILARITY_THRESHOLD
@@ -249,8 +305,15 @@ class ItemService:
         return best
 
     async def _attach(self, session: AsyncSession, item: NoticeItem, candidate: Candidate, now: int) -> None:
-        for raw_id in candidate.raw_message_ids:
-            await item_dao.add_source(session, item.id, raw_id, now)
+        discussion_ids = [line.raw_message_id for line in candidate.discussion]
+        await item_dao.add_sources(session, item.id, [*candidate.raw_message_ids, *discussion_ids], now)
+
+
+def _source_text(candidate: Candidate, tz: ZoneInfo) -> str:
+    """事务原文：候选消息，附群内讨论（反馈纠错时作为 few-shot 原文，需要看到讨论才能理解结论）。"""
+    if not candidate.discussion:
+        return candidate.text
+    return f"{candidate.text}{DISCUSSION_SEPARATOR}{render_discussion(candidate.discussion, tz)}"
 
 
 def judgement_category(outcome: ClassifyOutcome) -> ItemCategory | None:

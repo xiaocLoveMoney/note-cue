@@ -14,12 +14,12 @@ from note_cue.consts.onebot_consts import META_EVENT_HEARTBEAT, ActionName, Post
 from note_cue.manager.onebot_client import OneBotClient
 from note_cue.service.message_parser import segment_list
 from note_cue.service.record_store import RecordStore
+from note_cue.service.sanitizer import mask_id
 
 logger = logging.getLogger(__name__)
 
 EVENTS_KIND = "events"
 STARTUP_KIND = "startup"
-ID_VISIBLE_DIGITS = 4
 
 
 def summarize_event(event: dict[str, Any]) -> str:
@@ -34,7 +34,7 @@ def summarize_event(event: dict[str, Any]) -> str:
     post_type = event.get("post_type", "?")
     sub_type = event.get("message_type") or event.get("notice_type") or event.get("meta_event_type") or ""
     group_id = event.get("group_id")
-    group_part = f" group=*{str(group_id)[-ID_VISIBLE_DIGITS:]}" if group_id else ""
+    group_part = f" group={mask_id(group_id)}" if group_id else ""
     message_segments = segment_list(event.get("message"))
     segments = [seg.get("type", "?") for seg in message_segments]
     is_at_all = any(

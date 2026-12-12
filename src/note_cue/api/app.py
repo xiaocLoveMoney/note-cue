@@ -11,7 +11,13 @@ from note_cue.api import calendar_routes, dashboard_routes, health_routes
 from note_cue.api.deps import STATIC_DIR, build_templates
 from note_cue.api.security import CsrfError, LoginRequiredError, csrf_token
 from note_cue.app_context import AppContext, MissingConfigError
-from note_cue.consts.web_consts import MIN_SECRET_LENGTH, SECURITY_HEADERS, SESSION_COOKIE_NAME, SESSION_MAX_AGE_SECONDS
+from note_cue.consts.web_consts import (
+    CSP_HEADER,
+    MIN_SECRET_LENGTH,
+    SECURITY_HEADERS,
+    SESSION_COOKIE_NAME,
+    SESSION_MAX_AGE_SECONDS,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -60,7 +66,11 @@ def create_app(context: AppContext) -> FastAPI:
     @app.middleware("http")
     async def security_headers(request: Request, call_next) -> Response:
         response = await call_next(request)
+        # 只有 CSP 允许路由自己指定（邮件预览页用更严的一份），其余安全头一律覆盖
+        route_csp = response.headers.get(CSP_HEADER)
         response.headers.update(SECURITY_HEADERS)
+        if route_csp is not None:
+            response.headers[CSP_HEADER] = route_csp
         return response
 
     @app.exception_handler(LoginRequiredError)
