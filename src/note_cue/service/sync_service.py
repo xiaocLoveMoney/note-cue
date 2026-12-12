@@ -24,6 +24,8 @@ class SyncService:
         """
         self._ingest = ingest
         self._client: OneBotClient | None = None
+        self._joined_group_ids: frozenset[int] = frozenset()
+        """当前账号所在的群；库里可能留着已退出的群，对它们调用读取动作只会报「不是群成员」。"""
 
     @property
     def is_connected(self) -> bool:
@@ -40,11 +42,14 @@ class SyncService:
         self._ingest.self_id = int(login_info.get("user_id", 0)) or None
         groups = await client.call(ActionName.GET_GROUP_LIST) or []
         await self._ingest.sync_groups(groups)
+        self._joined_group_ids = frozenset(
+            int(group["group_id"]) for group in groups if str(group.get("group_id", "")).isdigit()
+        )
         self._client = client
         self._ingest.forward_resolver = self._fetch_forward
         logger.info("onebot ready, account=%s, groups=%d", mask_id(self._ingest.self_id or 0), len(groups))
         backfilled = 0
-        for group_id in await self._ingest.list_active_group_ids():
+        for group_id in await self._active_group_ids():
             backfilled += await self._backfill_group(client, group_id)
         logger.info("history backfill done, new_messages=%d", backfilled)
         await self.poll_announcements()
@@ -59,7 +64,7 @@ class SyncService:
         if client is None or not client.is_connected:
             return 0
         inserted = 0
-        for group_id in await self._ingest.list_active_group_ids():
+        for group_id in await self._active_group_ids():
             notices = await self._safe_call(client, ActionName.GET_GROUP_NOTICE, {"group_id": group_id})
             if isinstance(notices, list):
                 inserted += await self._ingest.ingest_announcements(group_id, notices)
@@ -76,6 +81,11 @@ class SyncService:
         if client is None or not client.is_connected:
             raise OneBotConnectionError("onebot not connected")
         await client.call(ActionName.SEND_PRIVATE_MSG, {"user_id": user_id, "message": text})
+
+    async def _active_group_ids(self) -> list[int]:
+        """需要补漏与轮询公告的群：分级不是 ignore，且账号当前还在群里。"""
+        group_ids = await self._ingest.list_active_group_ids()
+        return [group_id for group_id in group_ids if group_id in self._joined_group_ids]
 
     async def _fetch_forward(self, forward_id: str) -> Any:
         """取回合并转发里的消息列表；未连接或失败时返回 None，消息照常落库，只是没有展开内容。"""
