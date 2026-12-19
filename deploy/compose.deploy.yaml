@@ -1,13 +1,12 @@
-# 服务器部署用的 compose 覆盖文件：与仓库根目录的 compose.yaml 一起使用。
-#   docker compose -f compose.yaml -f deploy/compose.deploy.yaml --profile llbot up -d --no-build
+# 服务器部署用的 compose 覆盖文件：由 deploy/deploy.sh 与仓库根目录的 compose.yaml 一起使用。
 #
-# 服务器访问不了 Docker Hub，镜像由 GitHub Actions 构建 / 拉取后经 SSH 传过来（docker save | docker load）。
-# docker load 不保留仓库摘要，所以这里改用标签引用，并禁止拉取，缺镜像时直接报错而不是去外网拉。
+# 服务器访问不了 GitHub 与 Docker Hub、跨境传镜像又太慢，所以在服务器上构建：
+# GitHub Actions 只把源码包传到 releases/<提交哈希>/，基础镜像与 LLBot 镜像经 Docker 的国内镜像源拉取，
+# Python 依赖经 PIP_MIRROR 指定的国内 PyPI 镜像安装。
 services:
-  llbot:
-    image: linyuchen/llbot:9.0.13
-    pull_policy: never
-
   app:
-    image: note-cue:${NOTE_CUE_TAG:-latest}
-    pull_policy: never
+    image: note-cue:${NOTE_CUE_TAG:?NOTE_CUE_TAG 未设置}
+    build:
+      context: releases/${NOTE_CUE_TAG:?NOTE_CUE_TAG 未设置}
+      args:
+        PIP_MIRROR: ${PIP_MIRROR:-}

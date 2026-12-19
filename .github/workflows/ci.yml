@@ -41,23 +41,19 @@ jobs:
         run: pip-audit -r requirements.lock
 
   deploy:
-    # main 测试与依赖扫描都通过后部署到服务器。服务器访问不了 GitHub 与 Docker Hub，
-    # 所以镜像在这里构建 / 拉取，经 SSH 以 docker save | docker load 传过去，再由服务器上的 deploy.sh 切换版本。
+    # main 测试与依赖扫描都通过后部署到服务器。服务器访问不了 GitHub 与 Docker Hub，跨境传镜像又太慢，
+    # 所以这里只把构建所需的源码打包经 SSH 传过去，由服务器上的 deploy/deploy.sh 经国内镜像源构建并切换版本。
     needs: [test, audit]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     concurrency:
       group: deploy-production
       cancel-in-progress: false
     env:
-      LLBOT_IMAGE: linyuchen/llbot:9.0.13
-      LLBOT_DIGEST: sha256:24e9a9e37773391769a78e4f67d195f39a07e2ea6890cf8825760622daba4f71
-      DEPLOY_DIR: note-cue
+      RELEASE_DIR: note-cue/releases/${{ github.sha }}
     steps:
       - uses: actions/checkout@v4
-
-      - name: Build app image
-        run: docker build -t "note-cue:${GITHUB_SHA}" .
 
       - name: Configure SSH
         env:
@@ -83,28 +79,12 @@ jobs:
           SSH_CONFIG
           ssh deploy-target true
 
-      - name: Transfer LLBot image when the server lacks it
+      - name: Upload source
         run: |
-          docker pull -q "linyuchen/llbot@${LLBOT_DIGEST}"
-          docker tag "linyuchen/llbot@${LLBOT_DIGEST}" "${LLBOT_IMAGE}"
-          expected_id="$(docker image inspect --format '{{.Id}}' "${LLBOT_IMAGE}")"
-          remote_id="$(ssh deploy-target "docker image inspect --format '{{.Id}}' ${LLBOT_IMAGE} 2>/dev/null" || echo missing)"
-          if [ "$remote_id" = "$expected_id" ]; then
-            echo "server already has ${LLBOT_IMAGE}"
-            exit 0
-          fi
-          docker save "${LLBOT_IMAGE}" | gzip -1 | ssh deploy-target 'gunzip | docker load'
-          loaded_id="$(ssh deploy-target "docker image inspect --format '{{.Id}}' ${LLBOT_IMAGE}")"
-          test "$loaded_id" = "$expected_id"
+          git archive --format=tar.gz HEAD \
+            Dockerfile .dockerignore requirements.lock pyproject.toml alembic.ini \
+            migrations src tests/fixtures compose.yaml deploy \
+            | ssh deploy-target "rm -rf ${RELEASE_DIR} && mkdir -p ${RELEASE_DIR} && tar -xz -C ${RELEASE_DIR}"
 
-      - name: Transfer app image
-        run: docker save "note-cue:${GITHUB_SHA}" | gzip -1 | ssh deploy-target 'gunzip | docker load'
-
-      - name: Upload compose files and deploy script
-        run: |
-          ssh deploy-target "mkdir -p ${DEPLOY_DIR}/deploy"
-          scp compose.yaml "deploy-target:${DEPLOY_DIR}/compose.yaml"
-          scp deploy/compose.deploy.yaml deploy/deploy.sh "deploy-target:${DEPLOY_DIR}/deploy/"
-
-      - name: Deploy
-        run: ssh deploy-target "bash ${DEPLOY_DIR}/deploy/deploy.sh ${GITHUB_SHA}"
+      - name: Build and deploy on server
+        run: ssh deploy-target "bash ${RELEASE_DIR}/deploy/deploy.sh ${GITHUB_SHA}"

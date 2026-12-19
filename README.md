@@ -160,13 +160,13 @@ LLBot 的管理接口连续 4 次口令错误（不分来源）会锁定 1 小�
 
 ## 服务器部署
 
-push 到 `main` 后，GitHub Actions 在测试和依赖扫描都通过后自动部署（`.github/workflows/ci.yml` 的 `deploy` 任务）。服务器访问不了 GitHub 和 Docker Hub，所以镜像在 GitHub 上构建、拉取，经 SSH 用 `docker save | docker load` 传过去；LLBot 镜像只在服务器缺少或版本不对时才传。服务器上的 `deploy/deploy.sh` 切换版本、等看板就绪，并只保留最近 3 个版本的镜像。
+push 到 `main` 后，GitHub Actions 在测试和依赖扫描都通过后自动部署（`.github/workflows/ci.yml` 的 `deploy` 任务）。服务器访问不了 GitHub 和 Docker Hub，跨境直传镜像也太慢，所以只把构建所需的源码打包（约 300KB）经 SSH 传到 `~/note-cue/releases/<提交哈希>/`，由其中的 `deploy/deploy.sh` 在服务器上构建：基础镜像和 LLBot 镜像走 Docker 的国内镜像源，Python 依赖走腾讯云 PyPI 镜像（可用环境变量 `PIP_MIRROR` 改）。构建成功后才切换版本，等看板就绪，只保留最近 3 个版本。
 
-- 服务器需要：Docker 与 compose 插件，部署用户在 `docker` 组；部署目录 `~/note-cue`。
+- 服务器需要：Docker 与 compose 插件，部署用户在 `docker` 组，Docker 配置可用的镜像源（`/etc/docker/daemon.json` 的 `registry-mirrors`，腾讯云主机可用 `https://mirror.ccs.tencentyun.com`）；部署目录 `~/note-cue`。
 - `~/note-cue/.env` 只在服务器上手工创建（权限 600），至少包含 `DASHBOARD_PASSWORD`、`SESSION_SECRET`、`CALENDAR_TOKEN`、`ONEBOT_TOKEN`；模型、邮件、Bark 在看板「设置」页填写。
 - 仓库 Secrets：`DEPLOY_SSH_KEY`（部署专用私钥）、`DEPLOY_KNOWN_HOSTS`（`ssh-keyscan -p <端口> <主机>` 的输出）、`DEPLOY_HOST`、`DEPLOY_PORT`、`DEPLOY_USER`。
 - 所有端口只绑定服务器的 127.0.0.1；看板用 `ssh -L 8000:127.0.0.1:8000 <服务器>` 后打开 http://127.0.0.1:8000 。
-- 手工重新部署：Actions 页面重跑最近一次 `ci`；或在服务器上 `bash ~/note-cue/deploy/deploy.sh <已加载的提交哈希>`。
+- 手工重新部署：Actions 页面重跑最近一次 `ci`；或在服务器上 `bash ~/note-cue/releases/<提交哈希>/deploy/deploy.sh <提交哈希>`。
 
 ## 当前状态
 
