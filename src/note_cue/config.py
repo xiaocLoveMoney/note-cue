@@ -40,7 +40,7 @@ class Settings(BaseSettings):
         onebot_token: OneBot access token，为空表示 OneBot 实现未启用鉴权。
         llbot_webui_url: LLBot WebUI 地址，看板「QQ 接入」页经它完成 Auth Token 录入与扫码登录。
         llbot_instance: LLBot 实例名。
-        llbot_webui_password_file: LLBot 的管理口令文件；看板上没有保存口令时自动读取它。
+        LLBot 管理口令所在的文件（字段 llbot_webui_password_file），看板上没有保存口令时自动读取它。
         record_dir: M0 原始事件录制目录（含隐私数据，已被 .gitignore 忽略）。
         database_url: SQLAlchemy 异步数据库地址。
         profile_path / groups_path: 个人画像与群分级配置文件。

@@ -150,7 +150,7 @@ def _qr_login(_fake: DeviceLlbot) -> None:
     return
 
 
-def _password_phase(phase: str, **extra: object) -> Callable[[DeviceLlbot], None]:
+def _account_login_phase(phase: str, **extra: object) -> Callable[[DeviceLlbot], None]:
     def setup(fake: DeviceLlbot) -> None:
         fake.protocol = NtqqProtocol.IPAD.value
         fake.login_state = {"supported": True, "phase": phase, **extra}
@@ -172,17 +172,17 @@ STATE_CASES = [
     ("device_unsupported", _device_unsupported, "device", ("不被你的 Auth Token 支持", 'action="/qq/device"')),
     ("device_unknown", _device_unknown, "device", ("无法识别", 'action="/qq/device"')),
     ("qr_login", _qr_login, "login", (f'src="{QRCODE}"', 'action="/qq/qrcode/refresh"', "换一种设备类型")),
-    ("password_idle", _password_phase("idle"), "login", ('action="/qq/password-login"', "风控")),
-    ("password_logging_in", _password_phase("logging_in"), "login", ("正在登录", 'data-phase="logging_in"')),
+    ("password_idle", _account_login_phase("idle"), "login", ('action="/qq/password-login"', "风控")),
+    ("password_logging_in", _account_login_phase("logging_in"), "login", ("正在登录", 'data-phase="logging_in"')),
     (
         "password_captcha",
-        _password_phase("captcha", captcha={"url": "https://ti.qq.com/safe/tools/captcha/x"}),
+        _account_login_phase("captcha", captcha={"url": "https://ti.qq.com/safe/tools/captcha/x"}),
         "login",
         ("滑块验证", 'action="/qq/password-login/captcha"', 'action="/qq/password-login/cancel"'),
     ),
     (
         "password_new_device",
-        _password_phase("new_device_qr", newDevice={"qrPng": QRCODE}),
+        _account_login_phase("new_device_qr", newDevice={"qrPng": QRCODE}),
         "login",
         ("新设备验证", 'action="/qq/password-login/new-device"'),
     ),

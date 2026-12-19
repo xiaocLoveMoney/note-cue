@@ -256,7 +256,7 @@ class LlbotClient:
             base_url: WebUI 地址，如 ``http://llbot:3080``。
             instance: LLBot 实例名。
             store: 库里的口令与被拒指纹（每次调用现取，看板上修改后立即生效）。
-            password_file: LLBot 的口令文件。
+            口令文件（参数 password_file）：LLBot 的 WebUI 口令文件。
             client: 可注入的 HTTP 客户端，便于测试。
             clock: 当前毫秒时间戳，便于测试锁定倒计时。
         """
