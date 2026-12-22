@@ -4,6 +4,8 @@
 
 令牌（邀请码、邮箱验证与重置令牌、日历 token、恢复码）不用 argon2：它们本身是高熵随机串，
 只存 SHA-256 摘要即可，见 ``token_digest``。
+
+从单用户版升级来的 owner 带着 scrypt 哈希：照样能校验，``needs_rehash`` 为真，登录成功后改存 argon2id。
 """
 
 import asyncio
@@ -12,6 +14,8 @@ import secrets
 
 from argon2 import PasswordHasher as Argon2Hasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
+
+from note_cue.manager.legacy_scrypt import is_scrypt_hash, verify_scrypt
 
 DUMMY_PLAINTEXT_BYTES = 16
 """陪跑校验用的随机文本字节数：账号不存在时对它的哈希做一次校验，让耗时与「口令错误」一致。"""
@@ -48,15 +52,22 @@ class PasswordHasher:
         if not password_hash:
             self.burn(password)
             return False
+        if is_scrypt_hash(password_hash):
+            return verify_scrypt(password, password_hash)
         try:
             return self._hasher.verify(password_hash, password)
         except (VerifyMismatchError, VerificationError, InvalidHashError):
             return False
 
     def needs_rehash(self, password_hash: str) -> bool:
-        """哈希参数是否已过时（库或本地参数升级后），登录成功时应重新哈希。空串或无效哈希返回 False。"""
+        """哈希参数是否已过时（库或本地参数升级后），登录成功时应重新哈希。
+
+        单用户版的 scrypt 哈希一律算过时；空串或无效哈希返回 False。
+        """
         if not password_hash:
             return False
+        if is_scrypt_hash(password_hash):
+            return True
         try:
             return self._hasher.check_needs_rehash(password_hash)
         except InvalidHashError:

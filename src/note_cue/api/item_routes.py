@@ -5,13 +5,14 @@
 """
 
 import re
+from dataclasses import dataclass
 from datetime import date
 from typing import Annotated, Any
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, Form, Path, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
-from pydantic import ValidationError
+from pydantic import Field, ValidationError
 
 from note_cue.api.deps import get_context
 from note_cue.api.forms import CorrectionForm
@@ -25,6 +26,17 @@ from note_cue.api.render import (
     render_page,
 )
 from note_cue.api.security import CurrentUser, CurrentUserDep, require_login, verify_csrf
+from note_cue.consts.bulk_consts import (
+    BULK_BATCH_PARAM,
+    BULK_FORM_ID,
+    BULK_NOTICE_PARAM,
+    BULK_VERDICTS,
+    MAX_BULK_ITEMS,
+    MAX_SELECT_PARAM_LENGTH,
+    SELECT_PARAM,
+    BulkNotice,
+    SelectMode,
+)
 from note_cue.consts.calendar_view_consts import MAX_CALENDAR_YEAR, MIN_CALENDAR_YEAR
 from note_cue.consts.item_consts import FeedbackVerdict, ItemStatus, Urgency
 from note_cue.consts.web_consts import (
@@ -32,6 +44,7 @@ from note_cue.consts.web_consts import (
     DETAIL_ORIGIN_PARAM,
     HOME_PATHS,
     ISO_DATE_LENGTH,
+    LIST_PATHS,
     MAX_DETAIL_ORIGIN_LENGTH,
     MAX_FEEDBACK_FIELD_LENGTH,
     MAX_PAGE_NUMBER,
@@ -56,8 +69,16 @@ from note_cue.consts.web_consts import (
 )
 from note_cue.dao.item_dao import ItemQuery
 from note_cue.labels import ORIGIN_LABELS
+from note_cue.service.agenda import ItemView
+from note_cue.service.bulk_service import BulkBatchSummary, BulkCriteria
 from note_cue.service.dashboard_service import BoardSnapshot, ItemDetail, ListPage
-from note_cue.service.errors import ItemNotFoundError
+from note_cue.service.errors import (
+    BulkBatchNotFoundError,
+    BulkLimitError,
+    BulkUndoUnavailableError,
+    InvalidInputError,
+    ItemNotFoundError,
+)
 from note_cue.service.user_settings_service import UiPreferences
 
 router = APIRouter(dependencies=[Depends(require_login)])
@@ -97,6 +118,39 @@ ORIGIN_NAV: dict[ReturnTo, NavKey] = {
 """详情页侧栏高亮跟着来源走；来源是搜索或没有来源时高亮「全部事务」。"""
 FIRST_MONTH = 1
 LAST_MONTH = 12
+BulkItemIds = Annotated[list[Annotated[int, Field(ge=1, le=MAX_ITEM_ID)]], Form(alias="item_ids")]
+"""批量表单里勾选的事务 id；非数字、0、超出 id 范围的直接 422。条数上限在路由里判断，超出时回到列表页给出提示。"""
+ReturnStatus = Annotated[ItemStatus | None, Form()]
+ReturnSort = Annotated[str | None, Form(max_length=MAX_SORT_FIELD_LENGTH)]
+ReturnPage = Annotated[int | None, Form(ge=1, le=MAX_PAGE_NUMBER)]
+ReturnUrgency = Annotated[Urgency | None, Form()]
+ReturnItem = Annotated[int | None, Form(ge=1, le=MAX_ITEM_ID)]
+
+
+@dataclass(frozen=True, slots=True)
+class BulkPageState:
+    """列表页上批量处理部件要用的数据（模板变量 ``bulk``）。"""
+
+    form_id: str
+    select: SelectMode
+    """地址里的勾选模式；没有或不合法时为 ``NONE``。"""
+    selected_ids: frozenset[int]
+    """服务端按勾选模式预先勾上的本页事务。"""
+    page_count: int
+    """本页列出的事务数。"""
+    summary: BulkBatchSummary | None
+    """刚完成（或刚撤销）的那次批量操作；地址里没有批次 id、或批次已清理时为 None。"""
+    notice: BulkNotice | None
+
+    @property
+    def max_items(self) -> int:
+        """单次批量操作的上限，提示文案用。"""
+        return MAX_BULK_ITEMS
+
+    @property
+    def is_matching(self) -> bool:
+        """选择了全部符合当前筛选的事务（不止本页）。"""
+        return self.select == SelectMode.MATCHING
 
 
 def _parse_item_id(raw: str | None) -> int | None:
@@ -124,6 +178,46 @@ def _parse_origin(raw: str | None) -> ReturnTo | None:
     if raw is None or len(raw) > MAX_DETAIL_ORIGIN_LENGTH or raw not in RETURN_PATHS:
         return None
     return ReturnTo(raw)
+
+
+def _parse_enum[E: (SelectMode, BulkNotice)](raw: str | None, enum: type[E]) -> E | None:
+    """宽松解析地址里的枚举参数：没有、超长或不在白名单里都按没有处理。"""
+    if raw is None or len(raw) > MAX_SELECT_PARAM_LENGTH or raw not in enum:
+        return None
+    return enum(raw)
+
+
+def _is_preselected(view: ItemView, mode: SelectMode) -> bool:
+    """按勾选模式，这一行是否预先勾上。「已确认」包括已过期但人工确认过相关的。"""
+    match mode:
+        case SelectMode.ALL | SelectMode.MATCHING:
+            return True
+        case SelectMode.PENDING:
+            return view.item.status == ItemStatus.PENDING
+        case SelectMode.CONFIRMED:
+            return view.item.status == ItemStatus.CONFIRMED or view.is_confirmed_expired
+        case _:
+            return False
+
+
+async def _bulk_state(request: Request, user: CurrentUser, listing: ListPage) -> BulkPageState:
+    """读地址里的 ``select`` ``bulk`` ``bulk_notice``（都宽松解析，非法值当作没有），算出批量部件的数据。"""
+    params = request.query_params
+    mode = _parse_enum(params.get(SELECT_PARAM), SelectMode) or SelectMode.NONE
+    selected = frozenset(view.item.id for view in listing.views if _is_preselected(view, mode))
+    batch_id = _parse_item_id(params.get(BULK_BATCH_PARAM))
+    summary = await get_context(request).bulk.batch_summary(user.id, batch_id) if batch_id is not None else None
+    notice = _parse_enum(params.get(BULK_NOTICE_PARAM), BulkNotice)
+    return BulkPageState(BULK_FORM_ID, mode, selected, len(listing.views), summary, notice)
+
+
+def _bulk_carry(request: Request) -> dict[str, object]:
+    """页码越界重定向时要带上的批量提示参数（重新校验后的值），免得刚操作完的提示被重定向吞掉。"""
+    params = request.query_params
+    return {
+        BULK_BATCH_PARAM: _parse_item_id(params.get(BULK_BATCH_PARAM)),
+        BULK_NOTICE_PARAM: _parse_enum(params.get(BULK_NOTICE_PARAM), BulkNotice),
+    }
 
 
 async def _selected_detail(
@@ -162,7 +256,12 @@ async def _render_list(
     """
     context = get_context(request)
     ui = ui or await context.user_settings.get_ui_preferences(user.id)
-    values: dict[str, Any] = {"listing": listing, "scope": listing.scope, "nav": SCOPE_NAV[listing.scope]}
+    values: dict[str, Any] = {
+        "listing": listing,
+        "scope": listing.scope,
+        "nav": SCOPE_NAV[listing.scope],
+        "bulk": await _bulk_state(request, user, listing),
+    }
     values.update(extra or {})
     if ui.layout == UiLayout.TRIAGE:
         values["detail"] = await _selected_detail(request, user, listing, selected_id)
@@ -264,7 +363,7 @@ async def item_list(
     listing, ui, snapshot = await _paged_list(
         request, user, ListScope.ITEMS, ItemQuery(statuses, sort, page, page_size)
     )
-    params = {"status": status, "sort": sort, "page_size": page_size}
+    params = {"status": status, "sort": sort, "page_size": page_size, **_bulk_carry(request)}
     redirect_response = _last_page_redirect(ITEMS_PATH, listing, params)
     if redirect_response is not None:
         return redirect_response
@@ -286,7 +385,7 @@ async def archive_page(
     """已归档：已忽略与已过期的事务，分页。页码超过总页数时重定向到最后一页。"""
     query = ItemQuery((), ItemSortField.CREATED, page, page_size)
     listing, ui, snapshot = await _paged_list(request, user, ListScope.ARCHIVE, query)
-    redirect_response = _last_page_redirect(ARCHIVE_PATH, listing, {"page_size": page_size})
+    redirect_response = _last_page_redirect(ARCHIVE_PATH, listing, {"page_size": page_size, **_bulk_carry(request)})
     if redirect_response is not None:
         return redirect_response
     return await _render_list(
@@ -341,6 +440,23 @@ def _is_valid_return_sort(return_to: ReturnTo, value: str) -> bool:
     return any(value in fields for fields in RETURN_SORT_FIELDS.values())
 
 
+def _list_return_query(
+    return_to: ReturnTo,
+    *,
+    status: ItemStatus | None,
+    sort: str | None,
+    page: int | None,
+    urgency: Urgency | None,
+    item: int | None,
+) -> dict[str, str]:
+    """回到列表页时带回去的查询参数：只取去向白名单（``RETURN_QUERY_KEYS``）里的那几个，值都已校验过。"""
+    list_values: dict[str, object | None] = {"status": status, "sort": sort, "page": page, "urgency": urgency}
+    query = {key: str(list_values[key]) for key in RETURN_QUERY_KEYS.get(return_to, ()) if list_values[key]}
+    if item is not None and return_to in RETURN_ITEM_TARGETS:
+        query[RETURN_ITEM_KEY] = str(item)
+    return query
+
+
 @router.post("/items/{item_id}/feedback")
 async def submit_feedback(
     request: Request,
@@ -356,11 +472,11 @@ async def submit_feedback(
     action_required: FeedbackText = "",
     return_view: Annotated[CalendarView | None, Form()] = None,
     return_date: Annotated[str, Form(max_length=ISO_DATE_LENGTH)] = "",
-    return_status: Annotated[ItemStatus | None, Form()] = None,
-    return_sort: Annotated[str | None, Form(max_length=MAX_SORT_FIELD_LENGTH)] = None,
-    return_page: Annotated[int | None, Form(ge=1, le=MAX_PAGE_NUMBER)] = None,
-    return_urgency: Annotated[Urgency | None, Form()] = None,
-    return_item: Annotated[int | None, Form(ge=1, le=MAX_ITEM_ID)] = None,
+    return_status: ReturnStatus = None,
+    return_sort: ReturnSort = None,
+    return_page: ReturnPage = None,
+    return_urgency: ReturnUrgency = None,
+    return_item: ReturnItem = None,
 ) -> Response:
     """提交反馈：相关 / 无关 / 纠正字段。完成后回到 ``return_to`` 指定的页面（白名单）。
 
@@ -375,15 +491,9 @@ async def submit_feedback(
     verify_csrf(request, csrf)
     if return_sort and not _is_valid_return_sort(return_to, return_sort):
         return await render_page(request, "error.html", {"message": "排序方式不正确"}, HTTP_UNPROCESSABLE_ENTITY)
-    list_values: dict[str, object | None] = {
-        "status": return_status,
-        "sort": return_sort,
-        "page": return_page,
-        "urgency": return_urgency,
-    }
-    query = {key: str(list_values[key]) for key in RETURN_QUERY_KEYS.get(return_to, ()) if list_values[key]}
-    if return_item is not None and return_to in RETURN_ITEM_TARGETS:
-        query[RETURN_ITEM_KEY] = str(return_item)
+    query = _list_return_query(
+        return_to, status=return_status, sort=return_sort, page=return_page, urgency=return_urgency, item=return_item
+    )
     calendar_query: dict[str, str] = {}
     if return_to == ReturnTo.CALENDAR:
         if return_view is not None:
@@ -417,3 +527,98 @@ async def submit_feedback(
     target = RETURN_PATHS.get(return_to, f"/items/{item_id}")
     query.update(calendar_query)
     return redirect(f"{target}?{urlencode(query)}" if query else target)
+
+
+def _list_redirect(scope: ListScope, query: dict[str, str], extra: dict[str, str]) -> RedirectResponse:
+    """回到列表页；地址只由白名单路径与校验后的参数拼出。"""
+    merged = {**query, **extra}
+    target = LIST_PATHS[scope]
+    return redirect(f"{target}?{urlencode(merged)}" if merged else target)
+
+
+@router.post("/items/bulk")
+async def submit_bulk(
+    request: Request,
+    user: CurrentUserDep,
+    csrf: CsrfField,
+    verdict: Annotated[FeedbackVerdict, Form()],
+    scope: Annotated[ListScope, Form()],
+    item_ids: BulkItemIds = [],  # noqa: B006 - FastAPI 每次请求都会复制默认值，不会被共享改写
+    select_all: Annotated[bool, Form()] = False,
+    return_status: ReturnStatus = None,
+    return_sort: ReturnSort = None,
+    return_page: ReturnPage = None,
+    return_urgency: ReturnUrgency = None,
+    return_item: ReturnItem = None,
+) -> Response:
+    """批量确认 / 忽略当前用户的事务：勾选的事务（``item_ids``），或全部符合当前筛选的事务（``select_all``）。
+
+    ``select_all`` 时不看 ``item_ids``，由服务端按 ``scope`` 与 ``return_status`` / ``return_urgency`` /
+    ``return_sort``（与列表页同口径）重新计算集合，页面过期也不会改到别的事务。
+    完成后回到 ``scope`` 对应的列表页，带上原来的筛选 / 排序 / 页码与批次 id（显示「已忽略 N 条 · 撤销」）；
+    没勾选或逐条勾选超过 ``MAX_BULK_ITEMS`` 时不执行，带 ``bulk_notice`` 回去提示。
+    勾选里含别人的或不存在的事务时整批不执行，返回 404。verdict 只接受确认相关、忽略；排序不在白名单里返回 422。
+    """
+    verify_csrf(request, csrf)
+    return_to = ReturnTo(scope.value)
+    if verdict not in BULK_VERDICTS:
+        return await render_page(request, "error.html", {"message": "批量操作只支持确认和忽略"}, HTTP_BAD_REQUEST)
+    if return_sort and not _is_valid_return_sort(return_to, return_sort):
+        return await render_page(request, "error.html", {"message": "排序方式不正确"}, HTTP_UNPROCESSABLE_ENTITY)
+    query = _list_return_query(
+        return_to, status=return_status, sort=return_sort, page=return_page, urgency=return_urgency, item=return_item
+    )
+    bulk = get_context(request).bulk
+    try:
+        if select_all:
+            criteria = BulkCriteria(
+                scope=scope,
+                status=return_status if scope == ListScope.ITEMS else None,
+                urgency=return_urgency if scope == ListScope.INBOX else None,
+                sort=ItemSortField(return_sort) if scope == ListScope.ITEMS and return_sort else ItemSortField.CREATED,
+            )
+            summary = await bulk.apply_to_matching(user.id, verdict, criteria)
+        else:
+            summary = await bulk.apply_to_ids(user.id, verdict, item_ids)
+    except BulkLimitError:
+        return _list_redirect(scope, query, {BULK_NOTICE_PARAM: BulkNotice.TOO_MANY})
+    except InvalidInputError:
+        return _list_redirect(scope, query, {BULK_NOTICE_PARAM: BulkNotice.EMPTY})
+    except ItemNotFoundError:
+        return await render_page(request, "error.html", {"message": "事务不存在"}, HTTP_NOT_FOUND)
+    return _list_redirect(scope, query, {BULK_BATCH_PARAM: str(summary.batch_id)})
+
+
+@router.post("/items/bulk/undo")
+async def undo_bulk(
+    request: Request,
+    user: CurrentUserDep,
+    csrf: CsrfField,
+    batch_id: Annotated[int, Form(ge=1, le=MAX_ITEM_ID)],
+    scope: Annotated[ListScope, Form()],
+    return_status: ReturnStatus = None,
+    return_sort: ReturnSort = None,
+    return_page: ReturnPage = None,
+    return_urgency: ReturnUrgency = None,
+    return_item: ReturnItem = None,
+) -> Response:
+    """撤销一次批量操作：只恢复之后没再被改过的事务。
+
+    过了 ``BULK_UNDO_WINDOW_SECONDS`` 或已撤销过时不执行，带 ``bulk_notice`` 回到列表页提示；批次不存在（含已清理）
+    或是别人的返回 404。回去的地址规则同 ``submit_bulk``。
+    """
+    verify_csrf(request, csrf)
+    return_to = ReturnTo(scope.value)
+    if return_sort and not _is_valid_return_sort(return_to, return_sort):
+        return await render_page(request, "error.html", {"message": "排序方式不正确"}, HTTP_UNPROCESSABLE_ENTITY)
+    query = _list_return_query(
+        return_to, status=return_status, sort=return_sort, page=return_page, urgency=return_urgency, item=return_item
+    )
+    try:
+        summary = await get_context(request).bulk.undo(user.id, batch_id)
+    except BulkBatchNotFoundError:
+        values = {"message": "批量操作不存在或已清理"}
+        return await render_page(request, "error.html", values, HTTP_NOT_FOUND)
+    except BulkUndoUnavailableError:
+        return _list_redirect(scope, query, {BULK_NOTICE_PARAM: BulkNotice.UNDO_EXPIRED})
+    return _list_redirect(scope, query, {BULK_BATCH_PARAM: str(summary.batch_id)})

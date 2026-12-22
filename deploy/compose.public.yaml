@@ -9,7 +9,7 @@
 # - 只有 Caddy 发布端口：80（签发证书与跳转 HTTPS）、443/tcp（HTTPS）、443/udp（HTTP/3）。
 # - app 不再发布 127.0.0.1:8000；LLBot 的 3080 / 3001 仍只绑 127.0.0.1，PostgreSQL 不发布端口。
 # - Caddy 与 app 之间走单独的 edge 网络，Caddy 碰不到 LLBot 与数据库；Caddy 在 edge 上的地址固定，
-#   app 只信任来自这个地址的 X-Forwarded-For。网段与本机已有网络冲突时，三处地址一起改。
+#   app 只信任来自这个地址的 X-Real-IP。网段与本机已有网络冲突时，三处地址一起改。
 # - WEB_HTTPS_ONLY 固定为 true：会话 Cookie 只走 HTTPS。
 services:
   caddy:
@@ -37,8 +37,10 @@ services:
     ports: !reset []
     environment:
       WEB_HTTPS_ONLY: "true"
-      # uvicorn 只对来自这些地址的连接采信 X-Forwarded-For / X-Forwarded-Proto（与上面 Caddy 的地址一致）
-      FORWARDED_ALLOW_IPS: 172.30.250.2
+      # 频控与审计的来源 IP 取 Caddy 覆写的 X-Real-IP，且只在对端是上面 Caddy 的固定地址时才读它；
+      # 与 deploy/compose.deploy.yaml 一起叠加时，这两项覆盖那边 EdgeOne 的配置
+      CLIENT_IP_HEADER: X-Real-IP
+      TRUSTED_PROXY_CIDRS: 172.30.250.2/32
     networks:
       default: {}
       edge: {}

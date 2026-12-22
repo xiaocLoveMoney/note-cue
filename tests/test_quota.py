@@ -268,6 +268,38 @@ async def test_follow_again_is_rejected_at_limit(web) -> None:
     assert (await tiers(factory, user_id))[extra] == GroupTier.FULL
 
 
+async def test_bulk_follow_over_limit_changes_nothing(web) -> None:
+    """两种批量设置都受群数上限约束：超出时整批不保存，不会只改一部分。"""
+    factory, user_id = web.context.session_factory, web.owner.id
+    await set_default(factory, QuotaKey.GROUP_LIMIT, LIMIT)
+    await make_service(factory, user_id).sync_groups(group_entries(LIMIT + 2))
+    before = await tiers(factory, user_id)
+    extra = [str(FIRST_GROUP + LIMIT), str(FIRST_GROUP + LIMIT + 1)]
+    follow = {"csrf_token": web.csrf, "target_tier": GroupTier.FULL.value}
+    requests = [
+        ("/groups/bulk", {**follow, "group_ids": [str(FIRST_GROUP), *extra]}),
+        ("/groups/bulk/filtered", follow),
+        ("/groups/bulk/filtered", {**follow, "filter_tier": GroupTier.IGNORE.value}),
+    ]
+    for path, form in requests:
+        response = await web.client.post(path, data=form)
+        assert response.status_code == HTTP_SEE_OTHER
+        assert "notice=limit_reached" in response.headers["location"]
+        assert "没有保存" in (await web.client.get(response.headers["location"])).text
+        assert await tiers(factory, user_id) == before
+
+    # 只在两种关注之间切换、或改为「忽略」不受限，即使上限已被调到当前关注数以下
+    await set_default(factory, QuotaKey.GROUP_LIMIT, 1)
+    followed = {**follow, "filter_tier": GroupTier.NOTICE_ONLY.value}
+    assert "notice=updated" in (await web.client.post("/groups/bulk/filtered", data=followed)).headers["location"]
+    ignore = {**follow, "target_tier": GroupTier.IGNORE.value}
+    assert "notice=updated" in (await web.client.post("/groups/bulk/filtered", data=ignore)).headers["location"]
+    # 腾出名额后，刚好不超过上限的批量可以保存
+    await set_default(factory, QuotaKey.GROUP_LIMIT, len(extra))
+    response = await web.client.post("/groups/bulk", data={**follow, "group_ids": extra})
+    assert "notice=updated" in response.headers["location"]
+
+
 async def test_group_page_explains_limit(web) -> None:
     factory = web.context.session_factory
     page = (await web.client.get("/groups")).text

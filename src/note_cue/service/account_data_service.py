@@ -139,7 +139,7 @@ class AccountDataService:
         async with self._session_factory() as session:
             user = await user_dao.get_user(session, user_id)
             items: list[NoticeItem] = await item_dao.list_all_for_export(session, user_id, MAX_EXPORT_ITEMS)
-            feedback: list[Feedback] = await feedback_dao.list_recent(session, user_id, MAX_EXPORT_FEEDBACK)
+            feedback: list[Feedback] = await feedback_dao.list_for_export(session, user_id, MAX_EXPORT_FEEDBACK)
             groups: list[GroupInfo] = await group_dao.list_groups(session, user_id)
             await self._audit.record_in(session, AuditAction.ACCOUNT_EXPORT, actor=actor, request=request)
             await session.commit()

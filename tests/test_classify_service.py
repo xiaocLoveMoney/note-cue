@@ -1,15 +1,20 @@
 import json
+from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from note_cue.clock import day_key, now_millis
+from note_cue.consts.time_consts import MILLIS_PER_SECOND
 from note_cue.dao import llm_usage_dao
 from note_cue.model.orm import Feedback, NoticeItem
-from note_cue.model.schemas import Candidate
+from note_cue.model.schemas import Candidate, DiscussionLine
+from note_cue.service.aggregate_service import render_discussion
 from note_cue.service.classify_service import (
     FAILURE_BUDGET_EXCEEDED,
     FAILURE_INVALID_OUTPUT,
     FAILURE_REQUEST,
     ClassifyService,
+    build_system_prompt,
+    build_user_prompt,
     estimate_cost_micro_usd,
 )
 from tests.fakes import DEFAULT_JUDGEMENT, LlmError, ScriptedCompleter, TestUser, completion
@@ -111,3 +116,46 @@ async def test_feedback_becomes_few_shot(session_factory, owner_user, profile) -
 def test_cost_estimate() -> None:
     # 100*0.006 + 200*0.3 + 50*1.2 = 120.6 美元/百万 -> 120.6 微美元，向上取整
     assert estimate_cost_micro_usd(completion("")) == 121
+
+
+def _local_millis(year: int, month: int, day: int, hour: int, minute: int) -> int:
+    return int(datetime(year, month, day, hour, minute, tzinfo=TZ).timestamp() * MILLIS_PER_SECOND)
+
+
+def test_system_prompt_anchors_relative_time_to_sent_at(profile) -> None:
+    prompt = build_system_prompt(profile, [])
+    assert "一律以「消息发出时间」为基准" in prompt
+    assert "「当前时间」只用来判断事情是否已经过去，不作换算基准" in prompt
+    assert "日期取消息发出当天" in prompt and "取发出后的下一天" in prompt
+    assert "不得凭空编造日期" in prompt
+    assert "以该行的发言时间为基准" in prompt and "[月-日 时:分]" in prompt
+    assert "结合用户给出的当前时间换算" not in prompt
+
+
+def test_user_prompt_uses_sent_at_with_weekday_and_dates_cross_day_discussion() -> None:
+    sent_at = _local_millis(2026, 12, 18, 20, 30)
+    now = _local_millis(2026, 12, 21, 9, 0)
+    candidate = Candidate(
+        group_id=1,
+        sender_id=2,
+        raw_message_ids=[1],
+        text="明天下午3点开会",
+        first_sent_at=sent_at,
+        last_sent_at=sent_at,
+        is_direct=True,
+        is_at_me=False,
+        discussion=[
+            DiscussionLine(2, "成员A", _local_millis(2026, 12, 18, 21, 5), "几点？"),
+            DiscussionLine(3, "小王（发起人）", _local_millis(2026, 12, 19, 9, 5), "改到明天上午"),
+        ],
+    )
+    payload = json.loads(build_user_prompt(candidate, now, TZ))
+    assert payload["消息发出时间"] == "2026-12-18 20:30 Friday"
+    assert payload["当前时间"] == "2026-12-21 09:00 Monday"
+    assert payload["群内讨论"].splitlines() == ["[21:05] 成员A: 几点？", "[12-19 09:05] 小王（发起人）: 改到明天上午"]
+
+
+def test_discussion_line_in_other_year_carries_full_date() -> None:
+    sent_at = _local_millis(2026, 12, 31, 23, 0)
+    lines = [DiscussionLine(2, "成员A", _local_millis(2027, 1, 1, 0, 10), "新年快乐")]
+    assert render_discussion(lines, sent_at, TZ) == "[2027-01-01 00:10] 成员A: 新年快乐"

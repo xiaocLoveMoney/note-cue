@@ -7,7 +7,9 @@
 - owner 的用户名、邮箱仍是占位值时，用 ``OWNER_USERNAME`` / ``OWNER_EMAIL`` 覆盖；
 - owner 没有口令哈希时，用 ``DASHBOARD_PASSWORD`` 生成，``must_change_password`` 保持为真；
 - 初始 owner 没有画像且 ``config/profile.yaml`` 存在时导入；``config/groups.yaml`` 的群导入初始 owner（已有的不覆盖）；
-- 初始 owner 没有日历 token 且配置了 ``CALENDAR_TOKEN`` 时存它的摘要，现有订阅地址继续可用；
+- 单用户版在看板上生成过日历 token（``app_setting.calendar_token``）时，解密后把摘要转给初始 owner；在看板上关闭过
+  订阅的保持关闭。没有这一行、初始 owner 也没有日历 token、且配置了 ``CALENDAR_TOKEN`` 时存它的摘要，现有订阅
+  地址继续可用；
 - 迁移搬过来的个人密钥（迁移时归初始 owner）仍是全局密钥加密的，这里改用 ``SecretBox.for_user`` 重新加密。
 """
 
@@ -166,11 +168,33 @@ class BootstrapService:
             logger.info("imported %s groups for owner from %s", imported, path)
 
     async def _apply_calendar_token(self, session: AsyncSession, owner: AppUser, now: int) -> None:
+        stored = await app_setting_dao.get_value(session, SystemSettingKey.LEGACY_CALENDAR_TOKEN)
+        if stored is not None:
+            await self._transfer_calendar_token(session, owner, stored, now)
+            return
         plain = self._env.calendar_token.get_secret_value()
         if owner.calendar_token_hash or not plain:
             return
         await user_dao.set_calendar_token_hash(session, owner.id, token_digest(plain), now)
         logger.info("owner calendar token digest initialized from CALENDAR_TOKEN")
+
+    async def _transfer_calendar_token(self, session: AsyncSession, owner: AppUser, stored: str, now: int) -> None:
+        """把单用户版入库的日历 token（密文）转成初始 owner 的摘要；``stored`` 为空串表示已转过或关闭了订阅。"""
+        if not stored:
+            return
+        if not owner.calendar_token_hash:
+            try:
+                plain = self._box.decrypt(stored)
+            except SecretDecryptError:
+                # 密文留在库里：SESSION_SECRET 配错时改回来重启即可恢复
+                logger.warning(
+                    "stored calendar token unreadable with current SESSION_SECRET; reset it on the settings page"
+                )
+                return
+            if plain:
+                await user_dao.set_calendar_token_hash(session, owner.id, token_digest(plain), now)
+        await app_setting_dao.upsert_value(session, SystemSettingKey.LEGACY_CALENDAR_TOKEN, "", now)
+        logger.info("calendar token digest transferred from single-user settings, user_id=%s", owner.id)
 
     async def _reencrypt_owner_secrets(self, session: AsyncSession, owner_id: int, now: int) -> None:
         """迁移前的密文是全局密钥加密的：按用户密钥解不开、全局密钥解得开的，改用按用户密钥重新加密。"""

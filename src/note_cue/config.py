@@ -1,12 +1,14 @@
 """运行配置：全部来自环境变量或项目根目录的 .env 文件。"""
 
 from decimal import Decimal
+from functools import cached_property
+from ipaddress import IPv4Network, IPv6Network, ip_network
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
-from pydantic import Field, SecretStr, field_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from note_cue.consts.app_consts import APP_ENV_VAR, DEFAULT_APP_ENV, AppEnv
@@ -18,6 +20,7 @@ from note_cue.consts.llbot_consts import (
 from note_cue.consts.llm_consts import DEFAULT_DAILY_BUDGET_USD, DEFAULT_LLM_BASE_URL, DEFAULT_LLM_MODEL
 from note_cue.consts.notify_consts import DEFAULT_BARK_SERVER, DEFAULT_DIGEST_HOUR, DEFAULT_SMTP_PORT, SmtpSecurity
 from note_cue.consts.time_consts import DEFAULT_TIMEZONE
+from note_cue.consts.web_consts import CLIENT_IP_HEADER_NAME_PATTERN
 
 DEFAULT_ONEBOT_WS_URL = "ws://127.0.0.1:3001"
 DEFAULT_RECORD_DIR = Path("data/records")
@@ -36,6 +39,7 @@ PUBLIC_BASE_URL_ENV_VAR = "PUBLIC_BASE_URL"
 PUBLIC_BASE_URL_SCHEMES = frozenset({"http", "https"})
 MAX_PUBLIC_BASE_URL_LENGTH = 512
 URL_PATH_SEPARATOR = "/"
+CIDR_SEPARATOR = ","
 
 
 class Settings(BaseSettings):
@@ -65,6 +69,10 @@ class Settings(BaseSettings):
             空串表示保留占位值。
         public_base_url: 看板对外的根地址（如 ``https://note.example.com``），用于拼邮件里的绝对链接；
             不能取请求的 Host 头（伪造 Host 会把重置令牌引到别人的域名）。空串表示不发带链接的邮件。
+        client_ip_header: 反向代理写入真实客户端 IP 的请求头名（如 EdgeOne 的 ``EO-Connecting-IP``），
+            全部按来源的频控与审计都用它；留空（默认）表示不读任何请求头，一律用 socket 对端地址。
+        trusted_proxy_cidrs: 受信任的反向代理来源网段，逗号分隔的 CIDR；只有 socket 对端地址落在其中时
+            才读取 ``client_ip_header``，防止直连的客户端自己伪造这个头。默认空。
     """
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
@@ -112,6 +120,8 @@ class Settings(BaseSettings):
     owner_username: str = ""
     owner_email: str = ""
     public_base_url: str = ""
+    client_ip_header: str = ""
+    trusted_proxy_cidrs: str = ""
 
     @field_validator("app_env", mode="before")
     @classmethod
@@ -151,7 +161,56 @@ class Settings(BaseSettings):
             raise ValueError(hint)
         return text.rstrip(URL_PATH_SEPARATOR)
 
+    @field_validator("client_ip_header")
+    @classmethod
+    def _check_client_ip_header(cls, value: str) -> str:
+        """请求头名只允许字母、数字、连字符，最长 64 个字符。
+
+        Raises:
+            ValueError: 头名格式非法。
+        """
+        value = value.strip()
+        if not CLIENT_IP_HEADER_NAME_PATTERN.fullmatch(value):
+            raise ValueError("CLIENT_IP_HEADER 只能包含字母、数字和连字符，且不超过 64 个字符")
+        return value
+
+    @field_validator("trusted_proxy_cidrs")
+    @classmethod
+    def _check_trusted_proxy_cidrs(cls, value: str) -> str:
+        """启动时就校验每个网段，写错的 CIDR（含主机位不为 0，如 ``172.16.0.1/12``）直接拒绝启动。
+
+        Raises:
+            ValueError: 某一项不是合法的 IPv4 / IPv6 网段。
+        """
+        for item in _split_cidrs(value):
+            try:
+                ip_network(item)
+            except ValueError as e:
+                raise ValueError(f"TRUSTED_PROXY_CIDRS 中的网段不合法：{item!r}") from e
+        return value
+
+    @model_validator(mode="after")
+    def _check_client_ip_pair(self) -> "Settings":
+        """配了请求头却没配受信网段时，请求头永远不会被读取，属于配置失误，启动时直接指出。
+
+        Raises:
+            ValueError: ``CLIENT_IP_HEADER`` 非空而 ``TRUSTED_PROXY_CIDRS`` 为空。
+        """
+        if self.client_ip_header and not _split_cidrs(self.trusted_proxy_cidrs):
+            raise ValueError("设置了 CLIENT_IP_HEADER 时必须同时设置 TRUSTED_PROXY_CIDRS")
+        return self
+
+    @cached_property
+    def trusted_proxy_networks(self) -> tuple[IPv4Network | IPv6Network, ...]:
+        """解析后的受信任代理网段；已在校验阶段保证每一项合法。"""
+        return tuple(ip_network(item) for item in _split_cidrs(self.trusted_proxy_cidrs))
+
     @property
     def tz(self) -> ZoneInfo:
         """配置的时区对象。"""
         return ZoneInfo(self.timezone)
+
+
+def _split_cidrs(value: str) -> list[str]:
+    """把逗号分隔的网段列表拆开，去掉空白与空项。"""
+    return [item.strip() for item in value.split(CIDR_SEPARATOR) if item.strip()]

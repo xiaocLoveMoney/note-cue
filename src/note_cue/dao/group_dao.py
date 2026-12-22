@@ -1,5 +1,7 @@
 """group_info 表数据访问（按用户隔离，主键 ``(user_id, group_id)``）。"""
 
+from collections.abc import Collection
+
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -69,3 +71,20 @@ async def update_tier(session: AsyncSession, user_id: int, group_id: int, tier: 
         .execution_options(synchronize_session=False)
     )
     return (await session.execute(statement)).rowcount > 0
+
+
+@wrap_dao_errors
+async def update_tiers(
+    session: AsyncSession, user_id: int, group_ids: Collection[int], tier: str, modified_at: int
+) -> int:
+    """把该用户的一批群设为同一分级，返回实际更新的行数。不提交，事务由调用方控制。"""
+    if not group_ids:
+        return 0
+    statement = (
+        update(GroupInfo)
+        .where(GroupInfo.user_id == user_id, GroupInfo.group_id.in_(group_ids))
+        .values(tier=tier, gmt_modified=modified_at)
+        .execution_options(synchronize_session=False)
+    )
+    result = await session.execute(statement)
+    return result.rowcount

@@ -290,6 +290,8 @@ CHECKBOX_ON = "on"
 
 MIN_SECRET_LENGTH = 16
 """看板口令、会话密钥、日历 token 的最小长度。"""
+MIN_DASHBOARD_PASSWORD_LENGTH = MIN_SECRET_LENGTH
+"""在看板上修改口令时新口令的最小长度，不低于启动校验对 .env 口令的要求。"""
 DATETIME_INPUT_FORMAT = "%Y-%m-%dT%H:%M"
 DATETIME_DISPLAY_FORMAT = "%Y-%m-%d %H:%M"
 MAIL_PREVIEW_CSP = (
@@ -354,3 +356,12 @@ TOTP_REQUIRED_ALLOWED_PATHS = frozenset({ACCOUNT_TOTP_PATH, ACCOUNT_PASSWORD_PAT
 ALLOWED_PATH_PREFIX_SEPARATOR = "/"
 """放行路径的子路径（如 ``/account/totp/enable``）同样放行。"""
 UNKNOWN_CLIENT_IP = "unknown"
+
+# ---------- 反向代理后的客户端标识 ----------
+MAX_CLIENT_IP_HEADER_LENGTH = 64
+"""客户端 IP 请求头取值的长度上限。最长的合法文本 IPv6（带 IPv4 尾段）是 45 个字符，留出余量；超出直接视为非法。"""
+IPV6_CLIENT_PREFIX_LENGTH = 64
+"""IPv6 客户端按 /64 归并计数：运营商通常给一个用户分配整段 /64（甚至更大），用户能在段内随意换地址，
+按单个地址计数等于没有频控。代价是同一 /64 下的设备共享计数；登录另有按账号的计数，互不牵连。"""
+CLIENT_IP_HEADER_NAME_PATTERN = re.compile(r"^[A-Za-z0-9-]{0,64}$")
+"""客户端 IP 请求头名的合法格式：HTTP 头名 token 的保守子集，留空表示不读取任何请求头。"""

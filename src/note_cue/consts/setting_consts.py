@@ -44,6 +44,9 @@ class SystemSettingKey(StrEnum):
     INITIAL_OWNER_ID = "initial_owner_id"
     """初始 owner（部署者本人）的用户 id：首次启动时写入、之后不变。环境变量里的个人项、``CALENDAR_TOKEN``、
     0 号 QQ 槽位都只归这个账号，不跟着 owner 角色转让；该账号删除后这些默认值不再给任何人。"""
+    LEGACY_CALENDAR_TOKEN = "calendar_token"
+    """单用户版在看板上生成的日历订阅 token（全局密钥加密的密文；空串表示关闭了订阅）。启动时把它的摘要转给
+    初始 owner 后改存空串：只要这一行在，``CALENDAR_TOKEN`` 环境变量就不再导入，已作废的旧地址不会复活。"""
     SLOT_IDLE_DAYS = "slot_idle_days"
     """槽位多少天没人用就暂停；0 表示关闭。"""
     SLOT_RECLAIM_DAYS = "slot_reclaim_days"

@@ -10,3 +10,19 @@ services:
       context: releases/${NOTE_CUE_TAG:?NOTE_CUE_TAG 未设置}
       args:
         PIP_MIRROR: ${PIP_MIRROR:-}
+    environment:
+      # 线上链路：用户 → EdgeOne → nginx → 127.0.0.1:8000（docker 端口映射）→ 容器。容器里的 socket 对端地址
+      # 对所有用户都是下面 default 网络的网关，所以登录 / 日历 token 频控改按 EdgeOne 回源头 EO-Connecting-IP 统计，
+      # 且只在对端是这个网关时才读它。
+      CLIENT_IP_HEADER: EO-Connecting-IP
+      TRUSTED_PROXY_CIDRS: 172.29.254.1/32
+
+# 给 default 网络固定网段与网关，这样受信任来源可以收敛到网关这一个地址（不必信任整个 172.16.0.0/12，
+# 也不会因为地址池用完落到 192.168.0.0/16 而失效），同网络里的 llbot 容器也不在受信范围内。
+# 改网段时要同时改上面的 TRUSTED_PROXY_CIDRS；已有网络的配置不同时，compose up 会自动重建网络。
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.29.254.0/24
+          gateway: 172.29.254.1

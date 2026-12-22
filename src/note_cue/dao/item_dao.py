@@ -588,3 +588,117 @@ async def list_all_for_export(session: AsyncSession, user_id: int, limit: int) -
     """该用户的全部事务（导出用），按 id 升序，最多 ``limit`` 条。"""
     statement = select(NoticeItem).where(_owned(user_id)).order_by(NoticeItem.id).limit(limit)
     return list(await session.scalars(statement))
+
+
+@dataclass(frozen=True, slots=True)
+class ItemState:
+    """事务的状态快照：批量操作记录操作前后的状态，撤销时比对。"""
+
+    item_id: int
+    status: str
+    is_relevant: bool
+    gmt_modified: int
+
+
+@wrap_dao_errors
+async def lock_states(session: AsyncSession, user_id: int, item_ids: Sequence[int]) -> dict[int, ItemState]:
+    """锁住该用户的这些事务并读取状态快照；不存在或不是该用户的 id 不在结果里。直接读库，不取会话里可能过期的对象。
+
+    行锁保持到提交或回滚：PostgreSQL 下快照与随后的 UPDATE 之间不会插进别的反馈（理由同 ``lock_item``），
+    按 id 顺序加锁，两个批量操作不会互相死锁；SQLite 写事务本身串行，不渲染 ``FOR UPDATE``。
+    """
+    if not item_ids:
+        return {}
+    statement = (
+        select(NoticeItem.id, NoticeItem.status, NoticeItem.is_relevant, NoticeItem.gmt_modified)
+        .where(_owned(user_id), NoticeItem.id.in_(item_ids))
+        .order_by(NoticeItem.id)
+        .with_for_update()
+    )
+    rows = await session.execute(statement)
+    return {row.id: ItemState(row.id, row.status, row.is_relevant, row.gmt_modified) for row in rows}
+
+
+@wrap_dao_errors
+async def list_fresh_items(session: AsyncSession, user_id: int, item_ids: Sequence[int]) -> list[NoticeItem]:
+    """按 id 读取该用户的事务，覆盖会话里已有的旧对象（刚用带条件的 UPDATE 改过状态时用）。"""
+    if not item_ids:
+        return []
+    statement = (
+        select(NoticeItem)
+        .where(_owned(user_id), NoticeItem.id.in_(item_ids))
+        .order_by(NoticeItem.id)
+        .execution_options(populate_existing=True)
+    )
+    return list(await session.scalars(statement))
+
+
+@wrap_dao_errors
+async def list_active_ids(
+    session: AsyncSession, user_id: int, limit: int, *, statuses: Sequence[str], urgency: str | None = None
+) -> list[int]:
+    """``list_active`` 同条件、同顺序的事务 id（批量操作按筛选条件重新计算集合时用）。"""
+    earliest = _earliest_time(session)
+    statement = (
+        select(NoticeItem.id)
+        .where(*_active_where(user_id, statuses, urgency))
+        .order_by(earliest.is_(None), earliest, NoticeItem.id.desc())
+        .limit(limit)
+    )
+    return list(await session.scalars(statement))
+
+
+@wrap_dao_errors
+async def list_recent_expired_unhandled_ids(
+    session: AsyncSession, user_id: int, time_after: int, limit: int, *, urgency: str | None = None
+) -> list[int]:
+    """``list_recent_expired_unhandled`` 同条件、同顺序的事务 id。"""
+    statement = (
+        select(NoticeItem.id)
+        .where(*_expired_unhandled_where(user_id, time_after, urgency))
+        .order_by(NoticeItem.id.desc())
+        .limit(limit)
+    )
+    return list(await session.scalars(statement))
+
+
+@wrap_dao_errors
+async def list_filtered_ids(session: AsyncSession, user_id: int, query: ItemQuery, limit: int) -> tuple[list[int], int]:
+    """``list_page`` 同条件、同顺序的事务 id，从第一条起最多 ``limit`` 条（不分页）。
+
+    Returns:
+        (事务 id, 符合条件的总数)。
+    """
+    base = _filtered(user_id, query)
+    total = int(await session.scalar(select(func.count()).select_from(base.subquery())) or 0)
+    statement = (
+        base.with_only_columns(NoticeItem.id).order_by(*SORT_COLUMNS[query.sort], NoticeItem.id.desc()).limit(limit)
+    )
+    return list(await session.scalars(statement)), total
+
+
+@wrap_dao_errors
+async def restore_if_unchanged(
+    session: AsyncSession, user_id: int, applied: ItemState, previous: ItemState, now: int
+) -> bool:
+    """该用户事务的状态、相关性与修改时间仍是 ``applied`` 那一组时，改回 ``previous`` 的状态与相关性（调用方负责提交）。
+
+    判断与写入在同一条 UPDATE 里：之后被人工改过、被过期扫描改过或并进了新消息的事务，修改时间已经变了，不会被覆盖。
+
+    Returns:
+        是否恢复了。
+    """
+    statement = (
+        update(NoticeItem)
+        .where(
+            _owned(user_id),
+            NoticeItem.id == applied.item_id,
+            NoticeItem.status == applied.status,
+            NoticeItem.is_relevant.is_(applied.is_relevant),
+            NoticeItem.gmt_modified == applied.gmt_modified,
+        )
+        .values(status=previous.status, is_relevant=previous.is_relevant, gmt_modified=now)
+        .execution_options(synchronize_session=False)
+    )
+    result = await session.execute(statement)
+    return result.rowcount > 0

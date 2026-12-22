@@ -1,13 +1,15 @@
 {# 聚焦板式的列表页：今天 / 收件箱 / 全部事务 / 已归档 共用。
    变量：listing (ListPage)、scope (ListScope)、rail (RailView)、stats (DashboardStats)；
    收件箱另有 urgency、urgencies、inbox_sort、inbox_sorts；全部事务另有 status、sort、statuses、sorts。
-   右栏月历用 ?month=YYYY-MM 翻月（见 lists/_rail.html）。 #}
+   右栏月历用 ?month=YYYY-MM 翻月（见 lists/_rail.html）；批量处理部件见 lists/_bulk.html（bulk 变量）。 #}
 {% extends "base.html" %}
 {% from "_macros.html" import pager, empty_state with context %}
 {% from "_icons.html" import icon %}
 {% from "lists/_focus_row.html" import focus_row with context %}
+{% from "lists/_bulk.html" import bulk_notice, bulk_bar with context %}
 {% block title %}{{ scope | scope_label }} · note-cue{% endblock %}
-{% block styles %}<link rel="stylesheet" href="/static/css/focus.css">{% endblock %}
+{% block styles %}<link rel="stylesheet" href="/static/css/focus.css"><link rel="stylesheet" href="/static/css/bulk.css">{% endblock %}
+{% block scripts %}<script src="/static/js/bulk.js" defer></script>{% endblock %}
 {% block content %}
 {% set is_archive = scope == 'archive' %}
 {% set today_cell = rail.week | selectattr('is_today') | first %}
@@ -74,6 +76,9 @@
     </div>
     {% endif %}
 
+    {{ bulk_notice(bulk, scope) }}
+    {% if listing.views %}{{ bulk_bar(bulk, listing, scope) }}{% endif %}
+
     {% if listing.is_truncated %}
     <p class="list-truncated" role="note">仅显示最紧迫的前 {{ listing.views | length }} 条，共 {{ listing.total }} 条。</p>
     {% endif %}
@@ -101,7 +106,7 @@
         {% if section.bucket %}<h2 class="agenda-heading">{{ section.bucket | bucket_label }}</h2>{% endif %}
         {% if section.views %}
         <ul class="agenda-list">
-          {% for view in section.views %}{{ focus_row(view, scope, show_check=not is_archive, show_status=is_archive) }}{% endfor %}
+          {% for view in section.views %}{{ focus_row(view, scope, show_check=not is_archive, show_status=is_archive, bulk=bulk) }}{% endfor %}
         </ul>
         {% elif listing.is_grouped %}
         <p class="agenda-empty">{{ icon('check') }}暂无安排</p>

@@ -270,3 +270,15 @@ ADMIN_PAGE_SIZE = 20
 MAX_ADMIN_SEARCH_LENGTH = 64
 EMAIL_MASK = "***"
 """列表里邮箱脱敏的填充：``a***@example.com``。"""
+
+# ---------- 单用户版（PR #8）的 scrypt 口令哈希：只用于校验迁移过来的 owner 口令 ----------
+LEGACY_SCRYPT_ALGORITHM = "scrypt"
+LEGACY_SCRYPT_FIELD_SEPARATOR = "$"
+LEGACY_SCRYPT_FIELD_COUNT = 6
+"""算法、n、r、p、salt、key 六段。"""
+LEGACY_SCRYPT_MAX_MEMORY_BYTES = 128 * 1024 * 1024
+"""校验时允许的内存上限：OpenSSL 默认上限 32 MiB 不够用；同时防止库里被写入离谱参数拖垮进程。"""
+MAX_LEGACY_SCRYPT_COST = 2**20
+MAX_LEGACY_SCRYPT_BLOCK_SIZE = 32
+MAX_LEGACY_SCRYPT_PARALLELISM = 16
+"""解析库里哈希时参数的上限，超出视为格式非法、校验不通过。"""

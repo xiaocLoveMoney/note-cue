@@ -19,7 +19,8 @@ from note_cue.model.orm import new_account_key
 from tests.fakes import test_database_url as resolve_test_database_url
 from tests.test_notification_index_migration import _config
 
-PREVIOUS_REVISION = "361ed094ab61"
+PREVIOUS_REVISION = "e6b1c4d8f203"
+"""单用户版（main）的最后一个版本。"""
 MULTI_USER_REVISION = "c5e8a1d4f7b2"
 NOW_MILLIS = 1_766_000_000_000
 GROUP_ID = 900000001
@@ -35,7 +36,16 @@ SYSTEM_KEY = "llbot_webui_password_origin"
 OWNER_USERNAME = "owner"
 OWNER_EMAIL = "owner@localhost.invalid"
 OTHER_USERNAME = "second"
-TENANT_TABLES = ("group_info", "sync_cursor", "raw_message", "notice_item", "feedback", "llm_usage", "notification_log")
+TENANT_TABLES = (
+    "group_info",
+    "sync_cursor",
+    "raw_message",
+    "notice_item",
+    "feedback",
+    "llm_usage",
+    "notification_log",
+    "bulk_batch",
+)
 NEW_TABLES = ("app_user", "invite_code", "auth_token", "audit_log", "user_setting", "user_profile", "announcement")
 POSTGRES_PREFIX = "postgresql"
 
@@ -135,6 +145,19 @@ async def _seed_single_user(engine: AsyncEngine) -> None:
     )
     await _execute(
         engine,
+        "INSERT INTO bulk_batch (verdict, changed_count, remaining_count, restored_count, gmt_create, gmt_modified)"
+        " VALUES ('relevant', 1, 0, 0, :now, :now)",
+        now,
+    )
+    await _execute(
+        engine,
+        "INSERT INTO bulk_batch_item (batch_id, item_id, previous_status, previous_is_relevant, applied_status,"
+        " applied_is_relevant, applied_modified, feedback_id)"
+        " VALUES (1, 1, 'pending', :yes, 'confirmed', :yes, :now, 1)",
+        {"yes": True, **now},
+    )
+    await _execute(
+        engine,
         "INSERT INTO llm_usage (day, model, cache_hit_tokens, cache_miss_tokens, completion_tokens, cost_micro_usd,"
         " is_success, gmt_create) VALUES (:day, 'm', 0, 0, 0, 10, :yes, :now)",
         {"day": DAY, "yes": True, **now},
@@ -200,6 +223,27 @@ async def _seed_second_user(engine: AsyncEngine, user_id: int) -> None:
     )
     await _execute(
         engine,
+        "INSERT INTO notice_item (user_id, title, summary, category, reason, is_relevant, is_direct, confidence,"
+        " urgency, status, fingerprint, source_text, group_id, reschedule_count, gmt_create, gmt_modified)"
+        " VALUES (:uid, '别人的', '', 'meeting', '', :yes, :no, 0.9, 'digest', 'pending', 'fp', '', :group_id, 0,"
+        " :now, :now)",
+        {**params, "yes": True, "no": False},
+    )
+    await _execute(
+        engine,
+        "INSERT INTO bulk_batch (user_id, verdict, changed_count, remaining_count, restored_count, gmt_create,"
+        " gmt_modified) VALUES (:uid, 'relevant', 1, 0, 0, :now, :now)",
+        params,
+    )
+    await _execute(
+        engine,
+        "INSERT INTO bulk_batch_item (batch_id, item_id, previous_status, previous_is_relevant, applied_status,"
+        " applied_is_relevant, applied_modified) SELECT b.id, i.id, 'pending', :yes, 'confirmed', :yes, :now"
+        " FROM bulk_batch b JOIN notice_item i ON i.user_id = b.user_id WHERE b.user_id = :uid",
+        {"uid": user_id, "yes": True, "now": NOW_MILLIS},
+    )
+    await _execute(
+        engine,
         "INSERT INTO user_setting (user_id, key, value, gmt_create, gmt_modified)"
         " VALUES (:uid, :key, 'other@example.com', :now, :now)",
         {**params, "key": PERSONAL_KEY},
@@ -225,8 +269,12 @@ async def test_multi_user_migration_roundtrip(migration_db: tuple[str, AsyncEngi
     assert await _rows(engine, "SELECT user_id, key, value FROM user_setting") == [(owner_id, PERSONAL_KEY, MAIL_TO)]
     assert await _rows(engine, "SELECT key FROM app_setting") == [(SYSTEM_KEY,)]
 
+    # 改表会重建 SQLite 的表，批次明细与它引用的反馈不能因此丢失
+    assert await _rows(engine, "SELECT batch_id, item_id, feedback_id FROM bulk_batch_item") == [(1, 1, 1)]
+
     other_id = await _insert_second_user(engine)
     await _seed_second_user(engine, other_id)
+    assert await _rows(engine, "SELECT COUNT(*) FROM bulk_batch_item") == [(2,)]
     counts = await _rows(engine, "SELECT user_id, COUNT(*) FROM raw_message GROUP BY user_id ORDER BY user_id")
     assert counts == [(owner_id, 1), (other_id, 1)]
     # 同一用户内仍然唯一
@@ -243,6 +291,8 @@ async def test_multi_user_migration_roundtrip(migration_db: tuple[str, AsyncEngi
     assert await _rows(engine, "SELECT COUNT(*) FROM group_info") == [(1,)]
     assert await _rows(engine, "SELECT COUNT(*) FROM notification_log") == [(1,)]
     assert await _rows(engine, "SELECT COUNT(*) FROM feedback") == [(1,)]
+    assert await _rows(engine, "SELECT COUNT(*) FROM bulk_batch") == [(1,)]
+    assert await _rows(engine, "SELECT batch_id, item_id, feedback_id FROM bulk_batch_item") == [(1, 1, 1)]
     settings = dict(await _rows(engine, "SELECT key, value FROM app_setting"))
     assert settings[PERSONAL_KEY] == MAIL_TO and SYSTEM_KEY in settings
     # 降级后旧版本的唯一约束恢复

@@ -1,7 +1,7 @@
 """multi user: accounts, invites, audit, per-user settings and profile; user_id on business tables
 
 Revision ID: c5e8a1d4f7b2
-Revises: 361ed094ab61
+Revises: e6b1c4d8f203
 Create Date: 2026-12-21 12:00:00.000000
 
 升级：
@@ -10,12 +10,20 @@ Create Date: 2026-12-21 12:00:00.000000
 2. 插入 owner 占位行（用户名 / 邮箱为占位值、口令为空、必须改口令）；真实值由启动时的 ``BootstrapService`` 填。
 3. 业务表加 ``user_id`` 并全部回填为 owner，再改主键、唯一约束与索引。
 4. ``app_setting`` 里的个人键搬到 owner 的 ``user_setting``；``session_version`` 键删除。
+5. 单用户版存在 ``app_setting.dashboard_password_hash`` 的看板口令哈希（scrypt）原样搬到 owner 的 ``password_hash``：
+   哈希不可逆，不能在这里换算法；应用能校验 scrypt，owner 首次登录成功后改存 argon2id。这是本人设过、正在用的口令，
+   所以不要求改口令。格式不对的不搬，按没有口令处理（启动时用 ``DASHBOARD_PASSWORD`` 引导）。
+6. ``app_setting.calendar_token`` 是用 ``SESSION_SECRET`` 加密的密文，迁移解不开，留在原处，由 ``BootstrapService``
+   解密后把摘要写到 owner 的 ``calendar_token_hash``。
 
 迁移不读环境变量、不读配置文件、不做哈希；同一份脚本在 SQLite 与 PostgreSQL 上都能跑（改表一律 batch 模式，
 约束与索引显式命名，数据回填用 SQLAlchemy Core）。
 
 降级：旧版本是单用户，只保留 owner 的数据，其他用户的业务数据删除；owner 的个人设置搬回 ``app_setting``
 （其中的密钥是按用户派生的密钥加密的，旧版本解不开，需要在设置页重新填写）。
+
+owner 的口令哈希仍是 scrypt（升级后没登录过）时搬回去；已是 argon2id 的旧版本不认识，不搬，旧版本回到用
+``DASHBOARD_PASSWORD`` 引导（``.env`` 里必须有）。日历 token 只剩摘要，转移过的在旧版本里显示为已关闭，重新生成即可。
 """
 
 import secrets
@@ -28,7 +36,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "c5e8a1d4f7b2"
-down_revision: str | Sequence[str] | None = "361ed094ab61"
+down_revision: str | Sequence[str] | None = "e6b1c4d8f203"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
@@ -43,6 +51,9 @@ USER_ID = "user_id"
 CASCADE = "CASCADE"
 SET_NULL = "SET NULL"
 SESSION_VERSION_SETTING = "session_version"
+PASSWORD_HASH_SETTING = "dashboard_password_hash"  # noqa: S105 -- 设置项的键名，不是口令
+SCRYPT_PREFIX = "scrypt$"
+"""单用户版口令哈希的格式前缀。"""
 PERSONAL_SETTING_KEYS = (
     "mail_to",
     "mail_enabled",
@@ -74,6 +85,7 @@ TENANT_TABLES = (
     "feedback",
     "llm_usage",
     "notification_log",
+    "bulk_batch",
 )
 """加 ``user_id`` 的业务表。"""
 PRIMARY_KEY_WARNING = ".*specifies columns 'group_id' as primary_key=True"
@@ -347,6 +359,10 @@ def _upgrade_constraints() -> None:
         _require_user_id(batch_op, "llm_usage")
         batch_op.drop_index("ix_llm_usage_day")
         batch_op.create_index("idx_llm_usage_user_day", [USER_ID, "day"])
+    with op.batch_alter_table("bulk_batch") as batch_op:
+        _require_user_id(batch_op, "bulk_batch")
+        batch_op.drop_index("idx_bulk_batch_create")
+        batch_op.create_index("idx_bulk_batch_create", [USER_ID, "gmt_create"])
     dedup_name = _unique_constraint_name("notification_log", ["dedup_key"]) or "uq_notification_log_dedup_key"
     with op.batch_alter_table("notification_log", naming_convention=UNIQUE_NAMING) as batch_op:
         _require_user_id(batch_op, "notification_log")
@@ -375,6 +391,19 @@ def _move_personal_settings(owner_id: int) -> None:
     bind.execute(app_setting_table.delete().where(app_setting_table.c.key.in_(obsolete)))
 
 
+def _move_password_hash(owner_id: int) -> None:
+    bind = op.get_bind()
+    is_password_row = app_setting_table.c.key == PASSWORD_HASH_SETTING
+    encoded = bind.execute(sa.select(app_setting_table.c.value).where(is_password_row)).scalar_one_or_none()
+    if encoded and encoded.startswith(SCRYPT_PREFIX) and len(encoded) <= HASH_LENGTH:
+        bind.execute(
+            user_table.update()
+            .where(user_table.c.id == owner_id)
+            .values(password_hash=encoded, must_change_password=False)
+        )
+    bind.execute(app_setting_table.delete().where(is_password_row))
+
+
 def upgrade() -> None:
     """Upgrade schema：见模块说明。"""
     now = _now_millis()
@@ -383,6 +412,7 @@ def upgrade() -> None:
     _add_user_id_columns(owner_id)
     _upgrade_constraints()
     _move_personal_settings(owner_id)
+    _move_password_hash(owner_id)
 
 
 # ---------------------------------------------------------------- downgrade
@@ -404,6 +434,10 @@ def _delete_other_users_data(owner_id: int | None) -> None:
     def is_other(table: sa.TableClause) -> sa.ColumnElement[bool]:
         return sa.true() if owner_id is None else table.c[USER_ID] != owner_id
 
+    bulk_batch = _tenant_table("bulk_batch", "id")
+    bulk_batch_item = sa.table("bulk_batch_item", sa.column("batch_id"))
+    other_batches = sa.select(bulk_batch.c.id).where(is_other(bulk_batch))
+    bind.execute(bulk_batch_item.delete().where(bulk_batch_item.c.batch_id.in_(other_batches)))
     other_items = sa.select(notice_item.c.id).where(is_other(notice_item))
     other_messages = sa.select(raw_message.c.id).where(is_other(raw_message))
     bind.execute(
@@ -412,6 +446,7 @@ def _delete_other_users_data(owner_id: int | None) -> None:
         )
     )
     for name in (
+        "bulk_batch",
         "feedback",
         "notification_log",
         "llm_usage",
@@ -445,6 +480,19 @@ def _restore_personal_settings(owner_id: int | None) -> None:
         )
 
 
+def _restore_password_hash(owner_id: int | None, now: int) -> None:
+    if owner_id is None:
+        return
+    bind = op.get_bind()
+    encoded = bind.execute(sa.select(user_table.c.password_hash).where(user_table.c.id == owner_id)).scalar_one()
+    if encoded.startswith(SCRYPT_PREFIX):
+        bind.execute(
+            app_setting_table.insert().values(
+                key=PASSWORD_HASH_SETTING, value=encoded, gmt_create=now, gmt_modified=now
+            )
+        )
+
+
 def _restore_primary_key(table: str, name: str) -> None:
     with op.batch_alter_table(table) as batch_op:
         batch_op.drop_constraint(f"fk_{table}_user_id", type_="foreignkey")
@@ -454,6 +502,11 @@ def _restore_primary_key(table: str, name: str) -> None:
 
 
 def _downgrade_constraints() -> None:
+    with op.batch_alter_table("bulk_batch") as batch_op:
+        batch_op.drop_constraint("fk_bulk_batch_user_id", type_="foreignkey")
+        batch_op.drop_index("idx_bulk_batch_create")
+        batch_op.create_index("idx_bulk_batch_create", ["gmt_create"])
+        batch_op.drop_column(USER_ID)
     with op.batch_alter_table("notification_log") as batch_op:
         batch_op.drop_constraint("fk_notification_log_user_id", type_="foreignkey")
         batch_op.drop_constraint("uq_notification_log_user_dedup_key", type_="unique")
@@ -512,5 +565,6 @@ def downgrade() -> None:
     owner_id = _owner_id()
     _delete_other_users_data(owner_id)
     _restore_personal_settings(owner_id)
+    _restore_password_hash(owner_id, _now_millis())
     _downgrade_constraints()
     _drop_user_tables()

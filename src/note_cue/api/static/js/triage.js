@@ -1,4 +1,5 @@
 // 分诊板式的键盘操作：J / K（↓ / ↑）上下切换事务，⏎ 确认，E 忽略，C 展开纠正字段。
+// 有批量勾选时 ⏎ / E 由先执行的 bulk.js 处理并 preventDefault，这里见到 defaultPrevented 就不再处理。
 // 输入框、下拉框、文本域、可编辑元素聚焦时，或按着 ⌘ / Ctrl / Alt 时不响应，避免打字时误触发。
 // 只做增强：没有 JS 时点行、点按钮照样能完成全部操作。切换事务是整页跳转，
 // 跳转前把列表的滚动位置记在 sessionStorage，新页面载入后还原，再把选中行滚到可见处。
@@ -11,7 +12,9 @@
   const PANE_SELECTOR = "[data-triage-pane]";
   const SCROLL_KEY_PREFIX = "note-cue:triage-scroll:";
   const FIELD_SELECTOR = "input:not([type='hidden']), textarea, select";
-  const TYPING_TAGS = ["INPUT", "TEXTAREA", "SELECT"];
+  const INPUT_TAG = "INPUT";
+  const TYPING_TAGS = [INPUT_TAG, "TEXTAREA", "SELECT"];
+  const NON_TEXT_INPUT_TYPES = ["checkbox", "radio"];
   // 回车在这些元素上有自己的含义（打开链接、按按钮、展开 details），不抢
   const ENTER_NATIVE_TAGS = ["A", "BUTTON", "SUMMARY"];
   const STEP_NEXT = 1;
@@ -31,8 +34,15 @@
   }
   const scrollKey = SCROLL_KEY_PREFIX + window.location.pathname;
 
+  // 批量勾选框（复选框）聚焦时照样响应 J / K：它不是打字的地方
   function isTypingTarget(element) {
-    return Boolean(element) && (TYPING_TAGS.indexOf(element.tagName) !== -1 || element.isContentEditable);
+    if (!element) {
+      return false;
+    }
+    if (element.tagName === INPUT_TAG && NON_TEXT_INPUT_TYPES.indexOf(element.type) !== -1) {
+      return false;
+    }
+    return TYPING_TAGS.indexOf(element.tagName) !== -1 || element.isContentEditable;
   }
 
   function rememberScroll() {

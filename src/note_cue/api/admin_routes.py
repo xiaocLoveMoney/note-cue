@@ -31,6 +31,7 @@ from note_cue.api.security import (
     PermissionDeniedError,
     WindowRateLimiter,
     client_ip,
+    client_key,
     require_permission,
     start_session,
     verify_csrf,
@@ -779,7 +780,7 @@ async def update_system_smtp(
 async def test_system_smtp(request: Request, user: SmtpUser, csrf: CsrfField) -> Response:
     """用系统 SMTP 给自己的邮箱发一封测试邮件；按账号与按来源 IP 各有每小时上限。"""
     verify_csrf(request, csrf)
-    is_ip_allowed = smtp_test_ip_limiter.try_acquire(client_ip(request))
+    is_ip_allowed = smtp_test_ip_limiter.try_acquire(client_key(request))
     if not is_ip_allowed or not smtp_test_account_limiter.try_acquire(str(user.id)):
         return redirect(f"{SYSTEM_PATH}?notice={AdminNotice.RATE_LIMITED.value}")
     try:

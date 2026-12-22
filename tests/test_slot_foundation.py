@@ -362,7 +362,7 @@ def test_fake_sidecar_follows_status_rules(slot_env) -> None:
     assert _status(env)["state"] == "active" and _status(env)["proxy"] == "socks5://proxy.example:1080"
     sidecar.proxy_state = SidecarState.PROXY_UNRESOLVABLE
     sidecar.step()
-    assert (_status(env)["mode"], _status(env)["proxy"]) == ("none", "")
+    assert (_status(env)["mode"], _status(env)["proxy"]) == ("none", "socks5://proxy.example:1080")
     sidecar.is_responding = False
     config.write_text("mode=direct\nproxy=socks5://h:1\n", encoding="utf-8")
     sidecar.step()

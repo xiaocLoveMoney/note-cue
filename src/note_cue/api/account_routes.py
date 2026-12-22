@@ -31,7 +31,7 @@ from note_cue.api.security import (
     CurrentUserDep,
     LoginRateLimiter,
     WindowRateLimiter,
-    client_ip,
+    client_key,
     current_user,
     require_login,
     start_session,
@@ -264,7 +264,7 @@ async def resend_verification(
     """重发邮箱验证邮件；按来源 IP 与按账号各有每小时上限。"""
     verify_csrf(request, csrf)
     tab = AccountTab.PROFILE
-    is_allowed = resend_ip_limiter.try_acquire(client_ip(request)) and resend_account_limiter.try_acquire(
+    is_allowed = resend_ip_limiter.try_acquire(client_key(request)) and resend_account_limiter.try_acquire(
         _credential_key(user)
     )
     if not is_allowed:
@@ -314,7 +314,7 @@ async def enable_totp(request: Request, csrf: CsrfField, user: CurrentUserDep, c
     verify_csrf(request, csrf)
     tab = AccountTab.TOTP
     context = get_context(request)
-    ip = client_ip(request)
+    ip = client_key(request)
     if is_totp_locked(ip, user.id):
         return await _render_account(
             request, user, tab, extra={"error": LOCKED_MESSAGE}, status_code=HTTP_TOO_MANY_REQUESTS
@@ -419,7 +419,7 @@ async def delete_account(
     locked = await _credential_error(request, user, tab)
     if locked is not None:
         return locked
-    ip = client_ip(request)
+    ip = client_key(request)
     if is_totp_locked(ip, user.id):
         extra = {"error": LOCKED_MESSAGE}
         return await _render_account(request, user, tab, extra=extra, status_code=HTTP_TOO_MANY_REQUESTS)

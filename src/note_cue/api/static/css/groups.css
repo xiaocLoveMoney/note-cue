@@ -1,4 +1,5 @@
-/* 群分级页样式：统计胶囊、群列表（迷你柱状图、三段分级按钮）、右栏说明与用量卡片。
+/* 群分级页样式：统计胶囊、筛选与批量操作栏、群列表（复选框、迷你柱状图、三段分级按钮）、右栏说明与用量卡片、
+   按筛选批量的确认页。
    只引用 ProtoKit 与 css/app-tokens.css 的变量。 */
 
 .groups-page {
@@ -28,7 +29,11 @@
 .tier-stat[data-tier="ignore"] strong { color: var(--foreground); }
 
 /* ---------------- 群列表 ---------------- */
-.group-table { display: grid; grid-template-columns: minmax(10rem, 1.6fr) minmax(8rem, 1.1fr) 5rem auto; }
+.group-table {
+  /* 行是 subgrid 且带左内边距，内边距算在第一列里，复选框列要把它留出来 */
+  --check-column: calc(1.25rem + var(--space-3));
+  display: grid; grid-template-columns: var(--check-column) minmax(10rem, 1.6fr) minmax(8rem, 1.1fr) 5rem auto;
+}
 .group-row {
   display: grid; grid-column: 1 / -1; grid-template-columns: subgrid;
   gap: var(--space-section); align-items: center;
@@ -93,7 +98,7 @@
 }
 @media (max-width: 768px) {
   .tier-stats { grid-template-columns: minmax(0, 1fr); }
-  .group-table { grid-template-columns: minmax(0, 1fr) auto; }
+  .group-table { grid-template-columns: var(--check-column) minmax(0, 1fr) auto; }
   .group-activity { display: none; }
   .group-row-head { display: none; }
   .group-cell-count { display: none; }
@@ -102,3 +107,27 @@
 @media (prefers-reduced-motion: reduce) {
   .group-row, .tier-option { transition: none; }
 }
+
+/* ---------------- 筛选与批量操作栏 ---------------- */
+.group-filter, .bulk-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
+.group-filter .pk-select, .bulk-bar .pk-select { width: auto; }
+.group-search { flex: 1 1 14rem; width: auto; min-width: 0; max-width: 24rem; }
+.bulk-bar {
+  position: sticky; top: 0; z-index: 2;
+  padding: var(--space-gap) var(--space-card); border: 1px solid var(--border); border-radius: var(--radius-lg);
+  background: color-mix(in oklab, var(--card) 92%, transparent); backdrop-filter: blur(8px);
+}
+.bulk-selected { margin-right: var(--space-3); color: var(--muted-foreground); font-size: var(--text-sm); }
+.bulk-selected strong { color: var(--foreground); }
+.bulk-label { color: var(--muted-foreground); font-size: var(--text-sm); }
+.group-cell-check { display: flex; align-items: center; }
+.group-row:has(.group-cell-check input:checked) { background: color-mix(in oklab, var(--primary) 8%, var(--background)); }
+
+/* ---------------- 按筛选批量的确认页 ---------------- */
+.bulk-confirm { display: grid; gap: var(--space-section); max-width: 40rem; }
+.bulk-confirm-lead { font-size: var(--text-lg); }
+.bulk-confirm-names {
+  display: grid; gap: var(--space-1); padding: var(--space-card); list-style: disc inside;
+  border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--card);
+}
+.bulk-confirm-actions { display: flex; flex-wrap: wrap; gap: var(--space-3); }

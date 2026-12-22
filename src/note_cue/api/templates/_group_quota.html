@@ -4,7 +4,7 @@
 <div class="pk-alert" data-variant="destructive" role="alert">
   {{ icon('alert') }}
   <div class="pk-alert-title">没有保存：关注的群数已到上限</div>
-  <div class="pk-alert-description">请先把别的群改为「忽略」，再关注这个群。</div>
+  <div class="pk-alert-description">请先把别的群改为「忽略」再关注新的群。批量设置超过上限时，整批都不会保存。</div>
 </div>
 {% endif %}
 {% if quota.is_group_limit_reached %}

@@ -2,6 +2,7 @@
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from note_cue.clock import to_local
@@ -17,13 +18,17 @@ from note_cue.consts.message_consts import (
     PrefilterResult,
     SegmentType,
 )
+from note_cue.consts.time_consts import (
+    DISCUSSION_OTHER_DAY_FORMAT,
+    DISCUSSION_OTHER_YEAR_FORMAT,
+    DISCUSSION_TIME_FORMAT,
+)
 from note_cue.model.orm import RawMessage
 from note_cue.model.schemas import Candidate, DiscussionLine
 from note_cue.service.prefilter_service import discussion_key, is_discussion_noise
 from note_cue.service.sanitizer import clean_display_name
 
 MESSAGE_SEPARATOR = "\n"
-DISCUSSION_TIME_FORMAT = "%H:%M"
 
 
 def _can_extend(candidate: Candidate, message: RawMessage, window_millis: int, last_was_announcement: bool) -> bool:
@@ -223,8 +228,24 @@ def _discussion_line(message: RawMessage, labels: Mapping[int, str], duplicates:
     return DiscussionLine(message.id, labels[message.sender_id], message.sent_at, text)
 
 
-def render_discussion(lines: Sequence[DiscussionLine], tz: ZoneInfo) -> str:
-    """渲染为「[HH:MM] 成员A: 文本」逐行文本，供 prompt 与事务原文使用（未脱敏，调用方负责）。"""
-    return "\n".join(
-        f"[{to_local(line.sent_at, tz).strftime(DISCUSSION_TIME_FORMAT)}] {line.speaker}: {line.text}" for line in lines
-    )
+def _discussion_stamp(sent_at: int, anchor: datetime, tz: ZoneInfo) -> str:
+    """发言时间标签：与原消息同一天只标时刻，不同天带月日，不同年带完整日期。"""
+    local = to_local(sent_at, tz)
+    if local.date() == anchor.date():
+        return local.strftime(DISCUSSION_TIME_FORMAT)
+    if local.year == anchor.year:
+        return local.strftime(DISCUSSION_OTHER_DAY_FORMAT)
+    return local.strftime(DISCUSSION_OTHER_YEAR_FORMAT)
+
+
+def render_discussion(lines: Sequence[DiscussionLine], anchor_sent_at: int, tz: ZoneInfo) -> str:
+    """渲染为「[HH:MM] 成员A: 文本」逐行文本，供 prompt 与事务原文使用（未脱敏，调用方负责）。
+
+    Args:
+        lines: 讨论发言。
+        anchor_sent_at: 原消息发出时间（毫秒时间戳）；与它不在同一天的发言改标「[MM-DD HH:MM]」，
+            讨论跨天时模型才能把发言里的「明天」「今晚」换算到正确日期。
+        tz: 本地时区，「同一天」按本地日期判断。
+    """
+    anchor = to_local(anchor_sent_at, tz)
+    return "\n".join(f"[{_discussion_stamp(line.sent_at, anchor, tz)}] {line.speaker}: {line.text}" for line in lines)
