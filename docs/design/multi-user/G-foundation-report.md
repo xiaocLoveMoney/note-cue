@@ -33,7 +33,7 @@
 
 2026-12-22。契约「阶段三：G 收尾」、协调者追加的 10 项、R2 安全审阅的修复，以及 `QQ_PUSH_USER_ID` 留空的问题都已处理。除合并提交 `d6f45f4` 外没有提交，没有 push。
 
-**需要真实 QQ 号的部分没有验证**，见文末。**迁移 head 现在是 `f4d2b8a7c130`**，不再是 `CONTRACT-P5.md` 第 17 行写的 `e7b3c9d2a615`（该文件按约定没有改）。
+**需要真实 QQ 号的部分没有验证**，见文末。**迁移 head 现在是 `f4d2b8a7c130`**，`CONTRACT-P5.md` 第 17 行已同步改正。
 
 ## 合并 `xiaocLoveMoney/multi-user-merge-main`（`d6f45f4`）
 
