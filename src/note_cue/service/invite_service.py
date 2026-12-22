@@ -26,7 +26,7 @@ from note_cue.consts.time_consts import MILLIS_PER_DAY
 from note_cue.dao import invite_dao, user_dao
 from note_cue.dao.database import SessionFactory
 from note_cue.manager.password_hasher import new_token, token_digest
-from note_cue.model.orm import AppUser, InviteCode
+from note_cue.model.account_orm import AppUser, InviteCode
 from note_cue.service.audit_service import AuditService
 from note_cue.service.errors import InvalidInputError, ServiceError
 from note_cue.service.user_admin_service import AdminActor, AdminPage, AdminTargetNotFoundError, load_actor

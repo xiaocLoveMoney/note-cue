@@ -1,7 +1,7 @@
 """组装应用：按配置创建数据库、各层服务与推送渠道。
 
-看板读写类服务是单例、方法按 ``user_id`` 取数；QQ 接入类服务（接入、同步、QQ 登录）每个用户一套，
-由 ``tenants`` 按槽位建。
+看板读写类服务是单例、方法按 ``user_id`` 取数；QQ 接入类服务（接入、同步、QQ 登录）每个槽位一套，
+由 ``tenants`` 建。
 """
 
 import logging
@@ -12,7 +12,9 @@ from functools import partial
 import httpx
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from note_cue.api.security import client_ip
 from note_cue.config import Settings
+from note_cue.config_base import MissingConfigError as MissingConfigError
 from note_cue.consts.time_consts import MILLIS_PER_SECOND
 from note_cue.dao.database import SessionFactory, create_engine, create_session_factory
 from note_cue.manager.egress import EgressPolicy, UserHttpClients
@@ -37,25 +39,23 @@ from note_cue.service.mail_template_service import MailTemplateService
 from note_cue.service.notify_service import NotifyService
 from note_cue.service.pipeline import Pipeline
 from note_cue.service.profile_service import ProfileService
+from note_cue.service.qq_token_service import QqTokenService
 from note_cue.service.quota_admin_service import QuotaAdminService
 from note_cue.service.quota_service import QuotaService
 from note_cue.service.slot_admin_service import SlotAdminService
 from note_cue.service.slot_egress_service import SlotEgressService
 from note_cue.service.slot_gateways import LlbotGatewayPool
+from note_cue.service.slot_policy_admin_service import SlotPolicyAdminService
 from note_cue.service.slot_service import SlotService
 from note_cue.service.system_settings_service import SystemSettingsService
 from note_cue.service.tenant_runtime import DefaultRuntimeFactory, RuntimeFactory, TenantRegistry
 from note_cue.service.totp_service import TotpService
-from note_cue.service.user_admin_service import UserAdminService
+from note_cue.service.user_qq_service import UserQqService
 from note_cue.service.user_settings_service import UserSettingsService
 
 logger = logging.getLogger(__name__)
 
 Closer = Callable[[], Awaitable[None]]
-
-
-class MissingConfigError(Exception):
-    """缺少必需配置。"""
 
 
 @dataclass(slots=True)
@@ -80,7 +80,7 @@ class AppContext:
     auth: AuthService
     totp: TotpService
     account_data: AccountDataService
-    user_admin: UserAdminService
+    user_admin: SlotPolicyAdminService
     invites: InviteService
     announcements: AnnouncementService
     admin_stats: AdminStatsService
@@ -91,6 +91,8 @@ class AppContext:
     slots: SlotService
     slot_admin: SlotAdminService
     slot_egress: SlotEgressService
+    user_qqs: UserQqService
+    qq_tokens: QqTokenService
     classify: ClassifyService
     items: ItemService
     notify: NotifyService
@@ -153,9 +155,6 @@ def build_context(
         operator_id: 初始 owner 的用户 id（见 ``AppContext.operator_id``）。
         runtime_factory: 建用户运行时的工厂；缺省用 ``DefaultRuntimeFactory``。
     """
-    # api.security 依赖 api.deps，后者导入本模块；在函数内导入避免循环
-    from note_cue.api.security import client_ip
-
     tz = settings.tz
     engine = create_engine(settings.database_url)
     session_factory = create_session_factory(engine)
@@ -179,7 +178,20 @@ def build_context(
     tenants = TenantRegistry(session_factory, runtime_factory)
     slot_egress = SlotEgressService(session_factory, user_settings, gateways, http_clients)
     user_settings.add_proxy_listener(slot_egress)
-    slots = SlotService(session_factory, settings, box, gateways, slot_egress, tenants, audit, system_settings)
+    quotas = QuotaService(session_factory, is_node_mode=settings.node_mode)
+    qq_tokens = QqTokenService(session_factory, box, gateways)
+    slots = SlotService(
+        session_factory,
+        settings,
+        box,
+        gateways,
+        slot_egress,
+        tenants,
+        audit,
+        system_settings,
+        quotas=quotas,
+        tokens=qq_tokens,
+    )
     # 运行时与槽位后台任务用着下面这些客户端，要排在最前面停
     closers[:0] = [tenants.aclose, slots.aclose, gateways.aclose]
     completers: CompleterFactory
@@ -215,14 +227,14 @@ def build_context(
         audit=audit,
         auth=auth,
         totp=totp,
-        account_data=AccountDataService(session_factory, hasher, audit, profiles, totp, slot_hooks=slots),
-        user_admin=UserAdminService(
-            session_factory, hasher, audit, totp, system_settings, reset_mailer=auth, slot_hooks=slots
+        account_data=AccountDataService(session_factory, hasher, audit, profiles, totp, account_hooks=slots),
+        user_admin=SlotPolicyAdminService(
+            session_factory, hasher, audit, totp, system_settings, reset_mailer=auth, account_hooks=slots
         ),
         invites=InviteService(session_factory, audit),
         announcements=AnnouncementService(session_factory, audit),
         admin_stats=AdminStatsService(session_factory, tz, slots, tenants),
-        quotas=QuotaService(session_factory),
+        quotas=quotas,
         quota_admin=QuotaAdminService(session_factory, audit),
         gateways=gateways,
         tenants=tenants,
@@ -231,6 +243,8 @@ def build_context(
             session_factory, slots, tenants, audit, hasher, totp, gateways, settings.llbot_instance
         ),
         slot_egress=slot_egress,
+        user_qqs=UserQqService(session_factory, tenants),
+        qq_tokens=qq_tokens,
         classify=classify,
         items=items,
         notify=notify,

@@ -16,6 +16,7 @@ from note_cue.consts.onebot_consts import (
 from note_cue.consts.time_consts import MILLIS_PER_SECOND
 from note_cue.dao.errors import DAOError
 from note_cue.manager.onebot_client import OneBotClient, OneBotConnectionError, OneBotError
+from note_cue.service.errors import ServiceError
 from note_cue.service.ingest_service import IngestService, int_or_none
 from note_cue.service.sanitizer import mask_id
 
@@ -24,6 +25,14 @@ logger = logging.getLogger(__name__)
 HISTORY_MESSAGES_KEY = "messages"
 NO_CURSOR_SEQ = 0
 FORWARD_MESSAGES_KEYS = ("messages", "message")
+
+
+class DuplicateQqError(ServiceError):
+    """登录的 QQ 已在同一账号的另一个槽位登录：这个槽位不采集，由用户退出其中一个。"""
+
+    def __init__(self, ordinal: int) -> None:
+        super().__init__(f"this qq is already online in another slot, ordinal={ordinal}")
+        self.ordinal = ordinal
 
 
 class SyncService:
@@ -40,6 +49,8 @@ class SyncService:
         """连上后的首次公告轮询与定时轮询可能撞在一起，排队执行，不并发。"""
         self._joined_group_ids: frozenset[int] = frozenset()
         """当前账号所在的群；库里可能留着已退出的群，对它们调用读取动作只会报「不是群成员」。"""
+        self.duplicate_ordinal: int | None = None
+        """最近一次连上时，发现登录的 QQ 已在用户的另一个位置登录：那个位置；没有重复为 None。"""
 
     @property
     def is_connected(self) -> bool:
@@ -54,22 +65,20 @@ class SyncService:
         Raises:
             OneBotError / OneBotConnectionError / TimeoutError: 获取登录信息或群列表失败。
             ValueError: 登录信息里没有合法的账号，或群列表不是列表。
+            DuplicateQqError: 登录的 QQ 已在用户的另一个槽位登录；重试时会重新判断。
         """
         # 重连后先当作不在线：上次连接留下的登录状态不算数，QQ 可能已经掉线
         self._client = None
         self_id = _parse_self_id(await client.call(ActionName.GET_LOGIN_INFO))
-        groups = await client.call(ActionName.GET_GROUP_LIST)
-        if not isinstance(groups, list):
-            raise ValueError("get_group_list returned a non-list result")
-        group_entries = [group for group in groups if isinstance(group, dict)]
-        await self._ingest.sync_groups(group_entries)
-        self._joined_group_ids = frozenset(
-            int(group["group_id"]) for group in group_entries if str(group.get("group_id", "")).isdigit()
-        )
+        self.duplicate_ordinal = await self._ingest.bind_account(self_id)
+        if self.duplicate_ordinal is not None:
+            logger.warning("qq already online in another slot, ordinal=%d, not ingesting", self.duplicate_ordinal)
+            raise DuplicateQqError(self.duplicate_ordinal)
+        group_count = await self._refresh_groups(client)
         self._client = client
         self._ingest.forward_resolver = self._fetch_forward
         self._ingest.self_id = self_id
-        logger.info("onebot ready, account=%s, groups=%d", mask_id(self_id), len(group_entries))
+        logger.info("onebot ready, account=%s, groups=%d", mask_id(self_id), group_count)
         deferred = await self._ingest.flush_deferred()
         if deferred:
             logger.info("deferred events stored, new_messages=%d", deferred)
@@ -78,6 +87,35 @@ class SyncService:
             backfilled += await self._backfill_group_safely(client, group_id)
         logger.info("history backfill done, new_messages=%d", backfilled)
         await self.poll_announcements()
+
+    async def refresh_groups(self) -> int:
+        """重新拉一遍群列表，更新群名与「这个 QQ 在哪些群里」；长期不断线时由定时任务调用。未连接时跳过。
+
+        Returns:
+            群的数量；未连接时为 0。
+
+        Raises:
+            OneBotError / OneBotConnectionError / TimeoutError: 获取群列表失败。
+            ValueError: 群列表不是列表。
+            DAOError: 写库失败。
+        """
+        client = self._client
+        if client is None or not client.is_connected:
+            return 0
+        return await self._refresh_groups(client)
+
+    async def _refresh_groups(self, client: OneBotClient) -> int:
+        groups = await client.call(ActionName.GET_GROUP_LIST)
+        if not isinstance(groups, list):
+            raise ValueError("get_group_list returned a non-list result")
+        group_entries = [group for group in groups if isinstance(group, dict)]
+        await self._ingest.sync_groups(group_entries)
+        joined = frozenset(
+            int(group["group_id"]) for group in group_entries if str(group.get("group_id", "")).isdigit()
+        )
+        await self._ingest.replace_joined_groups(joined)
+        self._joined_group_ids = joined
+        return len(group_entries)
 
     async def poll_announcements(self) -> int:
         """轮询所有活跃群的公告（OneBot 11 没有新公告事件）。未连接时跳过；已有一次在跑时排在它后面。

@@ -1,0 +1,25 @@
+"""发布物的格式常量与上限。规范见 ``docs/design/multi-user/CONTRACT-P4.md`` 的「发布物」一节。"""
+
+MANIFEST_FORMAT = 1
+SIGNATURE_NAMESPACE = "release@note-cue"
+SIGNER_IDENTITY = "note-cue-release"
+
+IMAGE_NAMES = ("note-cue", "llbot-slot", "proxy-slot", "caddy", "postgres")
+ARCHITECTURES = ("amd64", "arm64")
+BUNDLE_FILE_NAME = "bundle.tar.gz"
+INSTALL_SCRIPT_FILE_NAME = "install.sh"
+FILE_NAMES = (BUNDLE_FILE_NAME, INSTALL_SCRIPT_FILE_NAME)
+
+MAX_MANIFEST_BYTES = 65536
+MAX_SIGNATURE_BYTES = 4096
+MAX_NOTES_LENGTH = 2000
+MAX_SEQUENCE = 1_000_000
+MAX_BUNDLE_BYTES = 8 * 1024 * 1024
+MAX_INSTALL_SCRIPT_BYTES = 512 * 1024
+MAX_FILE_BYTES = {BUNDLE_FILE_NAME: MAX_BUNDLE_BYTES, INSTALL_SCRIPT_FILE_NAME: MAX_INSTALL_SCRIPT_BYTES}
+MAX_IMAGE_PREFIX_LENGTH = 255
+
+VERIFY_TIMEOUT_SECONDS = 10
+DOWNLOAD_TIMEOUT_SECONDS = 60
+MAX_REDIRECTS = 3
+REDIRECT_HOSTS = ("github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com")

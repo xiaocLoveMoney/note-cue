@@ -1,0 +1,61 @@
+{# 用户列表。变量：listing (AdminPage[UserListRow])、status_counts、statuses、roles、filter_status、filter_role、keyword、notice。
+   只有账号元数据，邮箱已脱敏。 #}
+{% extends "base.html" %}
+{% from "_icons.html" import badge %}
+{% from "_macros.html" import pager, empty_state with context %}
+{% import "admin/_admin.html" as admin with context %}
+{% block title %}用户 · note-cue 管理后台{% endblock %}
+{% block styles %}<link rel="stylesheet" href="/static/css/admin.css">{% endblock %}
+{% block content %}
+{{ admin.header('用户', '审批注册申请，管理账号的状态与角色。') }}
+{{ admin.notice_bar(notice) }}
+
+<form class="admin-filters" method="get" action="/admin/users" role="search">
+  <div class="admin-filter">
+    <label class="pk-label" for="filter-status">状态</label>
+    <select class="pk-select" id="filter-status" name="status">
+      <option value="">全部</option>
+      {% for value in statuses %}<option value="{{ value }}" {{ 'selected' if filter_status == value }}>{{ value | label }}（{{ status_counts.get(value, 0) }}）</option>{% endfor %}
+    </select>
+  </div>
+  <div class="admin-filter">
+    <label class="pk-label" for="filter-role">角色</label>
+    <select class="pk-select" id="filter-role" name="role">
+      <option value="">全部</option>
+      {% for value in roles %}<option value="{{ value }}" {{ 'selected' if filter_role == value }}>{{ value | label }}</option>{% endfor %}
+    </select>
+  </div>
+  <div class="admin-filter admin-filter-grow">
+    <label class="pk-label" for="filter-q">搜索</label>
+    <input class="pk-input" id="filter-q" type="search" name="q" value="{{ keyword }}" maxlength="{{ form_limits.admin_search }}" placeholder="用户名、昵称或邮箱">
+  </div>
+  <button type="submit" class="pk-btn" data-variant="outline">筛选</button>
+</form>
+
+{% if status_counts.get('pending', 0) and filter_status != 'pending' %}
+<p class="admin-hint"><a class="link" href="/admin/users?status=pending">有 {{ status_counts.get('pending', 0) }} 个账号等待审核</a></p>
+{% endif %}
+
+<div class="table-wrap">
+  <table class="pk-table admin-table">
+    <thead><tr><th>用户名</th><th>角色</th><th>状态</th><th class="admin-col-optional">昵称</th><th>邮箱</th><th class="admin-col-optional">二步验证</th><th class="admin-col-optional">注册时间</th><th>最近登录</th></tr></thead>
+    <tbody>
+    {% for row in listing.rows %}
+      <tr>
+        <td><a class="link mono" href="/admin/users/{{ row.id }}">{{ row.username }}</a></td>
+        <td>{{ badge(row.role) }}</td>
+        <td>{{ badge(row.status) }}</td>
+        <td class="admin-col-optional">{{ row.nickname or '—' }}</td>
+        <td class="mono">{{ row.masked_email }}{% if not row.is_email_verified %} <span class="muted">未验证</span>{% endif %}</td>
+        <td class="admin-col-optional">{{ '已开启' if row.is_totp_enabled else '未开启' }}</td>
+        <td class="numeric admin-col-optional">{{ row.gmt_create | display_time }}</td>
+        <td class="numeric">{{ row.last_login_at | display_time }}</td>
+      </tr>
+    {% else %}
+      <tr><td colspan="8">{{ empty_state('没有符合条件的账号') }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{{ pager(listing) }}
+{% endblock %}

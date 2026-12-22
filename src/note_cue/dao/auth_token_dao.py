@@ -5,7 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from note_cue.consts.auth_consts import AuthTokenPurpose
 from note_cue.dao.errors import wrap_dao_errors
-from note_cue.model.orm import AuthToken
+from note_cue.model.account_orm import AuthToken
 
 
 @wrap_dao_errors

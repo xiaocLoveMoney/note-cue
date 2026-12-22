@@ -1,0 +1,13 @@
+# 管理后台的公网入口，由 compose.hub.yaml 的 caddy 服务使用（--profile public）。
+#
+# - 站点地址取 .env.hub 的 HUB_DOMAIN，Caddy 自动申请并续期证书，80 端口自动跳转到 HTTPS。
+# - 来源地址用 X-Real-IP 传给后端；header_up 是覆写，客户端自己带来的同名头不会进后端。
+# - 不开访问日志：找回口令、邮箱验证的链接里带一次性令牌，访问日志会把它写进磁盘。
+# - 改完后重启 caddy 容器生效。
+
+{$HUB_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy hub:8000 {
+		header_up X-Real-IP {remote_host}
+	}
+}

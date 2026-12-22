@@ -16,6 +16,7 @@ import uvicorn
 from note_cue.api.app import create_app
 from note_cue.app_context import AppContext, MissingConfigError, build_context
 from note_cue.config import Settings
+from note_cue.consts.slot_consts import NODE_SLOT_LIMIT
 from note_cue.dao.database import create_engine, create_session_factory
 from note_cue.dao.migration import upgrade_to_head
 from note_cue.manager.password_hasher import PasswordHasher
@@ -111,7 +112,7 @@ def load_slot_specs(settings: Settings) -> list[SlotSpec]:
     """0 号槽位加清单里的全部槽位；``SLOT_MANIFEST_PATH`` 为空时只有 0 号。
 
     Raises:
-        ManifestError: 配置了清单而文件不存在或不合法。
+        ManifestError: 配置了清单而文件不存在或不合法，或节点模式下超过 ``NODE_SLOT_LIMIT`` 个。
     """
     specs = [legacy_slot_spec(settings)]
     if settings.slot_manifest_path:
@@ -119,7 +120,10 @@ def load_slot_specs(settings: Settings) -> list[SlotSpec]:
             Path(settings.slot_manifest_path),
             data_root=settings.slot_data_root,
             egress_root=settings.egress_data_root,
+            max_slots=NODE_SLOT_LIMIT if settings.node_mode else None,
         )
+    elif settings.node_mode:
+        logger.warning("node mode without a slot manifest: no slot can be opened until SLOT_MANIFEST_PATH is set")
     return specs
 
 

@@ -1,0 +1,64 @@
+{% from "_icons.html" import icon %}
+{# 外壳。render_page 注入 current_user、main_nav、admin_nav；不经 render_page 的错误页没有这些变量，按未登录渲染。
+   页面用变量 nav（HubNavKey）标明自己是哪一项。 #}
+{% set user = current_user if current_user is defined else none %}
+{% set is_logged_in = user is not none %}
+{% set DENSITY_CHOICES = [('compact', '紧', '紧凑'), ('comfortable', '中', '适中'), ('spacious', '宽', '宽敞')] %}
+{% macro nav_links(entries) -%}
+{% for entry in entries %}<a class="nav-item" href="{{ entry.href }}" {% if nav == entry.key %}aria-current="page"{% endif %}>{{ icon(entry.icon) }}<span class="nav-text">{{ entry.text }}</span></a>
+{% endfor %}
+{%- endmacro %}
+<!DOCTYPE html>
+<html lang="zh-CN" data-accent="blue" data-layout="focus" data-density="comfortable">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}note-cue 管理后台{% endblock %}</title>
+  <script src="/static/theme-init.js"></script>
+  <link rel="stylesheet" href="/static/protokit/tokens.css">
+  <link rel="stylesheet" href="/static/protokit/components.css">
+  <link rel="stylesheet" href="/static/css/app-tokens.css">
+  <link rel="stylesheet" href="/static/css/shell.css">
+  <link rel="stylesheet" href="/static/css/components.css">
+  {% block styles %}{% endblock %}
+  <script src="/static/app.js" defer></script>
+  {% block scripts %}{% endblock %}
+</head>
+<body>
+  <div class="top-progress" aria-hidden="true"><div class="top-progress-bar"></div></div>
+  <div class="shell{% if not is_logged_in %} shell-bare{% endif %}">
+    {% if is_logged_in %}
+    <aside class="sidebar">
+      <a class="brand" href="/"><span class="brand-mark">N</span><span class="brand-name">管理后台</span></a>
+      <nav class="nav" aria-label="主导航">
+        {{ nav_links(main_nav) }}
+      </nav>
+      {% if admin_nav %}
+      <hr class="pk-separator">
+      <nav class="nav" aria-label="管理">
+        {{ nav_links(admin_nav) }}
+      </nav>
+      {% endif %}
+      <div class="sidebar-foot">
+        <a class="sidebar-user" href="/account" title="账号">{{ icon('user') }}<span class="sidebar-user-name">{{ user.display_name }}</span></a>
+        <div class="sidebar-actions">
+          <div class="density-switch" role="group" aria-label="排列密度">
+            {% for value, short, text in DENSITY_CHOICES %}<button type="button" data-density-choice="{{ value }}" aria-pressed="false" aria-label="排列密度：{{ text }}" title="排列密度：{{ text }}">{{ short }}</button>{% endfor %}
+          </div>
+          <button type="button" class="icon-btn" id="theme-toggle" aria-label="切换明暗主题" title="切换明暗主题">
+            {{ icon('moon', 'theme-icon-dark') }}{{ icon('sun', 'theme-icon-light') }}
+          </button>
+          <form method="post" action="/logout">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
+            <button type="submit" class="icon-btn" aria-label="退出登录" title="退出登录">{{ icon('log-out') }}</button>
+          </form>
+        </div>
+      </div>
+    </aside>
+    {% endif %}
+    <main class="content{% block content_class %}{% endblock %}" id="main">
+      {% block content %}{% endblock %}
+    </main>
+  </div>
+</body>
+</html>

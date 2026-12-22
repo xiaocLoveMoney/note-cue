@@ -46,7 +46,7 @@ from note_cue.service.errors import ItemNotFoundError
 from note_cue.service.mail_template_service import default_template
 from note_cue.service.user_settings_service import UiPreferences
 from tests.fakes import ScriptedCompleter, TestUser, create_user, login_as
-from tests.fakes_llbot import bind_legacy_slot
+from tests.fakes_llbot import bind_legacy_slot, runtime_of
 from tests.test_notify_service import RecordingNotifier
 
 SECRET_BYTES = 24
@@ -133,7 +133,7 @@ async def _login(client: httpx.AsyncClient) -> None:
         context.operator_id = owner_id
     async with context.session_factory() as session:
         owner = await user_dao.get_user(session, owner_id)
-    if context.tenants.get(context.operator_id) is None:
+    if runtime_of(context, context.operator_id) is None:
         # 与 main 一致：初始 owner 占着 0 号槽位，启动时建好运行时
         await bind_legacy_slot(context, context.operator_id)
     await login_as(client, owner)

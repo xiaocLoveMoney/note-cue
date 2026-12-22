@@ -18,6 +18,7 @@ from note_cue.scheduler import build_scheduler, for_each_active_user
 from note_cue.service.ingest_service import IngestService
 from note_cue.service.tenant_runtime import DefaultRuntimeFactory, TenantRuntime
 from tests.fakes import DEFAULT_JUDGEMENT, RuleCompleter, TestUser
+from tests.fakes_llbot import runtime_of
 from tests.onebot_process import MockProcess, mock_process
 from tests.pipeline_support import seed_groups
 from tests.test_notify_service import RecordingNotifier
@@ -183,7 +184,7 @@ async def test_killed_process_does_not_affect_other_user(make_pair, allow_loopba
     async with mock_process(allow_loopback_port, *TAGGED_ARGS[TAG_A], port=pair.mock_a.port, token=pair.mock_a.token):
         await wait_until(lambda: tenants.is_online(pair.a.id))
         await pair.wait_stored(pair.a)
-        await tenants.stop(pair.a.id)
+        await tenants.stop_user(pair.a.id)
     _assert_only_from(await pair.stored(pair.a), TAG_A, SELF_ID_A)
 
 
@@ -236,6 +237,6 @@ async def test_one_failed_start_does_not_block_start_all(slot_env, make_slot_use
 
     monkeypatch.setattr(DefaultRuntimeFactory, "build", build)
     assert await context.tenants.start_all() == 1
-    assert context.tenants.get(a.id) is None and context.tenants.get(b.id) is not None
+    assert runtime_of(context, a.id) is None and runtime_of(context, b.id) is not None
     assert f"tenant runtime failed to start, user_id={a.id}" in caplog.text
     assert env.llbot[2].instances["default"].phase == LlbotInstancePhase.RUNNING

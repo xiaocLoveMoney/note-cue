@@ -22,8 +22,8 @@ jobs:
           pip install --no-deps -e .
       - name: Lint
         run: |
-          ruff check src tests migrations
-          ruff format --check src tests migrations
+          ruff check src tests migrations hub_migrations
+          ruff format --check src tests migrations hub_migrations
       - name: Test
         run: pytest -q
 
@@ -59,6 +59,22 @@ jobs:
         env:
           TEST_DATABASE_URL: postgresql+asyncpg://note_cue:${{ github.run_id }}@127.0.0.1:5432/note_cue
         run: pytest -q
+
+  test-release-py310:
+    # note_cue_release 也跑在节点上，要兼容 Ubuntu 22.04 自带的 Python 3.10。项目本身要求 3.12，不能安装，
+    # 这个包只用标准库，所以只装 pytest；--confcutdir 避免加载根目录里要求 3.12 的 conftest.py
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Install pytest
+        run: pip install pytest==9.2.0
+      - name: Test on Python 3.10
+        env:
+          PYTHONPATH: src
+        run: python -m pytest -q tests/release --confcutdir=tests/release
 
   audit:
     # 依赖漏洞扫描单独成 job：与测试并行，不影响测试 job 的安装与缓存

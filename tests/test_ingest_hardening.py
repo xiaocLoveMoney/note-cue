@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from note_cue.app_context import build_context
 from note_cue.clock import now_millis
@@ -23,10 +24,10 @@ from note_cue.consts.onebot_consts import (
     ActionName,
 )
 from note_cue.consts.time_consts import MILLIS_PER_SECOND
-from note_cue.dao import raw_message_dao
+from note_cue.dao import raw_message_dao, user_qq_dao
 from note_cue.dao.database import SQLITE_BUSY_TIMEOUT_MILLIS, create_engine, create_session_factory
 from note_cue.dao.errors import DAOError
-from note_cue.model.orm import Base, RawMessage, SyncCursor
+from note_cue.model.orm import Base, RawMessage, UserQqGroup
 from note_cue.service import ingest_service as ingest_module
 from note_cue.service import message_parser
 from note_cue.service.ingest_service import IngestService
@@ -34,7 +35,7 @@ from note_cue.service.record_store import RecordStore
 from note_cue.service.sync_service import SyncService
 from tests.conftest import CLASS_GROUP, NOTICE_GROUP, SELF_ID
 from tests.fakes import ScriptedCompleter
-from tests.fakes_llbot import bind_legacy_slot
+from tests.fakes_llbot import bind_legacy_slot, runtime_of
 from tests.pipeline_support import make_ingest
 from tests.test_item_service import _owner_id
 from tests.test_web import _settings as _web_settings
@@ -135,14 +136,16 @@ async def _rows(session_factory) -> list[RawMessage]:
         return list(await session.scalars(select(RawMessage).order_by(RawMessage.id)))
 
 
+async def _get_cursor(session: AsyncSession, user_id: int, group_id: int) -> UserQqGroup | None:
+    account = await user_qq_dao.get_by_self_id(session, user_id, SELF_ID)
+    return None if account is None else await user_qq_dao.get_group_state(session, account.id, group_id)
+
+
 async def _set_cursor(session_factory, group_id: int, seq: int) -> None:
     user_id = await _owner_id(session_factory)
     async with session_factory() as session:
-        session.add(
-            SyncCursor(
-                user_id=user_id, group_id=group_id, last_message_seq=seq, last_notice_at=0, gmt_modified=now_millis()
-            )
-        )
+        account = await user_qq_dao.ensure_account(session, user_id, SELF_ID, now_millis())
+        await user_qq_dao.advance_cursor(session, account.id, group_id, message_seq=seq, notice_at=0, now=now_millis())
         await session.commit()
 
 
@@ -165,7 +168,7 @@ async def test_backfill_pages_back_until_cursor(session_factory, profile, groups
     assert "message_seq" not in calls[0] and calls[0]["count"] == HISTORY_FETCH_COUNT
     assert all("message_seq" in params for params in calls[1:])
     async with session_factory() as session:
-        cursor = await session.get(SyncCursor, (await _owner_id(session_factory), CLASS_GROUP))
+        cursor = await _get_cursor(session, await _owner_id(session_factory), CLASS_GROUP)
     assert cursor.last_message_seq == history[-1]["message_seq"]
 
 
@@ -220,7 +223,7 @@ async def test_live_event_advances_cursor(session_factory, profile, groups_confi
     message = _history(1)[0]
     await ingest.ingest_event(message)
     async with session_factory() as session:
-        cursor = await session.get(SyncCursor, (await _owner_id(session_factory), CLASS_GROUP))
+        cursor = await _get_cursor(session, await _owner_id(session_factory), CLASS_GROUP)
     assert cursor is not None and cursor.last_message_seq == message["message_seq"]
 
 
@@ -532,4 +535,4 @@ async def test_context_close_without_pending_work(tmp_path) -> None:
     runtime = await bind_legacy_slot(context, await _owner_id(context.session_factory))
     await context.close()
     assert runtime.ingest._retry_task is None
-    assert context.tenants.get(runtime.user_id) is None
+    assert runtime_of(context, runtime.user_id) is None

@@ -37,7 +37,7 @@ from note_cue.service.errors import InvalidInputError
 from note_cue.service.tenant_runtime import NoRuntimeError, RuntimeConfigError
 from tests.conftest import TEST_BASE_URL
 from tests.fakes import ScriptedCompleter, login_as, make_settings
-from tests.fakes_llbot import bind_legacy_slot
+from tests.fakes_llbot import bind_legacy_slot, runtime_of, start_runtime_of
 
 NOW = 1_800_000_000_000
 
@@ -234,13 +234,13 @@ async def test_runtimes_are_bound_to_their_slots(slot_env, make_slot_user, netwo
     assert not context.tenants.is_online(first.id) and context.tenants.online_user_ids() == frozenset()
     assert await context.tenants.record_presence() == 0
 
-    restarted = await context.tenants.start(first.id)
-    assert restarted is not runtime and context.tenants.get(first.id) is restarted
-    await context.tenants.stop(second.id)
+    restarted = await start_runtime_of(context, first.id)
+    assert restarted is not runtime and runtime_of(context, first.id) is restarted
+    await context.tenants.stop_user(second.id)
     with pytest.raises(NoRuntimeError):
         context.tenants.require(second.id)
     await context.tenants.aclose()
-    assert context.tenants.get(first.id) is None and await context.tenants.start(first.id) is None
+    assert runtime_of(context, first.id) is None and await start_runtime_of(context, first.id) is None
     assert network_guard.blocked == []
 
 
@@ -250,12 +250,12 @@ async def test_one_broken_runtime_does_not_stop_others(slot_env, make_slot_user,
     healthy = await make_slot_user(context, 2, username="healthy")
     await _run(context, qq_slot_dao.set_onebot_token, 1, "not-a-cipher", NOW)
     assert await context.tenants.start_all() == 1
-    assert context.tenants.get(broken.id) is None and context.tenants.get(healthy.id) is not None
+    assert runtime_of(context, broken.id) is None and runtime_of(context, healthy.id) is not None
     with pytest.raises(RuntimeConfigError):
-        await context.tenants.start(broken.id)
+        await start_runtime_of(context, broken.id)
 
     await _run(context, qq_slot_dao.set_onebot_token, 1, context.secret_box.encrypt(secrets.token_hex(8)), NOW)
-    await context.tenants.start(broken.id)
+    await start_runtime_of(context, broken.id)
     seen = []
 
     async def job(runtime) -> None:

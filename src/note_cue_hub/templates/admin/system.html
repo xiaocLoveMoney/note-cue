@@ -1,0 +1,63 @@
+{# 系统设置。变量：overview (SystemSettingsOverview)、can_manage_smtp、notice、reentry_error、smtp_securities、limits。
+   发件服务器只给有 system.smtp 的人看；授权码只显示来源。 #}
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% from "_macros.html" import csrf_field with context %}
+{% import "admin/_admin.html" as admin with context %}
+{% set has_auth_code = overview.smtp_auth_code_origin in ('dashboard', 'env') %}
+{% block title %}系统设置 · note-cue 管理后台{% endblock %}
+{% block styles %}<link rel="stylesheet" href="/static/css/admin.css">{% endblock %}
+{% block content %}
+{{ admin.header('系统设置') }}
+{{ admin.notice_bar(notice) }}
+{% if reentry_error %}
+<div class="pk-alert admin-notice" data-variant="destructive" role="alert">
+  {{ icon('alert') }}
+  <div class="pk-alert-title">{{ reentry_error }}</div>
+  <div class="pk-alert-description">已保存的授权码不会发往新的地址。这次没有保存任何改动。</div>
+</div>
+{% endif %}
+
+<section class="admin-card">
+  <header class="admin-card-head"><h2 class="admin-card-title">注册</h2></header>
+  <form method="post" action="/admin/system" id="system-form">
+    {{ csrf_field() }}
+    <label class="admin-switch"><span>开放注册（仍然必须有邀请码，并经过审批）</span><input class="pk-switch" type="checkbox" name="registration_open" {{ 'checked' if overview.is_registration_open }}></label>
+  </form>
+  <div class="admin-actions"><button type="submit" class="pk-btn" form="system-form">保存</button></div>
+</section>
+
+{% if can_manage_smtp %}
+<section class="admin-card">
+  <header class="admin-card-head">
+    <h2 class="admin-card-title">发件服务器</h2>
+    {{ admin.pair_badge(('已配置', 'success') if overview.is_smtp_ready else ('未配置', 'warning')) }}
+  </header>
+  <p class="muted">验证邮箱、找回口令、审批结果等账号邮件都经它发出。</p>
+  <form method="post" action="/admin/system/smtp" id="smtp-form" class="admin-form-grid">
+    {{ csrf_field() }}
+    <label class="pk-label" for="smtp_host">服务器</label>
+    <input class="pk-input mono" id="smtp_host" name="smtp_host" value="{{ overview.smtp_host }}" maxlength="{{ limits.hostname }}" placeholder="smtp.example.com">
+    <label class="pk-label" for="smtp_port">端口</label>
+    <input class="pk-input numeric" id="smtp_port" name="smtp_port" type="number" min="1" max="{{ limits.port }}" value="{{ overview.smtp_port }}" required>
+    <label class="pk-label" for="smtp_security">加密方式</label>
+    <select class="pk-select" id="smtp_security" name="smtp_security">
+      {% for security in smtp_securities %}<option value="{{ security }}" {{ 'selected' if overview.smtp_security == security }}>{{ admin.SMTP_SECURITIES[security] }}</option>{% endfor %}
+    </select>
+    <label class="pk-label" for="smtp_user">发件账号</label>
+    <input class="pk-input mono" id="smtp_user" name="smtp_user" value="{{ overview.smtp_user }}" maxlength="{{ limits.email }}" placeholder="noreply@example.com" autocomplete="off">
+    <label class="pk-label" for="smtp_auth_code">授权码 {{ admin.pair_badge(admin.SECRET_SOURCES[overview.smtp_auth_code_origin]) }}</label>
+    <div class="admin-stack">
+      <input class="pk-input" id="smtp_auth_code" type="password" name="smtp_password" maxlength="{{ limits.auth_code }}" autocomplete="new-password" placeholder="{{ '留空则保持不变' if has_auth_code else '尚未设置' }}">
+      {% if has_auth_code %}<label class="admin-check"><input class="pk-checkbox" type="checkbox" name="clear_smtp_password"> 清除授权码</label>{% endif %}
+    </div>
+    <label class="pk-label" for="mail_from_name">发件人显示名</label>
+    <input class="pk-input" id="mail_from_name" name="mail_from_name" value="{{ overview.mail_from_name }}" maxlength="{{ limits.from_name }}" placeholder="note-cue 管理后台">
+  </form>
+  <div class="admin-actions">
+    <button type="submit" class="pk-btn" form="smtp-form">保存发件服务器</button>
+    <form method="post" action="/admin/system/smtp/test">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">{{ icon('mail') }} 发一封测试邮件给自己</button></form>
+  </div>
+</section>
+{% endif %}
+{% endblock %}

@@ -56,16 +56,20 @@ class TotpAlreadyEnabledError(ServiceError):
 class TotpService:
     """TOTP 服务（单例）。下文的 ``seed`` 指 base32 编码的 TOTP 密钥明文。"""
 
-    def __init__(self, session_factory: SessionFactory, box: SecretBox, audit: AuditService) -> None:
+    def __init__(
+        self, session_factory: SessionFactory, box: SecretBox, audit: AuditService, *, issuer: str = TOTP_ISSUER
+    ) -> None:
         """
         Args:
             session_factory: 数据库会话工厂。
             box: 全局 ``SecretBox``，按用户加解密用 ``box.for_user(user_id)``。
             audit: 审计服务（开启、关闭 TOTP 与写库同一事务记审计）。
+            issuer: 显示在认证器里的站点名；同一个人在前台与管理后台各有账号时靠它区分。
         """
         self._session_factory = session_factory
         self._box = box
         self._audit = audit
+        self._issuer = issuer
 
     # ---------- 开启前：生成密钥与绑定地址 ----------
 
@@ -74,8 +78,7 @@ class TotpService:
         """生成新的 TOTP 密钥（base32 明文），只在开启流程里展示给用户。"""
         return pyotp.random_base32()
 
-    @staticmethod
-    def provisioning_uri(seed: str, account_name: str) -> str:
+    def provisioning_uri(self, seed: str, account_name: str) -> str:
         """认证器 App 的 ``otpauth://`` 绑定地址。
 
         Args:
@@ -83,7 +86,7 @@ class TotpService:
             account_name: 显示在认证器里的账号名（用户名）。
         """
         totp = pyotp.TOTP(seed, digits=TOTP_DIGITS, interval=TOTP_INTERVAL_SECONDS)
-        return totp.provisioning_uri(name=account_name, issuer_name=TOTP_ISSUER)
+        return totp.provisioning_uri(name=account_name, issuer_name=self._issuer)
 
     def seal_pending_seed(self, user_id: int, seed: str) -> str:
         """把开启流程中尚未确认的密钥加密（放在会话里，确认前不入库）。"""

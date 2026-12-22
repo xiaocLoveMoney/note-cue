@@ -1,10 +1,10 @@
-"""SQLAlchemy ORM 模型（DO 层）。时间字段统一为毫秒时间戳整数，避免 SQLite 丢失时区。
+"""业务表的 ORM 模型（DO 层）。时间字段统一为毫秒时间戳整数，避免 SQLite 丢失时区。
 
 多用户化：业务表都带 ``user_id``（FK ``app_user.id`` ON DELETE CASCADE），读写一律带 ``user_id`` 条件；
-约束与索引显式命名，SQLite 与 PostgreSQL 共用同一套定义。
+约束与索引显式命名，SQLite 与 PostgreSQL 共用同一套定义。账号与系统设置的表在 ``account_orm.py``，这里转出，
+原有的导入路径不变。
 """
 
-import secrets
 from typing import Any
 
 from sqlalchemy import (
@@ -22,188 +22,41 @@ from sqlalchemy import (
     false,
 )
 from sqlalchemy.engine.default import DefaultExecutionContext
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from note_cue.consts.auth_consts import (
-    ACCOUNT_KEY_BYTES,
-    ACCOUNT_KEY_LENGTH,
-    INITIAL_USER_SESSION_VERSION,
-    MAX_CLIENT_IP_LENGTH,
-    MAX_EMAIL_LENGTH,
-    MAX_INVITE_NOTE_LENGTH,
-    MAX_NICKNAME_LENGTH,
-    MAX_USERNAME_LENGTH,
-    PASSWORD_HASH_LENGTH,
-    ROLE_LENGTH,
-    STATUS_LENGTH,
-    TOKEN_HASH_LENGTH,
-)
 from note_cue.consts.bulk_consts import FeedbackSource
 from note_cue.consts.group_consts import DEFAULT_GROUP_TIER
 from note_cue.consts.item_consts import FINGERPRINT_LENGTH, ItemStatus
+from note_cue.consts.qq_consts import MAX_QQ_LABEL_LENGTH
 from note_cue.consts.setting_consts import SETTING_KEY_LENGTH
 from note_cue.consts.slot_consts import MAX_SLOT_PATH_LENGTH, MAX_SLOT_SERVICE_LENGTH, MAX_SLOT_URL_LENGTH
+from note_cue.model.account_orm import (
+    CASCADE,
+    SET_NULL,
+    SHORT_STRING_LENGTH,
+    USER_ID_REFERENCE,
+    OptStr,
+    owner_column,
+)
+from note_cue.model.account_orm import AppSetting as AppSetting
+from note_cue.model.account_orm import AppUser as AppUser
+from note_cue.model.account_orm import AuditLog as AuditLog
+from note_cue.model.account_orm import AuthToken as AuthToken
+from note_cue.model.account_orm import Base as Base
+from note_cue.model.account_orm import InviteCode as InviteCode
+from note_cue.model.account_orm import new_account_key as new_account_key
 
-SHORT_STRING_LENGTH = 32
 NAME_LENGTH = 128
 MESSAGE_ID_LENGTH = 64
 DEDUP_KEY_LENGTH = 160
+USER_QQ_ID_REFERENCE = "user_qq.id"
 FINGERPRINT_HEX_LENGTH = 64
 """HMAC-SHA256 十六进制长度。"""
-USER_TABLE = "app_user"
-USER_ID_REFERENCE = "app_user.id"
-CASCADE = "CASCADE"
-SET_NULL = "SET NULL"
-
-Flag = Mapped[bool]
-"""布尔列的类型别名（与 ``Mapped[bool]`` 相同）。"""
-OptStr = Mapped[str | None]
-"""可空字符串列的类型别名（与 ``Mapped[str | None]`` 相同）。"""
 
 
 def _same_as_create(context: DefaultExecutionContext) -> int:
     """插入默认值：与同一行的 ``gmt_create`` 相同。"""
     return context.get_current_parameters()["gmt_create"]
-
-
-def new_account_key() -> str:
-    """新账号的账号标识（随机、与 id 无关）。"""
-    return secrets.token_urlsafe(ACCOUNT_KEY_BYTES)
-
-
-def _owner_column(table: str, *, primary_key: bool = False) -> Mapped[int]:
-    """租户表的 ``user_id`` 列：NOT NULL，FK ``app_user.id`` ON DELETE CASCADE，外键显式命名。"""
-    return mapped_column(
-        Integer,
-        ForeignKey(USER_ID_REFERENCE, ondelete=CASCADE, name=f"fk_{table}_user_id"),
-        primary_key=primary_key,
-        autoincrement=False,
-    )
-
-
-class Base(DeclarativeBase):
-    """所有 ORM 模型的基类。"""
-
-
-# ---------------------------------------------------------------- 账号与系统
-
-
-class AppUser(Base):
-    """账号。``password_hash`` 为空串表示不能用口令登录；``totp_secret`` 是密文，空表示没开 TOTP。"""
-
-    __tablename__ = USER_TABLE
-    __table_args__ = (
-        UniqueConstraint("username", name="uq_app_user_username"),
-        UniqueConstraint("email", name="uq_app_user_email"),
-        UniqueConstraint("calendar_token_hash", name="uq_app_user_calendar_token_hash"),
-        UniqueConstraint("account_key", name="uq_app_user_account_key"),
-        {"sqlite_autoincrement": True},
-    )
-    """SQLite 下用 AUTOINCREMENT：删号后 id 不会被新账号复用。"""
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    username: Mapped[str] = mapped_column(String(MAX_USERNAME_LENGTH))
-    """小写存。"""
-    email: Mapped[str] = mapped_column(String(MAX_EMAIL_LENGTH))
-    """小写存。"""
-    nickname: Mapped[str] = mapped_column(String(MAX_NICKNAME_LENGTH), default="")
-    password_hash: Mapped[str] = mapped_column(String(PASSWORD_HASH_LENGTH), default="")
-    role: Mapped[str] = mapped_column(String(ROLE_LENGTH))
-    status: Mapped[str] = mapped_column(String(STATUS_LENGTH))
-    is_email_verified: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
-    must_change_password: Flag = mapped_column(Boolean, default=False, server_default=false())
-    """为真时登录后只能进改口令页。"""
-    session_version: Mapped[int] = mapped_column(
-        Integer, default=INITIAL_USER_SESSION_VERSION, server_default=str(INITIAL_USER_SESSION_VERSION)
-    )
-    """加一即吊销该用户的全部会话。"""
-    account_key: Mapped[str] = mapped_column(String(ACCOUNT_KEY_LENGTH), default=new_account_key)
-    """建号时随机生成、之后不变；会话里一并保存，加载当前用户时校验，与 id 无关。"""
-    totp_secret: OptStr = mapped_column(Text, nullable=True)
-    """TOTP 密钥的密文（``SecretBox.for_user``）；空表示没开。"""
-    totp_last_step: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
-    """最近一次验证通过的 TOTP 时间步；不大于它的验证码一律拒绝，同一验证码不能重复使用。"""
-    recovery_code_hashes: Mapped[list[str]] = mapped_column(JSON, default=list)
-    """一次性恢复码的 SHA-256 摘要列表；用掉一个就从列表里删掉。"""
-    calendar_token_hash: Mapped[str | None] = mapped_column(String(TOKEN_HASH_LENGTH), nullable=True)
-    invite_id: Mapped[int | None] = mapped_column(
-        Integer,
-        ForeignKey("invite_code.id", ondelete=SET_NULL, name="fk_app_user_invite_id", use_alter=True),
-        nullable=True,
-    )
-    invited_by: Mapped[int | None] = mapped_column(
-        Integer, ForeignKey(USER_ID_REFERENCE, ondelete=SET_NULL, name="fk_app_user_invited_by"), nullable=True
-    )
-    approved_by: Mapped[int | None] = mapped_column(
-        Integer, ForeignKey(USER_ID_REFERENCE, ondelete=SET_NULL, name="fk_app_user_approved_by"), nullable=True
-    )
-    approved_at: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
-    last_login_at: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
-    gmt_create: Mapped[int] = mapped_column(BigInteger)
-    gmt_modified: Mapped[int] = mapped_column(BigInteger)
-
-
-class InviteCode(Base):
-    """邀请码，只存明文的 SHA-256 摘要。消耗用带条件的 UPDATE，并发下不会超发。"""
-
-    __tablename__ = "invite_code"
-    __table_args__ = (UniqueConstraint("code_hash", name="uq_invite_code_code_hash"),)
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    code_hash: Mapped[str] = mapped_column(String(TOKEN_HASH_LENGTH))
-    note: Mapped[str] = mapped_column(String(MAX_INVITE_NOTE_LENGTH), default="")
-    max_uses: Mapped[int] = mapped_column(Integer)
-    used_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
-    expires_at: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
-    is_revoked: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
-    created_by: Mapped[int | None] = mapped_column(
-        Integer, ForeignKey(USER_ID_REFERENCE, ondelete=SET_NULL, name="fk_invite_code_created_by"), nullable=True
-    )
-    gmt_create: Mapped[int] = mapped_column(BigInteger)
-    gmt_modified: Mapped[int] = mapped_column(BigInteger)
-
-
-class AuthToken(Base):
-    """邮箱验证 / 找回口令 / 管理员重置令牌，只存摘要；用掉是条件 UPDATE，一个令牌只能用一次。"""
-
-    __tablename__ = "auth_token"
-    __table_args__ = (
-        UniqueConstraint("token_hash", name="uq_auth_token_token_hash"),
-        Index("idx_auth_token_user_purpose", "user_id", "purpose"),
-    )
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    user_id: Mapped[int] = _owner_column("auth_token")
-    purpose: Mapped[str] = mapped_column(String(SHORT_STRING_LENGTH))
-    token_hash: Mapped[str] = mapped_column(String(TOKEN_HASH_LENGTH))
-    expires_at: Mapped[int] = mapped_column(BigInteger)
-    used_at: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
-    gmt_create: Mapped[int] = mapped_column(BigInteger)
-
-
-class AuditLog(Base):
-    """审计日志：只增不改不删；用户被删后记录保留（靠名字快照）。"""
-
-    __tablename__ = "audit_log"
-    __table_args__ = (
-        Index("idx_audit_log_create", "gmt_create"),
-        Index("idx_audit_log_action_create", "action", "gmt_create"),
-        Index("idx_audit_log_target_create", "target_user_id", "gmt_create"),
-    )
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    actor_id: Mapped[int | None] = mapped_column(
-        Integer, ForeignKey(USER_ID_REFERENCE, ondelete=SET_NULL, name="fk_audit_log_actor_id"), nullable=True
-    )
-    actor_name: Mapped[str] = mapped_column(String(MAX_USERNAME_LENGTH), default="")
-    action: Mapped[str] = mapped_column(String(SHORT_STRING_LENGTH))
-    target_user_id: Mapped[int | None] = mapped_column(
-        Integer, ForeignKey(USER_ID_REFERENCE, ondelete=SET_NULL, name="fk_audit_log_target_user_id"), nullable=True
-    )
-    target_name: Mapped[str] = mapped_column(String(MAX_USERNAME_LENGTH), default="")
-    detail: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
-    client_ip: Mapped[str] = mapped_column(String(MAX_CLIENT_IP_LENGTH), default="")
-    gmt_create: Mapped[int] = mapped_column(BigInteger)
 
 
 class UserSetting(Base):
@@ -212,7 +65,7 @@ class UserSetting(Base):
     __tablename__ = "user_setting"
     __table_args__ = (PrimaryKeyConstraint("user_id", "key", name="pk_user_setting"),)
 
-    user_id: Mapped[int] = _owner_column("user_setting", primary_key=True)
+    user_id: Mapped[int] = owner_column("user_setting", primary_key=True)
     key: Mapped[str] = mapped_column(String(SETTING_KEY_LENGTH), primary_key=True)
     value: Mapped[str] = mapped_column(Text, default="")
     gmt_create: Mapped[int] = mapped_column(BigInteger)
@@ -224,7 +77,7 @@ class UserProfile(Base):
 
     __tablename__ = "user_profile"
 
-    user_id: Mapped[int] = _owner_column("user_profile", primary_key=True)
+    user_id: Mapped[int] = owner_column("user_profile", primary_key=True)
     identity: Mapped[list[str]] = mapped_column(JSON, default=list)
     roles: Mapped[list[str]] = mapped_column(JSON, default=list)
     interests: Mapped[list[str]] = mapped_column(JSON, default=list)
@@ -259,7 +112,7 @@ class GroupInfo(Base):
     __tablename__ = "group_info"
     __table_args__ = (PrimaryKeyConstraint("user_id", "group_id", name="pk_group_info"),)
 
-    user_id: Mapped[int] = _owner_column("group_info", primary_key=True)
+    user_id: Mapped[int] = owner_column("group_info", primary_key=True)
     group_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
     name: Mapped[str] = mapped_column(String(NAME_LENGTH), default="")
     note: Mapped[str] = mapped_column(String(NAME_LENGTH), default="")
@@ -281,7 +134,7 @@ class RawMessage(Base):
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    user_id: Mapped[int] = _owner_column("raw_message")
+    user_id: Mapped[int] = owner_column("raw_message")
     group_id: Mapped[int] = mapped_column(BigInteger)
     message_id: Mapped[str] = mapped_column(String(MESSAGE_ID_LENGTH))
     message_seq: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
@@ -305,17 +158,69 @@ class RawMessage(Base):
     gmt_modified: Mapped[int] = mapped_column(BigInteger)
 
 
-class SyncCursor(Base):
-    """每个群的同步进度：最大已见消息序号与最新公告时间，用于补漏。"""
+class UserQq(Base):
+    """QQ 档案：账号登录过的一个 QQ 号，退出或换号之后仍保留。消息与事务的来源记到这里，不记槽位编号。
 
-    __tablename__ = "sync_cursor"
-    __table_args__ = (PrimaryKeyConstraint("user_id", "group_id", name="pk_sync_cursor"),)
+    ``id`` 只在内部用；页面与接口用账号内编号 ``seq``，它从 1 递增、不复用。
+    """
 
-    user_id: Mapped[int] = _owner_column("sync_cursor", primary_key=True)
+    __tablename__ = "user_qq"
+    __table_args__ = (
+        UniqueConstraint("user_id", "seq", name="uq_user_qq_user_seq"),
+        UniqueConstraint("user_id", "self_id", name="uq_user_qq_user_self"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = owner_column("user_qq")
+    seq: Mapped[int] = mapped_column(Integer)
+    self_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    """QQ 号；升级时建的第一条还不知道号码，为空，下次登录时填上。展示前一律脱敏。"""
+    label: Mapped[str | None] = mapped_column(String(MAX_QQ_LABEL_LENGTH), nullable=True)
+    """用户写的备注名。"""
+    gmt_create: Mapped[int] = mapped_column(BigInteger)
+    gmt_modified: Mapped[int] = mapped_column(BigInteger)
+
+
+class UserQqGroup(Base):
+    """一个 QQ 在一个群里的状态：现在在不在群里，以及它自己的同步进度（用于补漏，各 QQ 互不影响）。"""
+
+    __tablename__ = "user_qq_group"
+    __table_args__ = (PrimaryKeyConstraint("user_qq_id", "group_id", name="pk_user_qq_group"),)
+
+    user_qq_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey(USER_QQ_ID_REFERENCE, ondelete=CASCADE, name="fk_user_qq_group_user_qq_id"),
+        primary_key=True,
+        autoincrement=False,
+    )
     group_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    is_joined: Mapped[bool] = mapped_column(Boolean, default=True)
     last_message_seq: Mapped[int] = mapped_column(BigInteger, default=0)
     last_notice_at: Mapped[int] = mapped_column(BigInteger, default=0)
     gmt_modified: Mapped[int] = mapped_column(BigInteger)
+
+
+class RawMessageQq(Base):
+    """原始消息来自哪些 QQ。同一条群消息只存一行，来源可以有多个。不带 ``user_id``：写入时校验两边同属一个用户。"""
+
+    __tablename__ = "raw_message_qq"
+    __table_args__ = (
+        PrimaryKeyConstraint("raw_message_id", "user_qq_id", name="pk_raw_message_qq"),
+        Index("idx_raw_message_qq_qq_message", "user_qq_id", "raw_message_id"),
+    )
+
+    raw_message_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("raw_message.id", ondelete=CASCADE, name="fk_raw_message_qq_raw_message_id"),
+        primary_key=True,
+        autoincrement=False,
+    )
+    user_qq_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey(USER_QQ_ID_REFERENCE, ondelete=CASCADE, name="fk_raw_message_qq_user_qq_id"),
+        primary_key=True,
+        autoincrement=False,
+    )
 
 
 class NoticeItem(Base):
@@ -328,7 +233,7 @@ class NoticeItem(Base):
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    user_id: Mapped[int] = _owner_column("notice_item")
+    user_id: Mapped[int] = owner_column("notice_item")
     title: Mapped[str] = mapped_column(String(NAME_LENGTH))
     summary: Mapped[str] = mapped_column(Text, default="")
     category: Mapped[str] = mapped_column(String(SHORT_STRING_LENGTH))
@@ -376,7 +281,7 @@ class Feedback(Base):
     __table_args__ = (Index("idx_feedback_user_create", "user_id", "gmt_create"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    user_id: Mapped[int] = _owner_column("feedback")
+    user_id: Mapped[int] = owner_column("feedback")
     item_id: Mapped[int] = mapped_column(ForeignKey("notice_item.id", ondelete="CASCADE"), index=True)
     verdict: Mapped[str] = mapped_column(String(SHORT_STRING_LENGTH))
     source_text: Mapped[str] = mapped_column(Text)
@@ -395,7 +300,7 @@ class BulkBatch(Base):
     __table_args__ = (Index("idx_bulk_batch_create", "user_id", "gmt_create"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    user_id: Mapped[int] = _owner_column("bulk_batch")
+    user_id: Mapped[int] = owner_column("bulk_batch")
     verdict: Mapped[str] = mapped_column(String(SHORT_STRING_LENGTH))
     changed_count: Mapped[int] = mapped_column(Integer, default=0)
     """实际改变了状态的事务数（已是目标状态的不算）。"""
@@ -433,7 +338,7 @@ class LlmUsage(Base):
     __table_args__ = (Index("idx_llm_usage_user_day", "user_id", "day"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    user_id: Mapped[int] = _owner_column("llm_usage")
+    user_id: Mapped[int] = owner_column("llm_usage")
     day: Mapped[str] = mapped_column(String(SHORT_STRING_LENGTH))
     model: Mapped[str] = mapped_column(String(NAME_LENGTH))
     cache_hit_tokens: Mapped[int] = mapped_column(Integer, default=0)
@@ -458,7 +363,7 @@ class NotificationLog(Base):
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    user_id: Mapped[int] = _owner_column("notification_log")
+    user_id: Mapped[int] = owner_column("notification_log")
     dedup_key: Mapped[str] = mapped_column(String(DEDUP_KEY_LENGTH))
     item_id: Mapped[int | None] = mapped_column(ForeignKey("notice_item.id", ondelete="SET NULL"), nullable=True)
     channel: Mapped[str] = mapped_column(String(SHORT_STRING_LENGTH))
@@ -474,17 +379,6 @@ class NotificationLog(Base):
     """最近一次状态变化的时刻；插入时不给就与 ``gmt_create`` 相同。"""
 
 
-class AppSetting(Base):
-    """系统设置（键值对），只放 ``SystemSettingKey`` 的键；个人设置在 ``user_setting``。"""
-
-    __tablename__ = "app_setting"
-
-    key: Mapped[str] = mapped_column(String(SETTING_KEY_LENGTH), primary_key=True)
-    value: Mapped[str] = mapped_column(Text, default="")
-    gmt_create: Mapped[int] = mapped_column(BigInteger)
-    gmt_modified: Mapped[int] = mapped_column(BigInteger)
-
-
 class QqSlot(Base):
     """LLBot 槽位（系统表）：一行对应 compose 里预置的一组容器，``user_id`` 是当前占用者。
 
@@ -493,7 +387,8 @@ class QqSlot(Base):
 
     __tablename__ = "qq_slot"
     __table_args__ = (
-        UniqueConstraint("user_id", name="uq_qq_slot_user"),
+        UniqueConstraint("user_id", "ordinal", name="uq_qq_slot_user_ordinal"),
+        UniqueConstraint("user_qq_id", name="uq_qq_slot_user_qq"),
         Index("idx_qq_slot_state", "state", "id"),
     )
 
@@ -514,6 +409,12 @@ class QqSlot(Base):
     user_id: Mapped[int | None] = mapped_column(
         Integer, ForeignKey(USER_ID_REFERENCE, ondelete=SET_NULL, name="fk_qq_slot_user_id"), nullable=True
     )
+    ordinal: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    """占用者的第几个接入位置（1 到 ``MAX_ACCOUNT_SLOTS``）；没有占用者时为空，释放后可以再用。"""
+    user_qq_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey(USER_QQ_ID_REFERENCE, ondelete=SET_NULL, name="fk_qq_slot_user_qq_id"), nullable=True
+    )
+    """当前登录的 QQ 档案；还没登录过、或已退出登录时为空。"""
     assigned_at: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     suspended_at: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     resumed_at: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
@@ -529,6 +430,8 @@ class QqSlot(Base):
     onebot_token_cipher: OptStr = mapped_column(Text, nullable=True)
     """0 号槽位为空，用环境变量里的 OneBot token。"""
     is_proxy_sync_pending: Mapped[bool] = mapped_column(Boolean, default=False)
+    is_token_sync_pending: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    """账号保存的 Auth Token 还没下发到这个槽位。"""
     gmt_create: Mapped[int] = mapped_column(BigInteger)
     gmt_modified: Mapped[int] = mapped_column(BigInteger)
 
@@ -539,6 +442,6 @@ class QqSlotRequest(Base):
     __tablename__ = "qq_slot_request"
     __table_args__ = (Index("idx_qq_slot_request_order", "requested_at", "user_id"),)
 
-    user_id: Mapped[int] = _owner_column("qq_slot_request", primary_key=True)
+    user_id: Mapped[int] = owner_column("qq_slot_request", primary_key=True)
     requested_at: Mapped[int] = mapped_column(BigInteger)
     gmt_create: Mapped[int] = mapped_column(BigInteger)

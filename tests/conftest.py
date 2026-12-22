@@ -16,14 +16,20 @@ from urllib.parse import urlsplit
 
 import httpx
 import pytest
-from sqlalchemy import make_url
+from sqlalchemy import make_url, text
 
 from note_cue.api.app import create_app
 from note_cue.app_context import AppContext, build_context
 from note_cue.clock import now_millis
 from note_cue.consts.auth_consts import Role, UserStatus
 from note_cue.consts.group_consts import GroupTier
-from note_cue.consts.slot_consts import EGRESS_DIR_MODE, MANIFEST_VERSION, SLOT_ONEBOT_TOKEN_BYTES, SlotState
+from note_cue.consts.slot_consts import (
+    EGRESS_DIR_MODE,
+    MANIFEST_VERSION,
+    MIN_SLOT_ORDINAL,
+    SLOT_ONEBOT_TOKEN_BYTES,
+    SlotState,
+)
 from note_cue.dao import qq_slot_dao
 from note_cue.dao.database import SessionFactory, create_engine, create_session_factory
 from note_cue.manager import llbot_client
@@ -49,6 +55,7 @@ SELF_ID = 800000001
 CLASS_GROUP = 900000001
 NOTICE_GROUP = 900000002
 IGNORED_GROUP = 900000003
+POSTGRES_DIALECT = "postgresql"
 
 
 TEST_BASE_URL = "http://testserver"
@@ -70,7 +77,12 @@ async def session_factory(database_url: str) -> AsyncIterator[SessionFactory]:
     """
     engine = create_engine(database_url)
     async with engine.begin() as connection:
-        await connection.run_sync(Base.metadata.drop_all)
+        if connection.dialect.name == POSTGRES_DIALECT:
+            # 迁移测试会留下模型里已经没有的表（如 sync_cursor），它们的外键会挡住 drop_all
+            await connection.execute(text("DROP SCHEMA public CASCADE"))
+            await connection.execute(text("CREATE SCHEMA public"))
+        else:
+            await connection.run_sync(Base.metadata.drop_all)
         await connection.run_sync(Base.metadata.create_all)
     factory = create_session_factory(engine)
     async with factory() as session:
@@ -261,24 +273,32 @@ def make_slot_user(make_user: MakeUser) -> MakeSlotUser:
     """建用户并直接分好槽位：``user = await make_slot_user(context, 1, username="alice")``。
 
     绕过分配流程，只写库：槽位置为已分配并存一个 OneBot token。``onebot_token`` 可指定（指向 mock 进程时要一致），
-    ``start=True`` 时顺便启动运行时；其余参数同 ``make_user``。
+    ``start=True`` 时顺便启动运行时；``user`` 传已有的用户时给他再加一个槽位，放在下一个位置；其余参数同 ``make_user``。
     """
 
     async def _make(
-        context: AppContext, slot_id: int, *, onebot_token: str | None = None, start: bool = False, **kwargs: Any
+        context: AppContext,
+        slot_id: int,
+        *,
+        onebot_token: str | None = None,
+        start: bool = False,
+        user: TestUser | None = None,
+        **kwargs: Any,
     ) -> TestUser:
-        user = await make_user(**kwargs)
+        user = user or await make_user(**kwargs)
         now = now_millis()
         async with context.session_factory() as session:
+            owned = await qq_slot_dao.list_by_user(session, user.id)
             slot = await session.get(QqSlot, slot_id)
             slot.user_id = user.id
+            slot.ordinal = len(owned) + MIN_SLOT_ORDINAL
             slot.state = SlotState.ASSIGNED
             slot.assigned_at = now
             token = onebot_token or secrets.token_urlsafe(SLOT_ONEBOT_TOKEN_BYTES)
             slot.onebot_token_cipher = context.secret_box.encrypt(token)
             await session.commit()
         if start:
-            await context.tenants.start(user.id)
+            await context.tenants.start(slot_id)
         return user
 
     return _make

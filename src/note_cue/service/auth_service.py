@@ -1,6 +1,6 @@
 """认证：注册、登录、邮箱验证、找回与重置口令、改口令、资料，以及账号类邮件。
 
-账号邮件（验证、找回、审批结果）只用系统 SMTP（``SystemSettingsService.get_smtp_config``），链接一律用配置的
+账号邮件（验证、找回、审批结果）只用系统 SMTP（``CoreSystemSettingsService.get_smtp_config``），链接一律用配置的
 ``public_base_url`` 拼，不用请求的 Host 头；两者缺一时不发带链接的邮件（降级见各方法说明）。
 审计与业务写操作在同一事务里提交（``AuditService.record_in``）；任何明文口令、令牌不进日志、不进审计。
 
@@ -41,9 +41,9 @@ from note_cue.dao.errors import DAOError
 from note_cue.manager import mailer
 from note_cue.manager.mailer import MailError, SmtpConfig, build_plain_mail
 from note_cue.manager.password_hasher import PasswordHasher, new_token, token_digest
-from note_cue.model.orm import AppUser, AuthToken
+from note_cue.model.account_orm import AppUser, AuthToken
 from note_cue.service.audit_service import AuditActor, AuditService, mask_identifier
-from note_cue.service.system_settings_service import SystemSettingsService
+from note_cue.service.core_system_settings import CoreSystemSettingsService
 from note_cue.service.totp_service import TotpService
 
 logger = logging.getLogger(__name__)
@@ -224,7 +224,7 @@ class AuthService:
         session_factory: SessionFactory,
         hasher: PasswordHasher,
         audit: AuditService,
-        system_settings: SystemSettingsService,
+        system_settings: CoreSystemSettingsService,
         totp: TotpService,
         *,
         public_base_url: str = "",

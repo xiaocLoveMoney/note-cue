@@ -44,8 +44,8 @@ from note_cue.dao import (
     llm_usage_dao,
     profile_dao,
     raw_message_dao,
-    sync_cursor_dao,
     user_dao,
+    user_qq_dao,
     user_setting_dao,
 )
 from note_cue.dao.database import SessionFactory
@@ -63,14 +63,15 @@ from note_cue.model.orm import (
     NotificationLog,
     QqSlot,
     RawMessage,
-    SyncCursor,
     UserProfile,
+    UserQq,
+    UserQqGroup,
     UserSetting,
 )
 from note_cue.model.schemas import ProfileConfig
 from tests.conftest import TEST_BASE_URL, MakeUser, UnreachableLlbot
 from tests.fakes import TEST_SECRET_BYTES, ScriptedCompleter, TestUser, login_as, make_settings
-from tests.fakes_llbot import bind_legacy_slot
+from tests.fakes_llbot import bind_legacy_slot, runtime_of
 from tests.web_support import RouteKey, isolate_rate_limiters, list_route_keys
 
 MARKER_BYTES = 6
@@ -283,9 +284,8 @@ async def seed_tenant(session_factory: SessionFactory, user: TestUser, group_id:
         await group_dao.insert_if_absent(
             session, user.id, group_id, name=group_name, note=group_note, tier=GroupTier.FULL, now=now
         )
-        await sync_cursor_dao.advance_cursor(
-            session, user.id, group_id, message_seq=MESSAGE_SEQ, notice_at=now, now=now
-        )
+        account = await user_qq_dao.ensure_account(session, user.id, None, now)
+        await user_qq_dao.advance_cursor(session, account.id, group_id, message_seq=MESSAGE_SEQ, notice_at=now, now=now)
         message_id = await raw_message_dao.insert_ignore_duplicate(
             session,
             user.id,
@@ -385,7 +385,7 @@ def _item(
 
 TENANT_TABLES = (
     GroupInfo,
-    SyncCursor,
+    UserQq,
     RawMessage,
     NoticeItem,
     Feedback,
@@ -407,6 +407,8 @@ async def snapshot(session_factory: SessionFactory, user_id: int) -> dict[str, l
             table = model.__table__
             rows = (await session.execute(select(table).where(table.c.user_id == user_id))).mappings().all()
             tables[table.name] = sorted(repr(sorted(dict(row).items())) for row in rows)
+        groups = await session.execute(select(UserQqGroup.__table__).join(UserQq).where(UserQq.user_id == user_id))
+        tables["user_qq_group"] = sorted(repr(sorted(dict(row).items())) for row in groups.mappings().all())
         sources = await session.execute(
             select(ItemSource.__table__).join(NoticeItem).where(NoticeItem.user_id == user_id)
         )
@@ -711,9 +713,9 @@ async def test_qq_routes_without_slot_never_reach_others_slot(
             assert response.headers["location"] == QQ_NO_RUNTIME_LOCATION, path
     assert unreachable_llbot.requests == []
     assert await _legacy_slot_row(env.context.session_factory) == before
-    assert env.context.tenants.get(owner_user.id) is runtime
+    assert runtime_of(env.context, owner_user.id) is runtime
     # alice 申请过开通，但 0 号不参与分配：她只是在排队，没有得到任何槽位
-    assert env.context.tenants.get(env.alice.user.id) is None
+    assert runtime_of(env.context, env.alice.user.id) is None
     view = await env.context.slots.view_for_user(env.alice.user.id)
     assert not view.has_slot and view.queue_position == 1
 

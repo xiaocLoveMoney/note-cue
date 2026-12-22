@@ -1,6 +1,6 @@
-"""配额：每人关注的群数上限与原始消息保留天数的读取和执行。
+"""配额：每人关注的群数上限、原始消息保留天数与可占槽位数的读取和执行。
 
-生效值 = 管理员给该用户的覆盖值，没有就取系统默认值；0 表示不限制。写入只在 ``QuotaAdminService``。
+生效值 = 管理员给该用户的覆盖值，没有就取系统默认值；0 表示不限制（槽位数不允许 0）。写入只在 ``QuotaAdminService``。
 
 接收 ``session`` 的函数做成模块函数：``IngestService`` 按用户构造、由多处组装，让它直接调用，
 不必多一个构造参数（漏传就等于没有配额）。
@@ -14,10 +14,14 @@ from dataclasses import dataclass
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from note_cue.clock import now_millis
+from note_cue.consts import slot_consts
 from note_cue.consts.quota_consts import (
     DEFAULT_QUOTAS,
+    HOSTED_DEFAULT_SLOT_LIMIT,
+    NODE_DEFAULT_SLOT_LIMIT,
     QUOTA_RANGES,
     QUOTA_UNLIMITED,
+    QUOTAS_WITHOUT_UNLIMITED,
     RETENTION_BATCH_PAUSE_SECONDS,
     RETENTION_BATCH_SIZE,
     RETENTION_MAX_BATCHES,
@@ -70,9 +74,10 @@ class QuotaUsage:
 
 
 def is_valid_quota(key: QuotaKey, value: int) -> bool:
-    """取值是否合法：0（不限制）或在该项的范围内。"""
+    """取值是否合法：在该项的范围内，或为 0（不限制，``SLOT_LIMIT`` 不允许）。"""
     minimum, maximum = QUOTA_RANGES[key]
-    return value == QUOTA_UNLIMITED or minimum <= value <= maximum
+    is_unlimited = value == QUOTA_UNLIMITED and key not in QUOTAS_WITHOUT_UNLIMITED
+    return is_unlimited or minimum <= value <= maximum
 
 
 def _parse(stored: Mapping[str, str], key: QuotaKey) -> int | None:
@@ -87,16 +92,16 @@ def _parse(stored: Mapping[str, str], key: QuotaKey) -> int | None:
 
 
 async def load_default_quota(session: AsyncSession) -> QuotaValues:
-    """系统默认配额；管理员没保存过时不限制。"""
-    stored = await app_setting_dao.list_values(session, list(QuotaKey))
-    values = {key: _parse(stored, key) for key in QuotaKey}
+    """群数与保留天数的系统默认值；管理员没保存过时不限制。槽位数见 ``QuotaService.load_slot_limit``。"""
+    stored = await app_setting_dao.list_values(session, list(DEFAULT_QUOTAS))
+    values = {key: _parse(stored, key) for key in DEFAULT_QUOTAS}
     resolved = {key: DEFAULT_QUOTAS[key] if value is None else value for key, value in values.items()}
     return QuotaValues(resolved[QuotaKey.GROUP_LIMIT], resolved[QuotaKey.RETENTION_DAYS])
 
 
 async def load_quota_override(session: AsyncSession, user_id: int) -> QuotaOverride:
     """管理员给该用户的覆盖值。"""
-    stored = await user_setting_dao.list_values(session, user_id, list(QuotaKey))
+    stored = await user_setting_dao.list_values(session, user_id, list(DEFAULT_QUOTAS))
     return QuotaOverride(_parse(stored, QuotaKey.GROUP_LIMIT), _parse(stored, QuotaKey.RETENTION_DAYS))
 
 
@@ -169,14 +174,31 @@ async def ensure_group_limit(session: AsyncSession, user_id: int) -> None:
 
 
 class QuotaService:
-    """配额服务（单例）：页面展示用量，定时清理过期的原始消息。"""
+    """配额服务（单例）：页面展示用量，定时清理过期的原始消息，给出每人可占的槽位数。"""
 
-    def __init__(self, session_factory: SessionFactory) -> None:
+    def __init__(self, session_factory: SessionFactory, *, is_node_mode: bool = False) -> None:
         """
         Args:
             session_factory: 数据库会话工厂。
+            is_node_mode: 是否节点模式，决定槽位数的默认值。
         """
         self._session_factory = session_factory
+        self._fallback_slot_limit = NODE_DEFAULT_SLOT_LIMIT if is_node_mode else HOSTED_DEFAULT_SLOT_LIMIT
+
+    async def load_slot_limit(self, session: AsyncSession, user_id: int) -> int:
+        """该用户最多能占几个槽位：覆盖值 → 系统默认值 → 按部署模式的默认值，再受总闸限制。
+
+        占槽位时在同一个事务里调用，返回值传给 ``qq_slot_dao.claim_free`` 的 ``limit``。
+
+        Raises:
+            DAOError: 读库失败。
+        """
+        override = _parse(
+            await user_setting_dao.list_values(session, user_id, [QuotaKey.SLOT_LIMIT]), QuotaKey.SLOT_LIMIT
+        )
+        default = _parse(await app_setting_dao.list_values(session, [QuotaKey.SLOT_LIMIT]), QuotaKey.SLOT_LIMIT)
+        chosen = next((value for value in (override, default) if value is not None), self._fallback_slot_limit)
+        return min(chosen, slot_consts.ACCOUNT_SLOT_LIMIT_CAP)
 
     async def get_usage(self, user_id: int) -> QuotaUsage:
         """该用户的生效配额与当前关注的群数。

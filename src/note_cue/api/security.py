@@ -17,7 +17,7 @@ from fastapi import Depends, Request
 
 from note_cue.api.client_ip import client_ip as client_ip
 from note_cue.api.client_ip import client_key as client_key
-from note_cue.api.deps import get_context
+from note_cue.api.web_context import get_web_context
 from note_cue.consts.auth_consts import (
     MANAGEMENT_ROLES,
     RATE_LIMIT_TRACKED_KEYS_LIMIT,
@@ -169,7 +169,7 @@ async def _load_current_user(request: Request) -> CurrentUser | None:
         # 升级前签发的 Cookie 只有 logged_in 标记：去掉旧的登录标记，保留 CSRF 等匿名状态
         request.session.pop(SESSION_VERSION_KEY, None)
         return None
-    async with get_context(request).session_factory() as session:
+    async with get_web_context(request).session_factory() as session:
         row = await user_dao.get_user(session, user_id)
     session_account_key = request.session.get(SESSION_ACCOUNT_KEY)
     is_valid = (

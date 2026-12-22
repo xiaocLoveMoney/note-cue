@@ -19,8 +19,8 @@ from ipaddress import IPv4Address, IPv6Address, IPv6Network, ip_address
 
 from fastapi import Request
 
-from note_cue.api.deps import get_context
-from note_cue.config import Settings
+from note_cue.api.web_context import get_web_context
+from note_cue.config_base import WebSettings
 from note_cue.consts.auth_consts import MAX_CLIENT_IP_LENGTH
 from note_cue.consts.web_consts import IPV6_CLIENT_PREFIX_LENGTH, MAX_CLIENT_IP_HEADER_LENGTH, UNKNOWN_CLIENT_IP
 
@@ -66,13 +66,13 @@ def _peer(request: Request) -> str:
 
 def _forwarded_ip(request: Request) -> IPv4Address | IPv6Address | None:
     """受信任代理写入的真实客户端 IP；没配置请求头、对端不受信任或取值不合法时为 None。"""
-    settings = get_context(request).settings
+    settings = get_web_context(request).settings
     if not settings.client_ip_header or not _is_trusted_proxy(_peer(request), settings):
         return None
     return _header_ip(request, settings.client_ip_header)
 
 
-def _is_trusted_proxy(peer: str, settings: Settings) -> bool:
+def _is_trusted_proxy(peer: str, settings: WebSettings) -> bool:
     """对端地址是否属于受信任代理网段；对端不是合法 IP（如测试客户端）时不受信任。"""
     try:
         address = _unmap(ip_address(peer))

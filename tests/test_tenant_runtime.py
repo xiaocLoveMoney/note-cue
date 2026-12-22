@@ -23,6 +23,7 @@ from note_cue.service.account_data_service import DeleteRequest, DeleteResult
 from note_cue.service.ingest_service import IngestService
 from note_cue.service.user_admin_service import Reauth
 from tests.fakes import TestUser
+from tests.fakes_llbot import runtime_of, start_runtime_of
 from tests.onebot_process import mock_process
 
 LOOPBACK = "127.0.0.1"
@@ -79,7 +80,7 @@ async def test_crashed_listener_retries_with_backoff(slot_env, make_slot_user, m
     await wait_until(lambda: client.runs == 4)
     assert delays == [FAST_RETRY_SECONDS * RECONNECT_BACKOFF_FACTOR**n for n in range(3)]
     assert caplog.text.count(f"onebot listener crashed, user_id={user.id}") == 3
-    await context.tenants.stop(user.id)
+    await context.tenants.stop_user(user.id)
     assert listener_tasks() == []
 
 
@@ -141,7 +142,7 @@ async def test_stop_drains_received_events(slot_env, make_slot_user, monkeypatch
     async with serve(_bursting_onebot, LOOPBACK, 0) as server:
         context, user = await _start_bursting(slot_env, make_slot_user, server)
         await asyncio.wait_for(seen.wait(), WAIT_SECONDS)
-        await context.tenants.stop(user.id)
+        await context.tenants.stop_user(user.id)
         assert await _raw_count(context, user.id) == BURST
         assert listener_tasks() == []
 
@@ -174,8 +175,8 @@ async def test_cancelled_stop_leaves_no_listener(slot_env, make_slot_user, monke
         await asyncio.Event().wait()
 
     monkeypatch.setattr(runtime.onebot, "stop", hang)
-    stopping = asyncio.create_task(context.tenants.stop(user.id))
-    await wait_until(lambda: context.tenants.get(user.id) is None)
+    stopping = asyncio.create_task(context.tenants.stop_user(user.id))
+    await wait_until(lambda: runtime_of(context, user.id) is None)
     stopping.cancel()
     await asyncio.wait([stopping])
     assert stopping.cancelled() and listener_tasks() == []
@@ -190,18 +191,18 @@ async def test_cleanup_failure_does_not_block_restart(slot_env, make_slot_user, 
         raise RuntimeError("disk full")
 
     monkeypatch.setattr(old.ingest, "close", broken_close)
-    new = await context.tenants.start(user.id)
-    assert new is not None and new is not old and context.tenants.get(user.id) is new
+    new = await start_runtime_of(context, user.id)
+    assert new is not None and new is not old and runtime_of(context, user.id) is new
     assert "tenant runtime cleanup failed" in caplog.text and len(listener_tasks()) == 1
 
 
 async def test_concurrent_starts_keep_one_runtime(slot_env, make_slot_user) -> None:
     context = await slot_env(1).open_context()
     user = await make_slot_user(context, 1)
-    await asyncio.gather(*(context.tenants.start(user.id) for _ in range(5)))
+    await asyncio.gather(*(start_runtime_of(context, user.id) for _ in range(5)))
     assert len(listener_tasks()) == 1
     await context.tenants.aclose()
-    assert listener_tasks() == [] and await context.tenants.start(user.id) is None
+    assert listener_tasks() == [] and await start_runtime_of(context, user.id) is None
 
 
 @pytest.mark.parametrize("state", [SlotState.SUSPENDED, SlotState.RECLAIMING, SlotState.PROVISIONING])
@@ -216,10 +217,10 @@ async def test_start_follows_slot_state(slot_env, make_slot_user, state: SlotSta
             await session.commit()
 
     await set_state(state)
-    assert await context.tenants.start(user.id) is None
-    assert context.tenants.get(user.id) is None and listener_tasks() == []
+    assert await start_runtime_of(context, user.id) is None
+    assert runtime_of(context, user.id) is None and listener_tasks() == []
     await set_state(SlotState.ASSIGNED)
-    assert await context.tenants.start(user.id) is not None
+    assert await start_runtime_of(context, user.id) is not None
 
 
 async def test_disabled_user_gets_no_runtime(slot_env, make_slot_user) -> None:
@@ -228,7 +229,7 @@ async def test_disabled_user_gets_no_runtime(slot_env, make_slot_user) -> None:
     async with context.session_factory() as session:
         await session.execute(update(AppUser).where(AppUser.id == user.id).values(status=UserStatus.DISABLED))
         await session.commit()
-    assert await context.tenants.start(user.id) is None and await context.tenants.start_all() == 0
+    assert await start_runtime_of(context, user.id) is None and await context.tenants.start_all() == 0
 
 
 async def test_stop_disconnects_and_start_reconnects(slot_env, make_slot_user, allow_loopback_port) -> None:
@@ -246,10 +247,10 @@ async def test_stop_disconnects_and_start_reconnects(slot_env, make_slot_user, a
         assert slots[online.id].qq_last_online_at is not None and slots[offline.id].qq_last_online_at is None
 
         runtime = tenants.require(online.id)
-        await tenants.stop(online.id)
+        await tenants.stop_user(online.id)
         assert not runtime.onebot.is_connected and not tenants.is_online(online.id)
         assert await tenants.record_presence() == 0
-        await tenants.start(online.id)
+        await start_runtime_of(context, online.id)
         await wait_until(lambda: tenants.is_online(online.id))
 
 
@@ -340,10 +341,10 @@ async def test_account_and_slot_actions_stop_runtime(
         await wait_until(lambda: runtime.is_connected)
         async with env.sidecars[1].run():
             await action(context, user, owner_user)
-            assert context.tenants.get(user.id) is None and not runtime.onebot.is_connected
+            assert runtime_of(context, user.id) is None and not runtime.onebot.is_connected
             assert listener_tasks() == []
             await context.slots.wait_idle()
-        assert context.tenants.get(user.id) is None and listener_tasks() == []
+        assert runtime_of(context, user.id) is None and listener_tasks() == []
 
 
 async def test_provision_and_resume_build_runtime(slot_env, make_user) -> None:
@@ -354,9 +355,9 @@ async def test_provision_and_resume_build_runtime(slot_env, make_user) -> None:
     async with env.sidecars[1].run():
         assert await context.slots.request_slot(user.id) == SlotRequestOutcome.ASSIGNED
         await context.slots.wait_idle()
-        first = context.tenants.get(user.id)
+        first = runtime_of(context, user.id)
         assert first is not None and first.slot_id == 1
         await context.slots.suspend(1)
-        assert context.tenants.get(user.id) is None
+        assert runtime_of(context, user.id) is None
         await context.slots.resume(user.id)
-        assert context.tenants.get(user.id) not in (None, first)
+        assert runtime_of(context, user.id) not in (None, first)

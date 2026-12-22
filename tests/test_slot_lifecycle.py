@@ -17,6 +17,7 @@ from note_cue.consts.llbot_consts import LlbotInstancePhase
 from note_cue.consts.setting_consts import UserSettingKey
 from note_cue.consts.slot_consts import (
     LEGACY_SLOT_ID,
+    MIN_SLOT_ORDINAL,
     SLOT_ONEBOT_WS_HOST,
     SLOT_ONEBOT_WS_PORT,
     SLOT_POLICY_OFF,
@@ -39,7 +40,15 @@ from note_cue.model.orm import AppUser, AuditLog, QqSlot
 from note_cue.service import slot_egress_service, slot_service
 from note_cue.service.errors import InvalidInputError
 from note_cue.service.slot_service import ReclaimStage, SlotOperationError, UserSlotView
-from tests.fakes_llbot import ONEBOT_PLUGIN, PROTOCOL_DATA_DIR, PROTOCOL_PLUGIN, PROXY_PLUGIN, bind_legacy_slot
+from tests.fakes_llbot import (
+    ONEBOT_PLUGIN,
+    PROTOCOL_DATA_DIR,
+    PROTOCOL_PLUGIN,
+    PROXY_PLUGIN,
+    bind_legacy_slot,
+    runtime_of,
+    start_runtime_of,
+)
 
 INSTANCES = "/api/manager/instances"
 INSTANCE = f"{INSTANCES}/default"
@@ -163,8 +172,10 @@ async def test_provision_order(slot_env, make_user, monkeypatch) -> None:
         (applied, SlotState.PROVISIONING, []),
         (applied, SlotState.PROVISIONING, [endpoint]),
     ]
-    assert context.tenants.get(user.id) is not None
-    assert await context.slots.view_for_user(user.id) == UserSlotView(1, SlotState.ASSIGNED, has_egress=True)
+    assert runtime_of(context, user.id) is not None
+    assert await context.slots.view_for_user(user.id) == UserSlotView(
+        1, SlotState.ASSIGNED, has_egress=True, ordinal=MIN_SLOT_ORDINAL
+    )
     [audit] = await _audits(context, AuditAction.SLOT_ASSIGN)
     assert audit.target_user_id == user.id
 
@@ -254,7 +265,7 @@ async def test_provision_failure_is_explicit(slot_env, make_user, break_it, step
         await context.slots.reconcile()
         await context.slots.wait_idle()
     _assert_state(await _slot(context), SlotState.PROVISIONING, SlotFault.PROVISION_FAILED, step)
-    assert context.tenants.get(user.id) is None
+    assert runtime_of(context, user.id) is None
     if step in (SlotStep.EGRESS_APPLY, SlotStep.WRITE_EGRESS):
         assert f"POST {RESTART}" not in env.llbot[1].requests
     view = await context.slots.view_for_user(user.id)
@@ -356,7 +367,7 @@ async def test_inactive_slot_is_suspended_then_resumed(slot_env, make_slot_user)
     assert report.suspended == (1,)
     slot = await _slot(context)
     _assert_state(slot, SlotState.SUSPENDED)
-    assert slot.suspended_at is not None and context.tenants.get(user.id) is None
+    assert slot.suspended_at is not None and runtime_of(context, user.id) is None
     assert env.llbot[1].default.phase == LlbotInstancePhase.STOPPED
     assert before and before <= _files(env)
 
@@ -364,7 +375,7 @@ async def test_inactive_slot_is_suspended_then_resumed(slot_env, make_slot_user)
         await context.slots.resume(user.id)
     _assert_state(await _slot(context), SlotState.ASSIGNED)
     assert env.llbot[1].default.phase == LlbotInstancePhase.RUNNING
-    assert context.tenants.get(user.id) is not None
+    assert runtime_of(context, user.id) is not None
     with pytest.raises(InvalidInputError):
         await context.slots.resume(user.id)
 
@@ -478,7 +489,7 @@ async def test_failed_suspend_keeps_running(slot_env, make_slot_user) -> None:
     with pytest.raises(SlotOperationError):
         await context.slots.suspend(1)
     _assert_state(await _slot(context), SlotState.ASSIGNED)
-    assert context.tenants.get(user.id) is not None
+    assert runtime_of(context, user.id) is not None
 
 
 async def test_disabling_user_suspends_and_reconcile_retries(slot_env, make_slot_user) -> None:
@@ -489,7 +500,7 @@ async def test_disabling_user_suspends_and_reconcile_retries(slot_env, make_slot
     await _set(context, AppUser, user.id, status=UserStatus.DISABLED)
     await context.slots.on_user_disabled(user.id)
     _assert_state(await _slot(context), SlotState.ASSIGNED)
-    assert context.tenants.get(user.id) is None
+    assert runtime_of(context, user.id) is None
     env.llbot[1].failures.clear()
     await context.slots.reconcile()
     _assert_state(await _slot(context), SlotState.SUSPENDED)
@@ -580,7 +591,7 @@ async def test_reclaim_leaves_a_fresh_stopped_slot(slot_env, make_slot_user, is_
         if not is_instance_missing:
             await context.user_settings.update_proxy(user.id, PROXY)
         await context.slots.reclaim(1, reason=SlotReleaseReason.ADMIN)
-        assert context.tenants.get(user.id) is None
+        assert runtime_of(context, user.id) is None
         await context.slots.wait_idle()
     assert [path for path in MUST_DELETE if (root / path).exists()] == []
     assert [path for path in MUST_KEEP if not (root / path).exists()] == []
@@ -734,7 +745,7 @@ async def test_release_for_deleted_user(slot_env, make_user, make_slot_user) -> 
     await context.slots.release_for_user(waiting.id, reason=SlotReleaseReason.USER_DELETED)
     assert await _position(context, waiting.id) is None
     await context.slots.release_for_user(user.id, reason=SlotReleaseReason.ACCOUNT_DELETED)
-    assert context.tenants.get(user.id) is None
+    assert runtime_of(context, user.id) is None
     async with context.session_factory() as session:
         await session.delete(await session.get(AppUser, user.id))
         await session.commit()
@@ -762,7 +773,7 @@ async def test_manifest_sync(slot_env, make_slot_user) -> None:
     report = await context.slots.sync_manifest([legacy, env.specs[1]])
     assert (report.missing, report.removed, report.updated) == ((1,), (3,), (0, 2))
     _assert_state(await _slot(context), SlotState.ASSIGNED, SlotFault.MANIFEST_MISSING)
-    assert await context.tenants.start(user.id) is None
+    assert await start_runtime_of(context, user.id) is None
     # 只由清单同步清除；这期间不能手动清、不能重试
     assert not await context.slots.clear_fault(1)
     with pytest.raises(InvalidInputError):
@@ -804,7 +815,7 @@ async def test_lost_sidecar_stops_proxied_slot(slot_env, make_slot_user, is_miss
         assert (await context.slots.sync_manifest(specs)).egress_removed == (1,)
     _assert_state(await _slot(context), SlotState.ASSIGNED, SlotFault.EGRESS_REMOVED)
     await context.slots.reconcile()
-    assert env.llbot[1].default.phase == LlbotInstancePhase.STOPPED and context.tenants.get(user.id) is None
+    assert env.llbot[1].default.phase == LlbotInstancePhase.STOPPED and runtime_of(context, user.id) is None
     # 仍配着代理时不能清；清掉代理之后可以，实例与运行时随之恢复
     assert not await context.slots.clear_fault(1)
     async with context.session_factory() as session:
@@ -813,7 +824,7 @@ async def test_lost_sidecar_stops_proxied_slot(slot_env, make_slot_user, is_miss
     assert await context.slots.clear_fault(1)
     await context.slots.wait_idle()
     _assert_state(await _slot(context), SlotState.ASSIGNED)
-    assert env.llbot[1].default.phase == LlbotInstancePhase.RUNNING and context.tenants.get(user.id) is not None
+    assert env.llbot[1].default.phase == LlbotInstancePhase.RUNNING and runtime_of(context, user.id) is not None
 
 
 # ---------- 0 号槽位 ----------
@@ -840,7 +851,7 @@ async def test_legacy_slot_is_never_pooled_suspended_or_reclaimed(slot_env, make
     # 禁用占用者只停运行时
     await context.slots.on_user_disabled(owner.id)
     _assert_state(await _slot(context, LEGACY_SLOT_ID), SlotState.ASSIGNED)
-    assert context.tenants.get(owner.id) is None
+    assert runtime_of(context, owner.id) is None
     assert env.llbot[LEGACY_SLOT_ID].default.phase == LlbotInstancePhase.RUNNING
 
 
@@ -891,7 +902,7 @@ async def test_provisioning_continues_after_restart(slot_env, make_user, method)
     _assert_state(slot, SlotState.ASSIGNED)
     connects = env.llbot[1].default.plugin(ONEBOT_PLUGIN).config["connect"]
     assert [c["token"] for c in connects] == [restarted.secret_box.decrypt(slot.onebot_token_cipher)]
-    assert restarted.tenants.get(user.id) is not None
+    assert runtime_of(restarted, user.id) is not None
 
 
 @pytest.mark.parametrize("method", ["delete_instance", "create_instance", "wait_instance_ready", "stop_instance"])
@@ -923,4 +934,4 @@ async def test_unreachable_host_does_not_break_reconcile(slot_env, make_slot_use
     second = await make_slot_user(context, 2, username="second")
     env.llbot[1].is_down = True
     await context.slots.reconcile()
-    assert context.tenants.get(first.id) is None and context.tenants.get(second.id) is not None
+    assert runtime_of(context, first.id) is None and runtime_of(context, second.id) is not None

@@ -1,0 +1,121 @@
+# 管理后台的 compose 文件，独立的项目，与事务前台（项目 note-cue）没有共用的服务、网络与数据。
+#
+# 在仓库根目录执行，每次都要带 --env-file（compose 用它替换下面的变量，容器也读同一个文件）：
+#   docker compose --env-file .env.hub -f deploy/hub/compose.hub.yaml up -d --build
+#   加 --profile public   同时启动 Caddy，对外提供 HTTPS
+#   加 --profile pg       同时启动 PostgreSQL
+# 完整步骤见 docs/hub-deploy.md。
+name: note-cue-hub
+
+services:
+  hub:
+    image: note-cue-hub:${HUB_TAG:-local}
+    build:
+      context: ../..
+      dockerfile: deploy/hub/Dockerfile
+      args:
+        PIP_MIRROR: ${PIP_MIRROR:-}
+    restart: unless-stopped
+    env_file: ../../.env.hub
+    environment:
+      # 容器内固定监听 8000；宿主机端口用 HUB_PORT 改
+      WEB_HOST: 0.0.0.0
+      WEB_PORT: "8000"
+      # 频控与审计的来源地址：默认只信任下面固定地址的 Caddy 覆写的 X-Real-IP。
+      # 前面是别的反向代理时，在 .env.hub 里改这两项（见 docs/hub-deploy.md）
+      CLIENT_IP_HEADER: ${CLIENT_IP_HEADER:-X-Real-IP}
+      TRUSTED_PROXY_CIDRS: ${TRUSTED_PROXY_CIDRS:-172.30.251.2/32}
+    volumes:
+      - ../../data/hub/app:/app/data
+    ports:
+      - "127.0.0.1:${HUB_PORT:-8010}:8000"
+    depends_on:
+      # 只在启用 pg 时生效；用 SQLite 时忽略这条依赖
+      postgres:
+        condition: service_healthy
+        required: false
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=5)
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    networks:
+      edge: {}
+      db: {}
+
+  # 口令没配置就拒绝启动。不能用 ${VAR:?}：compose 对没启用的 profile 也做变量替换，用 SQLite 时会因此报错。
+  # 端口不发布，只有 hub 能经 db 网络连接。
+  postgres:
+    image: postgres:18.7-alpine3.25@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+    profiles: ["pg"]
+    restart: unless-stopped
+    stop_grace_period: 60s
+    entrypoint:
+      - sh
+      - -c
+      - >-
+        if [ -z "$${POSTGRES_PASSWORD}" ]; then
+        echo "postgres: POSTGRES_PASSWORD 未在 .env.hub 中配置，拒绝启动（见 docs/hub-deploy.md）" >&2; exit 1;
+        fi;
+        exec docker-entrypoint.sh postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-note_cue_hub}
+      POSTGRES_DB: ${POSTGRES_DB:-note_cue_hub}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+    volumes:
+      - ../../data/hub/postgres:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\" -h 127.0.0.1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    networks:
+      db: {}
+
+  caddy:
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    profiles: ["public"]
+    restart: unless-stopped
+    depends_on:
+      - hub
+    entrypoint:
+      - sh
+      - -c
+      - >-
+        if [ -z "$${HUB_DOMAIN}" ]; then
+        echo "caddy: HUB_DOMAIN 未在 .env.hub 中配置，拒绝启动（见 docs/hub-deploy.md）" >&2; exit 1;
+        fi;
+        exec caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
+    environment:
+      HUB_DOMAIN: ${HUB_DOMAIN:-}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # 证书、私钥与 ACME 账户：丢失会触发重新签发，频繁重签可能被 CA 限流
+      - ../../data/hub/caddy/data:/data
+      - ../../data/hub/caddy/config:/config
+    networks:
+      edge:
+        ipv4_address: 172.30.251.2
+
+networks:
+  # 网段与本机已有网络冲突时，这里、caddy 的固定地址与 hub 的 TRUSTED_PROXY_CIDRS 一起改
+  edge:
+    ipam:
+      config:
+        - subnet: 172.30.251.0/28
+          gateway: 172.30.251.1
+          # 自动分配只用后一半地址，免得 hub 先启动时占走 Caddy 的固定地址
+          ip_range: 172.30.251.8/29
+  # 数据库网络不通外网，Caddy 也不在里面
+  db:
+    internal: true

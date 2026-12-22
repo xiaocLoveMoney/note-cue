@@ -1,8 +1,8 @@
 from sqlalchemy import select
 
 from note_cue.consts.message_consts import PrefilterResult
-from note_cue.dao import group_dao
-from note_cue.model.orm import RawMessage, SyncCursor
+from note_cue.dao import group_dao, user_qq_dao
+from note_cue.model.orm import RawMessage
 from note_cue.service.ingest_service import IngestService
 from tests.conftest import CLASS_GROUP, IGNORED_GROUP, NOTICE_GROUP, SELF_ID
 from tests.pipeline_support import make_ingest
@@ -52,7 +52,8 @@ async def test_history_backfill_updates_cursor(
     inserted = await service.ingest_history(CLASS_GROUP, [dict(event) for event in class_events])
     assert inserted == len(class_events) - 1
     async with session_factory() as session:
-        cursor = await session.get(SyncCursor, (owner_user.id, CLASS_GROUP))
+        account = await user_qq_dao.get_by_self_id(session, owner_user.id, SELF_ID)
+        cursor = await user_qq_dao.get_group_state(session, account.id, CLASS_GROUP)
     assert cursor.last_message_seq == max(event["message_seq"] for event in class_events)
 
 

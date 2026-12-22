@@ -9,18 +9,28 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
-from sqlalchemy import ColumnElement, and_, delete, exists, func, or_, select, update
+from sqlalchemy import ColumnElement, and_, case, delete, exists, func, literal, or_, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from note_cue.consts.auth_consts import UserStatus
 from note_cue.consts.llbot_consts import WebuiPasswordSource
-from note_cue.consts.slot_consts import LEGACY_SLOT_ID, SlotFault, SlotState, SlotStep
-from note_cue.dao.dialect import upsert_insert
+from note_cue.consts.slot_consts import (
+    LEGACY_SLOT_ID,
+    MAX_ACCOUNT_SLOTS,
+    MIN_SLOT_ORDINAL,
+    SlotFault,
+    SlotState,
+    SlotStep,
+)
+from note_cue.dao.dialect import conflict_savepoint, upsert_insert
 from note_cue.dao.errors import wrap_dao_errors
 from note_cue.model.orm import AppUser, QqSlot, QqSlotRequest
 
 DELETABLE_STATES = (SlotState.FREE, SlotState.DISABLED)
 """没有占用者、也没有异常时，只有这两种状态的槽位能随清单删除。"""
+RELEASED_OCCUPANT = {"user_id": None, "ordinal": None, "user_qq_id": None, "assigned_at": None}
+"""槽位不再归任何人时一起清空的列。"""
 
 
 class SlotSpecLike(Protocol):
@@ -73,6 +83,7 @@ class SlotMetaRow:
     assigned_at: int | None
     suspended_at: int | None
     qq_last_online_at: int | None
+    ordinal: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,10 +114,38 @@ async def get_slot(session: AsyncSession, slot_id: int) -> QqSlot | None:
 
 @wrap_dao_errors
 async def get_by_user(session: AsyncSession, user_id: int) -> QqSlot | None:
-    """用户当前占用的槽位（任何状态）；没有返回 None。"""
-    return await session.scalar(
-        select(QqSlot).where(QqSlot.user_id == user_id).execution_options(populate_existing=True)
+    """用户占用的位置最小的一个槽位（任何状态）；没有返回 None。
+
+    只够「一个账号一个槽位」用，是迁到 ``list_by_user`` / ``get_by_ordinal`` 之前的过渡，没有调用方之后删除。
+    """
+    slots = await list_by_user(session, user_id)
+    return slots[0] if slots else None
+
+
+@wrap_dao_errors
+async def list_by_user(session: AsyncSession, user_id: int) -> list[QqSlot]:
+    """用户占用的全部槽位（任何状态），按位置升序。"""
+    statement = (
+        select(QqSlot)
+        .where(QqSlot.user_id == user_id)
+        .order_by(QqSlot.ordinal.is_(None), QqSlot.ordinal, QqSlot.id)
+        .execution_options(populate_existing=True)
     )
+    return list(await session.scalars(statement))
+
+
+@wrap_dao_errors
+async def get_by_ordinal(session: AsyncSession, user_id: int, ordinal: int) -> QqSlot | None:
+    """用户在某个位置上的槽位；没有返回 None。地址里的 ``slot`` 参数一律经这里查，不会查到别人的。"""
+    statement = select(QqSlot).where(QqSlot.user_id == user_id, QqSlot.ordinal == ordinal)
+    return await session.scalar(statement.execution_options(populate_existing=True))
+
+
+@wrap_dao_errors
+async def count_occupied(session: AsyncSession) -> int:
+    """整台服务器已被占用的槽位数（任何状态，不含 0 号），节点模式的总数上限用。"""
+    statement = select(func.count()).select_from(QqSlot)
+    return await session.scalar(statement.where(QqSlot.user_id.is_not(None), QqSlot.id != LEGACY_SLOT_ID)) or 0
 
 
 @wrap_dao_errors
@@ -116,12 +155,15 @@ async def list_slots(session: AsyncSession) -> list[QqSlot]:
 
 
 @wrap_dao_errors
-async def list_runnable(session: AsyncSession, user_id: int | None = None) -> list[tuple[QqSlot, int]]:
+async def list_runnable(
+    session: AsyncSession, user_id: int | None = None, *, slot_id: int | None = None
+) -> list[tuple[QqSlot, int]]:
     """能建运行时的槽位：已分配、没有异常、占用者账号 active。返回（槽位, 占用者 id），按编号升序。
 
     Args:
         session: 数据库会话。
         user_id: 只看这个用户的槽位；None 表示全部。
+        slot_id: 只看这个槽位；None 表示全部。
     """
     statement = (
         select(QqSlot, AppUser.id)
@@ -132,6 +174,8 @@ async def list_runnable(session: AsyncSession, user_id: int | None = None) -> li
     )
     if user_id is not None:
         statement = statement.where(QqSlot.user_id == user_id)
+    if slot_id is not None:
+        statement = statement.where(QqSlot.id == slot_id)
     return [(slot, owner_id) for slot, owner_id in await session.execute(statement)]
 
 
@@ -146,6 +190,13 @@ async def list_by_state(session: AsyncSession, states: Collection[SlotState]) ->
 async def list_sync_pending(session: AsyncSession) -> list[QqSlot]:
     """代理没同步成功、等待重试的槽位，按编号升序。"""
     statement = select(QqSlot).where(QqSlot.is_proxy_sync_pending.is_(True)).order_by(QqSlot.id)
+    return list(await session.scalars(statement.execution_options(populate_existing=True)))
+
+
+@wrap_dao_errors
+async def list_token_sync_pending(session: AsyncSession) -> list[QqSlot]:
+    """Auth Token 没下发成功、等待重试的槽位，按编号升序。"""
+    statement = select(QqSlot).where(QqSlot.is_token_sync_pending.is_(True)).order_by(QqSlot.id)
     return list(await session.scalars(statement.execution_options(populate_existing=True)))
 
 
@@ -202,12 +253,26 @@ async def insert_legacy_slot(session: AsyncSession, spec: SlotSpecLike, user_id:
             is_reclaimable=False,
             state=SlotState.DISABLED if user_id is None else SlotState.ASSIGNED,
             user_id=user_id,
+            ordinal=None if user_id is None else MIN_SLOT_ORDINAL,
             assigned_at=None if user_id is None else now,
             gmt_create=now,
             gmt_modified=now,
         ).on_conflict_do_nothing(index_elements=[QqSlot.id])
     )
     return result.rowcount > 0
+
+
+@wrap_dao_errors
+async def unbind_legacy_slot(session: AsyncSession, now: int) -> bool:
+    """节点模式不用 0 号槽位：清空占用者并置为停用。本来就没有占用者且已停用时不改，返回 False。"""
+    return await _update(
+        session,
+        QqSlot.id == LEGACY_SLOT_ID,
+        or_(QqSlot.user_id.is_not(None), QqSlot.state != SlotState.DISABLED),
+        state=SlotState.DISABLED,
+        **RELEASED_OCCUPANT,
+        gmt_modified=now,
+    )
 
 
 @wrap_dao_errors
@@ -229,26 +294,76 @@ async def delete_unassigned(session: AsyncSession, slot_id: int) -> bool:
 
 
 @wrap_dao_errors
-async def claim_free(session: AsyncSession, slot_id: int, user_id: int, now: int) -> bool:
-    """占住一个空闲槽位（``free`` → ``provisioning``）。槽位已被占、有异常、是 0 号，或用户已有槽位时返回 False。
+async def claim_free(session: AsyncSession, slot_id: int, user_id: int, now: int, *, limit: int = 1) -> bool:
+    """占住一个空闲槽位（``free`` → ``provisioning``），放在用户最小的空位置上。
 
-    Raises:
-        DAOError: 同一个用户并发占两个槽位，被唯一约束 ``uq_qq_slot_user`` 挡下。
+    槽位已被占、有异常、是 0 号，或用户已占满 ``limit`` 个时返回 False。同一个用户并发占两个槽位时两边算出的位置
+    相同，后提交的被唯一约束 ``uq_qq_slot_user_ordinal`` 挡下，也返回 False，调用方的事务照常可用。
+
+    Args:
+        session: 数据库会话。
+        slot_id: 要占的槽位。
+        user_id: 占用者。
+        now: 当前毫秒时间戳。
+        limit: 该用户最多占几个，超过 ``MAX_ACCOUNT_SLOTS`` 的部分无效。
     """
     occupied = QqSlot.__table__.alias("occupied")
-    return await _update(
-        session,
-        QqSlot.id == slot_id,
-        QqSlot.id != LEGACY_SLOT_ID,
-        QqSlot.state == SlotState.FREE,
-        QqSlot.fault.is_(None),
-        QqSlot.user_id.is_(None),
-        ~exists().where(occupied.c.user_id == user_id),
-        user_id=user_id,
-        state=SlotState.PROVISIONING,
-        assigned_at=now,
-        gmt_modified=now,
+    owned_count = select(func.count()).select_from(occupied).where(occupied.c.user_id == user_id).scalar_subquery()
+    try:
+        async with conflict_savepoint(session):
+            return await _update(
+                session,
+                QqSlot.id == slot_id,
+                QqSlot.id != LEGACY_SLOT_ID,
+                QqSlot.state == SlotState.FREE,
+                QqSlot.fault.is_(None),
+                QqSlot.user_id.is_(None),
+                owned_count < min(limit, MAX_ACCOUNT_SLOTS),
+                user_id=user_id,
+                ordinal=_lowest_vacant_ordinal(user_id),
+                state=SlotState.PROVISIONING,
+                assigned_at=now,
+                gmt_modified=now,
+            )
+    except IntegrityError:
+        return False
+
+
+def _lowest_vacant_ordinal(user_id: int) -> ColumnElement[int]:
+    """用户最小的空位置；全占满时取最后一个，由唯一约束挡下（调用方已先核对个数）。"""
+    taken = QqSlot.__table__.alias("taken")
+    ordinals = range(MIN_SLOT_ORDINAL, MAX_ACCOUNT_SLOTS + 1)
+    return case(
+        *(
+            (~exists().where(taken.c.user_id == user_id, taken.c.ordinal == ordinal), literal(ordinal))
+            for ordinal in ordinals
+        ),
+        else_=literal(MAX_ACCOUNT_SLOTS),
     )
+
+
+@wrap_dao_errors
+async def bind_user_qq(session: AsyncSession, slot_id: int, user_id: int, user_qq_id: int, now: int) -> bool:
+    """记下槽位当前登录的是哪个 QQ 档案。槽位已换人，或这个档案已绑在别的槽位上时不改，返回 False。"""
+    other = QqSlot.__table__.alias("other")
+    try:
+        async with conflict_savepoint(session):
+            return await _update(
+                session,
+                QqSlot.id == slot_id,
+                QqSlot.user_id == user_id,
+                ~exists().where(other.c.user_qq_id == user_qq_id, other.c.id != slot_id),
+                user_qq_id=user_qq_id,
+                gmt_modified=now,
+            )
+    except IntegrityError:
+        return False
+
+
+@wrap_dao_errors
+async def unbind_user_qq(session: AsyncSession, slot_id: int, now: int) -> None:
+    """槽位退出登录：不再指向任何 QQ 档案，档案与历史保留。"""
+    await _update(session, QqSlot.id == slot_id, user_qq_id=None, gmt_modified=now)
 
 
 @wrap_dao_errors
@@ -315,14 +430,14 @@ async def reset_after_reclaim(session: AsyncSession, slot_id: int, now: int) -> 
         state=SlotState.FREE,
         fault=None,
         fault_step="",
-        user_id=None,
+        **RELEASED_OCCUPANT,
         onebot_token_cipher=None,
-        assigned_at=None,
         suspended_at=None,
         resumed_at=None,
         reclaim_warned_at=None,
         qq_last_online_at=None,
         is_proxy_sync_pending=False,
+        is_token_sync_pending=False,
         gmt_modified=now,
     )
 
@@ -348,6 +463,12 @@ async def touch_online(session: AsyncSession, slot_ids: Collection[int], now: in
 async def set_proxy_sync_pending(session: AsyncSession, slot_id: int, is_pending: bool, now: int) -> None:
     """标记或清除「代理待同步」。"""
     await _update(session, QqSlot.id == slot_id, is_proxy_sync_pending=is_pending, gmt_modified=now)
+
+
+@wrap_dao_errors
+async def set_token_sync_pending(session: AsyncSession, slot_id: int, is_pending: bool, now: int) -> None:
+    """标记或清除「Auth Token 待下发」。"""
+    await _update(session, QqSlot.id == slot_id, is_token_sync_pending=is_pending, gmt_modified=now)
 
 
 @wrap_dao_errors
@@ -515,7 +636,16 @@ async def next_requests(session: AsyncSession, limit: int) -> list[int]:
 
 @wrap_dao_errors
 async def slot_meta_by_users(session: AsyncSession, user_ids: Collection[int]) -> dict[int, SlotMetaRow]:
-    """这些用户各自槽位的元数据；没有槽位的用户不在结果里。"""
+    """这些用户各自位置最小的槽位的元数据；没有槽位的用户不在结果里。
+
+    只够「一个账号一个槽位」用，是迁到 ``list_slot_meta`` 之前的过渡，没有调用方之后删除。
+    """
+    return {user_id: rows[0] for user_id, rows in (await list_slot_meta(session, user_ids)).items()}
+
+
+@wrap_dao_errors
+async def list_slot_meta(session: AsyncSession, user_ids: Collection[int]) -> dict[int, tuple[SlotMetaRow, ...]]:
+    """这些用户各自全部槽位的元数据，按位置升序；没有槽位的用户不在结果里。"""
     if not user_ids:
         return {}
     statement = select(
@@ -527,5 +657,12 @@ async def slot_meta_by_users(session: AsyncSession, user_ids: Collection[int]) -
         QqSlot.assigned_at,
         QqSlot.suspended_at,
         QqSlot.qq_last_online_at,
-    ).where(QqSlot.user_id.in_(sorted(user_ids)))
-    return {user_id: SlotMetaRow(*row) for user_id, *row in await session.execute(statement)}
+        QqSlot.ordinal,
+    )
+    statement = statement.where(QqSlot.user_id.in_(sorted(user_ids))).order_by(
+        QqSlot.ordinal.is_(None), QqSlot.ordinal, QqSlot.id
+    )
+    result: dict[int, list[SlotMetaRow]] = {}
+    for user_id, *row in await session.execute(statement):
+        result.setdefault(user_id, []).append(SlotMetaRow(*row))
+    return {user_id: tuple(rows) for user_id, rows in result.items()}

@@ -1,15 +1,27 @@
-"""Web 层公共件：页面渲染（带当前用户、公告、导航计数与外观偏好）、重定向、表单字段类型、HTTP 状态码。"""
+"""事务前台的页面渲染（带当前用户、公告、导航计数与外观偏好）。
 
-from typing import Annotated, Any
+``render_page`` 同时由 ``app.create_app`` 登记为应用的渲染函数，共用的账号页面经 ``web_common.render_page`` 走到这里。
+状态码、``CsrfField``、``redirect`` 在 ``web_common``，这里转出，原有的导入路径不变。
+"""
 
-from fastapi import Form, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from typing import Any
+
+from fastapi import Request
+from fastapi.responses import HTMLResponse
 
 from note_cue.api.deps import get_context
 from note_cue.api.security import current_user
+from note_cue.api.web_common import HTTP_BAD_REQUEST as HTTP_BAD_REQUEST
+from note_cue.api.web_common import HTTP_CONFLICT as HTTP_CONFLICT
+from note_cue.api.web_common import HTTP_FORBIDDEN as HTTP_FORBIDDEN
+from note_cue.api.web_common import HTTP_NOT_FOUND as HTTP_NOT_FOUND
+from note_cue.api.web_common import HTTP_SEE_OTHER as HTTP_SEE_OTHER
+from note_cue.api.web_common import HTTP_TOO_MANY_REQUESTS as HTTP_TOO_MANY_REQUESTS
+from note_cue.api.web_common import HTTP_UNAUTHORIZED as HTTP_UNAUTHORIZED
+from note_cue.api.web_common import HTTP_UNPROCESSABLE_ENTITY as HTTP_UNPROCESSABLE_ENTITY
+from note_cue.api.web_common import CsrfField as CsrfField
+from note_cue.api.web_common import redirect as redirect
 from note_cue.consts.web_consts import (
-    CSRF_FORM_FIELD,
-    MAX_CSRF_FIELD_LENGTH,
     RETURN_PATHS,
     RETURN_QUERY_KEYS,
     ReturnTo,
@@ -17,16 +29,7 @@ from note_cue.consts.web_consts import (
 from note_cue.service.dashboard_service import BoardSnapshot
 from note_cue.service.user_settings_service import UiPreferences
 
-HTTP_SEE_OTHER = 303
-HTTP_BAD_REQUEST = 400
-HTTP_UNAUTHORIZED = 401
-HTTP_FORBIDDEN = 403
-HTTP_NOT_FOUND = 404
-HTTP_CONFLICT = 409
-HTTP_UNPROCESSABLE_ENTITY = 422
-HTTP_TOO_MANY_REQUESTS = 429
 MAX_ITEM_ID = 2**31 - 1
-CsrfField = Annotated[str, Form(alias=CSRF_FORM_FIELD, max_length=MAX_CSRF_FIELD_LENGTH)]
 
 
 def return_query(request: Request, return_to: str) -> dict[str, str]:
@@ -83,8 +86,3 @@ async def render_page(
         values["nav_counts"] = snapshot.nav_counts() if snapshot else await app_context.dashboard.nav_counts(user.id)
     values.update(context or {})
     return request.app.state.templates.TemplateResponse(request, name, values, status_code=status_code)
-
-
-def redirect(url: str) -> RedirectResponse:
-    """303 重定向到站内地址。``url`` 必须是代码里写定的相对路径，不能来自用户输入。"""
-    return RedirectResponse(url, status_code=HTTP_SEE_OTHER)

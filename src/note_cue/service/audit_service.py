@@ -5,6 +5,7 @@
 
 import logging
 from collections.abc import Callable
+from enum import StrEnum
 from typing import Any, Protocol
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -16,12 +17,11 @@ from note_cue.consts.auth_consts import (
     IDENTIFIER_EMAIL_MARKER,
     MAX_AUDIT_NAME_LENGTH,
     MAX_CLIENT_IP_LENGTH,
-    AuditAction,
 )
 from note_cue.dao import audit_dao, user_dao
 from note_cue.dao.audit_dao import AuditQuery
 from note_cue.dao.database import SessionFactory
-from note_cue.model.orm import AuditLog
+from note_cue.model.account_orm import AuditLog
 
 logger = logging.getLogger(__name__)
 
@@ -65,7 +65,7 @@ class AuditService:
 
     async def record(
         self,
-        action: AuditAction,
+        action: StrEnum,
         *,
         actor: AuditActor | None = None,
         target_user_id: int | None = None,
@@ -75,7 +75,7 @@ class AuditService:
         """在独立事务里写一条审计记录（不伴随业务写操作时用，如登录失败）。
 
         Args:
-            action: 动作。
+            action: 动作：前台与共享服务用 ``AuditAction``，管理后台另有自己的枚举；入库的是字符串值。
             actor: 操作者；未登录的动作（登录失败、注册）为 None。
             target_user_id: 被操作的用户。
             detail: 非敏感的结构化信息。
@@ -90,7 +90,7 @@ class AuditService:
     async def record_in(
         self,
         session: AsyncSession,
-        action: AuditAction,
+        action: StrEnum,
         *,
         actor: AuditActor | None = None,
         target_user_id: int | None = None,

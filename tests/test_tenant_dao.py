@@ -25,8 +25,8 @@ from note_cue.dao import (
     notification_dao,
     profile_dao,
     raw_message_dao,
-    sync_cursor_dao,
     user_dao,
+    user_qq_dao,
     user_setting_dao,
 )
 from note_cue.dao.database import SessionFactory
@@ -119,18 +119,20 @@ async def test_sync_cursor_dao_isolated_and_monotonic(session_factory: SessionFa
     now = now_millis()
     alice, bob = tenants.alice.id, tenants.bob.id
     async with session_factory() as session:
-        await sync_cursor_dao.advance_cursor(
-            session, alice, GROUP_ID, message_seq=MESSAGE_SEQ, notice_at=NOTICE_AT, now=now
+        alice_qq = (await user_qq_dao.ensure_account(session, alice, None, now)).id
+        bob_qq = (await user_qq_dao.ensure_account(session, bob, None, now)).id
+        await user_qq_dao.advance_cursor(
+            session, alice_qq, GROUP_ID, message_seq=MESSAGE_SEQ, notice_at=NOTICE_AT, now=now
         )
-        await sync_cursor_dao.advance_cursor(
-            session, alice, GROUP_ID, message_seq=LOWER_MESSAGE_SEQ, notice_at=0, now=now
+        await user_qq_dao.advance_cursor(
+            session, alice_qq, GROUP_ID, message_seq=LOWER_MESSAGE_SEQ, notice_at=0, now=now
         )
         await session.commit()
     async with session_factory() as session:
-        assert await sync_cursor_dao.get_last_message_seq(session, alice, GROUP_ID) == MESSAGE_SEQ
-        assert await sync_cursor_dao.get_last_message_seq(session, bob, GROUP_ID) == 0
-        assert await sync_cursor_dao.get_cursor(session, bob, GROUP_ID) is None
-        cursor = await sync_cursor_dao.get_cursor(session, alice, GROUP_ID)
+        assert await user_qq_dao.get_last_message_seq(session, alice_qq, GROUP_ID) == MESSAGE_SEQ
+        assert await user_qq_dao.get_last_message_seq(session, bob_qq, GROUP_ID) == 0
+        assert await user_qq_dao.get_group_state(session, bob_qq, GROUP_ID) is None
+        cursor = await user_qq_dao.get_group_state(session, alice_qq, GROUP_ID)
         assert cursor is not None and cursor.last_notice_at == NOTICE_AT
 
 

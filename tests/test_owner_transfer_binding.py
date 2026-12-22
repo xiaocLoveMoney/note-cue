@@ -18,7 +18,7 @@ from note_cue.service.bootstrap_service import BootstrapService
 from note_cue.service.user_admin_service import Reauth
 from tests.conftest import TEST_BASE_URL, MakeUser, UnreachableLlbot
 from tests.fakes import ScriptedCompleter, TestUser, login_as, make_settings
-from tests.fakes_llbot import bind_legacy_slot
+from tests.fakes_llbot import bind_legacy_slot, start_runtime_of
 
 QQ_PAGE_PATH = "/qq"
 QQ_STATUS_PATH = "/qq/status"
@@ -94,8 +94,8 @@ async def test_bootstrap_keeps_calendar_token_and_qq_with_initial_owner(
     restarted = build_context(settings, completer=ScriptedCompleter(["{}"]), notifiers=[], operator_id=operator_id)
     try:
         # 按库里记录的占用者启动运行时，这里不重新绑定
-        assert await restarted.tenants.start(newcomer.id) is None
-        assert await restarted.tenants.start(owner_user.id) is not None
+        assert await start_runtime_of(restarted, newcomer.id) is None
+        assert await start_runtime_of(restarted, owner_user.id) is not None
         transport = httpx.ASGITransport(app=create_app(restarted))
         async with httpx.AsyncClient(transport=transport, base_url=TEST_BASE_URL) as client:
             csrf = await login_as(client, newcomer)

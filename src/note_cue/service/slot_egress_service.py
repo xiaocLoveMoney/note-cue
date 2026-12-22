@@ -288,9 +288,14 @@ class SlotEgressService:
         except InvalidProxyError as e:
             raise SidecarConfigError(str(e)) from None
 
-    async def sidecar_status(self, user_id: int) -> SidecarStatus | None:
-        """用户所在槽位的边车状态；没有槽位、不带边车或读不到状态时返回 None。"""
-        slot = await self._slot_of(user_id)
+    async def sidecar_status(self, user_id: int, ordinal: int | None = None) -> SidecarStatus | None:
+        """用户某个槽位的边车状态；没有这个槽位、不带边车或读不到状态时返回 None。
+
+        Args:
+            user_id: 用户。
+            ordinal: 槽位的位置；None 表示位置最小的那个。
+        """
+        slot = await self._slot_of(user_id, ordinal)
         return None if slot is None else await _read_slot_status(slot)
 
     async def view_for_user(self, user_id: int) -> SlotEgressView | None:
@@ -406,8 +411,10 @@ class SlotEgressService:
         async with self._session_factory() as session:
             return await qq_slot_dao.get_slot(session, slot_id)
 
-    async def _slot_of(self, user_id: int) -> QqSlot | None:
+    async def _slot_of(self, user_id: int, ordinal: int | None = None) -> QqSlot | None:
         async with self._session_factory() as session:
+            if ordinal is not None:
+                return await qq_slot_dao.get_by_ordinal(session, user_id, ordinal)
             return await qq_slot_dao.get_by_user(session, user_id)
 
     async def _set_pending(self, slot_id: int, *, is_pending: bool) -> None:

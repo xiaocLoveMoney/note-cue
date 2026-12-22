@@ -1,0 +1,13 @@
+{# 我的服务器。变量：nodes（当前用户名下的 Node 列表）。第一段还不能接入，列表总是空的。 #}
+{% extends "base.html" %}
+{% from "_macros.html" import empty_state with context %}
+{% block title %}我的服务器 · note-cue 管理后台{% endblock %}
+{% block content %}
+<header class="page-header">
+  <div class="page-heading">
+    <h1 class="page-title">我的服务器</h1>
+    <p class="page-subtitle">在自己的服务器上运行 note-cue，在这里查看版本与运行状态。</p>
+  </div>
+</header>
+{% if not nodes %}{{ empty_state('接入功能还在准备中') }}{% endif %}
+{% endblock %}

@@ -119,7 +119,7 @@ class SlotStub:
         if self.resume_error is not None:
             raise self.resume_error
 
-    async def sidecar_status(self, user_id: int) -> SidecarStatus | None:
+    async def sidecar_status(self, user_id: int, ordinal: int | None = None) -> SidecarStatus | None:
         return self.sidecar
 
     def install(self, context: AppContext, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -253,7 +253,7 @@ async def test_assigned_page_shows_wizard_without_password_card(env: PageEnv) ->
 
 
 async def test_assigned_but_not_running(env: PageEnv) -> None:
-    await env.context.tenants.stop(env.user.id)
+    await env.context.tenants.stop_user(env.user.id)
     page = await env.page(ASSIGNED)
     assert _panel(page) == QqSlotPanel.STARTING and "data-slot-poll-seconds" in page
     assert (await env.client.get(SLOT_STATUS_ROUTE)).json()["is_running"] is False

@@ -1,6 +1,7 @@
 .venv
 data
 .env
+.env.*
 .git
 .github
 docs

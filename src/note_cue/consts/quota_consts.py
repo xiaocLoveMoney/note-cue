@@ -1,9 +1,12 @@
-"""配额相关常量：每人关注的群数上限、原始消息保留天数。
+"""配额相关常量：每人关注的群数上限、原始消息保留天数、可占的槽位数。
 
-两项配额都用 0 表示「不限制」；升级后默认就是 0，管理员在「系统设置」里填了数才生效，不会一升级就删旧消息。
+前两项配额用 0 表示「不限制」；升级后默认就是 0，管理员在「系统设置」里填了数才生效，不会一升级就删旧消息。
+槽位数不允许 0，默认值随部署模式变，不在 ``DEFAULT_QUOTAS`` 里，由 ``QuotaService.load_slot_limit`` 决定。
 """
 
 from enum import StrEnum
+
+from note_cue.consts.slot_consts import MAX_ACCOUNT_SLOTS
 
 
 class QuotaKey(StrEnum):
@@ -15,6 +18,7 @@ class QuotaKey(StrEnum):
 
     GROUP_LIMIT = "quota_group_limit"
     RETENTION_DAYS = "quota_message_retention_days"
+    SLOT_LIMIT = "quota_slot_limit"
 
 
 QUOTA_UNLIMITED = 0
@@ -23,18 +27,26 @@ DEFAULT_QUOTAS: dict[QuotaKey, int] = {
     QuotaKey.GROUP_LIMIT: QUOTA_UNLIMITED,
     QuotaKey.RETENTION_DAYS: QUOTA_UNLIMITED,
 }
-"""管理员没保存过默认值时的取值。"""
+"""管理员没保存过默认值时的取值；不含 ``SLOT_LIMIT``。"""
+HOSTED_DEFAULT_SLOT_LIMIT = 1
+"""托管模式下每个账号默认能占的槽位数。"""
+NODE_DEFAULT_SLOT_LIMIT = MAX_ACCOUNT_SLOTS
+"""节点模式下每个账号默认能占的槽位数。"""
 
 MIN_GROUP_LIMIT = 1
 MAX_GROUP_LIMIT = 1000
 MIN_RETENTION_DAYS = 7
 """群分级页展示近 7 天消息量，保留天数不能比它短。"""
 MAX_RETENTION_DAYS = 3650
+MIN_SLOT_LIMIT = 1
 QUOTA_RANGES: dict[QuotaKey, tuple[int, int]] = {
     QuotaKey.GROUP_LIMIT: (MIN_GROUP_LIMIT, MAX_GROUP_LIMIT),
     QuotaKey.RETENTION_DAYS: (MIN_RETENTION_DAYS, MAX_RETENTION_DAYS),
+    QuotaKey.SLOT_LIMIT: (MIN_SLOT_LIMIT, MAX_ACCOUNT_SLOTS),
 }
 """不为 0 时允许的取值范围（含两端）。"""
+QUOTAS_WITHOUT_UNLIMITED = frozenset({QuotaKey.SLOT_LIMIT})
+"""不允许填 0 的配额。"""
 QUOTA_FIELD_LENGTH = 8
 """配额表单字段的长度上限。"""
 

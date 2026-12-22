@@ -212,10 +212,10 @@ async def qq_page(
     """
     context = get_context(request)
     slot = await context.slots.view_for_user(user.id)
-    runtime = context.tenants.get(user.id)
+    runtime = None if slot.slot_id is None else context.tenants.get(slot.slot_id)
     sidecar: SidecarStatus | None = None
     if slot.has_egress:
-        sidecar = await context.slot_egress.sidecar_status(user.id)
+        sidecar = await context.slot_egress.sidecar_status(user.id, slot.ordinal)
     is_running = runtime is not None
     is_sidecar_stale = sidecar is not None and sidecar.is_stale(now_millis())
     common = {
@@ -325,7 +325,7 @@ async def qq_slot_status(request: Request, user: CurrentUserDep) -> JSONResponse
     """自己的槽位状态与排队位置，供页面轮询：分配、恢复完成或排队前移时页面自动刷新。"""
     context = get_context(request)
     slot = await context.slots.view_for_user(user.id)
-    is_running = context.tenants.get(user.id) is not None
+    is_running = slot.slot_id is not None and context.tenants.get(slot.slot_id) is not None
     return JSONResponse(_slot_snapshot(slot, is_running=is_running), headers={"Cache-Control": "no-store"})
 
 

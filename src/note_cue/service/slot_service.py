@@ -19,7 +19,7 @@ from enum import StrEnum
 from functools import partial
 from pathlib import Path
 from types import EllipsisType
-from typing import Any, Protocol
+from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -58,12 +58,15 @@ from note_cue.manager.secret_box import SecretBox
 from note_cue.manager.slot_files import SlotFilesError, has_user_data, wipe_user_data
 from note_cue.manager.slot_manifest import SlotSpec
 from note_cue.model.orm import AppUser, QqSlot
+from note_cue.service.account_ports import AccountLifecycleHooks
 from note_cue.service.audit_service import AuditService
 from note_cue.service.errors import InvalidInputError, ServiceError
+from note_cue.service.qq_token_service import QqTokenService
+from note_cue.service.quota_service import QuotaService
 from note_cue.service.slot_egress_service import SlotEgressService
 from note_cue.service.slot_gateways import LlbotGatewayPool
 from note_cue.service.system_settings_service import SystemSettingsService
-from note_cue.service.tenant_runtime import TenantRegistry, TenantRuntime
+from note_cue.service.tenant_runtime import TenantRegistry
 
 logger = logging.getLogger(__name__)
 
@@ -129,24 +132,16 @@ class SlotBusyError(ServiceError):
     """槽位正在被别的流程处理（暂停、恢复、回收、同步代理），稍后再试。"""
 
 
+class HostedSlotsClosedError(ServiceError):
+    """管理员没有开放托管槽位的申请（``SystemSettingsService.is_slot_request_open`` 为假）。"""
+
+
 class SlotNotFreshError(ServiceError):
     """槽位里还有上一个占用者的数据，或协议插件没有启用。"""
 
 
-class SlotLifecycleHooks(Protocol):
-    """账号服务在注销、删除、禁用用户与转让 owner 时调用的钩子；``SlotService`` 实现它。"""
-
-    async def release_for_user(self, user_id: int, *, reason: SlotReleaseReason) -> None:
-        """用户即将被删除：离开队列，槽位进入回收。"""
-        ...
-
-    async def on_user_disabled(self, user_id: int) -> None:
-        """用户被禁用：槽位暂停，数据保留。"""
-        ...
-
-    async def on_owner_transferred(self, from_user_id: int, to_user_id: int) -> None:
-        """owner 已转让：双方能不能用内网代理随之改变，出口配置要按新角色重写。"""
-        ...
+SlotLifecycleHooks = AccountLifecycleHooks
+"""账号服务调用的钩子，``SlotService`` 实现它；定义在 ``account_ports``，这里保留原来的名字。"""
 
 
 @dataclass(frozen=True, slots=True)
@@ -161,6 +156,9 @@ class UserSlotView:
         queue_position: 排队位置，从 1 开始；没在排队为 None。
         queue_length: 排队总人数。
         reclaim_at: 已发回收通知时的预计回收时间；没有通知过为 None。
+        ordinal: 在用户名下的位置，地址参数 ``slot`` 用它；没有槽位为 None。
+        user_qq_id: 登录过的 QQ 档案，只在服务端内部用；还没登录为 None。
+        is_token_sync_pending: Auth Token 是否还没下发成功。
     """
 
     slot_id: int | None = None
@@ -170,6 +168,9 @@ class UserSlotView:
     queue_position: int | None = None
     queue_length: int = 0
     reclaim_at: int | None = None
+    ordinal: int | None = None
+    user_qq_id: int | None = None
+    is_token_sync_pending: bool = False
 
     @property
     def has_slot(self) -> bool:
@@ -183,6 +184,30 @@ class UserSlotView:
 
 
 @dataclass(frozen=True, slots=True)
+class UserSlotsView:
+    """用户的全部槽位与申请情况，QQ 列表页用。
+
+    Attributes:
+        slots: 占着的槽位，按位置升序。
+        limit: 最多能占几个。已有的可以比它多（管理员调低过）。
+        is_request_open: 站点是否开放申请；节点模式总是开放。
+        queue_position: 排队位置，从 1 开始；没在排队为 None。
+        queue_length: 排队总人数。
+    """
+
+    slots: tuple[UserSlotView, ...]
+    limit: int
+    is_request_open: bool
+    queue_position: int | None = None
+    queue_length: int = 0
+
+    @property
+    def can_request(self) -> bool:
+        """现在能不能再申请一个。"""
+        return self.is_request_open and self.queue_position is None and len(self.slots) < self.limit
+
+
+@dataclass(frozen=True, slots=True)
 class UserSlotMeta:
     """管理端用户列表要的槽位元数据；QQ 是否在线由调用方从 ``TenantRegistry`` 取。"""
 
@@ -191,6 +216,7 @@ class UserSlotMeta:
     state: SlotState | None = None
     fault: SlotFault | None = None
     qq_last_online_at: int | None = None
+    ordinal: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -237,6 +263,9 @@ class SlotService:
         audit: AuditService,
         system_settings: SystemSettingsService,
         clock: Clock = now_millis,
+        *,
+        quotas: QuotaService,
+        tokens: QqTokenService,
     ) -> None:
         """
         Args:
@@ -249,6 +278,8 @@ class SlotService:
             audit: 审计。
             system_settings: 不活跃策略与系统 SMTP。
             clock: 当前毫秒时间戳，便于测试。
+            quotas: 每个账号可占的槽位数。
+            tokens: 分配完成后下发 Auth Token，核对时重试。
         """
         self._session_factory = session_factory
         self._settings = settings
@@ -259,6 +290,8 @@ class SlotService:
         self._audit = audit
         self._system_settings = system_settings
         self._clock = clock
+        self._quotas = quotas
+        self._tokens = tokens
         self._tasks: set[asyncio.Task[None]] = set()
         self._claim_lock = asyncio.Lock()
 
@@ -350,18 +383,44 @@ class SlotService:
 
     # ---------- 用户自己的操作 ----------
 
-    async def view_for_user(self, user_id: int) -> UserSlotView:
-        """用户的槽位状态与排队位置。
+    async def views_for_user(self, user_id: int) -> UserSlotsView:
+        """用户的全部槽位、可占的个数与排队位置。
 
         Raises:
             DAOError: 读库失败。
         """
         async with self._session_factory() as session:
-            slot = await qq_slot_dao.get_by_user(session, user_id)
+            slots = await qq_slot_dao.list_by_user(session, user_id)
+            limit = await self._quotas.load_slot_limit(session, user_id)
+            queue_position = await qq_slot_dao.queue_position(session, user_id)
+            queue_length = await qq_slot_dao.queue_length(session)
+        return UserSlotsView(
+            slots=tuple([await self._to_view(slot, queue_length) for slot in slots]),
+            limit=limit,
+            is_request_open=await self._system_settings.is_slot_request_open(),
+            queue_position=queue_position,
+            queue_length=queue_length,
+        )
+
+    async def view_for_user(self, user_id: int, ordinal: int | None = None) -> UserSlotView:
+        """用户某个槽位的状态，与排队位置。
+
+        Args:
+            user_id: 用户。
+            ordinal: 槽位的位置；None 表示位置最小的那个。这个位置上没有槽位时 ``has_slot`` 为假。
+
+        Raises:
+            DAOError: 读库失败。
+        """
+        async with self._session_factory() as session:
+            slot = await _find_slot(session, user_id, ordinal)
             queue_length = await qq_slot_dao.queue_length(session)
             if slot is None:
                 position = await qq_slot_dao.queue_position(session, user_id)
                 return UserSlotView(queue_position=position, queue_length=queue_length)
+        return await self._to_view(slot, queue_length)
+
+    async def _to_view(self, slot: QqSlot, queue_length: int) -> UserSlotView:
         reclaim_at = None
         if slot.state == SlotState.SUSPENDED and slot.reclaim_warned_at is not None:
             policy = await self._system_settings.get_slot_policy()
@@ -373,6 +432,9 @@ class SlotService:
             has_egress=slot.has_egress,
             queue_length=queue_length,
             reclaim_at=reclaim_at,
+            ordinal=slot.ordinal,
+            user_qq_id=slot.user_qq_id,
+            is_token_sync_pending=slot.is_token_sync_pending,
         )
 
     async def request_slot(self, user_id: int) -> SlotRequestOutcome:
@@ -407,8 +469,21 @@ class SlotService:
             await session.commit()
         return is_deleted
 
-    async def resume(self, user_id: int) -> None:
+    async def release(self, user_id: int, ordinal: int) -> None:
+        """用户主动释放自己的一个槽位：标为回收中并停掉运行时，清理排进后台执行。
+
+        Raises:
+            InvalidInputError: 这个位置上没有槽位，或槽位不能回收（0 号、已在回收）。
+            DAOError: 读写库失败。
+        """
+        raise NotImplementedError
+
+    async def resume(self, user_id: int, ordinal: int | None = None) -> None:
         """恢复暂停的槽位：写好出口配置、启动实例、重建运行时，完成后返回。
+
+        Args:
+            user_id: 用户。
+            ordinal: 槽位的位置；None 表示位置最小的那个。
 
         Raises:
             InvalidInputError: 用户没有处于暂停状态的槽位。
@@ -417,7 +492,7 @@ class SlotService:
             DAOError: 读写库失败。
         """
         async with self._session_factory() as session:
-            found = await qq_slot_dao.get_by_user(session, user_id)
+            found = await _find_slot(session, user_id, ordinal)
         if found is None:
             raise InvalidInputError("user has no slot to resume")
         if self._gateways.slot_lock(found.id).locked():
@@ -449,26 +524,39 @@ class SlotService:
         """
         async with self._session_factory() as session:
             await qq_slot_dao.delete_request(session, user_id)
-            slot = await qq_slot_dao.get_by_user(session, user_id)
-            is_released = slot is not None and await self._begin_release(session, slot, reason)
+            slots = await qq_slot_dao.list_by_user(session, user_id)
+            released_ids = [slot.id for slot in slots if await self._begin_release(session, slot, reason)]
             await session.commit()
-        await self._registry.stop(user_id)
-        if slot is not None and is_released:
-            self._spawn_release(slot.id, reason)
+        await self._registry.stop_user(user_id)
+        for slot in slots:
+            # 刚开始启动、内存里还看不到的运行时，按槽位编号等它启动完再停
+            await self._registry.stop(slot.id)
+        for slot_id in released_ids:
+            self._spawn_release(slot_id, reason)
+
+    async def on_user_disabling(self, session: AsyncSession, user_id: int) -> None:
+        """槽位没有必须与禁用账号同一事务的写入：暂停要访问 LLBot，放在提交之后的 ``on_user_disabled``。"""
 
     async def on_user_disabled(self, user_id: int) -> None:
         """账号被禁用：停运行时，槽位暂停；没有槽位时什么都不做。0 号槽位只停运行时，不暂停。
 
         停实例失败时不抛异常（账号已经禁用成功），由 ``reconcile`` 重试。
         """
-        await self._registry.stop(user_id)
+        # 先按内存停：读库失败时也停得掉
+        await self._registry.stop_user(user_id)
         try:
             async with self._session_factory() as session:
-                slot = await qq_slot_dao.get_by_user(session, user_id)
-            if slot is not None and _is_suspendable(slot):
-                await self.suspend(slot.id)
-        except (SlotOperationError, InvalidInputError, DAOError) as e:
+                slots = await qq_slot_dao.list_by_user(session, user_id)
+        except DAOError as e:
             logger.warning("slot of disabled user not suspended, user_id=%d, error=%s", user_id, type(e).__name__)
+            return
+        for slot in slots:
+            try:
+                await self._registry.stop(slot.id)
+                if _is_suspendable(slot):
+                    await self.suspend(slot.id)
+            except (SlotOperationError, InvalidInputError, DAOError) as e:
+                logger.warning("slot of disabled user not suspended, user_id=%d, error=%s", user_id, type(e).__name__)
 
     async def on_owner_transferred(self, from_user_id: int, to_user_id: int) -> None:
         """在后台按新角色重写双方槽位的出口配置：原 owner 的 ``allow_private=1`` 不能继续有效。
@@ -616,7 +704,7 @@ class SlotService:
             slot = await self._load(slot_id)
             if slot is None or slot.user_id is None or not _is_suspendable(slot):
                 raise InvalidInputError("slot cannot be suspended")
-            await self._registry.stop(slot.user_id)
+            await self._registry.stop(slot_id)
             try:
                 async with self._step(slot_id, SlotStep.STOP_INSTANCE):
                     gateway = await self._gateways.for_slot(slot_id)
@@ -624,7 +712,7 @@ class SlotService:
                     await gateway.stop_instance(SLOT_INSTANCE_NAME)
             except SlotOperationError as e:
                 self._log_failure(e)
-                await self._registry.start(slot.user_id)
+                await self._registry.start(slot_id)
                 raise
             now = self._clock()
             async with self._session_factory() as session:
@@ -671,7 +759,7 @@ class SlotService:
             if slot.user_id is not None:
                 await qq_slot_dao.delete_request(session, slot.user_id)
             await session.commit()
-        await self._stop_runtime_of(slot_id)
+        await self._registry.stop(slot_id)
         self._spawn_release(slot_id, reason)
 
     async def assign(self, slot_id: int, user_id: int) -> None:
@@ -755,19 +843,26 @@ class SlotService:
             await session.commit()
         self._spawn(lambda: self._continue_after_fault(slot_id, SlotFault(slot.fault)), f"slot-retry-{slot_id}")
 
-    async def slot_meta(self, user_ids: Collection[int]) -> dict[int, UserSlotMeta]:
-        """这些用户的槽位元数据；没有槽位的用户也在结果里，``has_slot`` 为假。
+    async def slot_metas(self, user_ids: Collection[int]) -> dict[int, tuple[UserSlotMeta, ...]]:
+        """这些用户各自全部槽位的元数据，按位置升序；没有槽位的用户也在结果里，对应空元组。
 
         Raises:
             DAOError: 读库失败。
         """
         async with self._session_factory() as session:
-            rows = await qq_slot_dao.slot_meta_by_users(session, user_ids)
-        result = dict.fromkeys(user_ids, UserSlotMeta())
-        for user_id, row in rows.items():
-            fault = None if row.fault is None else SlotFault(row.fault)
-            result[user_id] = UserSlotMeta(True, row.slot_id, SlotState(row.state), fault, row.qq_last_online_at)
-        return result
+            rows = await qq_slot_dao.list_slot_meta(session, user_ids)
+        return {user_id: tuple(_to_meta(row) for row in rows.get(user_id, ())) for user_id in user_ids}
+
+    async def slot_meta(self, user_ids: Collection[int]) -> dict[int, UserSlotMeta]:
+        """这些用户各自位置最小的槽位的元数据；没有槽位的用户也在结果里，``has_slot`` 为假。
+
+        只够「一个账号一个槽位」用，是迁到 ``slot_metas`` 之前的过渡，没有调用方之后删除。
+
+        Raises:
+            DAOError: 读库失败。
+        """
+        metas = await self.slot_metas(user_ids)
+        return {user_id: slots[0] if slots else UserSlotMeta() for user_id, slots in metas.items()}
 
     # ---------- 后台任务 ----------
 
@@ -922,7 +1017,7 @@ class SlotService:
     async def _start_runtime(self, slot_id: int, user_id: int) -> None:
         """启动运行时；失败只记日志，槽位本身已就绪，由 ``reconcile`` 补建。"""
         try:
-            await self._registry.start(user_id)
+            await self._registry.start(slot_id)
         except (ServiceError, DAOError):
             logger.exception("tenant runtime failed to start, user_id=%d, slot_id=%d", user_id, slot_id)
 
@@ -959,7 +1054,7 @@ class SlotService:
             is_current = slot is not None and slot.state == SlotState.RECLAIMING and slot.fault is None
             if slot is None or not is_current or not _is_reclaimable(slot):
                 return
-            await self._stop_runtime_of(slot_id)
+            await self._registry.stop(slot_id)
             try:
                 await self._clean(slot)
             except SlotOperationError as e:
@@ -1034,22 +1129,6 @@ class SlotService:
         except SlotOperationError as e:
             self._log_failure(e)
 
-    async def _stop_runtime_of(self, slot_id: int) -> None:
-        """停掉连着这个槽位的运行时；占用者的账号已被删除、槽位行上查不到是谁时也能找到。"""
-        user_ids: list[int] = []
-
-        async def collect(runtime: TenantRuntime) -> None:
-            if runtime.slot_id == slot_id:
-                user_ids.append(runtime.user_id)
-
-        await self._registry.for_each_running(collect, job_name="find_slot_runtime")
-        slot = await self._load(slot_id)
-        if slot is not None and slot.user_id is not None:
-            # 正在启动、还没登记的运行时上面找不到；stop 会等它启动完再停
-            user_ids.append(slot.user_id)
-        for user_id in dict.fromkeys(user_ids):
-            await self._registry.stop(user_id)
-
     # ---------- 不活跃与收敛 ----------
 
     async def _warn_reclaim(self, slot: QqSlot, user: AppUser, reclaim_days: int, now: int) -> bool:
@@ -1112,7 +1191,7 @@ class SlotService:
         elif slot.state == SlotState.ASSIGNED and slot.user_id is not None:
             if is_user_disabled and _is_suspendable(slot):
                 await self.suspend(slot.id)
-            elif not is_user_disabled and self._registry.get(slot.user_id) is None:
+            elif not is_user_disabled and self._registry.get(slot.id) is None:
                 await self._restore_runtime(slot.id, slot.user_id)
 
     async def _restore_runtime(self, slot_id: int, user_id: int) -> None:
@@ -1124,7 +1203,7 @@ class SlotService:
             slot = await self._load(slot_id)
             if slot is None or slot.user_id != user_id or slot.state != SlotState.ASSIGNED or slot.fault is not None:
                 return
-            await self._registry.start(user_id)
+            await self._registry.start(slot_id)
 
     async def _converge_instance(self, slot_id: int) -> None:
         """核对一个槽位的实例；槽位正在被别的流程处理时跳过。"""
@@ -1160,7 +1239,7 @@ class SlotService:
         if occupant is None or occupant.status != UserStatus.ACTIVE:
             return
         if slot.has_egress:
-            status = await self._egress.sidecar_status(slot.user_id)
+            status = await self._egress.sidecar_status(slot.user_id, slot.ordinal)
             if status is None or status.is_stale(self._clock()):
                 logger.info("instance stays stopped until the sidecar is up, slot_id=%d", slot.id)
                 return
@@ -1175,7 +1254,7 @@ class SlotService:
             if slot is None or slot.user_id is not None or not await self._begin_release(session, slot, None):
                 return
             await session.commit()
-        await self._stop_runtime_of(slot_id)
+        await self._registry.stop(slot_id)
         self._spawn_release(slot_id, None)
 
     async def _stop_unprotected(self, slot_id: int) -> None:
@@ -1183,7 +1262,7 @@ class SlotService:
         async with self._gateways.slot_lock(slot_id):
             slot = await self._load(slot_id)
             if slot is not None and slot.fault == SlotFault.EGRESS_REMOVED:
-                await self._stop_runtime_of(slot_id)
+                await self._registry.stop(slot_id)
                 await self._stop_quietly(slot_id)
 
     async def _continue_after_fault(self, slot_id: int, fault: SlotFault) -> None:
@@ -1263,6 +1342,18 @@ class SlotService:
             detail["step"] = step.value
         await self._audit.record_in(session, AuditAction.SLOT_FAULT, target_user_id=slot.user_id, detail=detail)
         logger.warning("slot marked faulty, slot_id=%d, fault=%s", slot.id, fault.value)
+
+
+async def _find_slot(session: AsyncSession, user_id: int, ordinal: int | None) -> QqSlot | None:
+    """用户在这个位置上的槽位；没有指明位置时取位置最小的。"""
+    if ordinal is None:
+        return await qq_slot_dao.get_by_user(session, user_id)
+    return await qq_slot_dao.get_by_ordinal(session, user_id, ordinal)
+
+
+def _to_meta(row: qq_slot_dao.SlotMetaRow) -> UserSlotMeta:
+    fault = None if row.fault is None else SlotFault(row.fault)
+    return UserSlotMeta(True, row.slot_id, SlotState(row.state), fault, row.qq_last_online_at, row.ordinal)
 
 
 def _is_free(slot: QqSlot) -> bool:

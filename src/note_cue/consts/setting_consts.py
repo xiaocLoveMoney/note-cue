@@ -28,6 +28,8 @@ class UserSettingKey(StrEnum):
     CALENDAR_SHOW_IGNORED = "calendar_show_ignored"
     PROXY_URL = "proxy_url"
     """出口代理的完整地址（可能带账号口令），密文。"""
+    LLBOT_AUTH_TOKEN = "llbot_auth_token"
+    """LLBot Auth Token，密文；一个账号一份，名下全部槽位共用。"""
 
 
 class SystemSettingKey(StrEnum):
@@ -51,10 +53,18 @@ class SystemSettingKey(StrEnum):
     """槽位多少天没人用就暂停；0 表示关闭。"""
     SLOT_RECLAIM_DAYS = "slot_reclaim_days"
     """槽位暂停多少天后回收；0 表示关闭。"""
+    HOSTED_SLOTS_ENABLED = "hosted_slots_enabled"
+    """允许用户申请托管槽位；没保存过时关闭。节点模式忽略它。"""
 
 
 USER_SECRET_SETTING_KEYS = frozenset(
-    {UserSettingKey.LLM_KEY, UserSettingKey.SMTP_AUTH_CODE, UserSettingKey.BARK_KEY, UserSettingKey.PROXY_URL}
+    {
+        UserSettingKey.LLM_KEY,
+        UserSettingKey.SMTP_AUTH_CODE,
+        UserSettingKey.BARK_KEY,
+        UserSettingKey.PROXY_URL,
+        UserSettingKey.LLBOT_AUTH_TOKEN,
+    }
 )
 """这些个人设置项用 ``SecretBox.for_user`` 加密后入库，页面上从不回显。"""
 SYSTEM_SECRET_SETTING_KEYS = frozenset({SystemSettingKey.SYSTEM_SMTP_AUTH_CODE})

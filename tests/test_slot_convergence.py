@@ -23,7 +23,7 @@ from note_cue.manager.slot_manifest import SlotSpec, legacy_slot_spec
 from note_cue.model.orm import AppUser, QqSlot
 from note_cue.service import slot_egress_service, slot_service
 from note_cue.service.slot_service import SlotBusyError, SlotOccupantChangedError, SlotOperationError
-from tests.fakes_llbot import PROTOCOL_DATA_DIR, bind_legacy_slot
+from tests.fakes_llbot import PROTOCOL_DATA_DIR, bind_legacy_slot, runtime_of
 
 INSTANCE = "/api/manager/instances/default"
 START, STOP = f"POST {INSTANCE}/start", f"POST {INSTANCE}/stop"
@@ -382,17 +382,17 @@ async def test_reconcile_during_suspend_leaves_no_runtime(slot_env, make_slot_us
     stop = gateway.stop_instance
 
     async def stop_while_reconciling(name: str):
-        assert context.tenants.get(user.id) is None
+        assert runtime_of(context, user.id) is None
         await context.slots.reconcile()
         return await stop(name)
 
     monkeypatch.setattr(gateway, "stop_instance", stop_while_reconciling)
     await context.slots.suspend(1)
-    assert (await _slot(context)).state == SlotState.SUSPENDED and context.tenants.get(user.id) is None
+    assert (await _slot(context)).state == SlotState.SUSPENDED and runtime_of(context, user.id) is None
 
 
 async def test_missing_runtime_is_still_restored(slot_env, make_slot_user) -> None:
     context = await slot_env(1).open_context()
     user = await make_slot_user(context, 1, username="alice")
     await context.slots.reconcile()
-    assert context.tenants.get(user.id) is not None
+    assert runtime_of(context, user.id) is not None

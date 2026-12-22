@@ -1,20 +1,20 @@
 """audit_log 表数据访问：只增不改不删。"""
 
 from dataclasses import dataclass
+from enum import StrEnum
 
 from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from note_cue.consts.auth_consts import AuditAction
 from note_cue.dao.errors import wrap_dao_errors
-from note_cue.model.orm import AuditLog
+from note_cue.model.account_orm import AuditLog
 
 
 @dataclass(frozen=True, slots=True)
 class AuditQuery:
     """审计日志查询条件（Query 对象）。分页参数由 Web 层校验上限。"""
 
-    action: AuditAction | None
+    action: StrEnum | None
     actor_name: str
     """按操作者用户名快照精确匹配（不区分大小写）；空串表示不限。"""
     target_name: str
@@ -32,7 +32,7 @@ async def insert_log(session: AsyncSession, log: AuditLog) -> None:
 def _filters(query: AuditQuery) -> list[ColumnElement[bool]]:
     conditions: list[ColumnElement[bool]] = []
     if query.action is not None:
-        conditions.append(AuditLog.action == query.action)
+        conditions.append(AuditLog.action == query.action.value)
     if query.actor_name:
         conditions.append(func.lower(AuditLog.actor_name) == query.actor_name.lower())
     if query.target_name:

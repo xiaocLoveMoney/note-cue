@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from note_cue.consts.setting_consts import SystemSettingKey
 from note_cue.dao.dialect import upsert_insert
 from note_cue.dao.errors import wrap_dao_errors
-from note_cue.model.orm import AppSetting
+from note_cue.model.account_orm import AppSetting
 
 
 @wrap_dao_errors

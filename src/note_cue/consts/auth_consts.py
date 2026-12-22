@@ -126,6 +126,15 @@ class AuthTokenPurpose(StrEnum):
     ADMIN_RESET = "admin_reset"
 
 
+class AccountReleaseReason(StrEnum):
+    """账号名下的资源（前台是 QQ 槽位）被释放的原因（进审计）。"""
+
+    ACCOUNT_DELETED = "account_deleted"
+    USER_DELETED = "user_deleted"
+    ADMIN = "admin"
+    INACTIVE = "inactive"
+
+
 class AuditAction(StrEnum):
     """审计动作。"""
 

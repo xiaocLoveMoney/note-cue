@@ -3,6 +3,7 @@
 import math
 from enum import StrEnum
 
+from note_cue.consts.auth_consts import AccountReleaseReason
 from note_cue.consts.time_consts import MILLIS_PER_DAY, MILLIS_PER_SECOND
 from note_cue.consts.web_consts import SESSION_MAX_AGE_SECONDS
 
@@ -46,15 +47,6 @@ class SlotStep(StrEnum):
     STOP_INSTANCE = "stop_instance"
 
 
-class SlotReleaseReason(StrEnum):
-    """槽位被释放的原因（进审计）。"""
-
-    ACCOUNT_DELETED = "account_deleted"
-    USER_DELETED = "user_deleted"
-    ADMIN = "admin"
-    INACTIVE = "inactive"
-
-
 class SlotRequestOutcome(StrEnum):
     """用户点「开通」的结果。"""
 
@@ -87,6 +79,9 @@ class SidecarState(StrEnum):
     FIREWALL_ERROR = "firewall_error"
 
 
+SlotReleaseReason = AccountReleaseReason
+"""槽位被释放的原因（进审计）；与账号服务共用同一个枚举，这里保留原来的名字。"""
+
 LEGACY_SLOT_ID = 0
 """owner 原有的 llbot：地址来自环境变量，不出现在清单里，永不回收、不参与分配。"""
 LEGACY_SLOT_SERVICE = "llbot"
@@ -99,6 +94,15 @@ MAX_SLOT_SERVICE_LENGTH = 64
 MAX_SLOT_URL_LENGTH = 255
 MAX_SLOT_PATH_LENGTH = 255
 SLOT_INSTANCE_NAME = "default"
+
+MIN_SLOT_ORDINAL = 1
+MAX_ACCOUNT_SLOTS = 3
+"""一个账号最多占几个槽位（位置 1 到 3）；配额 ``QuotaKey.SLOT_LIMIT`` 的上限也是它。"""
+ACCOUNT_SLOT_LIMIT_CAP = 1
+"""多 QQ 功能的总闸：账号槽位数的生效值不超过它。各部分都合入之后由收尾会话改成 ``MAX_ACCOUNT_SLOTS``。"""
+NODE_MODE_ENV_VAR = "NODE_MODE"
+NODE_SLOT_LIMIT = 3
+"""节点模式（``NODE_MODE=true``）下整台服务器的槽位总数上限，不管归谁；与每个账号的上限同时生效。"""
 
 SLOT_ONEBOT_WS_HOST = "0.0.0.0"  # noqa: S104 -- 容器内的监听地址，端口不对外发布
 SLOT_ONEBOT_WS_PORT = 3001
@@ -141,3 +145,7 @@ SLOT_CONVERGE_CONCURRENCY = 8
 SLOT_RECONCILE_MINUTES = 10
 SLOT_INACTIVITY_HOUR = 4
 SLOT_REQUEST_COOLDOWN_SECONDS = 10
+DEFAULT_HOSTED_SLOTS_ENABLED = False
+"""没保存过时是否允许用户申请托管槽位。"""
+QQ_GROUP_REFRESH_MINUTES = 60
+"""长期不断线时，隔多久重新取一次群列表。"""

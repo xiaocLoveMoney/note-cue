@@ -1,0 +1,21 @@
+{# 服务器详情（骨架）。变量：node (Node)、owner (AppUser)。只显示登记信息；不输出令牌摘要。 #}
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% import "admin/_admin.html" as admin with context %}
+{% block title %}{{ node.name }} · 全部服务器 · note-cue 管理后台{% endblock %}
+{% block styles %}<link rel="stylesheet" href="/static/css/admin.css">{% endblock %}
+{% block content %}
+{{ admin.header(node.name) }}
+<p><a class="link admin-back" href="/admin/nodes">{{ icon('arrow-left') }} 返回全部服务器</a></p>
+<section class="admin-card">
+  <header class="admin-card-head"><h2 class="admin-card-title">登记信息</h2>{{ admin.node_state(node) }}</header>
+  <dl class="admin-meta">
+    <dt>编号</dt><dd class="mono">{{ node.public_id }}</dd>
+    <dt>主人</dt><dd><a class="link mono" href="/admin/users/{{ owner.id }}">{{ owner.username }}</a></dd>
+    <dt>架构</dt><dd class="mono">{{ node.arch or '—' }}</dd>
+    <dt>创建时间</dt><dd class="numeric">{{ node.gmt_create | display_time }}</dd>
+    <dt>登记时间</dt><dd class="numeric">{{ node.registered_at | display_time }}</dd>
+    {% if node.revoked_at %}<dt>吊销时间</dt><dd class="numeric">{{ node.revoked_at | display_time }}</dd>{% endif %}
+  </dl>
+</section>
+{% endblock %}

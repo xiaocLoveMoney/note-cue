@@ -11,16 +11,6 @@ from typing import Annotated
 from fastapi import APIRouter, BackgroundTasks, Depends, Form, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
-from note_cue.api.deps import get_context
-from note_cue.api.render import (
-    HTTP_BAD_REQUEST,
-    HTTP_FORBIDDEN,
-    HTTP_TOO_MANY_REQUESTS,
-    HTTP_UNAUTHORIZED,
-    CsrfField,
-    redirect,
-    render_page,
-)
 from note_cue.api.security import (
     CurrentUserDep,
     LoginRateLimiter,
@@ -31,6 +21,16 @@ from note_cue.api.security import (
     start_session,
     verify_csrf,
 )
+from note_cue.api.web_common import (
+    HTTP_BAD_REQUEST,
+    HTTP_FORBIDDEN,
+    HTTP_TOO_MANY_REQUESTS,
+    HTTP_UNAUTHORIZED,
+    CsrfField,
+    redirect,
+    render_page,
+)
+from note_cue.api.web_context import get_account_context
 from note_cue.clock import now_millis
 from note_cue.consts.auth_consts import (
     FORGOT_ACCOUNT_MAX_PER_HOUR,
@@ -185,12 +185,12 @@ async def login_page(request: Request, notice: LoginNotice | None = None) -> Res
     """登录页；已登录时直接进首页。"""
     if await current_user(request) is not None:
         return redirect(HOME_PATH)
-    is_open = await get_context(request).auth.is_registration_open()
+    is_open = await get_account_context(request).auth.is_registration_open()
     return await render_page(request, "login.html", {"notice": notice, "is_registration_open": is_open})
 
 
 async def _login_error(request: Request, message: str, status_code: int, identifier: str = "") -> HTMLResponse:
-    is_open = await get_context(request).auth.is_registration_open()
+    is_open = await get_account_context(request).auth.is_registration_open()
     values = {"error": message, "identifier": identifier, "is_registration_open": is_open}
     return await render_page(request, "login.html", values, status_code)
 
@@ -204,7 +204,7 @@ async def login(request: Request, csrf: CsrfField, identifier: IdentifierField, 
     """
     verify_csrf(request, csrf)
     ip = client_key(request)
-    auth = get_context(request).auth
+    auth = get_account_context(request).auth
     account_key = await auth.login_lock_key(identifier)
     account_ip_key = LOGIN_ACCOUNT_IP_KEY.format(account=account_key, ip=ip)
     is_locked = login_limiter.is_locked(ip) or login_account_limiter.is_locked(account_ip_key)
@@ -250,7 +250,7 @@ async def login_totp(request: Request, csrf: CsrfField, code: CodeField) -> Resp
     if is_totp_locked(ip, user_id):
         values = {"error": LOGIN_LOCKED_MESSAGE}
         return await render_page(request, "auth/totp.html", values, HTTP_TOO_MANY_REQUESTS)
-    user = await get_context(request).auth.verify_login_totp(user_id, code, request)
+    user = await get_account_context(request).auth.verify_login_totp(user_id, code, request)
     if user is None:
         record_totp_failure(ip, user_id)
         return await render_page(request, "auth/totp.html", {"error": TOTP_INVALID_MESSAGE}, HTTP_UNAUTHORIZED)
@@ -262,7 +262,7 @@ async def login_totp(request: Request, csrf: CsrfField, code: CodeField) -> Resp
 async def logout(request: Request, csrf: CsrfField, user: CurrentUserDep) -> RedirectResponse:
     """退出登录：当前用户的会话版本号加一，登出前复制走的 Cookie 也一并失效（所有设备都需要重新登录）。"""
     verify_csrf(request, csrf)
-    await get_context(request).auth.logout(user, request)
+    await get_account_context(request).auth.logout(user, request)
     request.session.clear()
     return redirect(LOGIN_PATH)
 
@@ -275,7 +275,7 @@ async def register_page(request: Request) -> Response:
     """注册页（邀请码必填，注册后等待审核）；已登录时直接进首页。"""
     if await current_user(request) is not None:
         return redirect(HOME_PATH)
-    is_open = await get_context(request).auth.is_registration_open()
+    is_open = await get_account_context(request).auth.is_registration_open()
     return await render_page(request, "auth/register.html", {"is_registration_open": is_open, "form": {}})
 
 
@@ -293,7 +293,7 @@ async def register(
 ) -> Response:
     """提交注册：校验格式与频控后消耗邀请码、建待审核账号；配了系统 SMTP 时在响应之后发验证邮件。"""
     verify_csrf(request, csrf)
-    auth = get_context(request).auth
+    auth = get_account_context(request).auth
     form = RegistrationInput(
         invite_code=invite_code.strip(),
         username=username.strip().lower(),
@@ -328,7 +328,7 @@ async def register(
 @router.get("/verify-email", response_class=HTMLResponse)
 async def verify_email(request: Request, token: TokenQuery = "") -> HTMLResponse:
     """邮件里的验证链接：令牌一次性，48 小时内有效。"""
-    if await get_context(request).auth.verify_email(token, request):
+    if await get_account_context(request).auth.verify_email(token, request):
         return await _render_notice(request, "邮箱已验证", "感谢确认，你的邮箱已验证。", NoticeKind.SUCCESS)
     return await _render_notice(
         request,
@@ -345,7 +345,7 @@ async def verify_email(request: Request, token: TokenQuery = "") -> HTMLResponse
 @router.get("/forgot-password", response_class=HTMLResponse)
 async def forgot_page(request: Request) -> HTMLResponse:
     """找回口令页；没配系统 SMTP 时提示联系管理员重置。"""
-    is_available = await get_context(request).auth.is_mail_available()
+    is_available = await get_account_context(request).auth.is_mail_available()
     return await render_page(request, "auth/forgot.html", {"is_available": is_available})
 
 
@@ -356,7 +356,7 @@ async def forgot(
     """申请找回：无论账号是否存在都显示同一句话。查账号、发令牌、写审计、发信全部放在响应之后的后台任务里，
     响应耗时与账号是否存在无关。"""
     verify_csrf(request, csrf)
-    auth = get_context(request).auth
+    auth = get_account_context(request).auth
     is_available = await auth.is_mail_available()
     if not forgot_ip_limiter.try_acquire(client_key(request)):
         values = {"is_available": is_available, "error": FORGOT_LIMITED_MESSAGE}
@@ -370,7 +370,7 @@ async def forgot(
 @router.get("/reset-password", response_class=HTMLResponse)
 async def reset_page(request: Request, token: TokenQuery = "") -> HTMLResponse:
     """重置口令页（自助找回邮件或管理员生成的链接）；令牌无效时提示重新申请。"""
-    if not await get_context(request).auth.is_reset_token_valid(token):
+    if not await get_account_context(request).auth.is_reset_token_valid(token):
         return await _render_notice(
             request,
             "链接无效",
@@ -395,7 +395,7 @@ async def reset(
     problem = new_plain_problem(plain, confirm)
     if problem:
         return await render_page(request, "auth/reset.html", {"token": token, "error": problem}, HTTP_BAD_REQUEST)
-    if not await get_context(request).auth.reset_password(token, plain, request):
+    if not await get_account_context(request).auth.reset_password(token, plain, request):
         return await _render_notice(
             request,
             "链接无效",

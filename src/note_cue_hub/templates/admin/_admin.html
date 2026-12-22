@@ -1,0 +1,84 @@
+{# 管理页共用：文案、徽章、页头、提示条、二次验证字段。导入时带上下文：
+   {% import "admin/_admin.html" as admin with context %}
+   角色与账号状态的文案用过滤器 label；这里只放管理页自己的。 #}
+{% from "_icons.html" import icon %}
+{% set INVITE_STATES = {'active': ('可用', 'success'), 'used_up': ('已用完', 'secondary'), 'expired': ('已过期', 'outline'), 'revoked': ('已吊销', 'destructive')} %}
+{% set SECRET_SOURCES = {'dashboard': ('已在本页设置', 'success'), 'env': ('来自 .env.hub', 'secondary'), 'unset': ('未设置', 'outline'), 'unreadable': ('无法解密，请重填', 'destructive')} %}
+{% set SMTP_SECURITIES = {'ssl': 'SSL（通常 465 端口）', 'starttls': 'STARTTLS（通常 587 端口）', 'plain': '不加密（仅本机调试）'} %}
+{% set ACTION_LABELS = {
+  'login.success': '登录成功', 'login.failure': '登录失败', 'login.totp_failure': '验证码错误', 'logout': '退出登录',
+  'register': '注册', 'email.verify': '验证邮箱', 'password.change': '修改口令', 'password.reset_request': '申请找回口令',
+  'password.reset': '重置口令', 'totp.enable': '开启二步验证', 'totp.disable': '关闭二步验证', 'account.export': '导出数据',
+  'account.delete': '注销账号', 'user.approve': '审批通过', 'user.reject': '拒绝注册', 'user.disable': '禁用账号',
+  'user.enable': '启用账号', 'user.reset_link': '发起口令重置', 'user.force_logout': '强制下线', 'user.role_change': '修改角色',
+  'user.delete': '删除账号', 'owner.transfer': '转让所有者', 'invite.create': '生成邀请码', 'invite.revoke': '吊销邀请码',
+  'system.settings_update': '修改系统设置',
+} %}
+{% set NOTICES = {
+  'approved': ('success', '已审批通过', '已给对方发出审批结果邮件。'),
+  'approved_mail_skipped': ('warning', '已审批通过，但通知邮件没有发出', '系统发件服务器没配置或发送失败，请自己告诉对方。'),
+  'rejected': ('success', '已拒绝', '已给对方发出审批结果邮件。'),
+  'rejected_mail_skipped': ('warning', '已拒绝，但通知邮件没有发出', '系统发件服务器没配置或发送失败，请自己告诉对方。'),
+  'disabled': ('success', '已禁用', '对方已经下线，名下服务器的登记同时吊销；服务器本身继续运行，但收不到推荐的新版本。'),
+  'enabled': ('success', '已启用', '对方可以重新登录。禁用时吊销的服务器登记不会恢复，需要对方重新接入。'),
+  'logged_out': ('success', '已强制下线', '对方所有设备上的登录都已失效。'),
+  'role_changed': ('success', '角色已修改', '对方需要重新登录，新角色才会生效。'),
+  'deleted': ('success', '账号已删除', '账号资料与名下服务器的登记已删除，审计记录保留。'),
+  'owner_transferred': ('success', '所有者已转让', '你现在是管理员。'),
+  'state_conflict': ('warning', '没有执行', '账号当前的状态或角色不允许这个操作，可能已被别人处理过。'),
+  'reauth_failed': ('destructive', '验证没通过', '当前口令或验证码不正确，没有执行任何操作。'),
+  'reauth_locked': ('destructive', '验证失败次数过多', '请稍后再试。'),
+  'reset_link_mailed': ('success', '重置链接已发送', '链接已发到对方的注册邮箱，24 小时内有效、只能用一次；你看不到链接内容。'),
+  'reset_mail_failed': ('destructive', '重置邮件没有发出', '这次生成的链接已作废，请检查系统发件服务器后重试。'),
+  'reset_mail_unavailable': ('warning', '没有发送', '系统发件服务器或站点地址没有配置，请联系所有者。'),
+  'invite_revoked': ('success', '邀请码已吊销', '之后不能再用它注册。'),
+  'invite_limit': ('warning', '可用的邀请码太多', '你手里还能用的邀请码已达上限，请先吊销不用的，或等它们用完、过期。'),
+  'invalid': ('destructive', '内容不合法，没有保存', '请检查填写的内容。'),
+  'saved': ('success', '已保存', '新的设置立即生效。'),
+  'smtp_test_sent': ('success', '测试邮件已发出', '已发到你自己的邮箱，请确认是否收到。'),
+  'smtp_test_skipped': ('warning', '没有发送', '需要先填好发件服务器与发件账号。'),
+  'smtp_test_failed': ('destructive', '测试邮件发送失败', '请检查服务器、端口、加密方式与授权码。'),
+  'rate_limited': ('warning', '操作太频繁', '发信测试每小时有次数上限，请稍后再试。'),
+} %}
+
+{# pair 是上面字典里的（文案, 徽章样式）。 #}
+{% macro pair_badge(pair) -%}
+<span class="pk-badge" data-variant="{{ pair[1] }}">{{ pair[0] }}</span>
+{%- endmacro %}
+
+{# 服务器的登记状态：令牌被撤下后 revoked_at 有值；重新登记时会清空。 #}
+{% macro node_state(node) -%}
+{% if node.revoked_at %}{{ pair_badge(('已吊销', 'destructive')) }}{% elif node.registered_at %}{{ pair_badge(('已登记', 'success')) }}{% else %}{{ pair_badge(('未登记', 'outline')) }}{% endif %}
+{%- endmacro %}
+
+{% macro header(title, hint='') -%}
+<header class="page-header">
+  <div class="page-heading">
+    <h1 class="page-title">{{ title }}</h1>
+    {% if hint %}<p class="page-subtitle">{{ hint }}</p>{% endif %}
+  </div>
+</header>
+{%- endmacro %}
+
+{% macro notice_bar(notice) -%}
+{% if notice and notice in NOTICES %}
+{% set variant, title, text = NOTICES[notice] %}
+<div class="pk-alert admin-notice" data-variant="{{ variant }}" role="status">
+  {{ icon('check' if variant == 'success' else 'alert') }}
+  <div class="pk-alert-title">{{ title }}</div>
+  <div class="pk-alert-description">{{ text }}</div>
+</div>
+{% endif %}
+{%- endmacro %}
+
+{# 敏感动作的二次验证：当前口令；操作者开了二步验证时再要验证码或恢复码。 #}
+{% macro reauth_fields(prefix) -%}
+<div class="admin-stack">
+  <label class="pk-label" for="{{ prefix }}-current">当前口令</label>
+  <input class="pk-input" id="{{ prefix }}-current" type="password" name="current_password" maxlength="{{ form_limits.password }}" autocomplete="current-password" required>
+  {% if current_user.is_totp_enabled %}
+  <label class="pk-label" for="{{ prefix }}-totp">验证码或恢复码</label>
+  <input class="pk-input mono" id="{{ prefix }}-totp" name="totp_code" maxlength="{{ form_limits.totp_code }}" autocomplete="one-time-code" required>
+  {% endif %}
+</div>
+{%- endmacro %}

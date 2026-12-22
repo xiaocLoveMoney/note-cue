@@ -26,7 +26,7 @@ from note_cue.consts.llbot_consts import (
     LlbotInstancePhase,
     WebuiAuthReason,
 )
-from note_cue.consts.slot_consts import LEGACY_SLOT_ID, SlotState
+from note_cue.consts.slot_consts import LEGACY_SLOT_ID, MIN_SLOT_ORDINAL, SlotState
 from note_cue.consts.time_consts import MILLIS_PER_MINUTE
 from note_cue.dao import qq_slot_dao
 from note_cue.manager.slot_manifest import legacy_slot_spec
@@ -419,10 +419,23 @@ async def bind_legacy_slot(context: AppContext, user_id: int) -> TenantRuntime:
         await qq_slot_dao.insert_legacy_slot(session, legacy_slot_spec(context.settings), None, now)
         slot = await session.get(QqSlot, LEGACY_SLOT_ID)
         slot.user_id = user_id
+        slot.ordinal = MIN_SLOT_ORDINAL
         slot.state = SlotState.ASSIGNED
         slot.assigned_at = now
         await session.commit()
-    runtime = await context.tenants.start(user_id)
+    runtime = await context.tenants.start(LEGACY_SLOT_ID)
     if runtime is None:
         raise AssertionError("slot 0 is not runnable")
     return runtime
+
+
+def runtime_of(context: AppContext, user_id: int) -> TenantRuntime | None:
+    """用户位置最小的运行时；没有返回 None。"""
+    return next(iter(context.tenants.for_user(user_id)), None)
+
+
+async def start_runtime_of(context: AppContext, user_id: int) -> TenantRuntime | None:
+    """（重新）启动用户位置最小的槽位的运行时；用户没有槽位时返回 None。"""
+    async with context.session_factory() as session:
+        slots = await qq_slot_dao.list_by_user(session, user_id)
+    return await context.tenants.start(slots[0].id) if slots else None

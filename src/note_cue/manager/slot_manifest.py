@@ -79,19 +79,20 @@ def legacy_slot_spec(settings: Settings) -> SlotSpec:
     )
 
 
-def load_manifest(path: Path, *, data_root: Path, egress_root: Path) -> list[SlotSpec]:
+def load_manifest(path: Path, *, data_root: Path, egress_root: Path, max_slots: int | None = None) -> list[SlotSpec]:
     """读取并校验槽位清单（阻塞读文件，只在启动时调用一次）。
 
     Args:
         path: 清单路径。
         data_root: 各槽位的 ``data_dir`` 必须是它下面以编号命名的目录。
         egress_root: 各槽位的 ``egress_dir`` 必须是它下面以编号命名的目录。
+        max_slots: 最多几个槽位，节点模式传 ``NODE_SLOT_LIMIT``；None 表示不限。
 
     Returns:
         按编号升序的槽位；不含 0 号。
 
     Raises:
-        ManifestError: 文件不存在、读不了、过大、不是合法 JSON，或任何一个字段不合规。
+        ManifestError: 文件不存在、读不了、过大、不是合法 JSON、槽位太多，或任何一个字段不合规。
     """
     document = _read_json(path)
     _check_keys(document, MANIFEST_KEYS, MANIFEST_KEYS, "manifest")
@@ -100,6 +101,8 @@ def load_manifest(path: Path, *, data_root: Path, egress_root: Path) -> list[Slo
     entries = document["slots"]
     if not isinstance(entries, list):
         raise ManifestError("manifest: 'slots' must be a list")
+    if max_slots is not None and len(entries) > max_slots:
+        raise ManifestError(f"manifest: at most {max_slots} slots are allowed in node mode, got {len(entries)}")
     specs: dict[int, SlotSpec] = {}
     services: set[str] = set()
     for index, entry in enumerate(entries):

@@ -4,7 +4,7 @@ from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from note_cue.dao.errors import wrap_dao_errors
-from note_cue.model.orm import InviteCode
+from note_cue.model.account_orm import InviteCode
 
 
 @wrap_dao_errors

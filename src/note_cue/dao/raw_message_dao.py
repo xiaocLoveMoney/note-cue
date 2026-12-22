@@ -1,6 +1,6 @@
 """raw_message 表数据访问（按用户隔离；唯一约束 ``(user_id, group_id, message_id)``）。"""
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from typing import Any
 
 from sqlalchemy import func, or_, select, update
@@ -10,7 +10,7 @@ from note_cue.consts.message_consts import PENDING_RESULTS
 from note_cue.consts.time_consts import MILLIS_PER_DAY
 from note_cue.dao.dialect import upsert_insert
 from note_cue.dao.errors import wrap_dao_errors
-from note_cue.model.orm import RawMessage
+from note_cue.model.orm import RawMessage, RawMessageQq, UserQq
 
 
 @wrap_dao_errors
@@ -27,6 +27,61 @@ async def insert_ignore_duplicate(session: AsyncSession, user_id: int, values: d
         .returning(RawMessage.id)
     )
     return (await session.execute(statement)).scalar_one_or_none()
+
+
+@wrap_dao_errors
+async def get_id(session: AsyncSession, user_id: int, group_id: int, message_id: str) -> int | None:
+    """该用户某条消息的行 id；重复到达、要给已有的行补来源时用。"""
+    return await session.scalar(
+        select(RawMessage.id).where(
+            RawMessage.user_id == user_id, RawMessage.group_id == group_id, RawMessage.message_id == message_id
+        )
+    )
+
+
+@wrap_dao_errors
+async def add_sources(session: AsyncSession, user_id: int, raw_message_id: int, user_qq_ids: Collection[int]) -> int:
+    """记下这条消息来自该用户的哪些 QQ，已记过的跳过（调用方负责提交）。
+
+    消息不属于该用户时什么也不做，别人的 QQ 一律忽略。
+
+    Returns:
+        新记下的来源数。
+    """
+    if not user_qq_ids:
+        return 0
+    owned = (
+        select(RawMessage.id, UserQq.id)
+        .join(UserQq, UserQq.user_id == RawMessage.user_id)
+        .where(RawMessage.user_id == user_id, RawMessage.id == raw_message_id, UserQq.id.in_(sorted(set(user_qq_ids))))
+    )
+    values = [
+        {"raw_message_id": message_id, "user_qq_id": user_qq_id}
+        for message_id, user_qq_id in await session.execute(owned)
+    ]
+    if not values:
+        return 0
+    result = await session.execute(upsert_insert(session, RawMessageQq).values(values).on_conflict_do_nothing())
+    return result.rowcount
+
+
+@wrap_dao_errors
+async def map_sources(
+    session: AsyncSession, user_id: int, raw_message_ids: Collection[int]
+) -> dict[int, tuple[int, ...]]:
+    """该用户这些消息各自来自哪些 QQ（账号内编号，升序）；没有来源记录的不在结果里。"""
+    if not raw_message_ids:
+        return {}
+    statement = (
+        select(RawMessageQq.raw_message_id, UserQq.seq)
+        .join(UserQq, UserQq.id == RawMessageQq.user_qq_id)
+        .where(UserQq.user_id == user_id, RawMessageQq.raw_message_id.in_(sorted(set(raw_message_ids))))
+        .order_by(RawMessageQq.raw_message_id, UserQq.seq)
+    )
+    sources: dict[int, list[int]] = {}
+    for raw_message_id, seq in await session.execute(statement):
+        sources.setdefault(raw_message_id, []).append(seq)
+    return {raw_message_id: tuple(seqs) for raw_message_id, seqs in sources.items()}
 
 
 @wrap_dao_errors

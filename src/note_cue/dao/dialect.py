@@ -3,6 +3,8 @@
 DAO 里需要这类语句时一律经这里构造，不在别处 import 某个方言的 ``insert``。
 """
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Any
 
 from sqlalchemy import ColumnElement, func
@@ -38,6 +40,20 @@ def upsert_insert(session: AsyncSession, table: Any) -> sqlite.Insert | postgres
     if name == POSTGRESQL_DIALECT:
         return postgresql.insert(table)
     raise UnsupportedDialectError(f"unsupported dialect: {name}")
+
+
+@asynccontextmanager
+async def conflict_savepoint(session: AsyncSession) -> AsyncIterator[None]:
+    """包住可能撞上唯一约束的单条语句：PostgreSQL 里语句失败会让整个事务作废，用保存点只退回这一条。
+
+    SQLite 不需要：写事务本身串行，条件写在语句里就不会再撞约束；而且驱动在保存点之前不发 ``BEGIN``，
+    释放保存点等于提交，反而会把调用方的事务提前拆开。
+    """
+    if dialect_name(session) != POSTGRESQL_DIALECT:
+        yield
+        return
+    async with session.begin_nested():
+        yield
 
 
 def least(session: AsyncSession, left: Any, right: Any) -> ColumnElement[Any]:

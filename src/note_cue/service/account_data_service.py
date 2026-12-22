@@ -4,22 +4,26 @@
 注销靠外键 ON DELETE CASCADE（``user_dao.delete_user``）删掉全部业务数据；owner 不可注销。
 """
 
-from dataclasses import dataclass
-from enum import StrEnum
 from typing import Any
 
 from starlette.requests import Request
 
 from note_cue.clock import now_millis
-from note_cue.consts.auth_consts import AuditAction, Role
-from note_cue.consts.slot_consts import SlotReleaseReason
+from note_cue.consts.auth_consts import AccountReleaseReason, AuditAction
 from note_cue.dao import feedback_dao, group_dao, item_dao, user_dao
 from note_cue.dao.database import SessionFactory
 from note_cue.manager.password_hasher import PasswordHasher
-from note_cue.model.orm import AppUser, Feedback, GroupInfo, NoticeItem
+from note_cue.model.orm import Feedback, GroupInfo, NoticeItem
+from note_cue.service.account_ports import (
+    AccountLifecycleHooks,
+    account_section,
+    delete_own_account,
+    verify_deletion,
+)
+from note_cue.service.account_ports import DeleteRequest as DeleteRequest
+from note_cue.service.account_ports import DeleteResult as DeleteResult
 from note_cue.service.audit_service import AuditActor, AuditService
 from note_cue.service.profile_service import ProfileService
-from note_cue.service.slot_service import SlotLifecycleHooks
 from note_cue.service.totp_service import TotpService
 
 EXPORT_FORMAT_VERSION = 1
@@ -55,46 +59,12 @@ EXPORT_FEEDBACK_FIELDS = ("id", "item_id", "verdict", "expected", "gmt_create")
 EXPORT_GROUP_FIELDS = ("group_id", "name", "note", "tier", "gmt_create", "gmt_modified")
 
 
-class DeleteResult(StrEnum):
-    """自助注销的结果。"""
-
-    DELETED = "deleted"
-    WRONG_CREDENTIAL = "wrong_credential"
-    """当前口令不对。"""
-    TOTP_INVALID = "totp_invalid"
-    """开了 TOTP 但验证码不对。"""
-    OWNER_FORBIDDEN = "owner_forbidden"
-
-
-@dataclass(frozen=True, slots=True)
-class DeleteRequest:
-    """注销表单：当前口令与（开了 TOTP 时的）验证码。"""
-
-    current: str
-    code: str
-
-
 def _pick(row: Any, fields: tuple[str, ...]) -> dict[str, Any]:
     return {name: getattr(row, name) for name in fields}
 
 
-def _account_section(user: AppUser) -> dict[str, Any]:
-    return {
-        "id": user.id,
-        "username": user.username,
-        "email": user.email,
-        "nickname": user.nickname,
-        "role": user.role,
-        "status": user.status,
-        "is_email_verified": user.is_email_verified,
-        "is_totp_enabled": user.totp_secret is not None,
-        "gmt_create": user.gmt_create,
-        "last_login_at": user.last_login_at,
-    }
-
-
 class AccountDataService:
-    """账号数据服务（单例）。"""
+    """事务前台的账号数据服务（单例），实现 ``AccountDataPort``。"""
 
     def __init__(
         self,
@@ -104,7 +74,7 @@ class AccountDataService:
         profiles: ProfileService,
         totp: TotpService,
         *,
-        slot_hooks: SlotLifecycleHooks | None = None,
+        account_hooks: AccountLifecycleHooks | None = None,
     ) -> None:
         """
         Args:
@@ -113,14 +83,14 @@ class AccountDataService:
             audit: 审计服务。
             profiles: 画像服务（导出画像）。
             totp: TOTP 服务（开了 TOTP 的账号注销时要验证码）。
-            slot_hooks: 注销时释放自己的 QQ 槽位；为空时跳过。
+            account_hooks: 注销时释放自己的 QQ 槽位；为空时跳过。
         """
         self._session_factory = session_factory
         self._hasher = hasher
         self._audit = audit
         self._profiles = profiles
         self._totp = totp
-        self._slot_hooks = slot_hooks
+        self._account_hooks = account_hooks
 
     async def export(self, actor: AuditActor, request: Request | None = None) -> dict[str, Any]:
         """导出该用户的数据（JSON 可序列化），并写审计 ``account.export``。
@@ -147,7 +117,7 @@ class AccountDataService:
         return {
             "format_version": EXPORT_FORMAT_VERSION,
             "exported_at": now_millis(),
-            "account": _account_section(user) if user is not None else {},
+            "account": account_section(user) if user is not None else {},
             "profile": profile.model_dump(mode="json"),
             "groups": [_pick(group, EXPORT_GROUP_FIELDS) for group in groups],
             "items": [_pick(item, EXPORT_ITEM_FIELDS) for item in items],
@@ -164,25 +134,9 @@ class AccountDataService:
         Raises:
             DAOError: 读写库失败。
         """
-        async with self._session_factory() as session:
-            user = await user_dao.get_user(session, actor.id)
-        if user is None:
-            await self._hasher.burn_async(form.current)
-            return DeleteResult.WRONG_CREDENTIAL
-        if user.role == Role.OWNER:
-            return DeleteResult.OWNER_FORBIDDEN
-        if not await self._hasher.verify_async(user.password_hash, form.current):
-            return DeleteResult.WRONG_CREDENTIAL
-        if user.totp_secret is not None and not await self._totp.verify(user.id, form.code):
-            return DeleteResult.TOTP_INVALID
-        if self._slot_hooks is not None:
-            await self._slot_hooks.release_for_user(actor.id, reason=SlotReleaseReason.ACCOUNT_DELETED)
-        async with self._session_factory() as session:
-            await self._audit.record_in(
-                session, AuditAction.ACCOUNT_DELETE, actor=actor, target_user_id=actor.id, request=request
-            )
-            if not await user_dao.delete_user(session, actor.id):
-                await session.rollback()
-                return DeleteResult.OWNER_FORBIDDEN
-            await session.commit()
-        return DeleteResult.DELETED
+        refused = await verify_deletion(self._session_factory, self._hasher, self._totp, actor.id, form)
+        if refused is not None:
+            return refused
+        if self._account_hooks is not None:
+            await self._account_hooks.release_for_user(actor.id, reason=AccountReleaseReason.ACCOUNT_DELETED)
+        return await delete_own_account(self._session_factory, self._audit, actor, request)

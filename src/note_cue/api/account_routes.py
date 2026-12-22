@@ -14,17 +14,6 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Form, Request
 from fastapi.responses import Response, StreamingResponse
 
 from note_cue.api.auth_routes import is_totp_locked, record_totp_failure
-from note_cue.api.deps import get_context
-from note_cue.api.render import (
-    HTTP_BAD_REQUEST,
-    HTTP_CONFLICT,
-    HTTP_FORBIDDEN,
-    HTTP_TOO_MANY_REQUESTS,
-    HTTP_UNAUTHORIZED,
-    CsrfField,
-    redirect,
-    render_page,
-)
 from note_cue.api.security import (
     CooldownLimiter,
     CurrentUser,
@@ -37,6 +26,17 @@ from note_cue.api.security import (
     start_session,
     verify_csrf,
 )
+from note_cue.api.web_common import (
+    HTTP_BAD_REQUEST,
+    HTTP_CONFLICT,
+    HTTP_FORBIDDEN,
+    HTTP_TOO_MANY_REQUESTS,
+    HTTP_UNAUTHORIZED,
+    CsrfField,
+    redirect,
+    render_page,
+)
+from note_cue.api.web_context import get_account_context
 from note_cue.consts.auth_consts import (
     MANAGEMENT_ROLES,
     MAX_EMAIL_LENGTH,
@@ -56,7 +56,7 @@ from note_cue.consts.web_consts import (
     LOGIN_PATH,
     NavKey,
 )
-from note_cue.service.account_data_service import DeleteRequest, DeleteResult
+from note_cue.service.account_ports import DeleteRequest, DeleteResult
 from note_cue.service.auth_service import MailResult, ProfileResult, email_problem, new_plain_problem
 from note_cue.service.totp_service import TotpAlreadyEnabledError
 
@@ -139,7 +139,7 @@ def _credential_key(user: CurrentUser) -> str:
 
 def _totp_setup(request: Request, user: CurrentUser) -> dict[str, str]:
     """开启 TOTP 的绑定信息：会话里已有未确认的密钥就沿用，否则生成新的。"""
-    totp = get_context(request).totp
+    totp = get_account_context(request).totp
     sealed = request.session.get(SESSION_TOTP_SETUP_KEY)
     seed = totp.open_pending_seed(user.id, sealed) if isinstance(sealed, str) else None
     if seed is None:
@@ -158,7 +158,7 @@ async def _render_account(
     status_code: int = 200,
 ) -> Response:
     """渲染账号页的某个标签；``extra`` 里放错误提示、一次性展示的恢复码等。"""
-    context = get_context(request)
+    context = get_account_context(request)
     row = await context.auth.get_user(user.id)
     if row is None:
         return redirect(LOGIN_PATH)
@@ -242,7 +242,7 @@ async def update_profile(
     locked = await _credential_error(request, user, tab)
     if locked is not None:
         return locked
-    auth = get_context(request).auth
+    auth = get_account_context(request).auth
     result, mail = await auth.update_profile(
         user, nickname=nickname.strip(), email=normalized, current=current, request=request
     )
@@ -269,7 +269,7 @@ async def resend_verification(
     )
     if not is_allowed:
         return redirect(tab_url(tab, AccountNotice.VERIFY_LIMITED))
-    auth = get_context(request).auth
+    auth = get_account_context(request).auth
     result, mail = await auth.prepare_verification_resend(user.id)
     if mail is not None:
         background.add_task(auth.deliver, mail)
@@ -297,7 +297,7 @@ async def change_password(
     locked = await _credential_error(request, user, tab)
     if locked is not None:
         return locked
-    row = await get_context(request).auth.change_password(user, current, new_plain, request)
+    row = await get_account_context(request).auth.change_password(user, current, new_plain, request)
     if row is None:
         return await _wrong_credential(request, user, tab)
     credential_limiter.reset(_credential_key(user))
@@ -313,7 +313,7 @@ async def enable_totp(request: Request, csrf: CsrfField, user: CurrentUserDep, c
     """确认绑定并开启 TOTP；恢复码只在这次响应里显示一次。"""
     verify_csrf(request, csrf)
     tab = AccountTab.TOTP
-    context = get_context(request)
+    context = get_account_context(request)
     ip = client_key(request)
     if is_totp_locked(ip, user.id):
         return await _render_account(
@@ -353,7 +353,7 @@ async def disable_totp(request: Request, csrf: CsrfField, user: CurrentUserDep, 
     locked = await _credential_error(request, user, tab)
     if locked is not None:
         return locked
-    context = get_context(request)
+    context = get_account_context(request)
     if not await context.auth.check_password(user.id, current):
         return await _wrong_credential(request, user, tab)
     credential_limiter.reset(_credential_key(user))
@@ -364,7 +364,7 @@ async def disable_totp(request: Request, csrf: CsrfField, user: CurrentUserDep, 
 
 async def _restart_session(request: Request, user_id: int) -> None:
     """会话版本号变了之后，为当前请求按库里的新版本号重新建会话（其他设备的会话保持失效）。"""
-    row = await get_context(request).auth.get_user(user_id)
+    row = await get_account_context(request).auth.get_user(user_id)
     if row is not None:
         start_session(request, row)
 
@@ -382,7 +382,7 @@ async def export_data(request: Request, csrf: CsrfField, user: CurrentUserDep) -
     if not export_limiter.try_acquire(str(user.id)):
         extra = {"error": EXPORT_COOLDOWN_MESSAGE}
         return await _render_account(request, user, AccountTab.DATA, extra=extra, status_code=HTTP_TOO_MANY_REQUESTS)
-    payload = await get_context(request).account_data.export(user, request)
+    payload = await get_account_context(request).account_data.export(user, request)
     headers = {
         CONTENT_DISPOSITION_HEADER: EXPORT_DISPOSITION_TEMPLATE.format(username=user.username),
         CACHE_CONTROL_HEADER: HTML_CACHE_CONTROL,
@@ -423,7 +423,7 @@ async def delete_account(
     if is_totp_locked(ip, user.id):
         extra = {"error": LOCKED_MESSAGE}
         return await _render_account(request, user, tab, extra=extra, status_code=HTTP_TOO_MANY_REQUESTS)
-    result = await get_context(request).account_data.delete_account(user, DeleteRequest(current, code), request)
+    result = await get_account_context(request).account_data.delete_account(user, DeleteRequest(current, code), request)
     if result == DeleteResult.WRONG_CREDENTIAL:
         return await _wrong_credential(request, user, tab)
     if result == DeleteResult.TOTP_INVALID:

@@ -1,0 +1,57 @@
+"""管理后台 Web 层的常量：会话 Cookie、路径、导航，以及从事务前台借用的模板与静态文件名单。"""
+
+from enum import StrEnum
+
+HUB_SESSION_COOKIE_NAME = "note_cue_hub_session"
+"""Cookie 不区分端口：与事务前台同名时，同一主机上的两个应用会互相覆盖登录态。"""
+HUB_TOTP_ISSUER = "note-cue-hub"
+"""显示在认证器里的站点名，与事务前台的区分开。"""
+
+NODES_PATH = "/nodes"
+ACCOUNT_PATH = "/account"
+ADMIN_USERS_PATH = "/admin/users"
+ADMIN_INVITES_PATH = "/admin/invites"
+ADMIN_NODES_PATH = "/admin/nodes"
+ADMIN_AUDIT_PATH = "/admin/audit"
+ADMIN_SYSTEM_PATH = "/admin/system"
+
+
+class HubNavKey(StrEnum):
+    """侧栏导航项。模板变量 ``nav`` 等于它时高亮；``account`` 与共用的账号页路由写入的值一致。"""
+
+    NODES = "nodes"
+    ACCOUNT = "account"
+    ADMIN_USERS = "admin_users"
+    ADMIN_INVITES = "admin_invites"
+    ADMIN_NODES = "admin_nodes"
+    ADMIN_AUDIT = "admin_audit"
+    ADMIN_SYSTEM = "admin_system"
+
+
+SHARED_TEMPLATES = frozenset(
+    {
+        "login.html",
+        "error.html",
+        "auth/forgot.html",
+        "auth/notice.html",
+        "auth/reset.html",
+        "auth/totp.html",
+        "_icons.html",
+        "_macros.html",
+    }
+)
+"""可以直接用事务前台的模板；名单外的一律当作不存在，避免误用带业务内容的页面。"""
+SHARED_STATIC_FILES = frozenset(
+    {
+        "app.js",
+        "theme-init.js",
+        "protokit/tokens.css",
+        "protokit/components.css",
+        "css/app-tokens.css",
+        "css/shell.css",
+        "css/components.css",
+        "css/auth.css",
+        "css/settings.css",
+    }
+)
+"""可以直接用事务前台的静态文件，路径相对 ``/static/``。"""

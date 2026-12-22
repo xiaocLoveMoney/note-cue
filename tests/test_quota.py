@@ -25,8 +25,8 @@ from note_cue.consts.quota_consts import (
 )
 from note_cue.consts.setting_consts import SystemSettingKey, UserSettingKey
 from note_cue.consts.time_consts import MILLIS_PER_DAY, MILLIS_PER_MINUTE, MILLIS_PER_SECOND
-from note_cue.dao import app_setting_dao, group_dao, item_dao, user_setting_dao
-from note_cue.model.orm import AuditLog, ItemSource, NoticeItem, RawMessage, SyncCursor
+from note_cue.dao import app_setting_dao, group_dao, item_dao, user_qq_dao, user_setting_dao
+from note_cue.model.orm import AuditLog, ItemSource, NoticeItem, RawMessage
 from note_cue.scheduler import build_scheduler
 from note_cue.service import quota_service
 from note_cue.service.errors import InvalidInputError
@@ -401,7 +401,8 @@ async def test_cursor_advances_past_expired_history(session_factory, make_user) 
     old = now_millis() - (RETENTION_DAYS + 1) * MILLIS_PER_DAY
     assert await service.ingest_history(FIRST_GROUP, [message(FIRST_GROUP, "old", old, 9)]) == 0
     async with session_factory() as session:
-        assert (await session.get(SyncCursor, (user.id, FIRST_GROUP))).last_message_seq == 9
+        (account,) = await user_qq_dao.list_accounts(session, user.id)
+        assert (await user_qq_dao.get_group_state(session, account.id, FIRST_GROUP)).last_message_seq == 9
 
 
 async def test_scheduler_purges_every_active_user(web, make_user) -> None:
