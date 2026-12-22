@@ -15,21 +15,21 @@ from sqlalchemy import select
 
 from note_cue.api.app import create_app
 from note_cue.app_context import AppContext, build_context
-from note_cue.config import Settings
 from note_cue.consts.llbot_consts import QqLoginStage, WebuiPasswordSource
-from note_cue.consts.setting_consts import SystemSettingKey
+from note_cue.consts.slot_consts import LEGACY_SLOT_ID
 from note_cue.consts.time_consts import MILLIS_PER_MINUTE
 from note_cue.manager.llbot_client import (
     LlbotClient,
+    LlbotGateway,
     LlbotLockedError,
     LlbotPasswordRejectedError,
     LlbotPasswordRequiredError,
     WebuiPasswordFile,
 )
 from note_cue.manager.secret_box import SecretBox
-from note_cue.model.orm import AppSetting, Base
+from note_cue.model.orm import Base, QqSlot
 from note_cue.service.qq_login_service import QqLoginService
-from note_cue.service.system_settings_service import SystemSettingsService
+from note_cue.service.slot_password_store import SlotPasswordStore
 from tests.test_notify_service import RecordingNotifier
 from tests.test_web import _csrf, _login, _settings, ensure_owner
 
@@ -180,28 +180,25 @@ def _down(_request: httpx.Request) -> httpx.Response:
     raise httpx.ConnectError("down")
 
 
-def _settings_service(session_factory, material: str = BOX_MATERIAL) -> SystemSettingsService:
-    """LLBot 管理口令存在系统设置里（全站共用），客户端用它做口令仓库。"""
-    env = Settings(_env_file=None, **{SECRET_FIELD: material})
-    return SystemSettingsService(session_factory, env, SecretBox(material))
+def _password_store(session_factory, material: str = BOX_MATERIAL) -> SlotPasswordStore:
+    """0 号槽位的口令仓库（那一行由 ``session_factory`` 夹具建好）。"""
+    return SlotPasswordStore(session_factory, SecretBox(material), LEGACY_SLOT_ID, material)
 
 
 def _client(
     fake: FakeLlbot,
-    settings: SystemSettingsService,
+    settings: SlotPasswordStore,
     source_file: Path = MISSING_FILE,
     transport: httpx.MockTransport | None = None,
 ) -> LlbotClient:
     """模拟一个新进程里的客户端：只共享库和口令文件，不共享内存状态。"""
     http = httpx.AsyncClient(transport=transport or httpx.MockTransport(fake))
-    return LlbotClient(BASE_URL, "default", settings, WebuiPasswordFile(source_file), http, clock=fake.clock)
+    return LlbotClient(LlbotGateway(BASE_URL, settings, WebuiPasswordFile(source_file), http, clock=fake.clock))
 
 
 async def _stored_cipher(session_factory) -> str | None:
     async with session_factory() as session:
-        return await session.scalar(
-            select(AppSetting.value).where(AppSetting.key == SystemSettingKey.LLBOT_WEBUI_PASSWORD_ENC)
-        )
+        return await session.scalar(select(QqSlot.webui_password_cipher).where(QqSlot.id == LEGACY_SLOT_ID))
 
 
 def _write(path: Path, text: str) -> Path:
@@ -215,7 +212,7 @@ def _write(path: Path, text: str) -> Path:
 
 async def test_unset_llbot_gets_generated_password_and_stores_it(session_factory) -> None:
     fake = FakeLlbot()
-    settings = _settings_service(session_factory)
+    settings = _password_store(session_factory)
     assert (await _client(fake, settings).get_auth_token_status())["hasToken"] is False
     stored = await settings.load_llbot_password()
     assert fake.plain and stored.value == fake.plain and stored.source == WebuiPasswordSource.GENERATED
@@ -231,7 +228,7 @@ async def test_fresh_db_and_password_protected_llbot_sends_no_guess(session_fact
     fake = FakeLlbot(OWNED_PLAIN)
     for _ in range(3):
         with pytest.raises(LlbotPasswordRequiredError):
-            await _client(fake, _settings_service(session_factory)).get_auth_token_status()
+            await _client(fake, _password_store(session_factory)).get_auth_token_status()
     assert fake.total_wrong == 0 and fake.presented == ["", "", ""]
     assert await _stored_cipher(session_factory) is None
 
@@ -239,7 +236,7 @@ async def test_fresh_db_and_password_protected_llbot_sends_no_guess(session_fact
 async def test_file_source_is_used_and_reread_on_change(session_factory, tmp_path: Path) -> None:
     source_file = _write(tmp_path / "webui_token.txt", f"  {OWNED_PLAIN}\n")
     fake = FakeLlbot(OWNED_PLAIN)
-    client = _client(fake, _settings_service(session_factory), source_file)
+    client = _client(fake, _password_store(session_factory), source_file)
     await client.get_auth_token_status()
     assert (await client.password_status()).source == WebuiPasswordSource.FILE
 
@@ -257,15 +254,15 @@ async def test_unusable_file_counts_as_missing(session_factory, tmp_path: Path, 
     source_file.write_bytes(content)
     fake = FakeLlbot(OWNED_PLAIN)
     with pytest.raises(LlbotPasswordRequiredError):
-        await _client(fake, _settings_service(session_factory), source_file).get_auth_token_status()
+        await _client(fake, _password_store(session_factory), source_file).get_auth_token_status()
     assert fake.total_wrong == 0
 
 
 async def test_dashboard_password_takes_priority_over_file(session_factory, tmp_path: Path) -> None:
     source_file = _write(tmp_path / "webui_token.txt", OTHER_PLAIN)
     fake = FakeLlbot(OWNED_PLAIN)
-    settings = _settings_service(session_factory)
-    await settings.update_llbot_password(OWNED_PLAIN)
+    settings = _password_store(session_factory)
+    await settings.update_password(OWNED_PLAIN)
     client = _client(fake, settings, source_file)
     await client.get_auth_token_status()
     assert (await client.password_status()).source == WebuiPasswordSource.DASHBOARD
@@ -275,8 +272,8 @@ async def test_dashboard_password_takes_priority_over_file(session_factory, tmp_
 async def test_rejected_dashboard_password_falls_back_to_file(session_factory, tmp_path: Path) -> None:
     source_file = _write(tmp_path / "webui_token.txt", OWNED_PLAIN)
     fake = FakeLlbot(OWNED_PLAIN)
-    settings = _settings_service(session_factory)
-    await settings.update_llbot_password(OTHER_PLAIN)
+    settings = _password_store(session_factory)
+    await settings.update_password(OTHER_PLAIN)
     for _ in range(3):
         await _client(fake, settings, source_file).get_auth_token_status()
     # 看板口令只试过一次；之后直接用文件里的口令
@@ -287,21 +284,19 @@ async def test_rejected_dashboard_password_falls_back_to_file(session_factory, t
 
 async def test_rejected_password_is_not_retried_by_new_processes(session_factory) -> None:
     fake = FakeLlbot(OWNED_PLAIN)
-    settings = _settings_service(session_factory)
-    await settings.update_llbot_password(OTHER_PLAIN)
+    settings = _password_store(session_factory)
+    await settings.update_password(OTHER_PLAIN)
     for _ in range(5):
         with pytest.raises(LlbotPasswordRejectedError):
-            await _client(fake, _settings_service(session_factory)).get_auth_token_status()
+            await _client(fake, _password_store(session_factory)).get_auth_token_status()
     assert fake.total_wrong == 1
     # 库里存的是 HMAC 指纹，不是发给 LLBot 的 SHA-256 摘要
     async with session_factory() as session:
-        stored = await session.scalar(
-            select(AppSetting.value).where(AppSetting.key == SystemSettingKey.LLBOT_REJECTED_STORED_FINGERPRINT)
-        )
+        stored = await session.scalar(select(QqSlot.rejected_stored_fingerprint).where(QqSlot.id == LEGACY_SLOT_ID))
     assert stored and stored != hashlib.sha256(OTHER_PLAIN.encode()).hexdigest()
 
     # 重新填写正确的口令：被接受，被拒记录随之清掉
-    await settings.update_llbot_password(OWNED_PLAIN)
+    await settings.update_password(OWNED_PLAIN)
     await _client(fake, settings).get_auth_token_status()
     assert (await settings.load_llbot_password()).rejected == {}
     assert fake.total_wrong == 1
@@ -310,7 +305,7 @@ async def test_rejected_password_is_not_retried_by_new_processes(session_factory
 async def test_rejection_cleared_when_file_password_later_accepted(session_factory, tmp_path: Path) -> None:
     source_file = _write(tmp_path / "webui_token.txt", OTHER_PLAIN)
     fake = FakeLlbot(OWNED_PLAIN)
-    settings = _settings_service(session_factory)
+    settings = _password_store(session_factory)
     for _ in range(3):
         with pytest.raises(LlbotPasswordRejectedError):
             await _client(fake, settings, source_file).get_auth_token_status()
@@ -324,11 +319,11 @@ async def test_rejection_cleared_when_file_password_later_accepted(session_facto
 
 async def test_unreadable_stored_password_is_kept_and_not_replaced(session_factory) -> None:
     fake = FakeLlbot()
-    await _client(fake, _settings_service(session_factory)).get_auth_token_status()
+    await _client(fake, _password_store(session_factory)).get_auth_token_status()
     cipher = await _stored_cipher(session_factory)
 
     # SESSION_SECRET 换了：解不开，不生成、不覆盖、不发送
-    other = _settings_service(session_factory, OTHER_BOX_MATERIAL)
+    other = _password_store(session_factory, OTHER_BOX_MATERIAL)
     client = _client(fake, other)
     with pytest.raises(LlbotPasswordRequiredError):
         await client.get_auth_token_status()
@@ -343,7 +338,7 @@ async def test_unreadable_stored_password_is_kept_and_not_replaced(session_facto
     assert await _stored_cipher(session_factory) == cipher and fake.plain is None
 
     # 只有看板上重新填写才覆盖
-    await other.update_llbot_password(OWNED_PLAIN)
+    await other.update_password(OWNED_PLAIN)
     assert await _stored_cipher(session_factory) != cipher
 
 
@@ -354,8 +349,8 @@ async def test_locked_llbot_gets_no_requests_until_unlock(session_factory) -> No
     fake = FakeLlbot(OWNED_PLAIN)
     fake.lock_now()
     fake.clock.advance_minutes(20)
-    settings = _settings_service(session_factory)
-    await settings.update_llbot_password(OWNED_PLAIN)
+    settings = _password_store(session_factory)
+    await settings.update_password(OWNED_PLAIN)
     client = _client(fake, settings)
     with pytest.raises(LlbotLockedError) as caught:
         await client.get_auth_token_status()
@@ -376,8 +371,8 @@ async def test_locked_llbot_gets_no_requests_until_unlock(session_factory) -> No
 async def test_lock_triggered_by_wrong_attempt_stops_further_requests(session_factory) -> None:
     fake = FakeLlbot(OWNED_PLAIN)
     fake.failures = FAILURES_BEFORE_LOCK - 1
-    settings = _settings_service(session_factory)
-    await settings.update_llbot_password(OTHER_PLAIN)
+    settings = _password_store(session_factory)
+    await settings.update_password(OTHER_PLAIN)
     client = _client(fake, settings)
     with pytest.raises(LlbotLockedError) as caught:
         await client.get_auth_token_status()
@@ -394,8 +389,8 @@ async def test_invalid_remaining_minutes_fall_back_to_one_hour(session_factory, 
         body = {"success": False, "locked": True, "remainingMinutes": remaining}
         return httpx.Response(403, json=body, headers={"x-webui-auth": "locked"})
 
-    settings = _settings_service(session_factory)
-    await settings.update_llbot_password(OWNED_PLAIN)
+    settings = _password_store(session_factory)
+    await settings.update_password(OWNED_PLAIN)
     client = _client(FakeLlbot(), settings, transport=httpx.MockTransport(locked))
     with pytest.raises(LlbotLockedError) as caught:
         await client.get_auth_token_status()
@@ -409,8 +404,8 @@ async def test_unknown_refusal_reason_counts_as_rejection(session_factory) -> No
         presented.append(request.headers.get("x-webui-token", ""))
         return httpx.Response(403, json={"success": False}, headers={"x-webui-auth": "something-new"})
 
-    settings = _settings_service(session_factory)
-    await settings.update_llbot_password(OWNED_PLAIN)
+    settings = _password_store(session_factory)
+    await settings.update_password(OWNED_PLAIN)
     for _ in range(3):
         with pytest.raises(LlbotPasswordRejectedError):
             await _client(FakeLlbot(), settings, transport=httpx.MockTransport(odd)).get_auth_token_status()
@@ -422,12 +417,12 @@ async def test_password_material_never_logged(session_factory, tmp_path: Path, c
     caplog.set_level(logging.DEBUG)
     source_file = _write(tmp_path / "webui_token.txt", OWNED_PLAIN)
     fake = FakeLlbot(OWNED_PLAIN)
-    settings = _settings_service(session_factory)
-    await settings.update_llbot_password(OTHER_PLAIN)
+    settings = _password_store(session_factory)
+    await settings.update_password(OTHER_PLAIN)
     await _client(fake, settings, source_file).get_auth_token_status()
     # 换了会话密钥：库里的口令解不开，只记一条不含内容的警告
     with pytest.raises(LlbotPasswordRequiredError):
-        await _client(FakeLlbot(), _settings_service(session_factory, OTHER_BOX_MATERIAL)).get_auth_token_status()
+        await _client(FakeLlbot(), _password_store(session_factory, OTHER_BOX_MATERIAL)).get_auth_token_status()
     material = [OWNED_PLAIN, OTHER_PLAIN]
     material += [hashlib.sha256(value.encode()).hexdigest() for value in material]
     assert caplog.records
@@ -440,7 +435,7 @@ async def test_password_material_never_logged(session_factory, tmp_path: Path, c
 
 async def test_login_flow_token_scan_quick_login_logout(session_factory) -> None:
     fake = FakeLlbot()
-    service = QqLoginService(_client(fake, _settings_service(session_factory)))
+    service = QqLoginService(_client(fake, _password_store(session_factory)))
     assert (await service.view()).stage == QqLoginStage.NEED_AUTH_TOKEN
 
     await service.submit_auth_token(AUTH_TOKEN)
@@ -469,17 +464,17 @@ async def test_unexpected_qrcode_payload_is_dropped(session_factory) -> None:
         return original(request, path)
 
     fake._route = evil_route
-    assert (await QqLoginService(_client(fake, _settings_service(session_factory))).view()).qrcode == ""
+    assert (await QqLoginService(_client(fake, _password_store(session_factory))).view()).qrcode == ""
 
 
 async def test_unreachable_required_rejected_and_locked_stages(session_factory) -> None:
-    settings = _settings_service(session_factory)
+    settings = _password_store(session_factory)
     down = _client(FakeLlbot(), settings, transport=httpx.MockTransport(_down))
     assert (await QqLoginService(down).view()).stage == QqLoginStage.UNREACHABLE
 
     fake = FakeLlbot(OTHER_PLAIN)
     assert (await QqLoginService(_client(fake, settings)).view()).stage == QqLoginStage.WEBUI_PASSWORD_REQUIRED
-    await settings.update_llbot_password(OWNED_PLAIN)
+    await settings.update_password(OWNED_PLAIN)
     view = await QqLoginService(_client(fake, settings)).view()
     assert view.stage == QqLoginStage.WEBUI_PASSWORD_REJECTED and view.password.is_stored_rejected
     assert fake.total_wrong == 1
@@ -535,7 +530,8 @@ async def qq_web(tmp_path: Path, source_file: Path):
 
 def _replace_transport(web: QqWeb, handler) -> None:
     """换掉看板进程里 LLBot 客户端的传输层（模拟 LLBot 换了状态或停机）。"""
-    web.context.qq_login._client._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    gateway = web.context.tenants.require(web.context.operator_id).llbot.gateway
+    gateway._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
 
 
 async def test_fresh_db_with_password_protected_llbot_never_counts_errors(tmp_path: Path, source_file: Path) -> None:
@@ -617,7 +613,7 @@ async def test_password_card_sources_and_clear(tmp_path: Path, source_file: Path
 
         response = await client.post("/qq/password/clear", data={"csrf_token": token})
         assert response.headers["location"] == "/qq?notice=password_cleared"
-        assert (await web.context.system_settings.load_llbot_password()).value == ""
+        assert (await web.context.gateways.password_store(LEGACY_SLOT_ID).load_llbot_password()).value == ""
         page = (await client.get("/qq?step=connect")).text
         assert "自动读取文件" in page and "已被 LLBot 拒绝" not in page
 

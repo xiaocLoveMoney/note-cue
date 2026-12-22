@@ -1,0 +1,198 @@
+"""槽位生成脚本 ``deploy/gen_slots.py``：compose 结构、清单往返、重复运行一致、已有文件保护。不调用 docker。"""
+
+import importlib
+import json
+import stat
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+from note_cue.config import DEFAULT_EGRESS_DATA_ROOT, DEFAULT_SLOT_DATA_ROOT
+from note_cue.consts import slot_consts
+from note_cue.manager.slot_manifest import load_manifest
+
+DEPLOY_DIR = Path(__file__).parents[1] / "deploy"
+EXAMPLE_FILE = DEPLOY_DIR / "compose.slots.example.yaml"
+EXAMPLE_COUNT = 2
+OTHER_UID = 501
+
+sys.path.insert(0, str(DEPLOY_DIR))
+gen_slots = importlib.import_module("gen_slots")
+
+
+@pytest.fixture
+def deploy_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """空的部署目录，并切换为当前目录。"""
+    monkeypatch.chdir(tmp_path)
+    return tmp_path
+
+
+def _compose(count: int = EXAMPLE_COUNT, *, has_egress: bool = True) -> dict[str, Any]:
+    return yaml.safe_load(gen_slots.render_compose(gen_slots.plan_slots(count, has_egress=has_egress)))
+
+
+def _mode(path: Path) -> int:
+    return stat.S_IMODE(path.stat().st_mode)
+
+
+def test_constants_match_application() -> None:
+    assert slot_consts.MANIFEST_VERSION == gen_slots.MANIFEST_VERSION
+    assert slot_consts.MAX_SLOT_ID == gen_slots.MAX_SLOT_ID
+    assert slot_consts.LEGACY_SLOT_ID + 1 == gen_slots.MIN_SLOT_ID
+    assert slot_consts.SLOT_ONEBOT_WS_PORT == gen_slots.ONEBOT_WS_PORT
+    assert slot_consts.EGRESS_DIR_MODE == gen_slots.PRIVATE_DIR_MODE
+    assert Path(gen_slots.SLOT_DATA_ROOT) == DEFAULT_SLOT_DATA_ROOT
+    assert Path(gen_slots.EGRESS_DATA_ROOT) == DEFAULT_EGRESS_DATA_ROOT
+
+
+def test_llbot_service_is_unprivileged_and_behind_sidecar() -> None:
+    llbot = _compose()["services"]["slot1-llbot"]
+    assert llbot["user"] == "1000:1000"
+    assert llbot["cap_drop"] == ["NET_RAW"]
+    assert "cap_add" not in llbot
+    assert llbot["build"]["context"] == "./deploy/llbot-slot"
+    assert llbot["network_mode"] == "service:slot1-egress"
+    assert llbot["depends_on"] == {"slot1-egress": {"condition": "service_healthy", "restart": True}}
+    assert llbot["volumes"] == ["./data/llbot-slots/1:/app/llbot/data:rw"]
+    # 只有这四个变量，尤其不能有 ONEBOT_WS_TOKEN
+    assert llbot["environment"] == {
+        "WEBUI_PORT": "3080",
+        "NTQQ_MODE": "direct",
+        "ONEBOT_WS_HOST": "0.0.0.0",  # noqa: S104 -- 容器内监听地址
+        "ONEBOT_WS_PORT": "3001",
+    }
+
+
+def test_sidecar_service() -> None:
+    egress = _compose()["services"]["slot2-egress"]
+    assert egress["cap_add"] == ["NET_ADMIN"]
+    assert egress["build"]["context"] == "./deploy/proxy-slot"
+    assert "APT_MIRROR" in egress["build"]["args"]
+    assert egress["networks"]["default"]["aliases"] == ["slot2-llbot"]
+    assert egress["volumes"] == ["./data/proxy-slots/2:/proxy-slot"]
+
+
+@pytest.mark.parametrize("has_egress", [True, False])
+def test_no_service_publishes_ports_or_carries_token(has_egress: bool) -> None:
+    services = _compose(has_egress=has_egress)["services"]
+    assert len(services) == EXAMPLE_COUNT * (2 if has_egress else 1)
+    for service in services.values():
+        assert "ports" not in service
+        assert service["profiles"] == ["llbot"]
+        assert "ONEBOT_WS_TOKEN" not in service.get("environment", {})
+
+
+def test_no_egress_slot_uses_own_network() -> None:
+    llbot = _compose(1, has_egress=False)["services"]["slot1-llbot"]
+    assert "network_mode" not in llbot
+    assert "depends_on" not in llbot
+
+
+@pytest.mark.parametrize("has_egress", [True, False])
+def test_manifest_round_trip_through_application_loader(deploy_root: Path, has_egress: bool) -> None:
+    arguments = ["--count", "3", "--start", "4"] + ([] if has_egress else ["--no-egress"])
+    assert gen_slots.main(arguments) == gen_slots.EXIT_OK
+
+    specs = load_manifest(
+        Path(gen_slots.DEFAULT_MANIFEST), data_root=DEFAULT_SLOT_DATA_ROOT, egress_root=DEFAULT_EGRESS_DATA_ROOT
+    )
+    assert [spec.id for spec in specs] == [4, 5, 6]
+    first = specs[0]
+    assert first.service_name == "slot4-llbot"
+    assert first.webui_url == "http://slot4-llbot:3080"
+    assert first.onebot_ws_url == "ws://slot4-llbot:3001"
+    assert first.is_reclaimable
+    assert all(spec.has_egress is has_egress for spec in specs)
+
+    services = yaml.safe_load(Path(gen_slots.DEFAULT_OUTPUT).read_text(encoding="utf-8"))["services"]
+    for spec in specs:
+        # 清单里的目录就是 compose 挂载的目录，且已经建好
+        assert services[spec.service_name]["volumes"] == [f"./{spec.data_dir}:/app/llbot/data:rw"]
+        assert (deploy_root / spec.data_dir).is_dir()
+        if spec.egress_dir is not None:
+            assert (deploy_root / spec.egress_dir).is_dir()
+
+
+def test_default_count_and_max_manifest_fit_loader(deploy_root: Path) -> None:
+    assert gen_slots.main([]) == gen_slots.EXIT_OK
+    manifest = json.loads(Path(gen_slots.DEFAULT_MANIFEST).read_text(encoding="utf-8"))
+    assert len(manifest["slots"]) == gen_slots.DEFAULT_SLOT_COUNT
+    largest = gen_slots.render_manifest(gen_slots.plan_slots(gen_slots.MAX_SLOT_ID))
+    assert len(largest.encode()) <= slot_consts.MAX_MANIFEST_BYTES
+
+
+def test_directories_are_private_and_egress_conf_absent(deploy_root: Path) -> None:
+    egress_dir = deploy_root / "data/proxy-slots/1"
+    egress_dir.mkdir(parents=True, mode=0o755)
+    assert gen_slots.main(["--count", "1"]) == gen_slots.EXIT_OK
+    assert _mode(egress_dir) == gen_slots.PRIVATE_DIR_MODE
+    assert _mode(deploy_root / "data/llbot-slots/1") == gen_slots.PRIVATE_DIR_MODE
+    assert _mode(deploy_root / gen_slots.DEFAULT_MANIFEST) == gen_slots.GENERATED_FILE_MODE
+    assert list(egress_dir.iterdir()) == []
+
+
+def test_rerun_is_identical_and_keeps_slot_data(deploy_root: Path) -> None:
+    outputs = [deploy_root / gen_slots.DEFAULT_OUTPUT, deploy_root / gen_slots.DEFAULT_MANIFEST]
+    assert gen_slots.main(["--count", "2"]) == gen_slots.EXIT_OK
+    session = deploy_root / "data/llbot-slots/1/session"
+    session.write_text("kept", encoding="utf-8")
+    before = [path.read_bytes() for path in outputs]
+    assert gen_slots.main(["--count", "2"]) == gen_slots.EXIT_OK
+    assert [path.read_bytes() for path in outputs] == before
+    assert session.read_text(encoding="utf-8") == "kept"
+
+
+def test_example_file_is_current_output() -> None:
+    expected = gen_slots.render_compose(gen_slots.plan_slots(EXAMPLE_COUNT))
+    assert EXAMPLE_FILE.read_text(encoding="utf-8") == expected, "重新运行 gen_slots.py 更新示例输出"
+
+
+def test_dropped_slots_are_warned(deploy_root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    gen_slots.main(["--count", "3"])
+    assert capsys.readouterr().err == ""
+    assert gen_slots.main(["--count", "1"]) == gen_slots.EXIT_OK
+    assert "2、3" in capsys.readouterr().err
+    assert (deploy_root / "data/llbot-slots/3").is_dir()
+
+
+@pytest.mark.parametrize(("uid", "is_printed"), [(OTHER_UID, True), (gen_slots.SLOT_UID, False)])
+def test_chown_command_is_printed_for_other_users(
+    deploy_root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], uid: int, is_printed: bool
+) -> None:
+    monkeypatch.setattr(gen_slots.os, "getuid", lambda: uid)
+    gen_slots.main(["--count", "1"])
+    output = capsys.readouterr().out
+    assert ("chown -R 1000:1000 data/llbot-slots data/proxy-slots" in output) is is_printed
+
+
+@pytest.mark.parametrize(
+    "arguments", [["--count", "0"], ["--start", "0"], ["--count", "2", "--start", str(gen_slots.MAX_SLOT_ID)]]
+)
+def test_out_of_range_ids_are_rejected(deploy_root: Path, arguments: list[str]) -> None:
+    assert gen_slots.main(arguments) == gen_slots.EXIT_FAILED
+    assert list(deploy_root.iterdir()) == []
+
+
+def test_foreign_files_are_not_overwritten(deploy_root: Path) -> None:
+    compose = deploy_root / "compose.yaml"
+    compose.write_text("services: {}\n", encoding="utf-8")
+    assert gen_slots.main(["--output", "compose.yaml"]) == gen_slots.EXIT_FAILED
+    assert compose.read_text(encoding="utf-8") == "services: {}\n"
+
+    other = deploy_root / "other.json"
+    other.write_text("[]", encoding="utf-8")
+    assert gen_slots.main(["--manifest", "other.json"]) == gen_slots.EXIT_FAILED
+    assert other.read_text(encoding="utf-8") == "[]"
+    assert not (deploy_root / gen_slots.DEFAULT_OUTPUT).exists()
+
+
+def test_symlinked_slot_directory_is_rejected(deploy_root: Path) -> None:
+    target = deploy_root / "elsewhere"
+    target.mkdir(mode=0o755)
+    (deploy_root / "data/proxy-slots").mkdir(parents=True)
+    (deploy_root / "data/proxy-slots/1").symlink_to(target)
+    assert gen_slots.main(["--count", "1"]) == gen_slots.EXIT_FAILED
+    assert _mode(target) != gen_slots.PRIVATE_DIR_MODE

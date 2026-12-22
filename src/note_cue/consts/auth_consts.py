@@ -55,6 +55,8 @@ class Permission(StrEnum):
     SYSTEM_SMTP = "system.smtp"
     """系统 SMTP 的查看、修改与发信测试（只有 owner）：掌握系统发件服务器就能截获所有人的找回口令邮件。"""
     ANNOUNCEMENT_MANAGE = "announcement.manage"
+    SLOT_MANAGE = "slot.manage"
+    """QQ 槽位的分配、回收、停用与查看实例日志。"""
     USER_GRANT_ADMIN = "user.grant_admin"
     OWNER_TRANSFER = "owner.transfer"
 
@@ -75,6 +77,7 @@ _ADMIN_PERMISSIONS = _STAFF_PERMISSIONS | {
     Permission.AUDIT_VIEW,
     Permission.SYSTEM_SETTINGS,
     Permission.ANNOUNCEMENT_MANAGE,
+    Permission.SLOT_MANAGE,
 }
 _OWNER_PERMISSIONS = _ADMIN_PERMISSIONS | {
     Permission.USER_GRANT_ADMIN,
@@ -147,6 +150,7 @@ class AuditAction(StrEnum):
     USER_FORCE_LOGOUT = "user.force_logout"
     USER_ROLE_CHANGE = "user.role_change"
     USER_DELETE = "user.delete"
+    USER_QUOTA_UPDATE = "user.quota_update"
     OWNER_TRANSFER = "owner.transfer"
     INVITE_CREATE = "invite.create"
     INVITE_REVOKE = "invite.revoke"
@@ -154,6 +158,15 @@ class AuditAction(StrEnum):
     ANNOUNCEMENT_CREATE = "announcement.create"
     ANNOUNCEMENT_UPDATE = "announcement.update"
     ANNOUNCEMENT_DELETE = "announcement.delete"
+    SLOT_ASSIGN = "slot.assign"
+    SLOT_RECLAIM = "slot.reclaim"
+    SLOT_SUSPEND = "slot.suspend"
+    SLOT_RESUME = "slot.resume"
+    SLOT_DISABLE = "slot.disable"
+    SLOT_ENABLE = "slot.enable"
+    SLOT_FAULT = "slot.fault"
+    SLOT_FAULT_CLEAR = "slot.fault_clear"
+    SLOT_LOGS_VIEW = "slot.logs_view"
 
 
 class AccountTab(StrEnum):

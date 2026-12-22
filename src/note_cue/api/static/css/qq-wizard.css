@@ -120,6 +120,16 @@ details.qq-subsection:not([open]), details.qq-manage:not([open]) { gap: 0; }
 /* 第 3 步里的设备列表不再是独立卡片 */
 .qq-device { min-width: 0; }
 
+/* 没有可用向导时的说明卡片，与各分支共有的「网络出口」一行 */
+.qq-slot-card { gap: var(--space-gap); padding: var(--space-card); box-shadow: none; line-height: 1.7; overflow-wrap: anywhere; }
+.qq-slot-card .qq-step-title { font-size: var(--text-lg); }
+.qq-slot-points { display: grid; gap: var(--space-gap); margin: 0; padding-left: 1.25rem; list-style: disc; font-size: var(--text-sm); }
+.qq-egress {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); min-width: 0;
+  color: var(--muted-foreground); font-size: var(--text-sm); line-height: 1.6;
+}
+.qq-egress strong { color: var(--foreground); font-weight: var(--font-weight-medium); }
+
 /* ---------------- 窄屏 ---------------- */
 @media (max-width: 720px) {
   .qq-stepbar { gap: var(--space-1); }

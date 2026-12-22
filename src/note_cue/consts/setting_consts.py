@@ -43,24 +43,18 @@ class SystemSettingKey(StrEnum):
     REGISTRATION_OPEN = "registration_open"
     INITIAL_OWNER_ID = "initial_owner_id"
     """初始 owner（部署者本人）的用户 id：首次启动时写入、之后不变。环境变量里的个人项、``CALENDAR_TOKEN``、
-    第一期的 QQ 接入都只归这个账号，不跟着 owner 角色转让；该账号删除后这些默认值不再给任何人。"""
-    LLBOT_WEBUI_PASSWORD_ENC = "llbot_webui_password"
-    """LLBot 管理口令，密文。"""
-    LLBOT_WEBUI_PASSWORD_ORIGIN = "llbot_webui_password_origin"
-    """库里口令的来历：看板填写或 note-cue 生成。"""
-    LLBOT_REJECTED_STORED_FINGERPRINT = "llbot_rejected_stored_fingerprint"
-    """库里口令被 LLBot 判错后的指纹（以会话密钥为键的 HMAC），不是口令摘要。"""
-    LLBOT_REJECTED_FILE_FINGERPRINT = "llbot_rejected_file_fingerprint"
-    """口令文件里的口令被 LLBot 判错后的指纹。"""
+    0 号 QQ 槽位都只归这个账号，不跟着 owner 角色转让；该账号删除后这些默认值不再给任何人。"""
+    SLOT_IDLE_DAYS = "slot_idle_days"
+    """槽位多少天没人用就暂停；0 表示关闭。"""
+    SLOT_RECLAIM_DAYS = "slot_reclaim_days"
+    """槽位暂停多少天后回收；0 表示关闭。"""
 
 
 USER_SECRET_SETTING_KEYS = frozenset(
     {UserSettingKey.LLM_KEY, UserSettingKey.SMTP_AUTH_CODE, UserSettingKey.BARK_KEY, UserSettingKey.PROXY_URL}
 )
 """这些个人设置项用 ``SecretBox.for_user`` 加密后入库，页面上从不回显。"""
-SYSTEM_SECRET_SETTING_KEYS = frozenset(
-    {SystemSettingKey.SYSTEM_SMTP_AUTH_CODE, SystemSettingKey.LLBOT_WEBUI_PASSWORD_ENC}
-)
+SYSTEM_SECRET_SETTING_KEYS = frozenset({SystemSettingKey.SYSTEM_SMTP_AUTH_CODE})
 """这些系统设置项用全局 ``SecretBox`` 加密后入库。"""
 UI_SETTING_KEYS = frozenset(
     {UserSettingKey.UI_LAYOUT, UserSettingKey.UI_DEFAULT_HOME, UserSettingKey.CALENDAR_SHOW_IGNORED}
@@ -95,15 +89,7 @@ SYSTEM_SMTP_SETTING_KEYS = frozenset(
         SystemSettingKey.SYSTEM_MAIL_FROM_NAME,
     }
 )
-LLBOT_SETTING_KEYS = frozenset(
-    {
-        SystemSettingKey.LLBOT_WEBUI_PASSWORD_ENC,
-        SystemSettingKey.LLBOT_WEBUI_PASSWORD_ORIGIN,
-        SystemSettingKey.LLBOT_REJECTED_STORED_FINGERPRINT,
-        SystemSettingKey.LLBOT_REJECTED_FILE_FINGERPRINT,
-    }
-)
-"""LLBot 管理口令相关的系统设置项；设置页不读、不展示。"""
+SLOT_POLICY_SETTING_KEYS = frozenset({SystemSettingKey.SLOT_IDLE_DAYS, SystemSettingKey.SLOT_RECLAIM_DAYS})
 
 
 class SecretSource(StrEnum):

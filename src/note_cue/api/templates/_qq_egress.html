@@ -1,0 +1,25 @@
+{# 代理说明：QQ 连接走不走用户的代理、边车现在是什么状态。/qq 的每个分支都引入。
+   变量：slot（UserSlotView）、sidecar（SidecarStatus 或 None）、is_sidecar_stale、
+   sidecar_hint（状态说明，与设置页共用同一份文案；状态未知时为空串）。 #}
+{% set EGRESS_BADGES = {
+  'starting': ('secondary', '启动中'), 'direct': ('secondary', '直连'),
+  'active': ('success', '经代理'), 'no_config': ('secondary', '未启用'),
+} %}
+{% set egress_badge = EGRESS_BADGES.get(sidecar.state.value, ('destructive', '已断网')) if sidecar and sidecar.state else none %}
+<p class="qq-egress" data-qq-egress>
+  <strong>网络出口</strong>
+  {% if not slot.has_slot %}
+  <span>开通后，你在<a class="link" href="/settings?tab=network">设置页「网络」</a>里填的代理对 QQ 连接也生效；没填时 QQ 经服务器自己的网络连接。</span>
+  {% elif not slot.has_egress %}
+  <span>QQ 连接不走代理，只有模型、Bark 与 LLBot 插件的请求经你在<a class="link" href="/settings?tab=network">设置页</a>配置的代理。</span>
+  {% elif is_sidecar_stale %}
+  <span class="pk-badge" data-variant="destructive">没有响应</span>
+  <span>出口边车已停止更新状态。</span>
+  {% elif sidecar_hint %}
+  <span class="pk-badge" data-variant="{{ egress_badge[0] }}">{{ egress_badge[1] }}</span>
+  <span>{{ sidecar_hint }}。代理在<a class="link" href="/settings?tab=network">设置页「网络」</a>里改。</span>
+  {% else %}
+  <span class="pk-badge" data-variant="secondary">未知</span>
+  <span>暂时读不到出口的状态。代理在<a class="link" href="/settings?tab=network">设置页「网络」</a>里改。</span>
+  {% endif %}
+</p>

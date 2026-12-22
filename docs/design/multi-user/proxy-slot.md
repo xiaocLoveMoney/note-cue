@@ -13,7 +13,7 @@
   - 其余一切情况（没有文件、内容非法、`mode` 缺失或未知、代理地址解析不了）：断网。直连只能显式写出，不是缺省也不是出错回落。
 - **工具**：Debian trixie 的 `redsocks`（0.5-2）+ `iptables`，全部来自发行版软件源，构建时不访问 GitHub。
 - **HTTP 代理能否连非 443 端口取决于代理自己的 CONNECT 端口白名单**，不取决于边车。tinyproxy 发行包默认、squid 默认都只允许 443（详见 §5.3）。QQ 连接要用非 443 端口时，HTTP 代理大概率不可用，应要求 SOCKS5。
-- **验证脚本 `deploy/proxy-slot/verify.sh` 最后一次运行：133 项断言全部通过，0 失败**。开发过程中暴露并已修正的问题见 §5.9。
+- **验证脚本 `deploy/proxy-slot/verify.sh` 最后一次运行（2026-12-22）：218 项断言全部通过，0 失败**。开发过程中暴露并已修正的问题见 §5.9。
 - **内存**：边车约 4.5–8.7 MiB；空闲 LLBot（不装插件、不登录）约 78–83 MiB。
 
 ## 2. 网络结构
@@ -69,9 +69,10 @@ nat `OUTPUT`（追加在 Docker 的 `DOCKER_OUTPUT` 之后，不影响内置 DNS
 
 - UTF-8 文本，最大 4096 字节；按行解析，忽略空行、以 `#` 开头的注释行、每行首尾空白（含 `\r`）。除换行、回车、制表符外出现任何控制字符即判为非法。
 - 每个非注释行必须是 `key=value`，按第一个 `=` 拆分，`=` 两侧允许空白。
-- 只认两个键，各最多出现一次：
+- 只认三个键，各最多出现一次：
   - `mode`：必填，取值**严格**为 `direct` 或 `proxy`（区分大小写）。
   - `proxy`：`mode=proxy` 时必填；`mode=direct` 时**不得出现**（出现即非法，避免歧义）。
+  - `allow_private`：可选，值只能是 `1`，且只能与 `mode=proxy` 一起出现；其他值、重复、与 `mode=direct` 同时出现都判为非法。带上它才放行受限网段里的代理地址（见本节末尾「受限网段」）。note-cue **只给 owner 写这个键**。
 - 出现未知键、重复键、缺 `mode`、未知 `mode` 等任何不符合上面规则的内容，整个文件判为非法，出站全部断开。
 
 `proxy` 的值是代理 URL：
@@ -82,7 +83,7 @@ nat `OUTPUT`（追加在 Docker 的 `DOCKER_OUTPUT` 之后，不影响内置 DNS
 
 - `scheme`：`http`（HTTP CONNECT）、`socks5`、`socks5h`。`https`（到代理的 TLS）、`socks4` 等都判为非法。`socks5h` 与 `socks5` 行为相同（见 §5.6）。
 - `user`、`password`：按 RFC 3986 百分号编码（除 `A-Za-z0-9._~-` 外都编码，包括 `@ : / % " \` 和空格）；两者都必须非空；解码后各不超过 255 字节，不得含控制字符，不允许 `%00`，原样（未编码）的反斜杠也判为非法。
-- `host`：主机名或 IPv4 地址，字符集 `A-Za-z0-9.-`，最长 253；**不支持 IPv6 地址**（redsocks 只支持 IPv4）。主机名由边车经 Docker 内置 DNS 解析为 IPv4，每个探测周期重新解析一次，变化后自动重建中继。
+- `host`：主机名或 IPv4 地址，字符集 `A-Za-z0-9.-`，最长 253；**不支持 IPv6 地址**（redsocks 只支持 IPv4）。主机名由边车经 Docker 内置 DNS 解析，每个探测周期重新解析并检查一次，变化后自动重建中继；中继只用 IPv4。
 - `port`：必填，1–65535。
 - 不允许路径（末尾单个 `/` 除外）、查询串、片段。
 
@@ -105,6 +106,21 @@ mode=proxy
 proxy=http://<用户名>:<口令>@proxy.example.com:8080
 ```
 
+```
+# owner 的内网代理
+mode=proxy
+proxy=socks5://192.168.1.10:1080
+allow_private=1
+```
+
+**受限网段**（防 DNS 重绑定：用户保存代理时域名指向公网，之后改指内网）：
+
+- 边车每次解析代理主机，都检查得到的**全部**地址（A 与 AAAA，直接写 IP 的也查）。任何一个落在受限网段，而配置里没有 `allow_private=1`，就断网，状态为 `proxy_address_blocked`。
+- 网段清单是 `deploy/proxy-slot/blocked-networks.txt`，与 note-cue 的 `EgressPolicy`（`is_blocked_ip`）口径一致：本网络、回环、链路本地与云元数据、RFC 1918 私网、CGNAT、基准测试、文档示例、组播、保留段；IPv6 只放行全球单播 `2000::/3` 中的非特殊用途部分，所以回环、链路本地、唯一本地、IPv4 映射、NAT64 都受限。`tests/test_proxy_slot_blocklist.py` 比对两边；边车只在 Teredo 所在的 `2001::/23`、6to4、站点本地、`192.0.0.9`、`192.0.0.10` 这几个特殊用途段上更严。
+- 检查与连接之间结果不会再变：`resolve-proxy-host.pl` 解析一次、检查、返回一个 IPv4，防火墙放行、redsocks 上游和探测都只用这个 IP。
+- 运行中域名改指受限地址时，下一个探测周期（默认 30 秒）内断网，经旧地址的连接一并关闭；在那之前中继仍连原来检查过的 IP，不会连到新地址。域名改回公网地址后自动恢复。
+- 解析脚本用 Debian 基础镜像自带的 `perl-base`，没有新增依赖；脚本出错时按解析失败处理，断网。
+
 写入方式：**在同一目录写临时文件再 `rename` 覆盖**（原子替换），文件权限 `0600`。边车每 2 秒检查一次文件摘要，所以不会读到半截文件；直接覆盖写也许大多数时候没事，但不保证。
 
 ### 3.2 `status.json`
@@ -118,9 +134,12 @@ proxy=http://<用户名>:<口令>@proxy.example.com:8080
 | `state` | 见下表 |
 | `mode` | 当前**生效**的模式：`direct` / `proxy` / `none`（断网） |
 | `detail` | 非正常状态的原因（固定英文短语，不含用户输入与口令） |
-| `proxy` | `scheme://host:port`，不含账号口令；direct / 断网时为空 |
+| `proxy` | `scheme://host:port`，不含账号口令；没有合法的代理配置时（`direct`、`no_config`、`invalid_config`、`firewall_error`）为空，`proxy_unresolvable` 与 `proxy_address_blocked` 仍给出所配地址 |
 | `config_sha256` | 边车最近一次读到的 `egress.conf` 原始字节的 SHA-256；没有文件时为空 |
-| `since` / `checked_at` | 进入当前状态的时间 / 最近一次检查时间（Unix 秒） |
+| `since` | 进入当前状态的时间（Unix 秒） |
+| `checked_at` | 边车最近一次写状态的时间（Unix 秒）。**所有状态下都定期刷新**，包括断网的 `no_config`、`invalid_config`、`proxy_unresolvable`、`proxy_address_blocked`、`firewall_error` |
+
+`checked_at` 只表示边车进程还在运行，不表示代理可用。状态没变化时，边车也每 `PROXY_SLOT_STATUS_REFRESH_SECONDS`（默认 10）秒原样重写一次文件，只更新 `checked_at`；一次探测或域名解析较慢时会晚几秒。所以超过 60 秒没更新（note-cue 的 `SIDECAR_STALE_SECONDS`），就可以判定边车停了。
 
 | `state` | `mode` | 出站 |
 |---|---|---|
@@ -133,7 +152,8 @@ proxy=http://<用户名>:<口令>@proxy.example.com:8080
 | `relay_error` | proxy | redsocks 起不来：断 |
 | `no_config` | none | 断 |
 | `invalid_config` | none | 断，`detail` 说明哪里不合法 |
-| `proxy_unresolvable` | none | 代理主机名解析不了：断（中继不启动） |
+| `proxy_unresolvable` | none | 代理主机名解析不了，或没有 IPv4 地址：断（中继不启动） |
+| `proxy_address_blocked` | none | 代理主机解析到受限网段，且没有 `allow_private=1`：断（中继不启动，也不探测） |
 | `firewall_error` | none | 防火墙装不上：边车保持不健康，LLBot 不会被启动 |
 
 探测（每 30 秒一次，配置变化后立即一次）：以中继 uid 连代理。SOCKS5 发「方法协商 + RFC 1929 用户名口令」，看是否回 `05 02 01 00`（或无认证时 `05 00`）；HTTP 发一个指向保留域名 `proxy-slot-probe.invalid` 的 `GET`（带 `Proxy-Authorization`），回 `407` 判为口令失败，其他 HTTP 响应判为可用。探测不会让代理连到任何真实目标。**探测通过不代表代理允许 CONNECT 到 QQ 用的端口**（HTTP 代理尤其如此）。
@@ -154,7 +174,7 @@ proxy=http://<用户名>:<口令>@proxy.example.com:8080
 
 测试环境由 `verify.sh` 自动搭建，全部本机临时容器（`ncx-ps-` 前缀）：IPv4 + IPv6（ULA）双栈 bridge 网络；目标服务 socat 在 443 / 14000 / 15000（TCP）与 5353（UDP）监听并回显对端地址；测试代理为 gost 3.2.5（SOCKS5，一个带账号口令、一个不带）和 tinyproxy 1.11.3（HTTP，带 Basic 口令，一个与发行包默认一样只允许 CONNECT 443/563、一个不限端口）；应用容器就是 LLBot 9.0.13 镜像（`--entrypoint /startup.sh`，不装插件、不登录），用镜像自带的 node 发连接。口令运行时随机生成，SOCKS 口令故意带 `@ : / " \ %` 和空格。
 
-最后一次运行：**133 passed，0 failed**。逐项：
+最后一次运行（2026-12-22）：**218 passed，0 failed**。其中 73 项是为受限网段新增的（见 §5.10）；12 项是为 `checked_at` 新增的：各状态下都持续刷新、边车停掉后不再刷新、没有 `NET_ADMIN` 时保持不健康；§5.8 的内存数字仍是 2026-12-21 那次运行的。逐项：
 
 ### 5.1 SOCKS5
 
@@ -205,9 +225,9 @@ redsocks 的 http-connect 第一次发 CONNECT 不带口令，收到 407 后带 
 
 证明方法（三路互相印证）：
 
-1. **边车一侧抓包**：一个抓包容器加入同一网络命名空间，在 eth0 上用 `tcpdump -Q out` 记录全部出方向的包。从启动到进入 direct 之前的整段（含上表全部场景）共 299 个出站包，**299 个都发往测试代理**，发往其他地址的为 0（入站连接的回包按源端口 3080 / 3001 排除）。
+1. **边车一侧抓包**：一个抓包容器加入同一网络命名空间，在 eth0 上用 `tcpdump -Q out` 记录全部出方向的包。从启动到进入 direct 之前的整段（含上表全部场景）共 259 个出站包，**259 个都发往测试代理**，发往其他地址的为 0（入站连接的回包按源端口 3080 / 3001 排除）。
 2. **目标一侧抓包**：目标容器 `tcpdump -p`（非混杂）记录收到的包，来源是槽位 IP、目的是目标的包为 **0**。
-3. **iptables 计数**：IPv4 的 TCP 根本到不了 REJECT（全被 REDIRECT 到本机），IPv4 REJECT 计数 5 个包都是 UDP；ip6tables REJECT 计数 TCP 5、其他 12（IPv6 TCP 尝试与 ICMPv6 等）。
+3. **iptables 计数**：IPv4 的 TCP 根本到不了 REJECT（全被 REDIRECT 到本机），IPv4 REJECT 计数 5 个包都是 UDP；ip6tables REJECT 计数 TCP 5、其他 13（IPv6 TCP 尝试与 ICMPv6 等）。
 
 ### 5.5 直连模式与三态切换（协调方新增）
 
@@ -256,6 +276,19 @@ redsocks 的 http-connect 第一次发 CONNECT 不带口令，收到 407 后带 
 - `redsocks -p pidfile` 在降权后写 pidfile 失败导致退出；改为脚本自己记录进程号。
 - 验证脚本自身的两处问题（不是边车的问题）：目标用双栈监听时对端地址显示成 v4-mapped 形式；目标侧 tcpdump 默认混杂模式，代理容器重启换 MAC 后网桥泛洪，抓到了发往代理的帧。已改为分开监听、`tcpdump -p` 且只统计目的是目标本身的包。
 
+### 5.10 受限网段与 DNS 重绑定
+
+用改写边车 `/etc/hosts` 的办法模拟域名改解析（与 DNS 走同一个 `getaddrinfo`，但没有用真实 DNS 记录测）；「公网代理」放在网段为 11.77.0.0/24 的 `--internal` 网络里，不接外网。抓包覆盖全部网卡。
+
+| 断言 | 结果 |
+|---|---|
+| 解析到 `127.0.0.1`、`169.254.169.254`、`10.1.2.3`、`172.16.5.4`、`192.168.7.8`、`100.64.0.9`、`fd00::1234`、`::ffff:10.1.2.3`：`proxy_address_blocked`，应用连接失败，窗口内出站包为 0，从切换前算起没有发往该地址的包 | 通过 |
+| 公网地址与受限地址（IPv4 或 IPv6）同时出现：断网 | 通过 |
+| 直接写私网 IP、写 `0x7f.1`：断网 | 通过 |
+| 同一个私网代理带 `allow_private=1`：`active`，应用经它出站 | 通过 |
+| `allow_private` 为 `0`、`true`、空、重复，或与 `mode=direct` 同时出现：`invalid_config`，断网 | 通过 |
+| 先解析到公网（`active`），配置不变、改指 `10.1.2.3`：一个检查周期内断网，旧长连接关闭，没有发往 `10.1.2.3` 的包；改回公网后恢复 `active` | 通过 |
+
 ## 6. 已知限制与绕过分析
 
 - **UDP**：proxy 与断网状态下全部拒绝（应用 `send` 得到 `EPERM`），不经 SOCKS5 UDP ASSOCIATE 转发。QQ NT 协议插件用 `node:net`（TCP），目前不受影响；以后若用到 UDP（例如音视频）在 proxy 模式下不可用。direct 模式下 UDP 放行。
@@ -292,7 +325,7 @@ redsocks 的 http-connect 第一次发 CONNECT 不带口令，收到 407 后带 
    - 同目录临时文件 + `os.replace`，权限 `0600`。
    写之前先用 httpx 按同一代理做一次连通（note-cue 第一层出口代理本来就要用这个代理），口令错误在页面上直接提示。
 3. **判断就绪**：轮询 `status.json`（建议每秒一次，超时 15 秒）：`config_sha256` 等于自己刚写入内容的 SHA-256，且 `state` 为 `direct`（写的是 direct）或 `active`（写的是 proxy）才算就绪。`proxy_auth_failed` / `proxy_unreachable` / `proxy_protocol_error` / `invalid_config` 等直接把 `detail` 转成页面提示。`config_sha256` 不等说明边车还没读到新文件（或边车没在运行）。
-4. **运行中**：定期读 `status.json` 展示出口状态；`checked_at` 长时间不更新说明边车不在运行。LLBot 不可达而边车 `checked_at` 正常时，可能是边车重启过（§6），需要运维侧重启 LLBot。
+4. **运行中**：定期读 `status.json` 展示出口状态；`checked_at` 在任何状态下都会刷新（§3.2），长时间不更新说明边车不在运行。LLBot 不可达而边车 `checked_at` 正常时，可能是边车重启过（§6），需要运维侧重启 LLBot。
 5. **改代理 / 去代理**：只改 `egress.conf`（proxy ↔ direct ↔ 另一个代理），不换容器、不重新登录 QQ；页面提示「切换时现有连接会断开重连」。
 6. **释放槽位**（用户注销 / 删除）：先经 LLBot 管理接口让 QQ 退出并删除实例，再删除 `egress.conf`（槽位回到断网状态，`no_config`），最后清空 `data/llbot-slots/slotN/`（QQ 会话属于敏感数据）。槽位保持断网直到分配给下一个用户时写入新的 `egress.conf`。
 7. **待查**：LLBot 首次启动要从 npm 装插件，需要出网。槽位在断网状态下首次启动时插件装不上（示例 compose 实测：容器不退出，日志 `cannot reach https://registry.npmjs.org: ECONNREFUSED`）。要么分配槽位时先写好 `mode` 再启动实例，要么预装插件到数据目录；之后切换到可出网状态时 LLBot 会不会自动重试安装，未验证。

@@ -1,0 +1,26 @@
+{# 系统设置页 · 默认配额。变量：quota (QuotaValues)、quota_ranges（键名到 (最小, 最大)）。 #}
+{% from "_macros.html" import csrf_field with context %}
+{% set group_min, group_max = quota_ranges['quota_group_limit'] %}
+{% set days_min, days_max = quota_ranges['quota_message_retention_days'] %}
+<form method="post" action="/admin/system/quota" id="quota-form">
+  {{ csrf_field() }}
+  <section class="admin-card">
+    <header class="admin-card-head"><h2 class="admin-card-title">默认配额</h2></header>
+    <p class="muted">对没有单独设置配额的用户生效，包括所有者；单个用户的配额在用户详情页修改。填 0 表示不限制。</p>
+    <div class="admin-form-grid">
+      <label class="pk-label" for="quota_group_limit">每人关注的群数上限</label>
+      <div class="admin-field">
+        <input class="pk-input numeric" id="quota_group_limit" name="group_limit" type="number" min="0" max="{{ group_max }}" value="{{ quota.group_limit }}" required>
+        <p class="form-hint">0 或 {{ group_min }}–{{ group_max }}。分级不是「忽略」的群算关注。超过上限后新出现的群按「忽略」处理，已有的群不受影响。</p>
+      </div>
+      <label class="pk-label" for="quota_retention_days">原始消息保留天数</label>
+      <div class="admin-field">
+        <input class="pk-input numeric" id="quota_retention_days" name="retention_days" type="number" min="0" max="{{ days_max }}" value="{{ quota.retention_days }}" required>
+        <p class="form-hint">0 或 {{ days_min }}–{{ days_max }}。更早的原始消息每小时分批删除，<strong>不能恢复</strong>；已生成的事务和它们引用的消息保留。</p>
+      </div>
+    </div>
+  </section>
+</form>
+<div class="admin-actions">
+  <button type="submit" class="pk-btn" form="quota-form">保存配额</button>
+</div>

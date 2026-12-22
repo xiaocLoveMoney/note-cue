@@ -39,6 +39,7 @@ from note_cue.consts.auth_consts import (
     outranks,
 )
 from note_cue.consts.setting_consts import SecretSource
+from note_cue.consts.slot_consts import SlotReleaseReason
 from note_cue.dao import auth_token_dao, invite_dao, user_dao
 from note_cue.dao.audit_dao import AuditQuery
 from note_cue.dao.database import SessionFactory
@@ -48,7 +49,8 @@ from note_cue.manager.password_hasher import PasswordHasher, new_token, token_di
 from note_cue.model.orm import AppUser, AuditLog, AuthToken
 from note_cue.service.audit_service import AuditService
 from note_cue.service.errors import ServiceError
-from note_cue.service.system_settings_service import SystemSettingsOverview, SystemSettingsService
+from note_cue.service.slot_service import SlotLifecycleHooks
+from note_cue.service.system_settings_service import SlotPolicy, SystemSettingsOverview, SystemSettingsService
 from note_cue.service.totp_service import TotpService
 from note_cue.service.user_settings_service import SmtpSettingsUpdate
 
@@ -248,6 +250,18 @@ async def load_actor(session_factory: SessionFactory, actor_id: int, permission:
     return require_admin_permission(actor, permission)
 
 
+async def verify_reauth(hasher: PasswordHasher, totp: TotpService, actor_row: AppUser, reauth: Reauth) -> None:
+    """敏感动作的二次验证：操作者的当前口令，开了 TOTP 的还要验证码或恢复码。
+
+    Raises:
+        ReauthFailedError: 口令或验证码不对。
+    """
+    if not await hasher.verify_async(actor_row.password_hash, reauth.password):
+        raise ReauthFailedError("password")
+    if actor_row.totp_secret is not None and not await totp.verify(actor_row.id, reauth.totp_code):
+        raise ReauthFailedError("totp")
+
+
 class UserAdminService:
     """用户管理服务（单例）。"""
 
@@ -260,6 +274,7 @@ class UserAdminService:
         system_settings: SystemSettingsService,
         *,
         reset_mailer: ResetLinkMailer | None = None,
+        slot_hooks: SlotLifecycleHooks | None = None,
     ) -> None:
         """
         Args:
@@ -269,6 +284,7 @@ class UserAdminService:
             totp: TOTP 服务（敏感动作校验验证码或恢复码）。
             system_settings: 系统设置（系统 SMTP、注册开关）。
             reset_mailer: 发重置邮件（通常是 ``AuthService``）；为空时按「没配系统发信」处理。
+            slot_hooks: 禁用、删除账号时处理对方的 QQ 槽位；为空时跳过。
         """
         self._session_factory = session_factory
         self._hasher = hasher
@@ -276,6 +292,7 @@ class UserAdminService:
         self._totp = totp
         self._system_settings = system_settings
         self._reset_mailer = reset_mailer
+        self._slot_hooks = slot_hooks
 
     # ------------------------------------------------------------------ 查询
 
@@ -359,7 +376,10 @@ class UserAdminService:
         )
 
     async def disable(self, actor: AdminActor, target_user_id: int, request: Request | None = None) -> None:
-        """禁用：``active → disabled``，目标的全部会话立即失效。异常同 ``approve``。"""
+        """禁用：``active → disabled``，目标的全部会话立即失效，QQ 槽位随之暂停。异常同 ``approve``。
+
+        槽位在状态提交之后才处理；处理失败时账号已经禁用，异常照常抛出，不当作没发生。
+        """
         await self._change_status(
             actor,
             target_user_id,
@@ -369,9 +389,11 @@ class UserAdminService:
             AuditAction.USER_DISABLE,
             request,
         )
+        if self._slot_hooks is not None:
+            await self._slot_hooks.on_user_disabled(target_user_id)
 
     async def enable(self, actor: AdminActor, target_user_id: int, request: Request | None = None) -> None:
-        """启用：``disabled → active``。异常同 ``approve``。"""
+        """启用：``disabled → active``。不动槽位，由对方自己恢复。异常同 ``approve``。"""
         await self._change_status(
             actor,
             target_user_id,
@@ -543,6 +565,8 @@ class UserAdminService:
     ) -> None:
         """删除账号及其全部数据（外键级联）。审计记录保留，靠名字快照。
 
+        二次验证与权限、等级检查都通过后，先释放对方的 QQ 槽位（停掉运行时，避免往已删除的账号名下写数据），再删除。
+
         Raises:
             AdminForbiddenError: 没有 ``user.delete``、操作自己或目标等级不低于自己。
             ReauthFailedError: 二次验证没通过。
@@ -551,6 +575,10 @@ class UserAdminService:
         """
         actor_row = await load_actor(self._session_factory, actor.id, Permission.USER_DELETE)
         await self._verify_reauth(actor_row, reauth)
+        async with self._session_factory() as session:
+            await _load_outranked_target(session, actor_row, target_user_id)
+        if self._slot_hooks is not None:
+            await self._slot_hooks.release_for_user(target_user_id, reason=SlotReleaseReason.USER_DELETED)
         async with self._session_factory() as session:
             target = await _load_outranked_target(session, actor_row, target_user_id)
             # 先写审计（此时还能查到目标的用户名快照），删除后外键把 target_user_id 置空
@@ -608,11 +636,7 @@ class UserAdminService:
         return refreshed
 
     async def _verify_reauth(self, actor_row: AppUser, reauth: Reauth) -> None:
-        is_password_ok = await self._hasher.verify_async(actor_row.password_hash, reauth.password)
-        if not is_password_ok:
-            raise ReauthFailedError("password")
-        if actor_row.totp_secret is not None and not await self._totp.verify(actor_row.id, reauth.totp_code):
-            raise ReauthFailedError("totp")
+        await verify_reauth(self._hasher, self._totp, actor_row, reauth)
 
     # ------------------------------------------------------------------ 只读的管理页（服务层再校验一次权限）
 
@@ -665,6 +689,37 @@ class UserAdminService:
         actor_row = await load_actor(self._session_factory, actor.id, Permission.SYSTEM_SETTINGS)
         await self._system_settings.set_registration_open(is_registration_open)
         detail = {"is_registration_open": is_registration_open}
+        await self._audit.record(AuditAction.SYSTEM_SETTINGS_UPDATE, actor=actor_row, detail=detail, request=request)
+
+    async def get_slot_policy(self, actor: AdminActor) -> SlotPolicy:
+        """QQ 槽位的不活跃策略（系统设置页展示）。
+
+        Raises:
+            AdminForbiddenError: 没有 ``system.settings``。
+        """
+        await load_actor(self._session_factory, actor.id, Permission.SYSTEM_SETTINGS)
+        return await self._system_settings.get_slot_policy()
+
+    async def update_slot_policy(
+        self, actor: AdminActor, idle_days: int, reclaim_days: int, request: Request | None = None
+    ) -> None:
+        """保存不活跃策略并写审计；与现在生效的相同时什么都不做。
+
+        Args:
+            actor: 操作者。
+            idle_days: 多少天不活跃就暂停；0（关闭）或 ``MIN_SLOT_IDLE_DAYS``–``MAX_SLOT_DAYS``。
+            reclaim_days: 暂停多少天后回收；0（关闭）–``MAX_SLOT_DAYS``。
+            request: 用来取来源 IP 写审计。
+
+        Raises:
+            AdminForbiddenError: 没有 ``system.settings``。
+            InvalidInputError: 天数越界。
+        """
+        actor_row = await load_actor(self._session_factory, actor.id, Permission.SYSTEM_SETTINGS)
+        if await self._system_settings.get_slot_policy() == SlotPolicy(idle_days, reclaim_days):
+            return
+        await self._system_settings.set_slot_policy(idle_days, reclaim_days)
+        detail = {"section": "slot_policy", "idle_days": idle_days, "reclaim_days": reclaim_days}
         await self._audit.record(AuditAction.SYSTEM_SETTINGS_UPDATE, actor=actor_row, detail=detail, request=request)
 
     async def update_system_smtp(

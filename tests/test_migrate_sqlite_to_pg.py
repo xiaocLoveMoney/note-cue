@@ -62,9 +62,14 @@ TABLES = list(Base.metadata.sorted_tables)
 
 
 def _serial_primary_key(table: Table) -> Column[Any] | None:
-    """单列、整数、不是外键的主键：由序列生成，测试里按 ``ID_BASE + i * ID_STEP`` 取值。"""
+    """单列、整数、不是外键的主键：由序列生成，测试里按 ``ID_BASE + i * ID_STEP`` 取值。
+
+    显式关掉自增的（``qq_slot.id`` 来自槽位清单）没有序列，按普通列处理。
+    """
     columns = list(table.primary_key.columns)
     if len(columns) != 1 or not isinstance(columns[0].type, Integer) or columns[0].foreign_keys:
+        return None
+    if columns[0].autoincrement is False:
         return None
     return columns[0]
 

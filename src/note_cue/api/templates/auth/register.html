@@ -18,7 +18,7 @@
   <div class="auth-heading">
     <h1 class="auth-title">注册</h1>
     <p class="auth-hint">需要邀请码；提交后由管理员审核，通过后才能登录。</p>
-    <p class="auth-hint">服务器会保存你的账号、设置、密钥的密文和群消息，从下一版起还会保存你接入的 QQ 登录会话。其他用户和管理员在页面上看不到这些内容，但部署这台服务器的人掌握数据库与密钥，技术上能读到。</p>
+    <p class="auth-hint">审批通过后，你可以自己开通 QQ 接入；名额有限，满了要排队。服务器会保存你的账号、设置、密钥的密文和群消息，开通 QQ 接入后还会保存你的 QQ 登录会话。其他用户和管理员在页面上看不到这些内容，但部署这台服务器的人掌握数据库与密钥，技术上能读到。</p>
   </div>
   <input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
   {% if error %}

@@ -57,7 +57,7 @@ async def render_page(
 
     每个页面都有：``current_user``（未登录为 None）、``announcements``（生效中的公告；只给已登录用户，未登录的
     登录、注册、找回口令等页面为空列表，公告可能含站内信息）、``onebot_connected``
-    （第一期只对初始 owner 为真）、``return_query``。已登录时另有外观偏好 ``ui`` 与导航计数 ``nav_counts``。
+    （当前用户自己的 QQ 运行时是否在线）、``return_query``。已登录时另有外观偏好 ``ui`` 与导航计数 ``nav_counts``。
 
     Args:
         name: 模板名。
@@ -74,7 +74,7 @@ async def render_page(
     values: dict[str, Any] = {
         "current_user": user,
         "announcements": await app_context.announcements.list_active() if user is not None else [],
-        "onebot_connected": user is not None and user.id == app_context.operator_id and app_context.sync.is_connected,
+        "onebot_connected": user is not None and app_context.tenants.is_online(user.id),
         "return_query": lambda return_to: return_query(request, return_to),
     }
     if user is not None:

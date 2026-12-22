@@ -1,5 +1,6 @@
 {# 群分级页。变量：groups（GroupView 列表）、tiers（GroupTier 的全部取值）、
-   stats（DashboardStats，用今日模型用量）、daily_budget_usd（Decimal，每日费用上限，美元）。 #}
+   stats（DashboardStats，用今日模型用量）、daily_budget_usd（Decimal，每日费用上限，美元）、
+   quota（QuotaUsage）、is_group_limit_error。 #}
 {% extends "base.html" %}
 {% block title %}群分级 · note-cue{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/groups.css">{% endblock %}
@@ -15,6 +16,7 @@
       <h1 class="groups-title">群分级</h1>
       <p class="page-subtitle">决定每个群的消息怎么处理。共 {{ groups | length }} 个群。</p>
     </header>
+    {% include "_group_quota.html" %}
 
     <ul class="tier-stats" aria-label="各分级的群数">
       {% for tier in tiers %}

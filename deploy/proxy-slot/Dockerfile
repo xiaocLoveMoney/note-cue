@@ -30,6 +30,10 @@ RUN set -eu; \
 
 COPY --chmod=0755 proxy-slot.sh /usr/local/bin/proxy-slot.sh
 COPY --chmod=0755 proxy-slot-health.sh /usr/local/bin/proxy-slot-health.sh
+# 用基础镜像自带的 perl-base；构建时先试跑一次，换了没有 perl 的基础镜像会在这里失败
+COPY --chmod=0755 resolve-proxy-host.pl /usr/local/bin/resolve-proxy-host.pl
+COPY --chmod=0644 blocked-networks.txt /usr/local/share/proxy-slot/blocked-networks.txt
+RUN test "$(resolve-proxy-host.pl /usr/local/share/proxy-slot/blocked-networks.txt 127.0.0.1 0)" = "blocked"
 
 ENV PROXY_SLOT_RELAY_UID=${RELAY_UID}
 

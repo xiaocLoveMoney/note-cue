@@ -35,7 +35,7 @@ from note_cue.api.security import (
     require_login,
     verify_csrf,
 )
-from note_cue.consts.egress_consts import PROXY_PROBE_URL
+from note_cue.consts.egress_consts import PROXY_PROBE_URL, ProxyScheme
 from note_cue.consts.notify_consts import NotifyChannel, SmtpSecurity
 from note_cue.consts.setting_consts import (
     MAX_EMAIL_LENGTH,
@@ -62,6 +62,7 @@ from note_cue.consts.web_consts import (
     UiLayout,
 )
 from note_cue.manager.egress import EgressDeniedError, EgressError, InvalidProxyError
+from note_cue.manager.egress_sidecar import SidecarConfigError
 from note_cue.service.classify_service import LlmCheckResult
 from note_cue.service.mail_template_service import (
     MailTemplateError,
@@ -95,6 +96,7 @@ LLM_CHECK_NOTICES = {
     LlmCheckResult.FAILED: SettingsNotice.LLM_TEST_FAILED,
 }
 HTTP_OK = 200
+HTTP_PROXY_PREFIX = f"{ProxyScheme.HTTP.value}://"
 REENTER_TITLE = "地址变了，请重新填写密钥"
 REENTER_DETAIL = "服务地址换了，已保存的密钥不会发往新地址。请在密钥栏重新填写后再保存；这次没有保存任何改动。"
 EGRESS_DENIED_TITLE = "地址不被允许，没有保存"
@@ -210,6 +212,9 @@ async def _render_settings(
         page["profile"] = profile_draft or profile_to_text(await context.profiles.get_profile(user.id))
     if tab == SettingsTab.CALENDAR:
         page["calendar_url"] = calendar_url
+    if tab == SettingsTab.NETWORK:
+        page["slot_egress"] = await context.slot_egress.view_for_user(user.id)
+        page["is_http_proxy"] = overview.proxy_masked.startswith(HTTP_PROXY_PREFIX)
     response = await render_page(request, "settings.html", page, status_code, ui=overview.ui)
     if calendar_url:
         response.headers[CACHE_CONTROL_HEADER] = NO_STORE
@@ -497,26 +502,28 @@ async def update_proxy(
     csrf: CsrfField,
     proxy_url: Annotated[str, Form(max_length=MAX_PROXY_URL_LENGTH)] = "",
 ) -> Response:
-    """保存出口代理（整条地址加密存）。地址无效或指向受限网段时不保存，页面不回显填写的地址。"""
+    """保存出口代理（整条地址加密存）并同步到用户的 QQ 槽位。
+
+    地址无效、指向受限网段或槽位的出口用不了时不保存，页面不回显填写的地址。同步失败时设置照样保存，
+    「网络」标签按槽位的待同步标记提示。
+    """
     verify_csrf(request, csrf)
     context = get_context(request)
     try:
         await context.user_settings.update_proxy(user.id, proxy_url)
-    except InvalidProxyError as exc:
+    except (InvalidProxyError, SidecarConfigError) as exc:
         return await _error_page(request, user, SettingsTab.NETWORK, FormError(PROXY_INVALID_TITLE, str(exc)))
     except EgressDeniedError as exc:
         return await _error_page(request, user, SettingsTab.NETWORK, _egress_error(exc))
-    await context.http_clients.invalidate(user.id)
     return _settings_redirect(SettingsNotice.SAVED, SettingsTab.NETWORK)
 
 
 @protected.post("/settings/proxy/clear")
 async def clear_proxy(request: Request, user: CurrentUserDep, csrf: CsrfField) -> RedirectResponse:
-    """清除出口代理，之后替该用户发的请求直连。"""
+    """清除出口代理，之后替该用户发的请求直连；QQ 槽位的出口一并改为直连。"""
     verify_csrf(request, csrf)
     context = get_context(request)
     await context.user_settings.clear_proxy(user.id)
-    await context.http_clients.invalidate(user.id)
     return _settings_redirect(SettingsNotice.PROXY_CLEARED, SettingsTab.NETWORK)
 
 

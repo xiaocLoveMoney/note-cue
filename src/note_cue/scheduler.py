@@ -1,11 +1,13 @@
-"""定时任务：流水线、公告轮询、开始前提醒、推送重试、过期扫描、每日摘要。
+"""定时任务：流水线、公告轮询、开始前提醒、推送重试、过期扫描、过期原始消息清理、每日摘要，以及 QQ 槽位的维护。
 
-按用户的任务用 ``for_each_active_user`` 包一层，逐个 active 用户执行；单个用户抛异常只记日志，不影响下一个。
-公告轮询第一期只跑 owner 的 ``SyncService``。
+按用户的任务用 ``for_each_active_user`` 包一层，各 active 用户并发执行，有并发上限，每个用户有总时限；
+单个用户抛异常或超时只记日志，不影响其他用户。公告轮询对每个运行中的 QQ 运行时各跑一次，约束相同。
 """
 
+import asyncio
 import logging
 from collections.abc import Awaitable, Callable
+from functools import partial
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
@@ -20,36 +22,73 @@ from note_cue.consts.notify_consts import (
     PIPELINE_INTERVAL_SECONDS,
     REMINDER_SCAN_MINUTES,
 )
+from note_cue.consts.quota_consts import RETENTION_CLEANUP_MINUTES
+from note_cue.consts.slot_consts import (
+    QQ_PRESENCE_MINUTES,
+    SLOT_INACTIVITY_HOUR,
+    SLOT_QUEUE_MINUTES,
+    SLOT_RECONCILE_MINUTES,
+    TENANT_JOB_CONCURRENCY,
+    TENANT_JOB_TIMEOUT_SECONDS,
+)
 from note_cue.dao import user_dao
+from note_cue.service.tenant_runtime import run_tenant_job
 
 logger = logging.getLogger(__name__)
 
+POLL_ANNOUNCEMENTS_JOB = "poll_announcements"
 JOB_DEFAULTS = {"max_instances": 1, "coalesce": True}
+PIPELINE_MAX_INSTANCES = TENANT_JOB_TIMEOUT_SECONDS // PIPELINE_INTERVAL_SECONDS + 1
+"""流水线的间隔比单个用户的时限短得多：一个用户卡住时，允许后面的轮次照常为其他用户执行（卡住的用户会被跳过）。"""
 UserJob = Callable[[int], Awaitable[object]]
 """按用户执行的任务：``user_id -> awaitable``。"""
 
 
-def for_each_active_user(context: AppContext, func: UserJob) -> Callable[[], Awaitable[None]]:
-    """把按用户的任务包成调度器任务：每次触发时逐个 active 用户执行。
+def for_each_active_user(
+    context: AppContext,
+    func: UserJob,
+    *,
+    max_concurrency: int = TENANT_JOB_CONCURRENCY,
+    timeout_seconds: float = TENANT_JOB_TIMEOUT_SECONDS,
+) -> Callable[[], Awaitable[None]]:
+    """把按用户的任务包成调度器任务：每次触发时为全部 active 用户并发执行。
+
+    相邻两轮可以重叠，但重叠只发生在不同用户之间：上一轮还没跑完（或还在排队）的用户，这一轮跳过，所以同一个
+    用户的同一个任务至多一个实例在跑，不会把同一批消息判断、推送两次。超时的用户要等被取消的那次真正退出
+    （含清理）才算跑完。并发上限对重叠的各轮合计生效。
 
     Args:
         context: 应用上下文（取会话工厂）。
         func: 按用户执行的任务，如 ``context.pipeline.run_once``。
+        max_concurrency: 同时执行的用户数上限。
+        timeout_seconds: 单个用户的总时限，到时取消。
 
     Returns:
         无参的协程函数，交给 APScheduler。
     """
     name = getattr(func, "__qualname__", repr(func))
+    semaphore = asyncio.Semaphore(max_concurrency)
+    in_flight: set[int] = set()
+
+    async def run_one(user_id: int) -> None:
+        try:
+            await run_tenant_job(
+                partial(func, user_id),
+                job_name=name,
+                user_id=user_id,
+                semaphore=semaphore,
+                timeout_seconds=timeout_seconds,
+            )
+        finally:
+            in_flight.discard(user_id)
 
     async def run() -> None:
         async with context.session_factory() as session:
-            user_ids = await user_dao.list_active_user_ids(session)
-        for user_id in user_ids:
-            try:
-                await func(user_id)
-            except Exception:
-                # 一个用户的失败不能拖垮其他用户：记下堆栈后继续下一个
-                logger.exception("scheduled job failed, job=%s, user_id=%s", name, user_id)
+            active_ids = await user_dao.list_active_user_ids(session)
+        # 从判断到登记之间不能有 await，否则同时触发的两轮会都认为该用户空闲
+        user_ids = [user_id for user_id in active_ids if user_id not in in_flight]
+        in_flight.update(user_ids)
+        await asyncio.gather(*(run_one(user_id) for user_id in user_ids))
 
     return run
 
@@ -62,13 +101,25 @@ def build_scheduler(context: AppContext) -> AsyncIOScheduler:
     def add_user_job(func: UserJob, trigger: IntervalTrigger | CronTrigger, job_id: str, **options: int) -> None:
         scheduler.add_job(for_each_active_user(context, func), trigger, id=job_id, **options)
 
-    add_user_job(context.pipeline.run_once, IntervalTrigger(seconds=PIPELINE_INTERVAL_SECONDS), "pipeline")
-    scheduler.add_job(
-        context.sync.poll_announcements, IntervalTrigger(minutes=NOTICE_POLL_MINUTES), id="poll_announcements"
+    add_user_job(
+        context.pipeline.run_once,
+        IntervalTrigger(seconds=PIPELINE_INTERVAL_SECONDS),
+        "pipeline",
+        max_instances=PIPELINE_MAX_INSTANCES,
     )
+
+    async def poll_announcements() -> None:
+        await context.tenants.for_each_running(
+            lambda runtime: runtime.sync.poll_announcements(), job_name=POLL_ANNOUNCEMENTS_JOB
+        )
+
+    scheduler.add_job(poll_announcements, IntervalTrigger(minutes=NOTICE_POLL_MINUTES), id=POLL_ANNOUNCEMENTS_JOB)
     add_user_job(context.notify.send_reminders, IntervalTrigger(minutes=REMINDER_SCAN_MINUTES), "reminders")
     add_user_job(context.notify.retry_failed, IntervalTrigger(minutes=NOTIFY_RETRY_MINUTES), "notify_retry")
     add_user_job(context.items.expire_items, IntervalTrigger(minutes=EXPIRE_SCAN_MINUTES), "expire")
+    add_user_job(
+        context.quotas.purge_expired_messages, IntervalTrigger(minutes=RETENTION_CLEANUP_MINUTES), "message_retention"
+    )
     # 摘要一天只触发一次：到点时进程正在重启或事件循环被占住，默认 1 秒的宽限会让当天整份摘要都不发
     add_user_job(
         context.notify.send_digest,
@@ -76,4 +127,18 @@ def build_scheduler(context: AppContext) -> AsyncIOScheduler:
         "digest",
         misfire_grace_time=DIGEST_MISFIRE_GRACE_SECONDS,
     )
+    _add_slot_jobs(scheduler, context)
     return scheduler
+
+
+def _add_slot_jobs(scheduler: AsyncIOScheduler, context: AppContext) -> None:
+    """QQ 槽位的维护任务：分配排队的、续跑中断的流程、记录在线时间、每天检查一次不活跃的。"""
+    scheduler.add_job(context.slots.process_queue, IntervalTrigger(minutes=SLOT_QUEUE_MINUTES), id="slot_queue")
+    scheduler.add_job(context.slots.reconcile, IntervalTrigger(minutes=SLOT_RECONCILE_MINUTES), id="slot_reconcile")
+    scheduler.add_job(context.tenants.record_presence, IntervalTrigger(minutes=QQ_PRESENCE_MINUTES), id="qq_presence")
+    scheduler.add_job(
+        context.slots.run_inactivity,
+        CronTrigger(hour=SLOT_INACTIVITY_HOUR, timezone=context.settings.tz),
+        id="slot_inactivity",
+        misfire_grace_time=DIGEST_MISFIRE_GRACE_SECONDS,
+    )

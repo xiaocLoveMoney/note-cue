@@ -21,6 +21,8 @@ from note_cue.consts.time_consts import DEFAULT_TIMEZONE
 
 DEFAULT_ONEBOT_WS_URL = "ws://127.0.0.1:3001"
 DEFAULT_RECORD_DIR = Path("data/records")
+DEFAULT_SLOT_DATA_ROOT = Path("data/llbot-slots")
+DEFAULT_EGRESS_DATA_ROOT = Path("data/proxy-slots")
 DEFAULT_DATABASE_URL = "sqlite+aiosqlite:///data/note_cue.db"
 DEFAULT_PROFILE_PATH = Path("config/profile.yaml")
 DEFAULT_GROUPS_PATH = Path("config/groups.yaml")
@@ -46,6 +48,8 @@ class Settings(BaseSettings):
         llbot_webui_url: LLBot WebUI 地址，看板「QQ 接入」页经它完成 Auth Token 录入与扫码登录。
         llbot_instance: LLBot 实例名。
         LLBot 管理口令所在的文件（字段 llbot_webui_password_file），看板上没有保存口令时自动读取它。
+        slot_manifest_path: 槽位清单（``deploy/gen_slots.py`` 生成的 JSON）；空串表示只有 0 号槽位。
+        slot_data_root / egress_data_root: 清单里各槽位的 LLBot 数据目录、边车配置目录必须在它们之下。
         record_dir: M0 原始事件录制目录（含隐私数据，已被 .gitignore 忽略）。
         database_url: SQLAlchemy 异步数据库地址。
         profile_path / groups_path: 个人画像与群分级配置文件。
@@ -71,6 +75,9 @@ class Settings(BaseSettings):
     llbot_webui_url: str = DEFAULT_LLBOT_WEBUI_URL
     llbot_instance: str = Field(DEFAULT_LLBOT_INSTANCE, pattern=r"^[A-Za-z0-9_-]{1,32}$")
     llbot_webui_password_file: Path = Path(DEFAULT_LLBOT_WEBUI_PASSWORD_FILE)
+    slot_manifest_path: str = ""
+    slot_data_root: Path = DEFAULT_SLOT_DATA_ROOT
+    egress_data_root: Path = DEFAULT_EGRESS_DATA_ROOT
     record_dir: Path = DEFAULT_RECORD_DIR
 
     database_url: str = DEFAULT_DATABASE_URL

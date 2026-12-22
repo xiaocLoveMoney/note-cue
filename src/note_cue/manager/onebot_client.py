@@ -12,7 +12,7 @@ from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
 from websockets.asyncio.client import ClientConnection, connect
-from websockets.exceptions import ConnectionClosed, InvalidHandshake
+from websockets.exceptions import ConnectionClosed, InvalidHandshake, InvalidURI
 
 from note_cue.consts.onebot_consts import (
     ACTION_TIMEOUT_SECONDS,
@@ -34,6 +34,8 @@ logger = logging.getLogger(__name__)
 
 UNPARSABLE_URL = "<unparsable url>"
 IPV6_SEPARATOR = ":"
+CLOSE_TIMEOUT_SECONDS = 3.0
+"""关闭连接时等对端回应的上限；对端没响应时不拖住运行时的停止。"""
 
 EventHandler = Callable[[dict[str, Any]], Awaitable[None]]
 ConnectedHandler = Callable[["OneBotClient"], Awaitable[None]]
@@ -70,6 +72,8 @@ class OneBotClient:
         self._ws: ClientConnection | None = None
         self._pending: dict[str, asyncio.Future[Any]] = {}
         self._stopping = False
+        self._is_initialized = False
+        """当前（或上一个）连接是否完成过初始化；完成过才把重连间隔退回初值。"""
         self._loggable_url = loggable_url(ws_url)
         self.dropped_events = 0
         """事件队列满时被丢弃的事件累计数（丢最旧的）；被丢的消息靠重连后的补漏取回。"""
@@ -116,16 +120,26 @@ class OneBotClient:
             on_event: 每个事件的异步回调；回调抛出的异常会被记录，不会中断连接。
             on_connected: 每次（重新）连上后的异步回调，与事件接收并发执行，用于初始化或补漏；
                 抛出任何异常都会在同一连接上按指数退避重试，直到成功或连接断开。
+
+        连上又马上断开（如 token 不对被对端关掉）时间隔继续加长，不会每秒重连一次。
+        预期之外的异常照常抛出，由调用方决定怎么处理。
         """
         delay = RECONNECT_INITIAL_DELAY_SECONDS
         while not self._stopping:
             try:
+                self._is_initialized = False
                 await self._serve_one_connection(on_event, on_connected)
-                delay = RECONNECT_INITIAL_DELAY_SECONDS
+                reason = "closed by peer"
+            except InvalidURI:
+                # 异常文本里有完整地址（可能带 token），不进日志
+                reason = "invalid url"
             except (OSError, InvalidHandshake, ConnectionClosed, TimeoutError) as e:
-                logger.warning("onebot connection failed, url=%s, retry in %.0fs: %r", self._loggable_url, delay, e)
+                reason = repr(e)
             if self._stopping:
                 return
+            if self._is_initialized:
+                delay = RECONNECT_INITIAL_DELAY_SECONDS
+            logger.warning("onebot connection failed, url=%s, retry in %.0fs: %s", self._loggable_url, delay, reason)
             await asyncio.sleep(delay)
             delay = min(delay * RECONNECT_BACKOFF_FACTOR, RECONNECT_MAX_DELAY_SECONDS)
 
@@ -137,24 +151,46 @@ class OneBotClient:
 
     async def _serve_one_connection(self, on_event: EventHandler, on_connected: ConnectedHandler | None) -> None:
         headers = {AUTH_HEADER: f"{AUTH_SCHEME} {self._token}"} if self._token else None
-        async with connect(self._ws_url, additional_headers=headers) as ws:
+        # OneBot 是到槽位容器的内部连接：proxy=None 让 websockets 不读系统代理与 *_proxy 环境变量，一律直连
+        async with connect(
+            self._ws_url, additional_headers=headers, proxy=None, close_timeout=CLOSE_TIMEOUT_SECONDS
+        ) as ws:
+            if self._stopping:
+                # 握手期间被 stop()：那时还没有连接可关
+                return
             self._ws = ws
             logger.info("onebot connected, url=%s", self._loggable_url)
-            init_task = asyncio.create_task(self._run_on_connected(on_connected)) if on_connected else None
             events: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue(EVENT_QUEUE_SIZE)
-            event_task = asyncio.create_task(self._handle_events(events, on_event))
+            tasks = [asyncio.create_task(self._handle_events(events, on_event))]
+            if on_connected is None:
+                self._is_initialized = True
+            else:
+                tasks.append(asyncio.create_task(self._run_on_connected(on_connected)))
             try:
-                async for raw in ws:
-                    await self._dispatch(raw, events)
-            finally:
-                self._ws = None
-                self._fail_pending()
+                closed = await self._receive(ws, events)
                 # 已收到的事件处理完再退出；此时连接已断，回调里再调用动作会立即失败而不是等待
                 await events.put(None)
-                await event_task
-                if init_task is not None and not init_task.done():
-                    init_task.cancel()
+                await tasks[0]
+            finally:
+                # 初始化没做完的不再做；本任务被取消时，没处理完的事件丢弃，由重连后的补漏取回
+                await _cancel_and_wait(tasks)
             logger.info("onebot disconnected, url=%s", self._loggable_url)
+            if closed is not None:
+                raise closed
+
+    async def _receive(
+        self, ws: ClientConnection, events: asyncio.Queue[dict[str, Any] | None]
+    ) -> ConnectionClosed | None:
+        """接收直到连接断开；异常断开时返回原因，正常关闭返回 None。"""
+        try:
+            async for raw in ws:
+                self._dispatch(raw, events)
+        except ConnectionClosed as e:
+            return e
+        finally:
+            self._ws = None
+            self._fail_pending()
+        return None
 
     async def _run_on_connected(self, on_connected: ConnectedHandler) -> None:
         """执行初始化回调，失败后退避重试；连接断开时本任务会被取消，或在下次重试前发现已断开而退出。
@@ -167,6 +203,7 @@ class OneBotClient:
             attempt += 1
             try:
                 await on_connected(self)
+                self._is_initialized = True
                 return
             except Exception:
                 # 异常信息只含动作名、返回码与异常类型；数据库参数已由引擎 hide_parameters 隐去
@@ -191,11 +228,14 @@ class OneBotClient:
                 # 事件处理是业务回调，任何异常都不应打断连接；记录堆栈与事件类型便于排查
                 logger.exception("event handler failed, post_type=%s", payload.get("post_type"))
 
-    async def _dispatch(self, raw: str | bytes, events: asyncio.Queue[dict[str, Any] | None]) -> None:
+    def _dispatch(self, raw: str | bytes, events: asyncio.Queue[dict[str, Any] | None]) -> None:
         try:
             payload = json.loads(raw)
         except json.JSONDecodeError:
             logger.warning("onebot sent non-json frame, length=%d", len(raw))
+            return
+        if not isinstance(payload, dict):
+            logger.warning("onebot sent non-object frame, length=%d", len(raw))
             return
         echo = payload.get("echo")
         if echo is not None:
@@ -223,6 +263,15 @@ class OneBotClient:
             if not future.done():
                 future.set_exception(OneBotConnectionError("connection closed before response"))
         self._pending.clear()
+
+
+async def _cancel_and_wait(tasks: list[asyncio.Task[None]]) -> None:
+    """取消还没结束的任务并等它们退出。"""
+    unfinished = [task for task in tasks if not task.done()]
+    for task in unfinished:
+        task.cancel()
+    if unfinished:
+        await asyncio.wait(unfinished)
 
 
 def loggable_url(url: str) -> str:

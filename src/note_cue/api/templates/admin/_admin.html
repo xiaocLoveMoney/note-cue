@@ -15,7 +15,7 @@
   'password.reset': '重置口令', 'totp.enable': '开启二步验证', 'totp.disable': '关闭二步验证', 'account.export': '导出数据',
   'account.delete': '注销账号', 'user.approve': '审批通过', 'user.reject': '拒绝注册', 'user.disable': '禁用账号',
   'user.enable': '启用账号', 'user.reset_link': '生成重置链接', 'user.force_logout': '强制下线', 'user.role_change': '修改角色',
-  'user.delete': '删除账号', 'owner.transfer': '转让所有者', 'invite.create': '生成邀请码', 'invite.revoke': '吊销邀请码',
+  'user.delete': '删除账号', 'user.quota_update': '修改配额', 'owner.transfer': '转让所有者', 'invite.create': '生成邀请码', 'invite.revoke': '吊销邀请码',
   'system.settings_update': '修改系统设置', 'announcement.create': '发布公告', 'announcement.update': '修改公告',
   'announcement.delete': '删除公告',
 } %}
@@ -49,6 +49,39 @@
   'reset_mail_unavailable': ('warning', '未配置发信', '系统发件服务器或站点地址没有配置，不能发送重置链接，请联系站长。'),
 } %}
 
+{# 以下为 QQ 槽位（/admin/slots）的分区、审计动作、状态、异常与提示语 #}
+{% set _ = SECTION_LABELS.update({'slots': 'QQ 槽位'}) %}
+{% set _ = SECTION_PATHS.update({'slots': '/admin/slots'}) %}
+{% set _ = ACTION_LABELS.update({
+  'slot.assign': '分配 QQ 槽位', 'slot.reclaim': '回收 QQ 槽位', 'slot.suspend': '暂停 QQ 槽位', 'slot.resume': '恢复 QQ 槽位',
+  'slot.disable': '停用 QQ 槽位', 'slot.enable': '启用 QQ 槽位', 'slot.fault': 'QQ 槽位异常', 'slot.fault_clear': '清除 QQ 槽位异常',
+  'slot.logs_view': '查看 QQ 槽位日志',
+}) %}
+{% set SLOT_STATE_LABELS = {'free': '空闲', 'provisioning': '准备中', 'assigned': '使用中', 'suspended': '已暂停', 'reclaiming': '回收中', 'disabled': '已停用'} %}
+{% set SLOT_STATE_VARIANTS = {'free': 'outline', 'provisioning': 'secondary', 'assigned': 'success', 'suspended': 'warning', 'reclaiming': 'secondary', 'disabled': 'outline'} %}
+{% set SLOT_FAULT_LABELS = {'manifest_missing': '不在槽位清单里', 'provision_failed': '准备失败', 'reclaim_failed': '回收失败', 'egress_removed': '缺少出口边车'} %}
+{% set SLOT_STEP_LABELS = {
+  'logout': '退出 QQ', 'delete_instance': '删除实例', 'wipe_files': '清除文件', 'create_instance': '重建实例', 'wait_ready': '等待就绪',
+  'verify_fresh': '校验已清空', 'write_egress': '写出口配置', 'egress_apply': '等待出口生效', 'configure_onebot': '配置 OneBot',
+  'set_proxy': '设置插件代理', 'start_instance': '启动实例', 'stop_instance': '停止实例',
+} %}
+{% set _ = NOTICES.update({
+  'slot_assigned': ('success', '已开始分配', '槽位正在后台准备，稍后刷新页面查看结果。'),
+  'slot_reclaimed': ('success', '已开始回收', '正在后台清除登录会话与数据，稍后刷新页面查看结果。'),
+  'slot_disabled': ('success', '槽位已停用', '它不会再分配给任何人。'),
+  'slot_enabled': ('success', '槽位已启用', '它可以重新分配了。'),
+  'slot_fault_cleared': ('success', '异常已清除', ''),
+  'slot_retried': ('success', '已开始重试', '正在后台执行，稍后刷新页面查看结果。'),
+  'slot_conflict': ('warning', '没有执行', '槽位当前的状态不允许这个操作，可能已被别人处理过。'),
+  'slot_target_invalid': ('warning', '没有分配', '请检查用户名：账号必须存在、已启用，且还没有槽位。'),
+  'slot_egress_required': ('warning', '没有执行', '对方配了出口代理，而这个槽位没有出口边车，继续会让 QQ 经服务器 IP 直连。请先让对方清除代理，或换到带边车的槽位。'),
+  'slot_manifest_missing': ('warning', '不能手动清除', '这个槽位不在槽位清单里。把它加回清单并重启 note-cue，异常会自动清除。'),
+}) %}
+
+{% macro slot_state_badge(state) -%}
+<span class="pk-badge" data-variant="{{ SLOT_STATE_VARIANTS.get(state, 'outline') }}">{{ SLOT_STATE_LABELS.get(state, state) }}</span>
+{%- endmacro %}
+
 {% macro role_badge(role) -%}
 <span class="pk-badge" data-variant="{{ ROLE_VARIANTS.get(role, 'outline') }}">{{ ROLE_LABELS.get(role, role) }}</span>
 {%- endmacro %}
@@ -78,6 +111,11 @@
   {% if text %}<div class="pk-alert-description">{{ text }}</div>{% endif %}
 </div>
 {% endif %}
+{%- endmacro %}
+
+{# 用户的 QQ 槽位状态：admin_stats_service.UserSlotStatus #}
+{% macro user_slot_badge(slot) -%}
+{% if slot.has_slot %}{{ slot_state_badge(slot.state) }}{% if slot.has_fault %} <span class="pk-badge" data-variant="destructive">异常</span>{% endif %}{% else %}未开通{% endif %}
 {%- endmacro %}
 
 {# 敏感动作的二次验证字段：当前口令；操作者开了 TOTP 时再要验证码或恢复码。 #}

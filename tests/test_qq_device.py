@@ -40,7 +40,7 @@ from note_cue.service.qq_password_login_service import (
     SlidingWindowLimiter,
 )
 from tests.test_notify_service import RecordingNotifier
-from tests.test_qq_login import AUTH_TOKEN, QRCODE, UIN, FakeLlbot, _client, _settings_service
+from tests.test_qq_login import AUTH_TOKEN, QRCODE, UIN, FakeLlbot, _client, _password_store
 from tests.test_web import _csrf, _login, _settings, ensure_owner
 
 PLUGIN_ID = "a1b2c3d4"
@@ -132,7 +132,7 @@ class FakeClock:
 
 
 def _device(fake: DeviceLlbot, session_factory) -> QqDeviceService:
-    return QqDeviceService(_client(fake, _settings_service(session_factory)))
+    return QqDeviceService(_client(fake, _password_store(session_factory)))
 
 
 # ---------------- 设备类型：服务层 ----------------
@@ -251,7 +251,7 @@ async def test_unknown_current_protocol_shown_as_unknown(session_factory) -> Non
 
 def _password_service(fake: DeviceLlbot, session_factory, clock: FakeClock | None = None) -> QqPasswordLoginService:
     limiter = SlidingWindowLimiter(PASSWORD_LOGIN_MAX_ATTEMPTS, PASSWORD_LOGIN_WINDOW_SECONDS, 8, clock or FakeClock())
-    return QqPasswordLoginService(_client(fake, _settings_service(session_factory)), limiter)
+    return QqPasswordLoginService(_client(fake, _password_store(session_factory)), limiter)
 
 
 async def test_password_login_full_flow_without_leaking_password(caplog, session_factory) -> None:
@@ -360,7 +360,7 @@ async def test_qrcode_failure_shows_reason_and_backs_off(session_factory) -> Non
     fake = DeviceLlbot()
     fake.qrcode_failure = "获取登录二维码失败"
     clock = FakeClock()
-    service = QqLoginService(_client(fake, _settings_service(session_factory)), clock)
+    service = QqLoginService(_client(fake, _password_store(session_factory)), clock)
     view = await service.view()
     assert view.qrcode == "" and view.qrcode_error == "获取登录二维码失败" and not view.is_sign_rejected_suspected
     # 退避期内页面再加载不再向 LLBot 取码
@@ -381,7 +381,7 @@ async def test_qrcode_failure_shows_reason_and_backs_off(session_factory) -> Non
 async def test_nearly_expired_qrcode_is_not_shown(session_factory) -> None:
     fake = DeviceLlbot()
     fake.qrcode_expire = 1
-    service = QqLoginService(_client(fake, _settings_service(session_factory)), FakeClock())
+    service = QqLoginService(_client(fake, _password_store(session_factory)), FakeClock())
     view = await service.view()
     assert view.qrcode == "" and view.qrcode_expire_seconds == 0 and view.qrcode_error
     await service.view()

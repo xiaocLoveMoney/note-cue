@@ -1,0 +1,106 @@
+# 由 deploy/gen_slots.py 生成，不要手工修改：要增减槽位就重新运行脚本。
+# 生成参数：--count 2 --start 1
+#
+# 与仓库根目录的 compose.yaml 叠加使用（相对路径都以 compose.yaml 所在目录为准）：
+#   docker compose -f compose.yaml -f deploy/compose.slots.yaml --profile llbot up -d
+#
+# - 槽位不发布任何端口：note-cue 经 compose 网络访问 slotN-llbot 的 3080（WebUI）与 3001（OneBot）。
+# - 这里不设 OneBot token：由 note-cue 在分配槽位时生成，经 LLBot 的插件配置接口写入。
+# - 部署说明见 docs/deploy.md「槽位」一节。
+
+x-slot-egress: &slot-egress
+  image: ${PROXY_SLOT_IMAGE:-note-cue-proxy-slot:local}
+  build:
+    context: ./deploy/proxy-slot
+    args:
+      # 国内服务器传 Debian 镜像源（http），例如 http://mirrors.cloud.tencent.com
+      APT_MIRROR: ${APT_MIRROR:-}
+  profiles: ["llbot"]
+  init: true
+  restart: unless-stopped
+  # 只有边车能改网络规则
+  cap_add:
+    - NET_ADMIN
+  # 只表示「防火墙已就位」，不表示代理可用；LLBot 等它健康后才启动，保证第一个包发出前出站已收紧
+  healthcheck:
+    test: ["CMD", "/usr/local/bin/proxy-slot-health.sh"]
+    interval: 30s
+    timeout: 5s
+    retries: 3
+    start_period: 30s
+    start_interval: 1s
+
+x-slot-llbot: &slot-llbot
+  image: ${LLBOT_SLOT_IMAGE:-note-cue/llbot-slot:9.0.13-p1}
+  build:
+    context: ./deploy/llbot-slot
+    args:
+      # 留空表示环境里有同名变量才传，没有就用 Dockerfile 里固定摘要的默认值
+      LLBOT_IMAGE:
+  profiles: ["llbot"]
+  # 与 note-cue 应用容器同一个 uid，回收槽位时 note-cue 才删得掉这里写的文件
+  user: "1000:1000"
+  init: true
+  stop_grace_period: 30s
+  restart: unless-stopped
+  # 防止用 AF_PACKET 原始套接字绕过边车的 iptables
+  cap_drop:
+    - NET_RAW
+  environment:
+    WEBUI_PORT: "3080"
+    NTQQ_MODE: direct
+    ONEBOT_WS_HOST: 0.0.0.0
+    ONEBOT_WS_PORT: "3001"
+  healthcheck:
+    test:
+      - CMD-SHELL
+      - node -e "fetch('http://127.0.0.1:'+(process.env.WEBUI_PORT||3080)).then(()=>process.exit(0),()=>process.exit(1))"
+    interval: 30s
+    timeout: 10s
+    retries: 3
+    start_period: 40s
+
+services:
+  # ---------- 槽位 1 ----------
+  slot1-egress:
+    <<: *slot-egress
+    volumes:
+      - ./data/proxy-slots/1:/proxy-slot
+    networks:
+      default:
+        # LLBot 与边车共用网络命名空间，别的容器用这个名字访问它
+        aliases:
+          - slot1-llbot
+
+  slot1-llbot:
+    <<: *slot-llbot
+    network_mode: service:slot1-egress
+    depends_on:
+      slot1-egress:
+        condition: service_healthy
+        # 只在经 compose 重启边车时连带重启；Docker 自动拉起边车的情况由 deploy/slot_watchdog.py 处理
+        restart: true
+    volumes:
+      - ./data/llbot-slots/1:/app/llbot/data:rw
+
+  # ---------- 槽位 2 ----------
+  slot2-egress:
+    <<: *slot-egress
+    volumes:
+      - ./data/proxy-slots/2:/proxy-slot
+    networks:
+      default:
+        # LLBot 与边车共用网络命名空间，别的容器用这个名字访问它
+        aliases:
+          - slot2-llbot
+
+  slot2-llbot:
+    <<: *slot-llbot
+    network_mode: service:slot2-egress
+    depends_on:
+      slot2-egress:
+        condition: service_healthy
+        # 只在经 compose 重启边车时连带重启；Docker 自动拉起边车的情况由 deploy/slot_watchdog.py 处理
+        restart: true
+    volumes:
+      - ./data/llbot-slots/2:/app/llbot/data:rw

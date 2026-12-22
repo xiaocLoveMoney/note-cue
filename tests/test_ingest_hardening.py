@@ -34,6 +34,7 @@ from note_cue.service.record_store import RecordStore
 from note_cue.service.sync_service import SyncService
 from tests.conftest import CLASS_GROUP, NOTICE_GROUP, SELF_ID
 from tests.fakes import ScriptedCompleter
+from tests.fakes_llbot import bind_legacy_slot
 from tests.pipeline_support import make_ingest
 from tests.test_item_service import _owner_id
 from tests.test_web import _settings as _web_settings
@@ -480,9 +481,9 @@ async def _context_with_pending_retry(tmp_path: Path, monkeypatch, fail_times: i
     context = build_context(_web_settings(tmp_path), completer=ScriptedCompleter([]), notifiers=[])
     async with context.engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
-    # 测试应用没有传 owner_id，接入服务未绑定用户；这里补一个 owner 再绑定
-    context.ingest.user_id = await _owner_id(context.session_factory)
-    context.ingest.self_id = SELF_ID
+    runtime = await bind_legacy_slot(context, await _owner_id(context.session_factory))
+    ingest = runtime.ingest
+    ingest.self_id = SELF_ID
     original = raw_message_dao.insert_ignore_duplicate
     failures = {"left": fail_times}
 
@@ -493,19 +494,19 @@ async def _context_with_pending_retry(tmp_path: Path, monkeypatch, fail_times: i
         return await original(session, user_id, values)
 
     monkeypatch.setattr(raw_message_dao, "insert_ignore_duplicate", flaky_insert)
-    assert await context.ingest.ingest_event(_history(1)[0]) is None
-    assert context.ingest.retry_backlog == 1
-    return context
+    assert await ingest.ingest_event(_history(1)[0]) is None
+    assert ingest.retry_backlog == 1
+    return context, ingest
 
 
 async def test_context_close_flushes_retry_queue(tmp_path, monkeypatch) -> None:
-    context = await _context_with_pending_retry(tmp_path, monkeypatch, fail_times=1)
-    retry_task = context.ingest._retry_task
+    context, ingest = await _context_with_pending_retry(tmp_path, monkeypatch, fail_times=1)
+    retry_task = ingest._retry_task
     assert retry_task is not None and not retry_task.done()
     count_engine = create_engine(f"sqlite+aiosqlite:///{tmp_path / 'web.db'}")
     await context.close()
     assert retry_task.done()
-    assert context.ingest.retry_backlog == 0
+    assert ingest.retry_backlog == 0
     try:
         async with count_engine.connect() as connection:
             stored = (await connection.execute(text("SELECT count(*) FROM raw_message"))).scalar_one()
@@ -515,8 +516,8 @@ async def test_context_close_flushes_retry_queue(tmp_path, monkeypatch) -> None:
 
 
 async def test_context_close_warns_when_final_store_fails(tmp_path, monkeypatch, caplog) -> None:
-    context = await _context_with_pending_retry(tmp_path, monkeypatch, fail_times=2)
-    retry_task = context.ingest._retry_task
+    context, ingest = await _context_with_pending_retry(tmp_path, monkeypatch, fail_times=2)
+    retry_task = ingest._retry_task
     with caplog.at_level(logging.WARNING):
         await context.close()
     assert retry_task is not None and retry_task.done()
@@ -526,5 +527,9 @@ async def test_context_close_warns_when_final_store_fails(tmp_path, monkeypatch,
 
 async def test_context_close_without_pending_work(tmp_path) -> None:
     context = build_context(_web_settings(tmp_path), completer=ScriptedCompleter([]), notifiers=[])
+    async with context.engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    runtime = await bind_legacy_slot(context, await _owner_id(context.session_factory))
     await context.close()
-    assert context.ingest._retry_task is None
+    assert runtime.ingest._retry_task is None
+    assert context.tenants.get(runtime.user_id) is None

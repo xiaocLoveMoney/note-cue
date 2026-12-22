@@ -19,9 +19,10 @@ from sqlalchemy import func, select
 from note_cue.api.admin_routes import AdminNotice
 from note_cue.clock import now_millis
 from note_cue.consts.auth_consts import ROLE_PERMISSIONS, Permission, Role, UserStatus, has_permission, outranks
+from note_cue.consts.slot_consts import LEGACY_SLOT_ID, SlotFault, SlotState
 from note_cue.dao import user_dao
 from note_cue.manager.password_hasher import token_digest
-from note_cue.model.orm import Announcement, AppUser, AuthToken, InviteCode
+from note_cue.model.orm import Announcement, AppUser, AuthToken, InviteCode, QqSlot
 from tests.conftest import TEST_BASE_URL, WebEnv
 from tests.fakes import TEST_SECRET_BYTES, TestUser, login_as
 from tests.web_support import RouteKey, isolate_rate_limiters, list_route_keys
@@ -44,6 +45,10 @@ FAILURE_NOTICES = frozenset(
         AdminNotice.INVALID,
         AdminNotice.RESET_MAIL_UNAVAILABLE,
         AdminNotice.RESET_MAIL_FAILED,
+        AdminNotice.SLOT_CONFLICT,
+        AdminNotice.SLOT_TARGET_INVALID,
+        AdminNotice.SLOT_EGRESS_REQUIRED,
+        AdminNotice.SLOT_MANIFEST_MISSING,
     }
 )
 """允许的请求跳回时不该带的提示：带了说明动作没有真的执行（表单或前置状态没准备对），用例就失去了意义。"""
@@ -66,6 +71,7 @@ CONTRACT_MATRIX: dict[Permission, frozenset[Role]] = {
     Permission.SYSTEM_SETTINGS: ADMIN_AND_UP,
     Permission.SYSTEM_SMTP: OWNER_ONLY,
     Permission.ANNOUNCEMENT_MANAGE: ADMIN_AND_UP,
+    Permission.SLOT_MANAGE: ADMIN_AND_UP,
     Permission.USER_GRANT_ADMIN: OWNER_ONLY,
     Permission.OWNER_TRANSFER: OWNER_ONLY,
 }
@@ -93,12 +99,22 @@ ADMIN_ROUTE_PERMISSIONS: dict[RouteKey, Permission] = {
     ("GET", "/admin/audit"): Permission.AUDIT_VIEW,
     ("GET", "/admin/system"): Permission.SYSTEM_SETTINGS,
     ("POST", "/admin/system"): Permission.SYSTEM_SETTINGS,
+    ("POST", "/admin/system/quota"): Permission.SYSTEM_SETTINGS,
+    ("POST", "/admin/users/{user_id}/quota"): Permission.SYSTEM_SETTINGS,
     ("POST", "/admin/system/smtp"): Permission.SYSTEM_SMTP,
     ("POST", "/admin/system/smtp/test"): Permission.SYSTEM_SMTP,
     ("GET", "/admin/announcements"): Permission.ANNOUNCEMENT_MANAGE,
     ("POST", "/admin/announcements"): Permission.ANNOUNCEMENT_MANAGE,
     ("POST", "/admin/announcements/{announcement_id}/toggle"): Permission.ANNOUNCEMENT_MANAGE,
     ("POST", "/admin/announcements/{announcement_id}/delete"): Permission.ANNOUNCEMENT_MANAGE,
+    ("GET", "/admin/slots"): Permission.SLOT_MANAGE,
+    ("GET", "/admin/slots/{slot_id}/logs"): Permission.SLOT_MANAGE,
+    ("POST", "/admin/slots/{slot_id}/assign"): Permission.SLOT_MANAGE,
+    ("POST", "/admin/slots/{slot_id}/reclaim"): Permission.SLOT_MANAGE,
+    ("POST", "/admin/slots/{slot_id}/disable"): Permission.SLOT_MANAGE,
+    ("POST", "/admin/slots/{slot_id}/enable"): Permission.SLOT_MANAGE,
+    ("POST", "/admin/slots/{slot_id}/clear-fault"): Permission.SLOT_MANAGE,
+    ("POST", "/admin/slots/{slot_id}/retry"): Permission.SLOT_MANAGE,
 }
 """CONTRACT.md「路由与模板」里 M 的每条管理路由要求的权限点。``user.grant_admin`` 与 ``user.reset_link_view``
 没有独立路由，见专门的用例；矩阵里的重置链接按「配了系统发信」走。"""
@@ -109,6 +125,16 @@ TARGET_STATUS: dict[RouteKey, UserStatus] = {
     ("POST", "/admin/users/{user_id}/enable"): UserStatus.DISABLED,
 }
 """动作对象的初始状态，让允许的请求真的走通；没列出的用 active。"""
+
+
+MATRIX_SLOT_ID = LEGACY_SLOT_ID + 1
+SLOT_SETUP: dict[RouteKey, tuple[SlotState, SlotFault | None]] = {
+    ("POST", "/admin/slots/{slot_id}/reclaim"): (SlotState.ASSIGNED, None),
+    ("POST", "/admin/slots/{slot_id}/enable"): (SlotState.DISABLED, None),
+    ("POST", "/admin/slots/{slot_id}/clear-fault"): (SlotState.PROVISIONING, SlotFault.PROVISION_FAILED),
+    ("POST", "/admin/slots/{slot_id}/retry"): (SlotState.PROVISIONING, SlotFault.PROVISION_FAILED),
+}
+"""槽位的初始状态，让允许的请求真的走通；没列出的是空闲。除空闲与停用外由动作对象占用。"""
 
 
 class Principal(StrEnum):
@@ -200,6 +226,28 @@ def install_reset_mailer(web: WebEnv, monkeypatch: pytest.MonkeyPatch, *, is_ava
     return mailer
 
 
+class SlotGatewayStub:
+    """只会返回空日志的槽位网关。"""
+
+    async def get_instance_logs(self, name: str) -> list[str]:
+        assert name
+        return []
+
+
+def stub_slot_backend(web: WebEnv, monkeypatch: pytest.MonkeyPatch) -> None:
+    """矩阵只验证权限：槽位的后台流程与 LLBot 换成立即成功的替身（流程本身由槽位的测试覆盖）。"""
+
+    async def succeed(*_args: object, **_kwargs: object) -> bool:
+        return True
+
+    async def for_slot(_slot_id: int) -> SlotGatewayStub:
+        return SlotGatewayStub()
+
+    for name in ("assign", "reclaim", "set_disabled", "clear_fault", "retry"):
+        monkeypatch.setattr(web.context.slots, name, succeed)
+    monkeypatch.setattr(web.context.gateways, "for_slot", for_slot)
+
+
 async def load(web: WebEnv, user_id: int) -> AppUser | None:
     async with web.context.session_factory() as session:
         return await user_dao.get_user(session, user_id)
@@ -265,9 +313,25 @@ async def _scenario(web: WebEnv, make_user, client_for: ClientFor, principal: Pr
         announcement = Announcement(
             body=ANNOUNCEMENT_BODY, is_active=True, created_by=web.owner.id, gmt_create=now, gmt_modified=now
         )
-        session.add_all([invite, announcement])
+        state, fault = SLOT_SETUP.get(route, (SlotState.FREE, None))
+        slot = QqSlot(
+            id=MATRIX_SLOT_ID,
+            service_name=f"slot{MATRIX_SLOT_ID}-llbot",
+            webui_url="",
+            onebot_ws_url="",
+            data_dir="",
+            has_egress=True,
+            is_reclaimable=True,
+            state=state,
+            fault=fault,
+            user_id=None if state in (SlotState.FREE, SlotState.DISABLED) else target.id,
+            gmt_create=now,
+            gmt_modified=now,
+        )
+        session.add_all([invite, announcement, slot])
         await session.commit()
         path_values = {"user_id": target.id, "invite_id": invite.id, "announcement_id": announcement.id}
+        path_values["slot_id"] = slot.id
     if principal == Principal.OWNER:
         return Scenario(web.client, web.csrf, actor, path_values, target)
     client, csrf = await client_for(actor)
@@ -280,6 +344,11 @@ def _form(route: RouteKey, scenario: Scenario) -> dict[str, str]:
     path = route[1]
     if path.endswith(("/role", "/delete", "/transfer")) and "announcements" not in path:
         form.update(reauth_fields(scenario.actor))
+    if path.endswith("/reclaim"):
+        fields = reauth_fields(scenario.actor)
+        form.update({"password": fields["current_password"], "code": fields["totp_code"]})
+    if path.endswith("/assign"):
+        form["username"] = scenario.target.username
     if path.endswith("/role"):
         form["role"] = Role.STAFF.value
     if path.endswith("/transfer"):
@@ -288,6 +357,8 @@ def _form(route: RouteKey, scenario: Scenario) -> dict[str, str]:
         form["body"] = ANNOUNCEMENT_BODY
     if route == ("POST", "/admin/system"):
         form["registration_open"] = "on"
+    if route == ("POST", "/admin/system/quota"):
+        form.update({"group_limit": "0", "retention_days": "0"})
     if route == ("POST", "/admin/system/smtp"):
         form.update({"smtp_port": SMTP_PORT, "smtp_security": SMTP_SECURITY, "mail_from_name": "note-cue"})
     return form
@@ -304,6 +375,7 @@ async def test_admin_route_matrix(
     web: WebEnv, make_user, client_for: ClientFor, monkeypatch: pytest.MonkeyPatch, route: RouteKey, principal
 ) -> None:
     install_reset_mailer(web, monkeypatch, is_available=True)
+    stub_slot_backend(web, monkeypatch)
     scenario = await _scenario(web, make_user, client_for, principal, route)
     method, template = route
     path = template.format(**scenario.path_values)

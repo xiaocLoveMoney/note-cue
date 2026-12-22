@@ -125,11 +125,18 @@ async def audit_actions(web) -> list[str]:
 # ---------------------------------------------------------------- Web 层权限
 
 
-ADMIN_PAGES = ["/admin/users", "/admin/invites", "/admin/audit", "/admin/system", "/admin/announcements"]
+ADMIN_PAGES = [
+    "/admin/users",
+    "/admin/invites",
+    "/admin/audit",
+    "/admin/system",
+    "/admin/announcements",
+    "/admin/slots",
+]
 EXPECTED_STATUS = {
-    Role.USER: [HTTP_FORBIDDEN] * 5,
-    Role.STAFF: [HTTP_OK, HTTP_OK, HTTP_FORBIDDEN, HTTP_FORBIDDEN, HTTP_FORBIDDEN],
-    Role.ADMIN: [HTTP_OK] * 5,
+    Role.USER: [HTTP_FORBIDDEN] * 6,
+    Role.STAFF: [HTTP_OK, HTTP_OK, *[HTTP_FORBIDDEN] * 4],
+    Role.ADMIN: [HTTP_OK] * 6,
 }
 
 

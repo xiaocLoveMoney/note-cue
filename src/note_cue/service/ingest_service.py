@@ -36,6 +36,7 @@ from note_cue.service.correction_service import find_correction_target
 from note_cue.service.message_parser import forward_ids, parse_segments, render_forward, segment_list
 from note_cue.service.prefilter_service import prefilter
 from note_cue.service.profile_service import ProfileService
+from note_cue.service.quota_service import apply_group_limit, is_past_retention, load_retention_cutoff
 from note_cue.service.sanitizer import clean_display_name, mask_id
 
 logger = logging.getLogger(__name__)
@@ -184,6 +185,11 @@ class IngestService:
         """该用户画像里的直通关键词（每次现取，画像保存后立即生效）。"""
         return (await self._profiles.get_profile(self._uid())).alert_keywords
 
+    async def _retention_cutoff(self) -> int:
+        """该用户原始消息保留期的起点；补漏与公告轮询不再存回比它更早的消息。"""
+        async with self._session_factory() as session:
+            return await load_retention_cutoff(session, self._uid())
+
     @property
     def retry_backlog(self) -> int:
         """等待重试落库的实时消息条数。"""
@@ -191,6 +197,8 @@ class IngestService:
 
     async def sync_groups(self, groups: list[dict[str, Any]]) -> int:
         """同步 ``get_group_list`` 结果：更新群名；新群按默认分级建档，已有的群保留分级与备注。
+
+        新群让关注的群数超过上限时，超出的设为「忽略」。
 
         Returns:
             同步的群数量（不是对象或没有合法群号的条目跳过）。
@@ -200,15 +208,19 @@ class IngestService:
         """
         now = now_millis()
         synced = 0
+        new_group_ids: list[int] = []
         async with self._session_factory() as session:
             for entry in groups:
                 group_id = int_or_none(entry.get("group_id")) if isinstance(entry, dict) else None
                 if group_id is None:
                     continue
-                group = await self._ensure_group(session, group_id, now)
+                group, is_new = await self._ensure_group(session, group_id, now)
+                if is_new:
+                    new_group_ids.append(group_id)
                 group.name = str(entry.get("group_name", ""))[:NAME_LENGTH]
                 group.gmt_modified = now
                 synced += 1
+            await apply_group_limit(session, self._uid(), new_group_ids, now)
             await session.commit()
         return synced
 
@@ -303,6 +315,7 @@ class IngestService:
 
         先在事务外把需要展开的合并转发取回来，再开一个短事务写库：取转发要等网络，
         不能在持有 SQLite 写锁时等。结构不对的消息跳过并计数，不让整批回滚。
+        超过保留天数的消息不落库，但照常推进同步游标。
 
         Returns:
             新落库条数。
@@ -323,16 +336,19 @@ class IngestService:
             prepared_messages.append(prepared)
         if skipped:
             logger.warning("skipped malformed history messages, group=%s, skipped=%d", mask_id(group_id), skipped)
+        max_seq = max((prepared.message_seq or 0 for prepared in prepared_messages), default=0)
+        cutoff = await self._retention_cutoff()
+        prepared_messages = [
+            prepared for prepared in prepared_messages if not is_past_retention(prepared.sent_at, cutoff)
+        ]
         forward_texts = await self._resolve_forwards(prepared_messages)
         alert_keywords = await self._alert_keywords()
         inserted = 0
-        max_seq = 0
         async with self._session_factory() as session:
             for prepared in prepared_messages:
                 texts = forward_texts.get((prepared.group_id, prepared.message_id), {})
                 if await self._store_prepared(session, prepared, texts, alert_keywords) is not None:
                     inserted += 1
-                max_seq = max(max_seq, prepared.message_seq or 0)
             await self._advance_cursor(session, group_id, message_seq=max_seq)
             await session.commit()
         return inserted
@@ -347,16 +363,21 @@ class IngestService:
         """
         user_id = self._uid()
         alert_keywords = await self._alert_keywords()
+        cutoff = await self._retention_cutoff()
         inserted = 0
         latest = 0
         async with self._session_factory() as session:
             tier = await self._tier_of(session, group_id)
+            if tier == GroupTier.IGNORE:
+                # 忽略的群（含超过群数上限的新群）不落库；提交是为了留下刚建的群档案
+                await session.commit()
+                return 0
             for notice in notices:
                 notice_id = notice.get("notice_id") or notice.get("fid")
                 body = notice.get("message") or notice.get("msg") or {}
                 text = html.unescape(str(body.get("text", "") if isinstance(body, dict) else body)).strip()
                 published = int_or_none(notice.get("publish_time")) or 0
-                if not notice_id or not text:
+                if not notice_id or not text or is_past_retention(published * MILLIS_PER_SECOND, cutoff):
                     continue
                 segments = [{"type": SegmentType.TEXT, "data": {"text": text}}]
                 parsed = parse_segments(segments, self.self_id)
@@ -640,18 +661,27 @@ class IngestService:
         return GroupTier(group.tier) if group is not None else DEFAULT_GROUP_TIER
 
     async def _tier_of(self, session: AsyncSession, group_id: int) -> GroupTier:
-        group = await self._ensure_group(session, group_id, now_millis())
+        now = now_millis()
+        group, is_new = await self._ensure_group(session, group_id, now)
+        if is_new and group_id in await apply_group_limit(session, self._uid(), [group_id], now):
+            return GroupTier.IGNORE
         return GroupTier(group.tier)
 
-    async def _ensure_group(self, session: AsyncSession, group_id: int, now: int) -> GroupInfo:
-        """取该用户的群，没有就按默认分级建档（并发插入由唯一键兜底）。"""
+    async def _ensure_group(self, session: AsyncSession, group_id: int, now: int) -> tuple[GroupInfo, bool]:
+        """取该用户的群，没有就按默认分级建档（并发插入由唯一键兜底）。
+
+        Returns:
+            （群, 是否刚建档）；刚建档的群由调用方在同一事务里执行群数上限。
+        """
         user_id = self._uid()
-        await group_dao.insert_if_absent(session, user_id, group_id, name="", note="", tier=DEFAULT_GROUP_TIER, now=now)
+        is_new = await group_dao.insert_if_absent(
+            session, user_id, group_id, name="", note="", tier=DEFAULT_GROUP_TIER, now=now
+        )
         group = await group_dao.get_group(session, user_id, group_id)
         if group is None:
             # 刚插入或已存在的行读不到，只可能是数据库出了问题
             raise DAOError(f"group row missing after insert, group={mask_id(group_id)}")
-        return group
+        return group, is_new
 
     async def _advance_cursor(
         self, session: AsyncSession, group_id: int, message_seq: int = 0, notice_at: int = 0

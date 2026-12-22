@@ -6,9 +6,11 @@
 #   mode=direct            出站不经代理直接放行（必须显式写出，绝不是缺省或出错时的回落）
 #   mode=proxy + proxy=URL 出站 TCP 一律 REDIRECT 到本机 redsocks，只有中继 uid 能连当前代理的 IP:端口；
 #                          UDP、ICMP、IPv6 拒绝；代理不通时连接失败，不回落直连
+#                          代理主机解析出的任何一个地址落在受限网段（内网、回环、云元数据等）时断网，
+#                          除非另有 allow_private=1；每个探测周期重新解析并检查，防 DNS 重绑定
 #   其余一切情况           没有文件、内容非法、mode 缺失或未知、代理地址无法解析：出站全部拒绝（closed）
 # 每次切换都不重启应用容器；离开 direct 时，直连期间建立的连接在下一个出站包时被 RST。
-# 状态原子写入 status.json；日志与 status.json 只出现 scheme://host:port，不出现账号口令。
+# 状态原子写入 status.json，任何状态下都定期刷新其中的 checked_at（停止刷新就说明边车没在运行）；日志与 status.json 只出现 scheme://host:port，不出现账号口令。
 
 set -u
 # 配置内容会参与 for 循环的单词拆分，关掉文件名通配，防止 * 之类被展开
@@ -19,6 +21,8 @@ readonly CONFIG_FILE="${PROXY_SLOT_CONFIG:-$SLOT_DIR/egress.conf}"
 readonly STATUS_FILE="${PROXY_SLOT_STATUS:-$SLOT_DIR/status.json}"
 readonly POLL_SECONDS="${PROXY_SLOT_POLL_SECONDS:-2}"
 readonly PROBE_SECONDS="${PROXY_SLOT_PROBE_SECONDS:-30}"
+# 状态没变化时也按这个周期重写 status.json；要远小于 note-cue 的 SIDECAR_STALE_SECONDS（60 秒）
+readonly STATUS_REFRESH_SECONDS="${PROXY_SLOT_STATUS_REFRESH_SECONDS:-10}"
 readonly PROBE_TIMEOUT_SECONDS="${PROXY_SLOT_PROBE_TIMEOUT_SECONDS:-3}"
 readonly PROBE_QUIT_AFTER_EOF_SECONDS=1
 readonly RELAY_PORT="${PROXY_SLOT_RELAY_PORT:-12345}"
@@ -41,6 +45,9 @@ readonly DIRECT_CONNMARK="0x100/0x100"
 
 readonly MODE_DIRECT="direct"
 readonly MODE_PROXY="proxy"
+readonly ALLOW_PRIVATE_ON="1"
+readonly BLOCKED_NETWORKS_FILE="/usr/local/share/proxy-slot/blocked-networks.txt"
+readonly RESOLVE_COMMAND="/usr/local/bin/resolve-proxy-host.pl"
 readonly MAX_CONFIG_BYTES=4096
 readonly MAX_CREDENTIAL_BYTES=255
 readonly MAX_HOST_LENGTH=253
@@ -61,6 +68,7 @@ DETAIL=""
 CONFIG_SHA256=""
 PROXY_DISPLAY=""
 LAST_PROBE_AT=0
+LAST_STATUS_AT=0
 SINCE_EPOCH=0
 
 # 解析结果（parse_config 填写）
@@ -72,6 +80,8 @@ P_PORT=""
 P_USER=""
 P_PASS=""
 P_IP=""
+P_ALLOW_PRIVATE=0
+RESOLVE_RESULT=""
 PARSE_ERROR=""
 
 log() {
@@ -94,16 +104,23 @@ write_status() {
     STATE="$new_state"
     MODE="$2"
     DETAIL="$3"
+    LAST_STATUS_AT=$(now_epoch)
     tmp_status="$STATUS_FILE.tmp.$$"
     # 所有字段都来自本脚本的固定文案、已校验字符集的主机名或十六进制摘要，不含引号与口令
     if ! printf '{"state":"%s","mode":"%s","detail":"%s","proxy":"%s","config_sha256":"%s","since":%s,"checked_at":%s}\n' \
-        "$STATE" "$MODE" "$DETAIL" "$PROXY_DISPLAY" "$CONFIG_SHA256" "$SINCE_EPOCH" "$(now_epoch)" >"$tmp_status"; then
+        "$STATE" "$MODE" "$DETAIL" "$PROXY_DISPLAY" "$CONFIG_SHA256" "$SINCE_EPOCH" "$LAST_STATUS_AT" >"$tmp_status"; then
         log "cannot write $STATUS_FILE"
         rm -f "$tmp_status"
         return 0
     fi
     chmod 0644 "$tmp_status"
     mv -f "$tmp_status" "$STATUS_FILE" || log "cannot replace $STATUS_FILE"
+}
+
+refresh_status() {
+    # 原样重写当前状态，只更新 checked_at；断网状态下 reconcile 不会重写，靠这里证明边车还在运行
+    [ $(($(now_epoch) - LAST_STATUS_AT)) -ge "$STATUS_REFRESH_SECONDS" ] || return 0
+    write_status "$STATE" "$MODE" "$DETAIL"
 }
 
 # ---------------------------------------------------------------- 防火墙
@@ -226,19 +243,6 @@ is_decimal() {
     esac
 }
 
-is_ipv4() {
-    printf '%s' "$1" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}$' || return 1
-    old_ifs="$IFS"
-    IFS=.
-    # shellcheck disable=SC2086
-    set -- $1
-    IFS="$old_ifs"
-    for octet in "$@"; do
-        [ "$octet" -le 255 ] || return 1
-    done
-    return 0
-}
-
 # 百分号解码 URL 的 userinfo；拒绝 %00、残缺的 %、原样出现的反斜杠，解码结果不得含控制字符
 percent_decode() {
     raw="$1"
@@ -321,10 +325,10 @@ parse_proxy_url() {
     return 0
 }
 
-# 配置文件：key=value 行，忽略空行、# 注释与每行首尾空白；只认 mode 与 proxy 两个键，各最多一次。
-#   mode=direct              （此时不得出现 proxy）
-#   mode=proxy + proxy=URL
-# 任何不符合的内容（含缺少 mode、未知 mode、未知键、重复键、多余的 proxy）都判为非法。
+# 配置文件：key=value 行，忽略空行、# 注释与每行首尾空白；只认 mode、proxy、allow_private，各最多一次。
+#   mode=direct              （此时不得出现 proxy 与 allow_private）
+#   mode=proxy + proxy=URL [+ allow_private=1]
+# 任何不符合的内容（含缺少 mode、未知 mode、未知键、重复键、多余的键、allow_private 不是 1）都判为非法。
 parse_config() {
     P_MODE=""
     P_SCHEME=""
@@ -333,6 +337,7 @@ parse_config() {
     P_PORT=""
     P_USER=""
     P_PASS=""
+    P_ALLOW_PRIVATE=0
     PARSE_ERROR=""
 
     size=$(wc -c <"$CONFIG_FILE" | tr -d ' ')
@@ -346,6 +351,8 @@ parse_config() {
     mode_seen=0
     proxy_value=""
     proxy_seen=0
+    allow_private_value=""
+    allow_private_seen=0
     newline='
 '
     old_ifs="$IFS"
@@ -371,18 +378,30 @@ parse_config() {
                 proxy_seen=1
                 proxy_value="$value"
                 ;;
+            allow_private)
+                [ "$allow_private_seen" -eq 0 ] \
+                    || { IFS="$old_ifs"; parse_error "duplicate key allow_private" || return 1; }
+                allow_private_seen=1
+                allow_private_value="$value"
+                ;;
             *)
                 IFS="$old_ifs"
-                parse_error "unknown key (only mode and proxy are allowed)" || return 1
+                parse_error "unknown key (only mode, proxy and allow_private are allowed)" || return 1
                 ;;
         esac
     done
     IFS="$old_ifs"
 
+    if [ "$allow_private_seen" -eq 1 ]; then
+        [ "$allow_private_value" = "$ALLOW_PRIVATE_ON" ] || parse_error "allow_private must be 1 when set" || return 1
+        P_ALLOW_PRIVATE=1
+    fi
     [ "$mode_seen" -eq 1 ] || parse_error "mode is missing" || return 1
     case "$mode_value" in
         "$MODE_DIRECT")
             [ "$proxy_seen" -eq 0 ] || parse_error "proxy must not be set when mode=direct" || return 1
+            [ "$allow_private_seen" -eq 0 ] \
+                || parse_error "allow_private must not be set when mode=direct" || return 1
             P_MODE="$MODE_DIRECT"
             return 0
             ;;
@@ -398,14 +417,22 @@ parse_config() {
     esac
 }
 
+# 解析一次并检查全部地址：RESOLVE_RESULT 为 ok / blocked / unresolved，ok 时 P_IP 是之后唯一使用的 IP
+# （防火墙放行、redsocks 上游、探测都用它，不再解析）
 resolve_proxy_host() {
     P_IP=""
-    if is_ipv4 "$P_HOST"; then
-        P_IP="$P_HOST"
+    RESOLVE_RESULT="unresolved"
+    if ! resolved=$("$RESOLVE_COMMAND" "$BLOCKED_NETWORKS_FILE" "$P_HOST" "$P_ALLOW_PRIVATE"); then
+        log "proxy host resolver failed"
         return 0
     fi
-    P_IP=$(getent ahostsv4 "$P_HOST" 2>/dev/null | awk 'NR == 1 { print $1 }')
-    [ -n "$P_IP" ]
+    case "$resolved" in
+        "ok "*)
+            P_IP="${resolved#ok }"
+            RESOLVE_RESULT="ok"
+            ;;
+        blocked) RESOLVE_RESULT="blocked" ;;
+    esac
 }
 
 # ---------------------------------------------------------------- 中继
@@ -587,7 +614,16 @@ apply_direct() {
 }
 
 apply_proxy() {
-    if ! resolve_proxy_host; then
+    resolve_proxy_host
+    if [ "$RESOLVE_RESULT" = "blocked" ]; then
+        if [ "$APPLIED_FINGERPRINT" != "$CONFIG_SHA256:blocked" ]; then
+            log "proxy host for $PROXY_DISPLAY resolves to a restricted address"
+            go_closed "$CONFIG_SHA256:blocked" "proxy_address_blocked" "proxy host resolves to a restricted address"
+        fi
+        LAST_PROBE_AT=$(now_epoch)
+        return 0
+    fi
+    if [ "$RESOLVE_RESULT" != "ok" ]; then
         if [ "$APPLIED_FINGERPRINT" != "$CONFIG_SHA256:unresolved" ]; then
             log "cannot resolve proxy host for $PROXY_DISPLAY"
             go_closed "$CONFIG_SHA256:unresolved" "proxy_unresolvable" "cannot resolve proxy host"
@@ -697,6 +733,7 @@ main() {
         while true; do
             sleep "$POLL_SECONDS" &
             wait $!
+            refresh_status
         done
     fi
     touch "$READY_MARKER"
@@ -705,6 +742,7 @@ main() {
 
     while true; do
         reconcile
+        refresh_status
         sleep "$POLL_SECONDS" &
         wait $!
     done

@@ -363,13 +363,17 @@ def _record_setting_queries(context) -> list[str]:
     return statements
 
 
-@pytest.mark.parametrize("path", ["/groups", "/settings?tab=mail", "/today"])
-async def test_settings_read_once_and_only_needed_keys(board, path: str) -> None:
+@pytest.mark.parametrize(
+    ("path", "expected_queries"),
+    # 群分级页另有一次：管理员给的配额覆盖值由 QuotaService 单独读，不混进用户自己能改的设置
+    [("/groups", 2), ("/settings?tab=mail", 1), ("/today", 1)],
+)
+async def test_settings_read_once_and_only_needed_keys(board, path: str, expected_queries: int) -> None:
     client, context = board
     statements = _record_setting_queries(context)
     assert (await client.get(path)).status_code == 200
-    assert len(statements) == 1, statements
-    assert " IN " in statements[0].upper()
+    assert len(statements) == expected_queries, statements
+    assert all(" IN " in statement.upper() for statement in statements)
 
 
 # ---------- S-8 / P-8：邮件模板沙箱 ----------

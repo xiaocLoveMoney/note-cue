@@ -1,0 +1,20 @@
+{# 槽位操作（开通、取消排队、恢复）后的提示。由 _qq_slot.html 与 qq.html 引入，slot_notice 为空时不输出。 #}
+{% set SLOT_NOTICES = {
+  'assigned': ('success', '已开始开通', '正在给你准备 QQ 槽位，好了页面会自动刷新。'),
+  'queued': ('success', '已加入排队', '现在没有空闲槽位，轮到你时会自动开通。'),
+  'already_has_slot': ('success', '你已经开通过了', '不用重复操作。'),
+  'too_frequent': ('warning', '操作太频繁', '请过几秒再试。'),
+  'cancelled': ('success', '已取消排队', '需要时可以重新开通，会排到队尾。'),
+  'not_queued': ('warning', '你现在没有在排队', '可能刚刚已经轮到你，以本页显示的状态为准。'),
+  'resumed': ('success', '已恢复', '如果下面提示登录，请重新登录 QQ。'),
+  'not_suspended': ('warning', '不需要恢复', '你的 QQ 接入现在不是暂停状态。'),
+  'resume_failed': ('destructive', '没能恢复', '请稍后再试；一直不行请联系管理员。'),
+  'no_runtime': ('warning', '操作没有执行', '你的 QQ 接入现在没有在运行，以本页显示的状态为准。'),
+} %}
+{% if slot_notice %}
+<div class="pk-alert" data-variant="{{ SLOT_NOTICES[slot_notice.value][0] }}" role="status">
+  {{ icon('alert') }}
+  <div class="pk-alert-title">{{ SLOT_NOTICES[slot_notice.value][1] }}</div>
+  <div class="pk-alert-description">{{ SLOT_NOTICES[slot_notice.value][2] }}</div>
+</div>
+{% endif %}

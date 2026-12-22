@@ -5,6 +5,10 @@
 ``get_group_msg_history``、``_get_group_notice``、``send_private_msg``。
 
 运行：``python -m note_cue.tools.mock_onebot_server --port 3001``，token 取环境变量 ``ONEBOT_TOKEN``。
+
+同时模拟多个 QQ 号时起多个进程，各用自己的端口、``--self-id``、``--tag`` 和环境变量 ``ONEBOT_TOKEN``
+（token 不作为命令行参数，避免出现在进程列表里）。``--tag a`` 会给消息文本与公告文本加上 ``[a] ``，
+给消息 id 与公告 id 加上 ``a-``。
 """
 
 import argparse
@@ -12,6 +16,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import time
 from pathlib import Path
 from typing import Any
@@ -19,6 +24,7 @@ from typing import Any
 from websockets.asyncio.server import ServerConnection, serve
 from websockets.exceptions import ConnectionClosed
 
+from note_cue.consts.message_consts import SegmentType
 from note_cue.consts.onebot_consts import AUTH_HEADER, AUTH_SCHEME, RESPONSE_STATUS_OK, RETCODE_OK, ActionName
 from note_cue.service.sanitizer import mask_id
 
@@ -39,16 +45,24 @@ TOKEN_ENV_NAME = "ONEBOT_TOKEN"  # noqa: S105 环境变量名，不是口令
 POLICY_VIOLATION_CLOSE_CODE = 1008
 RETCODE_UNSUPPORTED = 1404
 STARTUP_DELAY_SECONDS = 1.0
+MIN_SELF_ID = 1
+MAX_SELF_ID = 9_999_999_999
+MAX_TAG_LENGTH = 16
+TAG_PATTERN = re.compile(rf"[A-Za-z0-9]{{1,{MAX_TAG_LENGTH}}}")
 
 
 class FixtureReplay:
     """合成样例与回放状态。"""
 
-    def __init__(self, fixture_dir: Path, interval: float) -> None:
+    def __init__(
+        self, fixture_dir: Path, interval: float, *, self_id: int | None = None, tag: str | None = None
+    ) -> None:
         """
         Args:
             fixture_dir: 样例目录。
             interval: 相邻两条事件的推送间隔（秒）。
+            self_id: 模拟的登录账号；为 None 时用样例里的账号。样例中 @ 原账号的消息段一并改成 @ 这个账号。
+            tag: 加在文本与消息 id 前的标记，用来区分多个进程的数据；为 None 时不加。
 
         Raises:
             OSError / json.JSONDecodeError: 样例文件缺失或格式错误。
@@ -63,6 +77,34 @@ class FixtureReplay:
         for notices in self.notices.values():
             for notice in notices:
                 notice["publish_time"] = started
+        if self_id is not None:
+            self._use_account(self_id)
+        if tag is not None:
+            self._apply_tag(tag)
+
+    def _use_account(self, self_id: int) -> None:
+        """把样例里的登录账号换成 ``self_id``。"""
+        original = str(self.account["self_id"])
+        self.account["self_id"] = self_id
+        for event in self.events:
+            event["self_id"] = self_id
+            for segment in event["message"]:
+                if segment["type"] == SegmentType.AT and segment["data"]["qq"] == original:
+                    segment["data"]["qq"] = str(self_id)
+
+    def _apply_tag(self, tag: str) -> None:
+        """给消息与公告的文本、id 加上标记。没有文本段的消息（图片、表情）只改 id。"""
+        for event in self.events:
+            event["message_id"] = _tagged_id(tag, event["message_id"])
+            for segment in event["message"]:
+                if segment["type"] == SegmentType.TEXT:
+                    segment["data"]["text"] = _tagged_text(tag, segment["data"]["text"])
+                elif segment["type"] == SegmentType.REPLY:
+                    segment["data"]["id"] = _tagged_id(tag, segment["data"]["id"])
+        for notices in self.notices.values():
+            for notice in notices:
+                notice["notice_id"] = _tagged_id(tag, notice["notice_id"])
+                notice["message"]["text"] = _tagged_text(tag, notice["message"]["text"])
 
     def respond(self, action: str, params: dict[str, Any]) -> tuple[bool, Any]:
         """应答一个动作，返回 (是否支持, data)。"""
@@ -83,6 +125,14 @@ class FixtureReplay:
                 return True, {"message_id": int(time.time())}
             case _:
                 return False, None
+
+
+def _tagged_id(tag: str, original_id: int | str) -> str:
+    return f"{tag}-{original_id}"
+
+
+def _tagged_text(tag: str, text: str) -> str:
+    return f"[{tag}] {text}"
 
 
 async def _replay(ws: ServerConnection, replay: FixtureReplay) -> None:
@@ -137,6 +187,19 @@ def _port(value: str) -> int:
     return parsed
 
 
+def _self_id(value: str) -> int:
+    parsed = int(value)
+    if not MIN_SELF_ID <= parsed <= MAX_SELF_ID:
+        raise argparse.ArgumentTypeError(f"self id must be in [{MIN_SELF_ID}, {MAX_SELF_ID}]")
+    return parsed
+
+
+def _tag(value: str) -> str:
+    if not TAG_PATTERN.fullmatch(value):
+        raise argparse.ArgumentTypeError(f"tag must be 1-{MAX_TAG_LENGTH} ASCII letters or digits")
+    return value
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     """解析命令行参数。"""
     parser = argparse.ArgumentParser(description="模拟 OneBot 11 实现，回放合成样例")
@@ -144,13 +207,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--port", type=_port, default=DEFAULT_PORT)
     parser.add_argument("--interval", type=_interval, default=DEFAULT_INTERVAL_SECONDS)
     parser.add_argument("--fixtures", type=Path, default=DEFAULT_FIXTURE_DIR)
+    parser.add_argument("--self-id", type=_self_id, default=None, help="模拟的登录账号，缺省用样例里的账号")
+    parser.add_argument("--tag", type=_tag, default=None, help="加在文本与消息 id 前的标记，用来区分多个进程")
     return parser.parse_args(argv)
 
 
 async def main(argv: list[str] | None = None) -> None:
     """启动模拟服务端，直到进程被终止。"""
     args = parse_args(argv)
-    replay = FixtureReplay(args.fixtures, args.interval)
+    replay = FixtureReplay(args.fixtures, args.interval, self_id=args.self_id, tag=args.tag)
     token = os.environ.get(TOKEN_ENV_NAME, "")
     async with serve(make_handler(replay, token), args.host, args.port) as server:
         logger.info("mock onebot listening on ws://%s:%d, events=%d", args.host, args.port, len(replay.events))

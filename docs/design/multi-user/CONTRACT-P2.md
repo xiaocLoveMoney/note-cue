@@ -180,7 +180,7 @@ class SlotRequestOutcome(StrEnum): ASSIGNED QUEUED ALREADY_HAS_SLOT
 class SidecarMode(StrEnum): DIRECT="direct" PROXY="proxy"
 class SidecarState(StrEnum):   # 与 deploy/proxy-slot/proxy-slot.sh 写入 status.json 的 state 一一对应
     STARTING DIRECT ACTIVE PROXY_UNREACHABLE PROXY_AUTH_FAILED PROXY_PROTOCOL_ERROR
-    PROXY_UNRESOLVABLE INVALID_CONFIG NO_CONFIG RELAY_ERROR FIREWALL_ERROR
+    PROXY_UNRESOLVABLE PROXY_ADDRESS_BLOCKED INVALID_CONFIG NO_CONFIG RELAY_ERROR FIREWALL_ERROR
 LEGACY_SLOT_ID = 0
 MAX_SLOT_ID = 999
 SLOT_INSTANCE_NAME = "default"
@@ -209,7 +209,7 @@ MANIFEST_VERSION = 1
 
 - `consts/auth_consts.py`：
   - 新权限点 `Permission.SLOT_MANAGE = "slot.manage"`，归 admin 及以上（加进 `_ADMIN_PERMISSIONS`）。
-  - 新审计动作 `slot.assign`、`slot.reclaim`、`slot.suspend`、`slot.resume`、`slot.disable`、`slot.enable`、`slot.fault`、`slot.fault_clear`。系统自动执行的动作，`actor` 为空。
+  - 新审计动作 `slot.assign`、`slot.reclaim`、`slot.suspend`、`slot.resume`、`slot.disable`、`slot.enable`、`slot.fault`、`slot.fault_clear`、`slot.logs_view`（「已定事项」第 14 条）。系统自动执行的动作，`actor` 为空。
 - `consts/setting_consts.py`：
   - 新系统键 `SystemSettingKey.SLOT_IDLE_DAYS = "slot_idle_days"`（N）、`SLOT_RECLAIM_DAYS = "slot_reclaim_days"`（M）。
   - 删除四个 `LLBOT_*` 键和 `LLBOT_SETTING_KEYS`。
@@ -310,7 +310,8 @@ free ⇄ disabled（管理员停用 / 启用，只在空闲时）
 - 第 2、3 层写入的代理地址都取自 `user_settings.get_egress_profile(user_id).proxy_url`，与第 1 层同源；地址已在保存时经 `check_proxy` 校验，非 owner 的代理主机不能指向受限网段，这条约束对三层一样有效。
 - README「出口代理能管到哪些流量」一节里「三层都写」的表述与此不符，由 G 在阶段三同步更正为「带边车的槽位只写第 3 层，0 号槽位只写第 2 层」。
 - **`egress.conf` 的格式以 `proxy-slot.md` §3.1 为准**，本节只摘要，有出入时以那一节为准：
-  - 三态：`mode=direct` 显式直连；`mode=proxy` 加一行 `proxy=<URL>` 强制走代理；其余一切情况（文件缺失、内容非法、未知键、重复键、`mode` 缺失或未知、代理主机名解析失败）一律断网。直连只能显式写出，不是缺省，也不是出错时的回落。
+  - 三态：`mode=direct` 显式直连；`mode=proxy` 加一行 `proxy=<URL>` 强制走代理；其余一切情况（文件缺失、内容非法、未知键、重复键、`mode` 缺失或未知、代理主机名解析失败、代理主机解析到受限网段）一律断网。直连只能显式写出，不是缺省，也不是出错时的回落。
+  - 可选键 `allow_private=1`：只能与 `mode=proxy` 一起出现，其他值或重复都是非法配置。**note-cue 只在占用者是 owner（`EgressProfile.is_trusted`）时写它**。没有这个键时，边车每次解析代理主机都按与 `EgressPolicy` 相同的受限网段检查全部地址，任何一个受限就断网，状态为 `proxy_address_blocked`（防 DNS 重绑定，`proxy-slot.md` §3.1）。
   - 切换出口只改这个文件，**不重启 LLBot 容器、不重新登录 QQ**；边车每 2 秒比对文件摘要，切换时现有连接会被断开，由 LLBot 自己重连（`proxy-slot.md` §4）。所以第 3 层的更新只写文件，不调用 LLBot 的重启接口。
   - 文件 UTF-8，最多 4096 字节；按第一个 `=` 拆分；除换行、回车、制表符外不得含控制字符；`mode=direct` 时不得出现 `proxy`。
   - `proxy` 的格式：`<scheme>://[<user>:<password>@]<host>:<port>[/]`。
@@ -326,11 +327,11 @@ free ⇄ disabled（管理员停用 / 启用，只在空闲时）
 - **判断生效**（`proxy-slot.md` §3.2、§8.3）：每秒读一次 `status.json`，最多等 `EGRESS_APPLY_TIMEOUT_SECONDS`。
   - `config_sha256` 等于刚写入内容的 SHA-256，才算边车已读到新文件。
   - 已读到且 `state` 为 `direct`（写的是 direct）或 `active`（写的是 proxy），记为「就绪」。
-  - 已读到但 `state` 是 `proxy_auth_failed`、`proxy_unreachable`、`proxy_protocol_error`、`proxy_unresolvable`、`relay_error`，记为「已生效，代理不可用」。这时边车是断网的，不会泄露服务器 IP，所以分配流程照常继续；页面把 `detail` 转成中文提示，状态值与提示语对照表写成常量。
+  - 已读到但 `state` 是 `proxy_auth_failed`、`proxy_unreachable`、`proxy_protocol_error`、`proxy_unresolvable`、`proxy_address_blocked`、`relay_error`，记为「已生效，代理不可用」。这时边车是断网的，不会泄露服务器 IP，所以分配流程照常继续；页面把 `detail` 转成中文提示，状态值与提示语对照表写成常量。
   - `invalid_config` 说明 note-cue 生成的内容有错，按写入失败处理（硬约束 23），并记 ERROR 日志（不带文件内容）。
   - 超时仍没读到新文件，同样按写入失败处理。
   - `status.json` 的 `since`、`checked_at` 是 Unix **秒**；note-cue 换算成毫秒再存或展示。读取有大小上限，字段按 `SidecarState` 白名单解析，未知值显示为「未知」。
-- **边车是否还在运行**：`checked_at` 超过 `SIDECAR_STALE_SECONDS` 没有更新，说明边车停了。如果边车的 `checked_at` 正常而 LLBot 连不上，多半是边车重启过、LLBot 只剩 `lo`（见下一小节）。两种情况都在槽位页和该用户的 QQ 页提示「出口边车异常，等待运维处理」，不自动处理。
+- **边车是否还在运行**：边车在所有状态下（含 `no_config`、`invalid_config` 等断网状态）都默认每 10 秒刷新一次 `checked_at`，所以它超过 `SIDECAR_STALE_SECONDS` 没有更新，就说明边车停了，与 `state` 无关。如果边车的 `checked_at` 正常而 LLBot 连不上，多半是边车重启过、LLBot 只剩 `lo`（见下一小节）。两种情况都在槽位页和该用户的 QQ 页提示「出口边车异常，等待运维处理」，不自动处理。
 - **页面文案**：
   - 设置页「网络」标签（E）说明三层各管什么。槽位带边车时显示边车状态（`direct` / `active` / 各类错误的中文说明），并说明「切换代理时 QQ 会断开重连」。
   - 0 号槽位（不带边车）写明「QQ 连接不走代理，只有模型、Bark 与 LLBot 插件请求经代理」。
@@ -521,15 +522,20 @@ class SlotService:
 ```python
 class SlotAdminService:
     def __init__(self, session_factory, slots: SlotService, registry: TenantRegistry, audit: AuditService,
-                 hasher: PasswordHasher, totp: TotpService) -> None
+                 hasher: PasswordHasher, totp: TotpService, gateways: LlbotGatewayPool, legacy_instance: str) -> None
+    # 槽位有占用者时，assign（看目标用户）、reclaim、clear_fault、retry 要求他就是操作者本人或等级严格低于操作者，
+    # 否则抛 AdminForbiddenError（403）；没有这个槽位抛 AdminTargetNotFoundError（404）。见「已定事项」第 13 条
     async def overview(self, actor: AdminActor) -> SlotAdminOverview      # 槽位行 + 排队列表（只有元数据）
+    async def find_target(self, actor, username: str) -> int              # 按用户名找分配目标；没有抛 SlotTargetError
     async def assign(self, actor, slot_id: int, target_user_id: int, request=None) -> None   # 目标须 active，且没有槽位
+                                                                           # SlotService 拒绝时抛 SlotAssignRejectedError，消息直接展示
     async def reclaim(self, actor, slot_id: int, reauth: Reauth, request=None) -> None
     async def disable(self, actor, slot_id: int, request=None) -> None   # 只能 free → disabled
     async def enable(self, actor, slot_id: int, request=None) -> None
-    async def clear_fault(self, actor, slot_id: int, request=None) -> None
+    async def clear_fault(self, actor, slot_id: int, request=None) -> None   # 两种情况拒绝，见「已定事项」第 15 条
     async def retry(self, actor, slot_id: int, request=None) -> None
-    async def instance_logs(self, actor, slot_id: int) -> list[str]       # 只在页面上显示，不写日志、不进审计
+    async def instance_logs(self, actor, slot_id: int, request=None) -> list[str]   # 只在页面上显示，内容不写日志、不进审计；
+                                                                           # 谁能看、记什么审计见「已定事项」第 14 条
 ```
 
 **`service/slot_egress_service.py`**（G 骨架，E 实现）：
@@ -770,6 +776,10 @@ def build_context(settings, completer=None, notifiers=None, llbot_http_client=No
 - 删除用户与自助注销都会触发回收，且只在权限、二次验证、口令校验全部通过后触发（校验失败时槽位不动）；禁用触发暂停，启用不触发任何槽位动作。
 - N、M 的保存、校验与审计：N 填 1 到 `MIN_SLOT_IDLE_DAYS - 1` 被拒、0 与下限可保存；测试里的下限从常量取，不写数字。
 - 实例日志页只在页面上出现，`caplog` 里没有日志内容。
+- 等级规则（「已定事项」第 13 条）：admin 对 owner 或同级 admin 占用的槽位回收、重试、清除异常，或把槽位分配给他们，一律 403，槽位不动；对自己的和等级更低的可以。
+- 日志的可见范围（第 14 条）：admin 看别人占用槽位的日志得 403，页面上没有入口；owner 可以看；每次查看都有 `slot.logs_view` 审计，里面没有日志内容。
+- 清除异常的限制（第 15 条）：`manifest_missing` 拒绝；占用者配着代理而槽位不带边车时拒绝；其余可以清。
+- 手动分配被 `SlotService` 拒绝（目标的代理与边车不兼容）时，页面显示原因。
 
 **E 出口与部署**：
 
@@ -835,3 +845,111 @@ python deploy/gen_slots.py --count 2 --output /tmp/compose.slots.yaml --manifest
 10. **空闲槽位停掉实例**。回收校验通过后 `stop_instance`，空闲槽位只剩管理器（约 44 MiB，实测），分配时再启动。首次部署时新槽位的实例在运行（`autostart`），第一次分配并回收之后才进入停止状态。
 11. **`gen_slots.py --count` 默认 10**。容量依据：30 个已提交 Token 的槽位约 4.6 GiB（V §11.5），另加边车（每个 4.5–8.7 MiB）、note-cue 与数据库；README 风险一节建议先放 5 到 10 人。
 12. **QQ 私聊推送第二期仍只发给初始 owner**（环境变量开启），经 registry 找初始 owner（`operator_id`）的运行时发送。
+
+以下三条由协调者于 2026-12-22 裁定（M2 提出）：
+
+13. **槽位动作也守等级规则**。`reclaim`、`retry`、`clear_fault` 的占用者，以及 `assign` 的目标用户，必须是操作者本人或等级严格低于操作者，否则 403。没有占用者的槽位不受限。等级在 Service 层重新从库里读操作者与占用者后判断，不只靠路由。
+14. **别人的实例日志只有 owner 能看**。日志里有 QQ 号、昵称、消息摘要，属于用户内容，而任何角色都只能看别人的账号元数据；owner 是部署者，本来就能接触文件。其他有 `slot.manage` 的角色只能看自己占用的槽位和无人占用的槽位，否则 403，页面上不显示入口。占用者被删后还没清理完的槽位（`user_id` 为空，但状态不是 `free` / `disabled`，或是 0 号）里仍是原占用者的内容，按「别人占用」处理。每次查看写审计 `slot.logs_view`（操作者、槽位、占用者），不记日志内容。
+15. **清除异常的限制**。槽位不带边车而占用者仍配着代理时，`clear_fault` 拒绝，提示先让用户清除代理或换到带边车的槽位（否则 QQ 会经服务器 IP 直连，违反硬约束 23）。`manifest_missing` 不能手动清除，只由清单同步清掉。其余异常可以清。判断放在 Service 层。
+
+## 接口登记
+
+G 于 2026-12-22 填写。阶段二以本节为准；与上文冲突时以本节为准，偏离的理由见第 7 小节。
+
+### 1. 过渡状态：哪些是骨架、归谁
+
+骨架方法一律 `raise NotImplementedError`，签名、类型、docstring 已定；要改签名先找协调者。
+
+| 文件 | 已实现 | 待实现 | 归属 |
+|---|---|---|---|
+| `service/slot_service.py` | `sync_manifest`、`wait_idle`、`aclose`；内部的 `_spawn(work, name)`（后台任务统一走它）与 `_mark_fault(session, slot, fault, now)`（标异常并写审计，不提交） | 其余全部方法 | L |
+| `manager/llbot_client.py` | `LlbotGateway.call_root`、`call_instance`、`password_status`、`close`；`LlbotClient` 原有方法 | 网关：`list_instances`、`create_instance`、`start_instance`、`stop_instance`、`restart_instance`、`delete_instance`、`get_instance_logs`、`wait_instance_ready`；客户端：`find_plugin_id`、`enable_plugin`、`configure_onebot_ws`、`set_proxy` | L |
+| `service/slot_egress_service.py` | 构造函数 | 全部方法 | E |
+| `manager/egress_sidecar.py` | 数据类、`SidecarStatus.is_stale / is_ready` | 六个模块级函数 | E |
+| `service/slot_admin_service.py` | 构造函数、`SlotAdminRow`、`SlotAdminOverview` | 全部方法 | M2 |
+| `service/tenant_runtime.py` | 全部方法可用 | 监听任务崩溃后的处理、并发与停止的边界情况 | R |
+| `scheduler.py` | 公告轮询已改走 `tenants.for_each_running` | 四个新任务、`for_each_active_user` 并发与时限 | R |
+| `api/qq_routes.py`、`api/qq_device_routes.py` | 已改用 `TenantRuntimeDep` 与 0 号的 `SlotPasswordStore` | 去掉 `require_qq_access`（初始 owner 限制原样保留着）、槽位分支与新路由 | Q |
+
+G **没有**做、留给各会话接线的：
+
+- E：`UserSettingsService.add_proxy_listener` 还不存在，加好后在 `build_context` 里登记 `slot_egress`；`settings_routes` 仍直接调用 `http_clients.invalidate`，两处一起换。
+- M2：`UserAdminService` / `AccountDataService` 的 `slot_hooks` 参数还不存在；`slots` 已在这两行之前构造，加参数后传 `slot_hooks=slots`。
+- R：调度里还没有任何槽位任务。骨架会抛 `NotImplementedError`，L 完成之前登记进去只会产生错误日志。
+
+### 2. `AppContext` 与启动
+
+- `build_context(settings, completer=None, notifiers=None, llbot_http_client=None, *, operator_id=None, runtime_factory=None)`。
+- 字段：`gateways`、`tenants`、`slots`、`slot_admin`、`slot_egress`；`ingest`、`sync`、`qq_login`、`qq_device`、`qq_password_login` 已删除。
+- 关闭只需 `await context.close()`：`closers` 的顺序已是 `tenants.aclose` → `slots.aclose` → `gateways.aclose` → 其余。
+- `main.load_slot_specs(settings) -> list[SlotSpec]`：0 号加清单；`SLOT_MANIFEST_PATH` 为空时只有 0 号，配了而读不到或不合法时抛 `ManifestError`，拒绝启动。
+
+### 3. Manager 与 DAO
+
+- `slot_manifest`：`SlotSpec`、`ManifestError`、`load_manifest(path, *, data_root, egress_root)`、`legacy_slot_spec(settings)`，同契约。比正文更严的校验：未知键、重复的编号或服务名、服务名 `llbot`、地址不带端口或带路径 / 查询串 / 账号，一律拒绝；`data_dir`、`egress_dir` 必须正好是 `<根>/<编号>`。
+- `llbot_client` 的新异常都继承 `LlbotRequestError`（因此也是 `LlbotError`），带 `status_code` 与 `message`；`LlbotInstanceUnavailableError.phase`、`LlbotConfigConflictError.current_rev`。原有的 `except LlbotRequestError` 会接住它们，要分别处理时把具体的写在前面。
+- `LlbotGateway.get_instance_logs(name) -> list[str]`：契约原来没有，`SlotAdminService.instance_logs` 需要。
+- `WebuiPasswordFile(path, *, should_follow_symlinks=True)`：非 0 号槽位传 `False`，只读普通文件。
+- `qq_slot_dao` 同契约，另有：
+  - `list_runnable(s, user_id=None)`；`insert_legacy_slot(s, spec, user_id, now) -> bool`；`list_queue` 返回 `list[SlotQueueRow]`。
+  - `claim_free` 直接置 `provisioning`，不接受 0 号与带异常的槽位，用户已有槽位时返回 `False`。
+  - `transition` 的 `user_id` 是附加条件（占用者必须是他），不改占用者。
+  - `reset_after_reclaim` 只在 `reclaiming` 时生效，清掉占用者与全部用户相关字段；WebUI 口令属于槽位，保留。
+  - `next_requests` 跳过非 active 的账号，`queue_position` 仍把他们计入位置。
+
+### 4. Service
+
+- `SlotPasswordStore(session_factory, box, slot_id, fingerprint_secret)`；槽位不存在抛 `SlotNotFoundError`。取用一律经 `context.gateways.password_store(slot_id)`。
+- `LlbotGatewayPool`：`for_slot`、`client_for`、`invalidate`、`aclose` 都是**协程**（要读库取地址）；`password_store(slot_id)` 不是。口令每次调用现取，改口令后不用 `invalidate`；`invalidate` 会一并丢掉内存里的锁定倒计时，不要用它绕过锁定。
+- `SystemSettingsService.get_slot_policy() -> SlotPolicy(idle_days, reclaim_days)`、`set_slot_policy(idle_days, reclaim_days)`（越界抛 `InvalidInputError`）。
+- `SlotEgressService.clear_for_slot(slot_id)`：契约原来没有，回收第 5 步（删 `egress.conf` 并确认边车断网）由 L 调用。
+- `TenantRegistry.require` 抛的 `NoRuntimeError` 同时是 `ServiceError` 与 `OneBotConnectionError`，所以 QQ 私聊推送在没有运行时的时候按推送失败重试。槽位行里的 OneBot token 解不开时，`start` 抛 `RuntimeConfigError`；`start_all` 只记日志、继续下一个。
+- 0 号槽位的地址、实例名、OneBot token 始终取环境变量，不取 `qq_slot` 行。
+
+### 5. 路由
+
+`qq_device_routes.TenantRuntimeDep`（`require_tenant_runtime`）给路由注入当前用户的 `TenantRuntime`；没有运行时，`GET` 返回 409 JSON，其余 303 到 `/qq`。它目前依赖 `require_qq_access`，Q 改成 `get_current_user` 即放开。
+
+### 6. 测试夹具
+
+```python
+async def test_x(slot_env, make_slot_user):
+    env = slot_env(2)                                   # 1、2 号空闲；has_egress=False 不带边车；onebot_ws_urls={1: "ws://127.0.0.1:端口"}
+    context = await env.open_context(operator_id=None)  # 已同步清单、没启动运行时；再调一次等于重启进程
+    user = await make_slot_user(context, 1, username="alice", start=True)   # 直接占槽位；onebot_token= 可指定
+    env.llbot[1].requests                               # 假 LLBot：requests / failures / is_down / lock_now() / plain / instances
+    env.sidecars[1].step()                              # 假边车：手动走一步，或 async with env.sidecars[1].run():
+```
+
+- 假 LLBot 可模拟：`failures[("POST", 路径)] = (状态码, 提示)`、`startup_not_ready_calls`、`token_survives_wipe`、`sign_in(uin)`。提交 Token 会在 `data_dir/plugin-data/` 写文件。
+- 假边车可模拟：`is_responding = False`（卡住，`checked_at` 停更）、`proxy_state = SidecarState.PROXY_UNREACHABLE` 等。`proxy_unresolvable` 等断网状态报 `mode=none`（同 `proxy-slot.md` §3.2）。
+- `tests.fakes_sidecar.StubSlotEgress`：`SlotEgressService` 的替身，只记 `calls`，设 `error` 可让写入失败；L 在 E 完成之前用它，不必等。
+- `tests.fakes_llbot.bind_legacy_slot(context, user_id)`：自己 `build_context` 的测试用它绑定并启动 0 号。
+- `web`：owner 占着 0 号且运行时在，但 LLBot **连不上**（`test_network_guard` 依赖这一点）；要能用的假 LLBot 用 `slot_env`。
+- 自动生效的 `offline_onebot`：OneBot 地址不是放行过的本机端口时，客户端空转、不连接。连子进程前先 `allow_loopback_port(port)`。
+- `session_factory` 建好的库带一行没有占用者的 0 号槽位。
+
+### 7. 自行定夺的偏离
+
+1. **`sync_manifest` 由 G 实现**：启动必须用它。库里没有 0 号行时补插并绑给初始 owner；行已存在就不再改绑。
+2. **迁移绑定 0 号的规则**：`initial_owner_id` 有记录就用它，对应账号已不存在时槽位为 `disabled`、不转给当前 owner；没有这条记录（空库或从单用户版直接升级）时绑给当前 owner。
+3. **`egress_sidecar.py` 由 G 建骨架**：`SlotEgressService` 的签名与假边车要用它的类型。
+4. **`web` 夹具不接假网关**：理由见第 6 小节。
+5. **新槽位的口令文件不跟随符号链接**：槽位容器能写自己的数据目录，跟随链接会把别的槽位的口令摘要发给它（硬约束 19）。
+
+### 8. 已知问题（第一期就有，G 未改）
+
+- **R**：进程收到 SIGTERM（`docker stop`）时，uvicorn 退出后重新触发该信号，进程随即结束，`context.close()` 不执行；收到 SIGINT 时 `context.close()` 被取消，同样没走完。实测两种情况都没有 `note-cue stopped` 日志。
+- **R**：`websockets.connect` 默认读取系统代理。macOS 设了系统 SOCKS 代理而没有 `python-socks` 时抛 `ImportError`，监听任务退出且不重试，日志为 `onebot listener crashed`。OneBot 是内网地址，`manager/onebot_client.py` 应显式不走代理。
+
+### 9. 出口与槽位锁（E2 于 2026-12-22 登记，协调者已同意）
+
+- `LlbotGatewayPool.slot_lock(slot_id) -> asyncio.Lock`：每个槽位一把，**不可重入**。
+  - `SlotService` 在分配、暂停、恢复、回收全程持有，并在持锁时调用 `SlotEgressService` 的 `write_for_slot`、`clear_for_slot`、`apply_builtin_proxy`；这三个内部不取锁。
+  - `on_proxy_changed`、`retry_pending` 自己取锁，所以 `reconcile` 调 `retry_pending` 时不得持锁。
+- `write_for_slot(slot_id, user_id)` 总是读最新的代理设置，成功后清掉 `is_proxy_sync_pending`。恢复暂停的槽位时同样要在 `start_instance` 之前调用；抛 `SidecarConfigError` 或 `TimeoutError` 就不启动、保持 `suspended`。
+- `SlotEgressService.check_user_proxy(user_id)`：用户已保存的代理不能用于槽位时抛 `SidecarConfigError`，`str(e)` 可直接展示。开通与管理员手动分配之前调用。
+- `SlotEgressService.view_for_user(user_id) -> SlotEgressView | None`、`describe_sidecar(status, now)`、`SIDECAR_STATE_HINTS`：边车状态的中文说明，设置页与 QQ 页共用。
+- `UserSettingsService.update_proxy` 仍返回脱敏地址，不带「同步失败」标记；页面按 `SlotEgressView.is_sync_pending` 提示。用户有槽位或在排队而地址与边车不兼容时抛 `SidecarConfigError`。
+- `get_egress_profile`：配了代理而密文解不开时抛 `InvalidProxyError`，不再当作没配代理。
+- `egress.conf` 的可选键 `allow_private=1`：只在代理的主人是 owner（`is_trusted`）时写；格式以 `proxy-slot.md` §3 为准。

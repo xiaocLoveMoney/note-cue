@@ -1,0 +1,21 @@
+{# 群分级页 · 配额说明。变量：quota (QuotaUsage)、is_group_limit_error（刚才的改动因超过上限没有保存）。 #}
+{% from "_icons.html" import icon %}
+{% if is_group_limit_error %}
+<div class="pk-alert" data-variant="destructive" role="alert">
+  {{ icon('alert') }}
+  <div class="pk-alert-title">没有保存：关注的群数已到上限</div>
+  <div class="pk-alert-description">请先把别的群改为「忽略」，再关注这个群。</div>
+</div>
+{% endif %}
+{% if quota.is_group_limit_reached %}
+<div class="pk-alert" data-variant="warning" role="status">
+  {{ icon('alert') }}
+  <div class="pk-alert-title">已关注 {{ quota.followed_count }} 个群，上限 {{ quota.group_limit }} 个</div>
+  <div class="pk-alert-description">新出现的群会自动设为「忽略」，不采集也不判断；现有的群不受影响。想关注新群，先把别的群改为「忽略」。上限由管理员设置。</div>
+</div>
+{% elif quota.group_limit %}
+<p class="form-hint numeric">已关注 {{ quota.followed_count }} 个群，上限 {{ quota.group_limit }} 个（「忽略」的群不算）。超过上限后，新出现的群会自动设为「忽略」。</p>
+{% endif %}
+{% if quota.retention_days %}
+<p class="form-hint numeric">原始消息保留 {{ quota.retention_days }} 天，更早的会自动删除；已生成的事务和它们引用的消息不受影响。</p>
+{% endif %}

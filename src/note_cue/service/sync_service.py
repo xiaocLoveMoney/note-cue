@@ -1,5 +1,6 @@
 """连上 OneBot 后的同步：登录信息、群列表、历史消息补漏、群公告轮询。只调用读取类动作。"""
 
+import asyncio
 import logging
 from typing import Any
 
@@ -35,6 +36,8 @@ class SyncService:
         """
         self._ingest = ingest
         self._client: OneBotClient | None = None
+        self._poll_lock = asyncio.Lock()
+        """连上后的首次公告轮询与定时轮询可能撞在一起，排队执行，不并发。"""
         self._joined_group_ids: frozenset[int] = frozenset()
         """当前账号所在的群；库里可能留着已退出的群，对它们调用读取动作只会报「不是群成员」。"""
 
@@ -52,6 +55,8 @@ class SyncService:
             OneBotError / OneBotConnectionError / TimeoutError: 获取登录信息或群列表失败。
             ValueError: 登录信息里没有合法的账号，或群列表不是列表。
         """
+        # 重连后先当作不在线：上次连接留下的登录状态不算数，QQ 可能已经掉线
+        self._client = None
         self_id = _parse_self_id(await client.call(ActionName.GET_LOGIN_INFO))
         groups = await client.call(ActionName.GET_GROUP_LIST)
         if not isinstance(groups, list):
@@ -75,11 +80,15 @@ class SyncService:
         await self.poll_announcements()
 
     async def poll_announcements(self) -> int:
-        """轮询所有活跃群的公告（OneBot 11 没有新公告事件）。未连接时跳过。
+        """轮询所有活跃群的公告（OneBot 11 没有新公告事件）。未连接时跳过；已有一次在跑时排在它后面。
 
         Returns:
             新落库的公告条数。
         """
+        async with self._poll_lock:
+            return await self._poll_announcements()
+
+    async def _poll_announcements(self) -> int:
         client = self._client
         if client is None or not client.is_connected:
             return 0

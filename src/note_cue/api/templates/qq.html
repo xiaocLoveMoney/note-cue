@@ -46,6 +46,7 @@
   <div class="pk-alert-description">{{ NOTICES[notice][2] }}</div>
 </div>
 {% endif %}
+{% include "_qq_slot_notice.html" %}
 <div class="qq-layout qq-wizard" data-current-step="{{ wizard.current.value }}"{% if view.stage in POLLING_STAGES %} data-qq-poll data-stage="{{ view.stage }}" data-poll-seconds="{{ poll_seconds }}" data-qrcode-expire="{{ view.qrcode_expire_seconds }}"{% endif %}>
   <ol class="qq-stepbar" aria-label="接入进度">
     {% for item in wizard.steps %}
@@ -58,6 +59,8 @@
     {% endfor %}
   </ol>
 
+  {% include "_qq_egress.html" %}
+
   {% for item in wizard.steps %}
   {% set step = item.step.value %}
   {% set status = item.status.value %}
@@ -69,7 +72,7 @@
         <h2 class="qq-step-title" id="qq-step-{{ step }}-title"><span class="qq-visually-hidden">第 {{ item.number }} 步：</span>{{ STEP_TITLES[step] }}</h2>
         <p class="qq-step-summary">
           {%- if step == 'connect' -%}
-            {%- if status == 'done' -%}已连上 LLBot 的管理接口，管理口令：{{ password_source_label }}
+            {%- if status == 'done' -%}已连上 LLBot 的管理接口{% if slot.is_legacy %}，管理口令：{{ password_source_label }}{% endif %}
             {%- elif view.stage == 'unreachable' -%}还没连上 LLBot
             {%- elif view.stage == 'webui_password_required' -%}需要填写 LLBot 的管理口令
             {%- elif view.stage == 'webui_password_rejected' -%}LLBot 拒绝了当前的管理口令
@@ -103,7 +106,7 @@
         </p>
       </div>
       <div class="qq-step-action">
-        {% if status == 'done' and not item.is_expanded and step != 'login' %}
+        {% if status == 'done' and not item.is_expanded and step != 'login' and (step != 'connect' or slot.is_legacy) %}
           {% if wizard.current.value == 'done' and step in ('token', 'device') %}
           <a class="pk-btn" data-variant="ghost" data-size="sm" href="/qq?step={{ step }}#qq-manage">{{ '更换' if step == 'token' else '查看' }}</a>
           {% else %}
@@ -120,13 +123,13 @@
         {% endif %}
       </div>
     </div>
-    {% if step == 'connect' and status == 'done' and not item.is_expanded and has_password_warning %}
+    {% if step == 'connect' and status == 'done' and not item.is_expanded and has_password_warning and slot.is_legacy %}
     <p class="qq-step-note">管理口令有需要处理的提示，<a class="link" href="/qq?step=connect#qq-step-connect">点这里查看</a>。</p>
     {% endif %}
 
     {% if item.is_expanded %}
     <div class="qq-step-body">
-      {# ---------------- 第 1 步：连接 LLBot ---------------- #}
+      {# ---------------- 第 1 步：连接 LLBot（只有 0 号槽位的用户会看到展开的内容） ---------------- #}
       {% if step == 'connect' %}
         <p class="qq-step-intro">note-cue 要通过 LLBot 的管理接口查看登录状态、取二维码。这一步确认两件事：LLBot 已经启动，并且 note-cue 拿到了它的管理口令（LLBot 网页后台的登录口令，和后面的 Auth Token 不是一回事）。两样都好了会自动进入下一步。</p>
         {% if view.stage == 'unreachable' %}
@@ -255,7 +258,7 @@
             {% if view.is_sign_rejected_suspected %}
             <p class="qq-device-hint">Auth Token 校验通过，但 LLBot 的签名服务拒绝了请求，可能是 Token 的权限、有效期或设备绑定问题，请到 <a class="link" href="https://auth.luckylillia.com" target="_blank" rel="noopener noreferrer">auth.luckylillia.com</a> 检查或重新获取；拿到新 Token 后可以在 <a class="link" href="/qq?step=token#qq-step-token">第 2 步</a>更换。</p>
             {% endif %}
-            <p class="muted">具体原因在 LLBot 的日志里：<code class="mono">docker compose --profile llbot logs --tail 50 llbot</code>。取码失败后本页不会自动反复重试，需要时点「换一张」。</p>
+            <p class="muted">{% if slot.is_legacy %}具体原因在 LLBot 的日志里：<code class="mono">docker compose --profile llbot logs --tail 50 llbot</code>。{% else %}具体原因在 LLBot 的日志里，需要时请管理员查看。{% endif %}取码失败后本页不会自动反复重试，需要时点「换一张」。</p>
           {% endif %}
           <form method="post" action="/qq/qrcode/refresh" class="form-actions qq-qrcode-actions">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">{{ icon('refresh') }} 换一张</button></form>
         </div>
@@ -329,10 +332,12 @@
               <p class="settings-prose">暂时读不到 LLBot 的设备类型设置。</p>
               {% endif %}
             </div>
+            {% if slot.is_legacy %}
             <div class="qq-manage-item">
               <h3 class="qq-manage-title">LLBot 管理口令</h3>
               <p class="settings-prose">当前使用：{{ password_source_label }}。<a class="link" href="/qq?step=connect#qq-step-connect">查看或更换</a></p>
             </div>
+            {% endif %}
           </div>
         </details>
       {% endif %}

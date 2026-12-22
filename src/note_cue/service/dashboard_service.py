@@ -38,6 +38,7 @@ from note_cue.service.agenda import (
     local_midnight,
 )
 from note_cue.service.errors import InvalidInputError, ItemNotFoundError
+from note_cue.service.quota_service import ensure_group_limit
 
 ARCHIVED_STATUSES = (ItemStatus.IGNORED, ItemStatus.EXPIRED)
 """「已归档」页包含的状态。"""
@@ -431,9 +432,14 @@ class DashboardService:
 
         Raises:
             InvalidInputError: 群不存在或不属于该用户（两者不区分）。
+            GroupLimitReachedError: 把「忽略」的群改为关注，会超过关注的群数上限。
         """
         async with self._session_factory() as session:
+            group = await group_dao.get_group(session, user_id, group_id)
+            is_newly_followed = group is not None and group.tier == GroupTier.IGNORE and tier != GroupTier.IGNORE
             is_updated = await group_dao.update_tier(session, user_id, group_id, tier, now_millis())
             if not is_updated:
                 raise InvalidInputError(f"group not found: {group_id}")
+            if is_newly_followed:
+                await ensure_group_limit(session, user_id)
             await session.commit()

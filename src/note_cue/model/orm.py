@@ -41,11 +41,14 @@ from note_cue.consts.auth_consts import (
 from note_cue.consts.group_consts import DEFAULT_GROUP_TIER
 from note_cue.consts.item_consts import FINGERPRINT_LENGTH, ItemStatus
 from note_cue.consts.setting_consts import SETTING_KEY_LENGTH
+from note_cue.consts.slot_consts import MAX_SLOT_PATH_LENGTH, MAX_SLOT_SERVICE_LENGTH, MAX_SLOT_URL_LENGTH
 
 SHORT_STRING_LENGTH = 32
 NAME_LENGTH = 128
 MESSAGE_ID_LENGTH = 64
 DEDUP_KEY_LENGTH = 160
+FINGERPRINT_HEX_LENGTH = 64
+"""HMAC-SHA256 十六进制长度。"""
 USER_TABLE = "app_user"
 USER_ID_REFERENCE = "app_user.id"
 CASCADE = "CASCADE"
@@ -437,3 +440,60 @@ class AppSetting(Base):
     value: Mapped[str] = mapped_column(Text, default="")
     gmt_create: Mapped[int] = mapped_column(BigInteger)
     gmt_modified: Mapped[int] = mapped_column(BigInteger)
+
+
+class QqSlot(Base):
+    """LLBot 槽位（系统表）：一行对应 compose 里预置的一组容器，``user_id`` 是当前占用者。
+
+    ``fault`` 非空即「异常」：不参与分配，也不建运行时。密文列一律用系统级 ``SecretBox``。
+    """
+
+    __tablename__ = "qq_slot"
+    __table_args__ = (
+        UniqueConstraint("user_id", name="uq_qq_slot_user"),
+        Index("idx_qq_slot_state", "state", "id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    """槽位编号；0 是 owner 原有的 llbot。"""
+    service_name: Mapped[str] = mapped_column(String(MAX_SLOT_SERVICE_LENGTH))
+    webui_url: Mapped[str] = mapped_column(String(MAX_SLOT_URL_LENGTH))
+    onebot_ws_url: Mapped[str] = mapped_column(String(MAX_SLOT_URL_LENGTH))
+    data_dir: Mapped[str] = mapped_column(String(MAX_SLOT_PATH_LENGTH))
+    egress_dir: Mapped[str | None] = mapped_column(String(MAX_SLOT_PATH_LENGTH), nullable=True)
+    """边车配置目录；空表示不带边车。"""
+    has_egress: Mapped[bool] = mapped_column(Boolean, default=False)
+    is_reclaimable: Mapped[bool] = mapped_column(Boolean, default=True)
+    state: Mapped[str] = mapped_column(String(SHORT_STRING_LENGTH))
+    fault: Mapped[str | None] = mapped_column(String(SHORT_STRING_LENGTH), nullable=True)
+    fault_step: Mapped[str] = mapped_column(String(SHORT_STRING_LENGTH), default="")
+    """出错的步骤（``SlotStep``），只放枚举值，不放异常文本。"""
+    user_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey(USER_ID_REFERENCE, ondelete=SET_NULL, name="fk_qq_slot_user_id"), nullable=True
+    )
+    assigned_at: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    suspended_at: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    reclaim_warned_at: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    qq_last_online_at: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    webui_password_cipher: OptStr = mapped_column(Text, nullable=True)
+    webui_password_origin: Mapped[str] = mapped_column(String(SHORT_STRING_LENGTH), default="")
+    """``WebuiPasswordSource`` 的「看板填写」或「note-cue 生成」；没有口令时为空串。"""
+    rejected_stored_fingerprint: Mapped[str] = mapped_column(String(FINGERPRINT_HEX_LENGTH), default="")
+    rejected_file_fingerprint: Mapped[str] = mapped_column(String(FINGERPRINT_HEX_LENGTH), default="")
+    """被 LLBot 判错的口令指纹（以会话密钥为键的 HMAC），按来源位置分别记。"""
+    onebot_token_cipher: OptStr = mapped_column(Text, nullable=True)
+    """0 号槽位为空，用环境变量里的 OneBot token。"""
+    is_proxy_sync_pending: Mapped[bool] = mapped_column(Boolean, default=False)
+    gmt_create: Mapped[int] = mapped_column(BigInteger)
+    gmt_modified: Mapped[int] = mapped_column(BigInteger)
+
+
+class QqSlotRequest(Base):
+    """排队等槽位的用户；先来先得，按 ``(requested_at, user_id)`` 排序。"""
+
+    __tablename__ = "qq_slot_request"
+    __table_args__ = (Index("idx_qq_slot_request_order", "requested_at", "user_id"),)
+
+    user_id: Mapped[int] = _owner_column("qq_slot_request", primary_key=True)
+    requested_at: Mapped[int] = mapped_column(BigInteger)
+    gmt_create: Mapped[int] = mapped_column(BigInteger)

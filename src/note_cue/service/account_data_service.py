@@ -12,12 +12,14 @@ from starlette.requests import Request
 
 from note_cue.clock import now_millis
 from note_cue.consts.auth_consts import AuditAction, Role
+from note_cue.consts.slot_consts import SlotReleaseReason
 from note_cue.dao import feedback_dao, group_dao, item_dao, user_dao
 from note_cue.dao.database import SessionFactory
 from note_cue.manager.password_hasher import PasswordHasher
 from note_cue.model.orm import AppUser, Feedback, GroupInfo, NoticeItem
 from note_cue.service.audit_service import AuditActor, AuditService
 from note_cue.service.profile_service import ProfileService
+from note_cue.service.slot_service import SlotLifecycleHooks
 from note_cue.service.totp_service import TotpService
 
 EXPORT_FORMAT_VERSION = 1
@@ -101,6 +103,8 @@ class AccountDataService:
         audit: AuditService,
         profiles: ProfileService,
         totp: TotpService,
+        *,
+        slot_hooks: SlotLifecycleHooks | None = None,
     ) -> None:
         """
         Args:
@@ -109,12 +113,14 @@ class AccountDataService:
             audit: 审计服务。
             profiles: 画像服务（导出画像）。
             totp: TOTP 服务（开了 TOTP 的账号注销时要验证码）。
+            slot_hooks: 注销时释放自己的 QQ 槽位；为空时跳过。
         """
         self._session_factory = session_factory
         self._hasher = hasher
         self._audit = audit
         self._profiles = profiles
         self._totp = totp
+        self._slot_hooks = slot_hooks
 
     async def export(self, actor: AuditActor, request: Request | None = None) -> dict[str, Any]:
         """导出该用户的数据（JSON 可序列化），并写审计 ``account.export``。
@@ -151,7 +157,7 @@ class AccountDataService:
     async def delete_account(
         self, actor: AuditActor, form: DeleteRequest, request: Request | None = None
     ) -> DeleteResult:
-        """自助注销：校验当前口令（开了 TOTP 的再校验验证码）后删除账号与全部数据。
+        """自助注销：校验当前口令（开了 TOTP 的再校验验证码）后释放 QQ 槽位，再删除账号与全部数据。
 
         审计 ``account.delete`` 与删除在同一事务里；记录里的操作者 id 随账号删除被置空，名字快照保留。
 
@@ -169,6 +175,8 @@ class AccountDataService:
             return DeleteResult.WRONG_CREDENTIAL
         if user.totp_secret is not None and not await self._totp.verify(user.id, form.code):
             return DeleteResult.TOTP_INVALID
+        if self._slot_hooks is not None:
+            await self._slot_hooks.release_for_user(actor.id, reason=SlotReleaseReason.ACCOUNT_DELETED)
         async with self._session_factory() as session:
             await self._audit.record_in(
                 session, AuditAction.ACCOUNT_DELETE, actor=actor, target_user_id=actor.id, request=request

@@ -49,6 +49,7 @@ class AdminSection(StrEnum):
     AUDIT = "audit"
     SYSTEM = "system"
     ANNOUNCEMENTS = "announcements"
+    SLOTS = "slots"
 
 
 class UiLayout(StrEnum):

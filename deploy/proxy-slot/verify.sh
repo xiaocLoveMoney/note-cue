@@ -16,6 +16,11 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 readonly SCRIPT_DIR
 readonly PREFIX="ncx-ps"
 readonly NET="$PREFIX-net"
+# 模拟「公网代理」用的内部网络：网段不在受限清单里，--internal 不接外网，包不会离开本机
+readonly PUBLIC_NET="$PREFIX-pub"
+readonly PUBLIC_SUBNET="11.77.0.0/24"
+# 写进边车 /etc/hosts 的测试域名，改它的指向来模拟 DNS 改解析
+readonly REBIND_HOST="rebind.$PREFIX.test"
 readonly SIDECAR_IMAGE="$PREFIX-sidecar:test"
 readonly TOOLS_IMAGE="$PREFIX-tools:test"
 readonly BASE_IMAGE="alpine:3.23"
@@ -33,6 +38,8 @@ readonly C_SOCKS_B="$PREFIX-socks-b"
 readonly C_HTTP_STRICT="$PREFIX-http-strict"
 readonly C_HTTP_OPEN="$PREFIX-http-open"
 readonly C_HELPER="$PREFIX-helper"
+readonly C_SOCKS_PUB="$PREFIX-socks-pub"
+readonly C_NO_FIREWALL="$PREFIX-no-firewall"
 
 readonly SOCKS_PORT=1080
 readonly HTTP_PROXY_PORT=8888
@@ -45,6 +52,11 @@ readonly ONEBOT_PORT=3001
 readonly MIN_HOST_PORT=20000
 readonly HOST_PORT_SPAN=20000
 readonly PROBE_SECONDS=3
+readonly STATUS_REFRESH_SECONDS=2
+# 边车不带任何环境变量时的刷新周期（proxy-slot.sh 的缺省值），示例 compose 用的就是它
+readonly DEFAULT_STATUS_REFRESH_SECONDS=10
+# 刷新周期之外给轮询间隔、一次探测和容器调度留的余量
+readonly STATUS_REFRESH_SLACK_SECONDS=8
 readonly STATE_TIMEOUT_SECONDS=25
 readonly CONNECT_TIMEOUT_MS=4000
 readonly IDLE_SECONDS_BEFORE_STATS=15
@@ -111,7 +123,7 @@ cleanup() {
         # shellcheck disable=SC2086
         docker rm -f $ids >/dev/null 2>&1
     fi
-    docker network rm "$NET" >/dev/null 2>&1
+    docker network rm "$NET" "$PUBLIC_NET" >/dev/null 2>&1
     if [ -n "$WORK_DIR" ] && [ -d "$WORK_DIR" ]; then
         # 容器写进绑定目录的文件可能属于 root，用一次性容器删
         docker run --rm --name "$C_HELPER" -v "$WORK_DIR:/work" "$BASE_IMAGE" sh -c 'rm -rf /work/* /work/.[!.]*' \
@@ -234,7 +246,21 @@ write_config() {
 }
 
 proxy_conf() {
+    # 测试代理都在 Docker 私网里，要带 allow_private=1 才放行；受限网段的检查用 strict_proxy_conf
+    printf 'mode=proxy\nproxy=%s\nallow_private=1' "$1"
+}
+
+strict_proxy_conf() {
     printf 'mode=proxy\nproxy=%s' "$1"
+}
+
+set_hosts() {
+    # set_hosts <IP...>：让 REBIND_HOST 在边车里解析成这些地址（整组替换）；/etc/hosts 是挂载的文件，只能原地改写
+    docker exec "$C_SLOT" sh -c '
+        name=$1; shift
+        kept=$(grep -v " $name\$" /etc/hosts)
+        { printf "%s\n" "$kept"; for ip in "$@"; do printf "%s %s\n" "$ip" "$name"; done; } >/etc/hosts
+    ' sh "$REBIND_HOST" "$@"
 }
 
 socks_a_conf() {
@@ -242,7 +268,7 @@ socks_a_conf() {
 }
 
 status_field() {
-    sed -n "s/.*\"$1\":\"\\{0,1\\}\\([^\",}]*\\).*/\\1/p" "$SLOT_DIR/status.json" 2>/dev/null
+    json_field "$SLOT_DIR/status.json" "$1"
 }
 
 wait_state() {
@@ -261,6 +287,31 @@ wait_state() {
     done
     say "      status.json: $(cat "$SLOT_DIR/status.json" 2>/dev/null)"
     return 1
+}
+
+json_field() {
+    sed -n "s/.*\"$2\":\"\\{0,1\\}\\([^\",}]*\\).*/\\1/p" "$1" 2>/dev/null
+}
+
+expect_heartbeat() {
+    # expect_heartbeat <描述> <期望状态> [status.json 路径] [刷新周期]：
+    # checked_at 在一个周期（加余量）内前进，同时 state 与 since 不变
+    local label="$1" want="$2" file="${3:-$SLOT_DIR/status.json}" period="${4:-$STATUS_REFRESH_SECONDS}"
+    local before since now deadline
+    before=$(json_field "$file" checked_at)
+    since=$(json_field "$file" since)
+    now="$before"
+    deadline=$(($(date +%s) + period + STATUS_REFRESH_SLACK_SECONDS))
+    while [ "$(date +%s)" -le "$deadline" ] && [ "${now:-0}" -le "${before:-0}" ]; do
+        sleep 0.5
+        now=$(json_field "$file" checked_at)
+    done
+    if [ "${now:-0}" -gt "${before:-0}" ] && [ "$(json_field "$file" state)" = "$want" ] \
+        && [ "$(json_field "$file" since)" = "$since" ]; then
+        pass "$label: checked_at keeps advancing in state $want (+$((now - before))s, since unchanged)"
+    else
+        fail "$label: checked_at $before -> ${now:-none}, want state $want since $since: $(cat "$file" 2>/dev/null)"
+    fi
 }
 
 wait_healthy() {
@@ -341,6 +392,11 @@ start_environment() {
         || die "socks-a start failed"
     docker run -d --name "$C_SOCKS_B" --network "$NET" "$TOOLS_IMAGE" gost -L "socks5://:$SOCKS_PORT" >/dev/null \
         || die "socks-b start failed"
+    docker network create --internal --subnet "$PUBLIC_SUBNET" "$PUBLIC_NET" >/dev/null \
+        || die "cannot create network $PUBLIC_NET"
+    docker run -d --name "$C_SOCKS_PUB" --network "$NET" "$TOOLS_IMAGE" gost -L "socks5://:$SOCKS_PORT" >/dev/null \
+        || die "socks-pub start failed"
+    docker network connect "$PUBLIC_NET" "$C_SOCKS_PUB" || die "cannot connect socks-pub to $PUBLIC_NET"
 
     write_tinyproxy_conf "$WORK_DIR/tinyproxy-strict.conf" "$HTTP_USER" "$HTTP_PASS" strict
     write_tinyproxy_conf "$WORK_DIR/tinyproxy-open.conf" "$HTTP_USER" "$HTTP_PASS" open
@@ -356,14 +412,16 @@ start_environment() {
     mkdir -p "$SLOT_DIR"
     chmod 0700 "$SLOT_DIR"
     docker run -d --name "$C_SLOT" --network "$NET" --cap-add NET_ADMIN --init \
-        -e "PROXY_SLOT_PROBE_SECONDS=$PROBE_SECONDS" \
+        -e "PROXY_SLOT_PROBE_SECONDS=$PROBE_SECONDS" -e "PROXY_SLOT_STATUS_REFRESH_SECONDS=$STATUS_REFRESH_SECONDS" \
         -p "127.0.0.1:$HOST_WEBUI_PORT:$WEBUI_PORT" -p "127.0.0.1:$HOST_ONEBOT_PORT:$ONEBOT_PORT" \
         -v "$SLOT_DIR:/proxy-slot" "$SIDECAR_IMAGE" >/dev/null || die "sidecar start failed"
     wait_healthy "$C_SLOT" || die "sidecar did not become healthy: $(docker logs "$C_SLOT" 2>&1 | tail -5)"
 
-    # 抓包：与边车共用网络命名空间，记录 eth0 上所有出方向的包
+    docker network connect "$PUBLIC_NET" "$C_SLOT" || die "cannot connect sidecar to $PUBLIC_NET"
+
+    # 抓包：与边车共用网络命名空间，记录所有网卡上出方向的包（分析时去掉 lo）
     docker run -d --name "$C_CAPTURE" --network "container:$C_SLOT" "$TOOLS_IMAGE" \
-        tcpdump -i eth0 -nn -l -t -Q out 'not arp' >/dev/null || die "capture start failed"
+        tcpdump -i any -nn -l -t -Q out 'not arp' >/dev/null || die "capture start failed"
 
     # 应用容器：LLBot 镜像，不加任何权限、去掉 NET_RAW；不带插件参数（idle 管理器，不登录 QQ）
     docker run -d --name "$C_APP" --network "container:$C_SLOT" --cap-drop NET_RAW --init \
@@ -377,7 +435,10 @@ start_environment() {
     SOCKS_B_IP=$(container_ip "$C_SOCKS_B")
     HTTP_STRICT_IP=$(container_ip "$C_HTTP_STRICT")
     HTTP_OPEN_IP=$(container_ip "$C_HTTP_OPEN")
-    PROXY_IPS="$SOCKS_A_IP $SOCKS_B_IP $HTTP_STRICT_IP $HTTP_OPEN_IP"
+    SOCKS_PUB_IP=$(container_ip "$C_SOCKS_PUB")
+    SOCKS_PUB_PUBLIC_IP=$(docker inspect \
+        -f "{{with index .NetworkSettings.Networks \"$PUBLIC_NET\"}}{{.IPAddress}}{{end}}" "$C_SOCKS_PUB")
+    PROXY_IPS="$SOCKS_A_IP $SOCKS_B_IP $HTTP_STRICT_IP $HTTP_OPEN_IP $SOCKS_PUB_PUBLIC_IP"
     info "ips: slot=$SLOT_IP ${SLOT_IP6:+slot6=$SLOT_IP6 }target=$TARGET_IP ${TARGET_IP6:+target6=$TARGET_IP6 }socks-a=$SOCKS_A_IP socks-b=$SOCKS_B_IP http-strict=$HTTP_STRICT_IP http-open=$HTTP_OPEN_IP"
     [ "$HAS_IPV6" -eq 1 ] || info "IPv6 network not available on this Docker; IPv6 checks skipped"
 }
@@ -388,6 +449,7 @@ test_startup() {
     say "---- startup / no config"
     check "sidecar healthy (firewall installed) before app starts" wait_healthy "$C_SLOT"
     check "status.json state=no_config without config file" wait_state no_config
+    expect_heartbeat "no config" no_config
     local code
     code=$(wait_webui "$C_SLOT")
     check "inbound: other container reaches LLBot WebUI via sidecar name :$WEBUI_PORT (HTTP $code)" \
@@ -413,6 +475,7 @@ test_socks5_auth() {
     say "---- SOCKS5 with user/password (password contains special characters)"
     write_config "$(socks_a_conf)"
     check "socks5 auth: status active with matching config_sha256" wait_state active match-sha
+    expect_heartbeat "socks5 auth" active
     expect_peer "socks5: app -> target:$TARGET_TLS_PORT exits via socks-a" "$TARGET_IP" "$TARGET_TLS_PORT" "$SOCKS_A_IP"
     expect_peer "socks5: app -> target:$TARGET_ALT_PORT (non-80/443) exits via socks-a" \
         "$TARGET_IP" "$TARGET_ALT_PORT" "$SOCKS_A_IP"
@@ -425,6 +488,7 @@ test_socks5_auth() {
 
     write_config "$(proxy_conf "socks5://$(pct_encode "$SOCKS_A_USER"):wrong$(random_alnum 6)@$C_SOCKS_A:$SOCKS_PORT")"
     check "socks5 wrong password: status proxy_auth_failed" wait_state proxy_auth_failed match-sha
+    expect_heartbeat "socks5 wrong password" proxy_auth_failed
     expect_blocked "socks5 wrong password: app -> target:$TARGET_ALT_PORT fails" "$TARGET_IP" "$TARGET_ALT_PORT"
 }
 
@@ -494,6 +558,7 @@ test_fail_closed() {
     # 代理按容器名配置时，停掉容器后 Docker 内置 DNS 不再解析它的名字：边车进入 proxy_unresolvable
     docker stop -t 1 "$C_SOCKS_A" >/dev/null
     check "proxy (by name) stopped: status proxy_unresolvable" wait_state proxy_unresolvable
+    expect_heartbeat "proxy (by name) stopped" proxy_unresolvable
     blocked_round "proxy (by name) stopped"
     docker start "$C_SOCKS_A" >/dev/null
     SOCKS_A_IP=$(container_ip "$C_SOCKS_A")
@@ -506,6 +571,7 @@ test_fail_closed() {
     check "proxy by IP: status active" wait_state active match-sha
     docker stop -t 1 "$C_SOCKS_B" >/dev/null
     check "proxy (by IP) stopped: status proxy_unreachable" wait_state proxy_unreachable
+    expect_heartbeat "proxy (by IP) stopped" proxy_unreachable
     blocked_round "proxy (by IP) stopped"
     docker start "$C_SOCKS_B" >/dev/null
     SOCKS_B_IP=$(container_ip "$C_SOCKS_B")
@@ -513,6 +579,7 @@ test_fail_closed() {
 
     rm -f "$SLOT_DIR/egress.conf"
     check "config deleted: status no_config" wait_state no_config
+    expect_heartbeat "config deleted" no_config
     blocked_round "config deleted"
 
     write_config "this is not a config"
@@ -521,6 +588,7 @@ test_fail_closed() {
     else
         fail "invalid config: status invalid_config"
     fi
+    expect_heartbeat "config invalid" invalid_config
     blocked_round "config invalid"
 
     write_config "$(proxy_conf "socks5://$PREFIX-no-such-host:$SOCKS_PORT")"
@@ -529,8 +597,13 @@ test_fail_closed() {
 }
 
 # ---- 抓包窗口：记下抓包日志与目标收包日志的行号，之后只分析窗口内新增的行
+cap_lines() {
+    # -i any 的行格式是「网卡 Out IP src > dst」：去掉 lo，再去掉前两列
+    docker logs "$C_CAPTURE" 2>/dev/null | grep -v '^lo ' | sed -E 's/^[^ ]+ +Out +//'
+}
+
 cap_mark() {
-    docker logs "$C_CAPTURE" 2>/dev/null | wc -l | tr -d ' '
+    cap_lines | wc -l | tr -d ' '
 }
 
 rx_mark() {
@@ -538,20 +611,20 @@ rx_mark() {
 }
 
 assert_window_clean() {
-    # assert_window_clean <描述> <cap 起始行> <rx 起始行>：窗口内 slot eth0 只发往代理（入站连接的回包除外），
+    # assert_window_clean <描述> <cap 起始行> <rx 起始行>：窗口内 slot 只发往代理（入站连接的回包除外），
     # 目标没收到来自 slot IP 的包
     local label="$1" cap_from="$2" rx_from="$3" proxies_re filtered total to_proxy leaks target_seen
     sleep 1
     proxies_re=$(printf '%s' "$PROXY_IPS" | tr ' ' '\n' | grep -v '^$' | sort -u | sed 's/\./\\./g' | paste -sd'|' -)
     # tcpdump -t 行格式："IP src.port > dst.port: ..."；去掉入站连接的回包（源端口 3080 / 3001）
-    filtered=$(docker logs "$C_CAPTURE" 2>/dev/null | tail -n +"$((cap_from + 1))" \
+    filtered=$(cap_lines | tail -n +"$((cap_from + 1))" \
         | grep -E '^IP6? ' \
         | grep -v -E "^IP6? [^ ]+\.($WEBUI_PORT|$ONEBOT_PORT) > ")
     total=$(printf '%s\n' "$filtered" | grep -c -E '^IP')
     to_proxy=$(printf '%s\n' "$filtered" | grep -c -E "> ($proxies_re)\.")
     leaks=$(printf '%s\n' "$filtered" | grep -E '^IP' | grep -v -E "> ($proxies_re)\.")
     if [ -z "$leaks" ]; then
-        pass "$label: slot eth0 sent nothing but proxy traffic (outbound packets=$total, to proxies=$to_proxy)"
+        pass "$label: slot sent nothing but proxy traffic (outbound packets=$total, to proxies=$to_proxy)"
     else
         fail "$label: outbound packets to non-proxy destinations: $(printf '%s\n' "$leaks" | head -5 | tr '\n' ';')"
     fi
@@ -600,6 +673,7 @@ test_direct() {
     check "proxy->direct: long-lived connection opened via socks-a ($held)" test "$held" = "data:peer=$SOCKS_A_IP "
     write_config "mode=direct"
     check "mode=direct: status direct" wait_state direct match-sha
+    expect_heartbeat "mode=direct" direct
     expect_peer "mode=direct: app -> target:$TARGET_ALT_PORT goes out directly" "$TARGET_IP" "$TARGET_ALT_PORT" "$SLOT_IP"
     expect_peer "mode=direct: app -> target:$TARGET_TLS_PORT goes out directly" "$TARGET_IP" "$TARGET_TLS_PORT" "$SLOT_IP"
     info "mode=direct: app UDP -> target:$TARGET_UDP_PORT: $(app_udp_send "$TARGET_IP" "$TARGET_UDP_PORT")"
@@ -669,6 +743,11 @@ mode=proxy\\nproxy=https://$C_HTTP_OPEN:$HTTP_PROXY_PORT
 mode=proxy\\nproxy=socks5://$C_SOCKS_B
 mode=proxy\\nproxy=socks4://$C_SOCKS_B:$SOCKS_PORT
 mode=proxy\\nproxy=socks5://user-without-password@$C_SOCKS_B:$SOCKS_PORT
+mode=proxy\\nproxy=socks5://$C_SOCKS_B:$SOCKS_PORT\\nallow_private=0
+mode=proxy\\nproxy=socks5://$C_SOCKS_B:$SOCKS_PORT\\nallow_private=true
+mode=proxy\\nproxy=socks5://$C_SOCKS_B:$SOCKS_PORT\\nallow_private=
+mode=proxy\\nproxy=socks5://$C_SOCKS_B:$SOCKS_PORT\\nallow_private=1\\nallow_private=1
+mode=direct\\nallow_private=1
 CASES
     (umask 077 && : >"$SLOT_DIR/.next")
     corrupt_from_direct "broken config [empty file]" invalid_config
@@ -686,6 +765,95 @@ CASES
     rx_from=$(rx_mark)
     blocked_round "direct -> config deleted"
     assert_window_clean "direct -> config deleted" "$cap_from" "$rx_from"
+}
+
+assert_never_contacted() {
+    # assert_never_contacted <描述> <cap 起始行> <IP...>：从起始行起没有任何发往这些地址的包（含切换瞬间与探测）
+    local label="$1" cap_from="$2" ip hits=""
+    shift 2
+    for ip in "$@"; do
+        hits="$hits$(cap_lines | tail -n +"$((cap_from + 1))" | grep -F "> $ip." | head -3)"
+    done
+    if [ -z "$hits" ]; then
+        pass "$label: no outbound packet to $*"
+    else
+        fail "$label: packets sent to restricted address: $hits"
+    fi
+}
+
+test_restricted_addresses() {
+    say "---- proxy host resolving to restricted addresses (no allow_private)"
+    local ips cap_all
+    # 一行一个用例：代理主机解析出的全部地址
+    while IFS= read -r ips; do
+        [ -n "$ips" ] || continue
+        # shellcheck disable=SC2086
+        set_hosts $ips
+        cap_all=$(cap_mark)
+        stage_next "$(strict_proxy_conf "socks5://$REBIND_HOST:$SOCKS_PORT")"
+        corrupt_from_direct "proxy host -> $ips" proxy_address_blocked
+        # shellcheck disable=SC2086
+        assert_never_contacted "proxy host -> $ips" "$cap_all" $ips
+    done <<CASES
+127.0.0.1
+169.254.169.254
+10.1.2.3
+172.16.5.4
+192.168.7.8
+100.64.0.9
+fd00::1234
+::ffff:10.1.2.3
+CASES
+    # 公网与受限地址混在一起，任何一个受限就断网
+    set_hosts "$SOCKS_PUB_PUBLIC_IP" 10.1.2.3
+    stage_next "$(strict_proxy_conf "socks5://$REBIND_HOST:$SOCKS_PORT")"
+    corrupt_from_direct "proxy host -> public + 10.1.2.3" proxy_address_blocked
+    set_hosts "$SOCKS_PUB_PUBLIC_IP" fd00::1234
+    stage_next "$(strict_proxy_conf "socks5://$REBIND_HOST:$SOCKS_PORT")"
+    corrupt_from_direct "proxy host -> public + fd00::1234" proxy_address_blocked
+    # 不经域名：直接写 IP，以及 getaddrinfo 也认的十六进制写法
+    stage_next "$(strict_proxy_conf "socks5://$SOCKS_B_IP:$SOCKS_PORT")"
+    corrupt_from_direct "proxy literal $SOCKS_B_IP" proxy_address_blocked
+    stage_next "$(strict_proxy_conf "socks5://0x7f.1:$SOCKS_PORT")"
+    corrupt_from_direct "proxy literal 0x7f.1" proxy_address_blocked
+    expect_heartbeat "restricted address" proxy_address_blocked
+
+    # 同一个受限地址，带 allow_private=1 就放行
+    write_config "$(proxy_conf "socks5://$SOCKS_B_IP:$SOCKS_PORT")"
+    check "allow_private=1: status active on $SOCKS_B_IP" wait_state active match-sha
+    expect_peer "allow_private=1: app -> target:$TARGET_ALT_PORT via socks-b" \
+        "$TARGET_IP" "$TARGET_ALT_PORT" "$SOCKS_B_IP"
+}
+
+test_dns_rebinding() {
+    say "---- DNS rebinding: public address first, then restricted, config file unchanged"
+    local held changed_at elapsed cap_all cap_from rx_from
+    set_hosts "$SOCKS_PUB_PUBLIC_IP"
+    write_config "$(strict_proxy_conf "socks5://$REBIND_HOST:$SOCKS_PORT")"
+    check "rebinding: active while $REBIND_HOST -> $SOCKS_PUB_PUBLIC_IP (no allow_private)" wait_state active match-sha
+    expect_peer "rebinding: app -> target:$TARGET_ALT_PORT via socks-pub" "$TARGET_IP" "$TARGET_ALT_PORT" "$SOCKS_PUB_IP"
+    hold_open
+    held=$(hold_log)
+    check "rebinding: long-lived connection opened via socks-pub ($held)" test "$held" = "data:peer=$SOCKS_PUB_IP "
+
+    cap_all=$(cap_mark)
+    set_hosts 10.1.2.3
+    changed_at=$(date +%s)
+    check "rebinding: status proxy_address_blocked after the name moved to 10.1.2.3" \
+        wait_state proxy_address_blocked match-sha
+    elapsed=$(($(date +%s) - changed_at))
+    check "rebinding: closed within one check period (${elapsed}s, probe period ${PROBE_SECONDS}s)" \
+        test "$elapsed" -le "$((PROBE_SECONDS + STATUS_REFRESH_SLACK_SECONDS))"
+    cap_from=$(cap_mark)
+    rx_from=$(rx_mark)
+    expect_blocked "rebinding: app -> target:$TARGET_ALT_PORT blocked" "$TARGET_IP" "$TARGET_ALT_PORT"
+    held=$(hold_log)
+    check "rebinding: old connection was closed ($held)" sh -c "printf '%s' '$held' | grep -q -E 'error:|close'"
+    assert_window_clean "rebinding" "$cap_from" "$rx_from"
+    assert_never_contacted "rebinding" "$cap_all" 10.1.2.3
+
+    set_hosts "$SOCKS_PUB_PUBLIC_IP"
+    check "rebinding: active again once the name is back to a public address" wait_state active match-sha
 }
 
 test_secrets_not_logged() {
@@ -716,7 +884,13 @@ test_memory() {
 
 test_sidecar_restart() {
     say "---- sidecar restart"
-    docker restart -t 1 "$C_SLOT" >/dev/null
+    # 边车停掉后 checked_at 不再前进：过期只说明边车没在运行
+    docker stop -t 1 "$C_SLOT" >/dev/null
+    local stopped_at
+    stopped_at=$(status_field checked_at)
+    sleep $((STATUS_REFRESH_SECONDS + STATUS_REFRESH_SLACK_SECONDS))
+    check "sidecar stopped: checked_at stops advancing" test "$(status_field checked_at)" = "$stopped_at"
+    docker start "$C_SLOT" >/dev/null
     wait_healthy "$C_SLOT" >/dev/null
     local ifaces
     ifaces=$(docker exec "$C_APP" sh -c "ip -o -4 addr | awk '{ print \$2 }' | tr '\n' ' '")
@@ -727,6 +901,23 @@ test_sidecar_restart() {
     wait_state active >/dev/null
     expect_peer "after app restart: app rejoins sidecar netns and exits via socks-a" \
         "$TARGET_IP" "$TARGET_ALT_PORT" "$SOCKS_A_IP"
+}
+
+test_firewall_error() {
+    say "---- firewall cannot be installed (no NET_ADMIN)"
+    local dir="$WORK_DIR/no-firewall" deadline
+    mkdir -p "$dir"
+    docker run -d --name "$C_NO_FIREWALL" --network "$NET" --init \
+        -e "PROXY_SLOT_STATUS_REFRESH_SECONDS=$STATUS_REFRESH_SECONDS" \
+        -v "$dir:/proxy-slot" "$SIDECAR_IMAGE" >/dev/null || { fail "firewall_error: container start failed"; return; }
+    deadline=$(($(date +%s) + STATE_TIMEOUT_SECONDS))
+    while [ "$(date +%s)" -le "$deadline" ] && [ "$(json_field "$dir/status.json" state)" != "firewall_error" ]; do
+        sleep 0.5
+    done
+    expect_heartbeat "no NET_ADMIN" firewall_error "$dir/status.json"
+    check "no NET_ADMIN: sidecar is not healthy" \
+        test "$(docker inspect -f '{{.State.Health.Status}}' "$C_NO_FIREWALL")" != "healthy"
+    docker rm -f "$C_NO_FIREWALL" >/dev/null 2>&1
 }
 
 test_example_compose() {
@@ -751,6 +942,8 @@ test_example_compose() {
         info "example $s-llbot: $(docker inspect -f '{{.State.Status}} restarts={{.RestartCount}}' \
             "$EXAMPLE_PROJECT-$s-llbot-1" 2>/dev/null)"
     done
+    expect_heartbeat "example slot1 (default settings)" no_config \
+        "$WORK_DIR/example/proxy-slots/slot1/status.json" "$DEFAULT_STATUS_REFRESH_SECONDS"
     local code
     code=$(docker run --rm --name "$C_HELPER" --network "${EXAMPLE_PROJECT}_default" "$TOOLS_IMAGE" \
         curl -s -o /dev/null -w '%{http_code}' --retry 20 --retry-all-errors --retry-delay 2 --max-time 3 \
@@ -768,7 +961,7 @@ main() {
     trap cleanup EXIT
     # 上次中断留下的同名资源先清掉（只清 ncx-ps 前缀）
     docker ps -aq --filter "name=^${PREFIX}-" | xargs docker rm -f >/dev/null 2>&1
-    docker network rm "$NET" >/dev/null 2>&1
+    docker network rm "$NET" "$PUBLIC_NET" >/dev/null 2>&1
 
     # 测试账号口令运行时随机生成；SOCKS 口令故意带上需要百分号编码与 redsocks 转义的字符
     SOCKS_A_USER="u$(random_alnum 8)"
@@ -788,9 +981,12 @@ main() {
     report_counters
     test_direct
     test_corrupt_never_direct
+    test_restricted_addresses
+    test_dns_rebinding
     test_secrets_not_logged
     test_memory
     test_sidecar_restart
+    test_firewall_error
     test_example_compose
 
     say ""

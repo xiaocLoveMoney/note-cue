@@ -1,32 +1,36 @@
-"""系统设置：系统 SMTP、注册开关、LLBot WebUI 口令。只有 ``system.settings`` 权限能改。
+"""系统设置：系统 SMTP、注册开关、槽位不活跃策略。只有 ``system.settings`` 权限能改。
 
 系统 SMTP 的初始值来自环境变量 ``SMTP_*``；看板上保存过之后以库里的值为准。密钥用全局 ``SecretBox`` 加密。
 账号类邮件（验证、找回、审批结果）只用系统 SMTP，永远不走用户的出口代理。
 """
 
-import hashlib
-import hmac
 import logging
-from collections.abc import Collection, Mapping
+from collections.abc import Collection
 from dataclasses import dataclass
 
 from note_cue.clock import now_millis
 from note_cue.config import Settings
-from note_cue.consts.llbot_consts import WEBUI_PASSWORD_FINGERPRINT_CONTEXT, WebuiPasswordSlot, WebuiPasswordSource
 from note_cue.consts.notify_consts import SmtpSecurity
 from note_cue.consts.setting_consts import (
-    LLBOT_SETTING_KEYS,
     SETTING_FALSE,
     SETTING_TRUE,
+    SLOT_POLICY_SETTING_KEYS,
     SYSTEM_SMTP_SETTING_KEYS,
     SecretSource,
     SystemSettingKey,
 )
+from note_cue.consts.slot_consts import (
+    DEFAULT_SLOT_IDLE_DAYS,
+    DEFAULT_SLOT_RECLAIM_DAYS,
+    MAX_SLOT_DAYS,
+    MIN_SLOT_IDLE_DAYS,
+    SLOT_POLICY_OFF,
+)
 from note_cue.dao import app_setting_dao
 from note_cue.dao.database import SessionFactory
-from note_cue.manager.llbot_client import StoredWebuiPassword
 from note_cue.manager.mailer import SmtpConfig
 from note_cue.manager.secret_box import SecretBox
+from note_cue.service.errors import InvalidInputError
 from note_cue.service.user_settings_service import (
     SecretUpdate,
     SmtpSettingsUpdate,
@@ -38,12 +42,6 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_REGISTRATION_OPEN = True
 """没保存过时注册是否开放。注册本身必须有邀请码并经审批，默认开放不等于任何人都能进来。"""
-STORED_LLBOT_PASSWORD_KEY = SystemSettingKey.LLBOT_WEBUI_PASSWORD_ENC
-LLBOT_REJECTION_KEYS: dict[WebuiPasswordSlot, SystemSettingKey] = {
-    WebuiPasswordSlot.STORED: SystemSettingKey.LLBOT_REJECTED_STORED_FINGERPRINT,
-    WebuiPasswordSlot.FILE: SystemSettingKey.LLBOT_REJECTED_FILE_FINGERPRINT,
-}
-"""各来源位置的被拒指纹存在哪个设置项。"""
 SYSTEM_PAGE_SETTING_KEYS = SYSTEM_SMTP_SETTING_KEYS | {SystemSettingKey.REGISTRATION_OPEN}
 
 
@@ -61,14 +59,27 @@ class SystemSettingsOverview:
     is_registration_open: bool
 
 
+@dataclass(frozen=True, slots=True)
+class SlotPolicy:
+    """槽位不活跃策略；两个天数为 0 都表示关闭对应的一步。
+
+    Attributes:
+        idle_days: 多少天没登录看板或 QQ 不在线就暂停。
+        reclaim_days: 暂停多少天后回收。
+    """
+
+    idle_days: int
+    reclaim_days: int
+
+
 class SystemSettingsService:
-    """系统设置服务（单例）。同时实现 ``LlbotClient`` 需要的 ``WebuiPasswordStore`` 协议。"""
+    """系统设置服务（单例）。"""
 
     def __init__(self, session_factory: SessionFactory, env: Settings, box: SecretBox) -> None:
         """
         Args:
             session_factory: 数据库会话工厂。
-            env: 环境变量配置；``SMTP_*`` 是系统 SMTP 的初始值，``SESSION_SECRET`` 用于口令指纹。
+            env: 环境变量配置；``SMTP_*`` 是系统 SMTP 的初始值。
             box: 全局 ``SecretBox``。
         """
         self._session_factory = session_factory
@@ -152,69 +163,43 @@ class SystemSettingsService:
         """开放或关闭注册。"""
         await self._save({SystemSettingKey.REGISTRATION_OPEN: SETTING_TRUE if is_open else SETTING_FALSE}, {})
 
-    async def load_llbot_password(self) -> StoredWebuiPassword:
-        """库里的 LLBot 管理口令、来历与被拒指纹。
-
-        密文解不开（``SESSION_SECRET`` 换过）时 ``is_unreadable`` 为真、``value`` 为空串；密文原样保留，
-        只有用户在看板上重新填写才会覆盖。早期版本没有记录来历的口令按 note-cue 生成处理。
-        """
-        stored = await self._resolve(LLBOT_SETTING_KEYS)
-        plain, origin = stored.secret(STORED_LLBOT_PASSWORD_KEY, "")
-        rejected = {slot: value for slot, key in LLBOT_REJECTION_KEYS.items() if (value := stored.text(key, ""))}
-        if not plain:
-            return StoredWebuiPassword(is_unreadable=origin == SecretSource.UNREADABLE, rejected=rejected)
-        marker = stored.text(SystemSettingKey.LLBOT_WEBUI_PASSWORD_ORIGIN, "")
-        is_dashboard = marker == WebuiPasswordSource.DASHBOARD
-        source = WebuiPasswordSource.DASHBOARD if is_dashboard else WebuiPasswordSource.GENERATED
-        return StoredWebuiPassword(value=plain, source=source, rejected=rejected)
-
-    def fingerprint_llbot_password(self, plain: str) -> str:
-        """被拒口令的指纹：以会话密钥为键的 HMAC-SHA256。
-
-        不能直接存 SHA-256(口令)——那正是发给 LLBot 的认证凭据；HMAC 没有会话密钥就既不能认证也不能离线比对。
-        """
-        key = self._env.session_secret.get_secret_value().encode("utf-8")
-        message = WEBUI_PASSWORD_FINGERPRINT_CONTEXT + plain.encode("utf-8")
-        return hmac.new(key, message, hashlib.sha256).hexdigest()
-
-    async def save_generated_llbot_password(self, plain: str) -> bool:
-        """保存 note-cue 生成的口令（LLBot 尚未设置口令时）；库里已有密文（包括解不开的）时不覆盖，返回 False。"""
-        async with self._session_factory() as session:
-            existing = await app_setting_dao.get_value(session, STORED_LLBOT_PASSWORD_KEY)
-        if existing:
-            logger.warning("llbot webui password already stored; generated password discarded")
-            return False
-        await self._save(
-            {SystemSettingKey.LLBOT_WEBUI_PASSWORD_ORIGIN: WebuiPasswordSource.GENERATED.value},
-            {STORED_LLBOT_PASSWORD_KEY: SecretUpdate(plain)},
+    async def get_slot_policy(self) -> SlotPolicy:
+        """槽位不活跃策略。库里的值越界时（例如会话有效期后来调长了）按边界算，并记 WARNING。"""
+        stored = await self._resolve(SLOT_POLICY_SETTING_KEYS)
+        idle_days = stored.integer(SystemSettingKey.SLOT_IDLE_DAYS, DEFAULT_SLOT_IDLE_DAYS)
+        reclaim_days = stored.integer(SystemSettingKey.SLOT_RECLAIM_DAYS, DEFAULT_SLOT_RECLAIM_DAYS)
+        policy = SlotPolicy(
+            idle_days=idle_days
+            if idle_days == SLOT_POLICY_OFF
+            else min(max(idle_days, MIN_SLOT_IDLE_DAYS), MAX_SLOT_DAYS),
+            reclaim_days=min(max(reclaim_days, SLOT_POLICY_OFF), MAX_SLOT_DAYS),
         )
-        return True
+        if policy != SlotPolicy(idle_days, reclaim_days):
+            logger.warning(
+                "stored slot policy out of range, idle_days=%d, reclaim_days=%d; using idle_days=%d, reclaim_days=%d",
+                idle_days,
+                reclaim_days,
+                policy.idle_days,
+                policy.reclaim_days,
+            )
+        return policy
 
-    async def save_llbot_rejections(self, rejected: Mapping[WebuiPasswordSlot, str]) -> None:
-        """覆盖保存各来源位置的被拒口令指纹；位置不在映射里表示清除。"""
-        await self._save({key: rejected.get(slot, "") for slot, key in LLBOT_REJECTION_KEYS.items()}, {})
+    async def set_slot_policy(self, idle_days: int, reclaim_days: int) -> None:
+        """保存槽位不活跃策略。
 
-    async def update_llbot_password(self, plain: str) -> None:
-        """改用用户在看板上填写的 LLBot 管理口令（覆盖库里原有的，包括解不开的密文）。
+        Args:
+            idle_days: 0，或 ``MIN_SLOT_IDLE_DAYS``–``MAX_SLOT_DAYS``。
+            reclaim_days: 0–``MAX_SLOT_DAYS``。
 
-        用户重新填写就是要求再试一次，所以同时清除库里口令的被拒记录。
+        Raises:
+            InvalidInputError: 天数越界。
         """
+        is_idle_valid = idle_days == SLOT_POLICY_OFF or MIN_SLOT_IDLE_DAYS <= idle_days <= MAX_SLOT_DAYS
+        if not is_idle_valid or not SLOT_POLICY_OFF <= reclaim_days <= MAX_SLOT_DAYS:
+            raise InvalidInputError("slot policy days out of range")
         await self._save(
-            {
-                SystemSettingKey.LLBOT_WEBUI_PASSWORD_ORIGIN: WebuiPasswordSource.DASHBOARD.value,
-                SystemSettingKey.LLBOT_REJECTED_STORED_FINGERPRINT: "",
-            },
-            {STORED_LLBOT_PASSWORD_KEY: SecretUpdate(plain)},
-        )
-
-    async def clear_llbot_password(self) -> None:
-        """清除看板保存的口令（包括解不开的密文），改用自动读取的口令文件。"""
-        await self._save(
-            {
-                SystemSettingKey.LLBOT_WEBUI_PASSWORD_ORIGIN: "",
-                SystemSettingKey.LLBOT_REJECTED_STORED_FINGERPRINT: "",
-            },
-            {STORED_LLBOT_PASSWORD_KEY: SecretUpdate(should_clear=True)},
+            {SystemSettingKey.SLOT_IDLE_DAYS: str(idle_days), SystemSettingKey.SLOT_RECLAIM_DAYS: str(reclaim_days)},
+            {},
         )
 
     async def _save(self, values: dict[str, str], secrets: dict[str, SecretUpdate]) -> None:

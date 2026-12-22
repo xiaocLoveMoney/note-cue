@@ -22,6 +22,7 @@ from note_cue.api import (
     item_routes,
     qq_device_routes,
     qq_routes,
+    quota_routes,
     settings_routes,
 )
 from note_cue.api.deps import STATIC_DIR, build_templates
@@ -206,6 +207,7 @@ def create_app(context: AppContext) -> FastAPI:
     app.include_router(auth_routes.router)
     app.include_router(account_routes.router)
     app.include_router(admin_routes.router)
+    app.include_router(quota_routes.router)
     app.include_router(group_routes.router)
     app.include_router(settings_routes.router)
     app.include_router(qq_routes.router)

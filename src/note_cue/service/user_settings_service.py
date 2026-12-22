@@ -17,6 +17,7 @@ from urllib.parse import urlsplit
 from note_cue.clock import now_millis
 from note_cue.config import Settings
 from note_cue.consts.auth_consts import CALENDAR_TOKEN_BYTES, Role
+from note_cue.consts.egress_consts import INVALID_PROXY_MASK, EgressDenyReason
 from note_cue.consts.llm_consts import DEFAULT_DAILY_BUDGET_USD, DEFAULT_LLM_BASE_URL, DEFAULT_LLM_MODEL
 from note_cue.consts.notify_consts import (
     DEFAULT_BARK_SERVER,
@@ -37,9 +38,17 @@ from note_cue.consts.setting_consts import (
     UserSettingKey,
 )
 from note_cue.consts.web_consts import DEFAULT_HOME_PAGE, DEFAULT_UI_LAYOUT, HomePage, UiLayout
-from note_cue.dao import app_setting_dao, notification_dao, user_dao, user_setting_dao
+from note_cue.dao import app_setting_dao, notification_dao, qq_slot_dao, user_dao, user_setting_dao
 from note_cue.dao.database import SessionFactory
-from note_cue.manager.egress import EgressPolicy, EgressProfile, mask_proxy_url, parse_proxy_url
+from note_cue.manager.egress import (
+    EgressDeniedError,
+    EgressPolicy,
+    EgressProfile,
+    InvalidProxyError,
+    mask_proxy_url,
+    parse_proxy_url,
+)
+from note_cue.manager.egress_sidecar import check_sidecar_compatible
 from note_cue.manager.llm_client import LlmConfig
 from note_cue.manager.mailer import MailRoute, SmtpConfig
 from note_cue.manager.notifier import BarkConfig
@@ -49,6 +58,7 @@ from note_cue.model.orm import NotificationLog
 from note_cue.service.errors import InvalidInputError
 
 if TYPE_CHECKING:
+    from note_cue.service.slot_egress_service import ProxyChangeListener
     from note_cue.service.system_settings_service import SystemSettingsService
 
 logger = logging.getLogger(__name__)
@@ -328,8 +338,17 @@ class _UserResolved:
         )
 
     def proxy_url(self) -> str:
-        plain, _ = self.stored.secret(UserSettingKey.PROXY_URL, "")
+        """代理地址明文，没配为空串。密文解不开时报错：当作没配会让请求改走直连。"""
+        plain, source = self.stored.secret(UserSettingKey.PROXY_URL, "")
+        if source == SecretSource.UNREADABLE:
+            raise InvalidProxyError()
         return plain
+
+    def proxy_masked(self) -> str:
+        try:
+            return mask_proxy_url(self.proxy_url())
+        except InvalidProxyError:
+            return INVALID_PROXY_MASK
 
 
 class UserSettingsService:
@@ -356,6 +375,11 @@ class UserSettingsService:
         self._box = box
         self._system_settings = system_settings
         self._egress = egress_policy
+        self._proxy_listeners: list[ProxyChangeListener] = []
+
+    def add_proxy_listener(self, listener: "ProxyChangeListener") -> None:
+        """登记代理变化的监听器：``update_proxy`` / ``clear_proxy`` 提交之后按登记顺序调用。"""
+        self._proxy_listeners.append(listener)
 
     def _operator_defaults(self) -> _UserDefaults:
         env = self._env
@@ -483,7 +507,7 @@ class UserSettingsService:
             bark_key_source=bark_key_source,
             ui=resolved.ui(),
             mail_template=stored.text(UserSettingKey.MAIL_HTML_TEMPLATE, ""),
-            proxy_masked=mask_proxy_url(resolved.proxy_url()),
+            proxy_masked=resolved.proxy_masked(),
             is_trusted=resolved.is_trusted,
             has_calendar_token=resolved.has_calendar_token,
         )
@@ -586,10 +610,12 @@ class UserSettingsService:
 
     async def get_proxy_masked(self, user_id: int) -> str:
         """脱敏后的出口代理；未配置为空串。"""
-        return mask_proxy_url((await self._resolve(user_id, {UserSettingKey.PROXY_URL})).proxy_url())
+        return (await self._resolve(user_id, {UserSettingKey.PROXY_URL})).proxy_masked()
 
     async def update_proxy(self, user_id: int, raw: str) -> str:
-        """保存出口代理（整条地址加密存）。
+        """保存出口代理（整条地址加密存），再通知监听器同步到槽位。
+
+        同步失败不影响保存，由监听器标记待同步，页面据此提示。
 
         Args:
             user_id: 当前用户。
@@ -600,22 +626,64 @@ class UserSettingsService:
 
         Raises:
             InvalidProxyError: 协议、端口等语法不合法。
+            SidecarConfigError: 用户有槽位或在排队，而槽位的出口用不了这个地址；``str(e)`` 可直接展示。
             EgressDeniedError: 非 owner 的代理主机指向受限网段。
         """
         config = parse_proxy_url(raw)
+        if await self._needs_sidecar_compatible(user_id):
+            check_sidecar_compatible(config)
         await self._egress.check_proxy(config, is_trusted=await self.is_trusted(user_id))
         await self._save(user_id, {}, {UserSettingKey.PROXY_URL: SecretUpdate(raw.strip())})
         logger.info("proxy updated, user_id=%s, proxy=%s", user_id, config.masked)
+        await self._notify_proxy_changed(user_id)
         return config.masked
 
     async def clear_proxy(self, user_id: int) -> None:
-        """清除出口代理，之后该用户的请求直连。"""
+        """清除出口代理，之后该用户的请求直连；同步到槽位的规则同 ``update_proxy``。"""
         await self._save(user_id, {}, {UserSettingKey.PROXY_URL: SecretUpdate(should_clear=True)})
+        await self._notify_proxy_changed(user_id)
+
+    async def _needs_sidecar_compatible(self, user_id: int) -> bool:
+        async with self._session_factory() as session:
+            if await qq_slot_dao.get_by_user(session, user_id) is not None:
+                return True
+            return await qq_slot_dao.queue_position(session, user_id) is not None
+
+    async def _notify_proxy_changed(self, user_id: int) -> None:
+        for listener in self._proxy_listeners:
+            try:
+                await listener.on_proxy_changed(user_id)
+            except Exception:
+                # 设置已经保存，监听器自己善后；这里不能让页面以为没保存
+                logger.exception("proxy listener failed, user_id=%s", user_id)
 
     async def get_egress_profile(self, user_id: int) -> EgressProfile:
-        """``UserHttpClients`` 的提供者：该用户解密后的代理地址与是否 owner。"""
+        """``UserHttpClients`` 的提供者：该用户解密后的代理地址与是否 owner。
+
+        Raises:
+            InvalidProxyError: 配了代理但密文解不开（例如换过 ``SESSION_SECRET``）；不能当作没配而直连。
+        """
         resolved = await self._resolve(user_id, {UserSettingKey.PROXY_URL})
         return EgressProfile(resolved.proxy_url(), resolved.is_trusted)
+
+    async def get_allowed_proxy(self, user_id: int) -> EgressProfile:
+        """取要写给槽位的代理设置，写之前再校验一次代理主机；没配代理时地址为空串。
+
+        主机名暂时解析不了不算拒绝：边车自己解析，解析不了或解析到受限网段都会断网。
+
+        Raises:
+            InvalidProxyError: 配了代理但读不出来。
+            EgressDeniedError: 非 owner 的代理主机指向受限网段。
+        """
+        profile = await self.get_egress_profile(user_id)
+        if profile.proxy_url:
+            try:
+                await self._egress.check_proxy(parse_proxy_url(profile.proxy_url), is_trusted=profile.is_trusted)
+            except EgressDeniedError as e:
+                if e.reason != EgressDenyReason.RESOLVE:
+                    raise
+                logger.warning("proxy host cannot be resolved now, user_id=%s", user_id)
+        return profile
 
     async def reset_calendar_token(self, user_id: int) -> str:
         """生成新的日历订阅 token，旧订阅地址立即失效。库里只存摘要。

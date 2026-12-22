@@ -46,6 +46,7 @@ from note_cue.service.errors import ItemNotFoundError
 from note_cue.service.mail_template_service import default_template
 from note_cue.service.user_settings_service import UiPreferences
 from tests.fakes import ScriptedCompleter, TestUser, create_user, login_as
+from tests.fakes_llbot import bind_legacy_slot
 from tests.test_notify_service import RecordingNotifier
 
 SECRET_BYTES = 24
@@ -131,6 +132,9 @@ async def _login(client: httpx.AsyncClient) -> None:
         context.operator_id = owner_id
     async with context.session_factory() as session:
         owner = await user_dao.get_user(session, owner_id)
+    if context.tenants.get(context.operator_id) is None:
+        # 与 main 一致：初始 owner 占着 0 号槽位，启动时建好运行时
+        await bind_legacy_slot(context, context.operator_id)
     await login_as(client, owner)
 
 
@@ -519,11 +523,13 @@ async def test_pages_survive_absurd_stored_times(web) -> None:
 # ---------------- 多用户：看板只出当前用户的数据 ----------------
 
 OWNER_TITLE_ESCAPED = "&lt;b&gt;直播&lt;/b&gt;"
-QQ_UNAVAILABLE_TEXT = "QQ 接入将在下一版开放"
+QQ_APPLY_MARKER = 'data-slot-panel="apply"'
+QQ_WIZARD_MARKER = "data-current-step"
+QQ_NO_RUNTIME_LOCATION = "/qq?slot_notice=no_runtime"
+QQ_PASSWORD_PATHS = ("/qq/password", "/qq/password/clear")
+"""LLBot 管理口令：只对 0 号槽位的占用者存在。"""
 QQ_POST_PATHS = (
     "/qq/token",
-    "/qq/password",
-    "/qq/password/clear",
     "/qq/qrcode/refresh",
     "/qq/quick-login",
     "/qq/logout",
@@ -607,20 +613,28 @@ async def test_detail_calendar_card_follows_users_own_token(web, make_user) -> N
     assert await context.calendar.sync_state(context.operator_id, detail.item) == CalendarSyncState.NO_FEED
 
 
-async def test_qq_is_owner_only(web, make_user, unreachable_llbot) -> None:
-    client, _, _ = web
+async def test_qq_without_slot_touches_no_slot(web, make_user, unreachable_llbot) -> None:
+    """没有槽位的用户只看到开通页：操作、轮询都不执行，口令路由不存在，owner 的 LLBot 收不到任何请求。"""
+    client, context, _ = web
+    await bind_legacy_slot(context, context.operator_id)
     other = await make_user(role=Role.USER)
     csrf = await login_as(client, other)
     page = await client.get("/qq")
-    assert page.status_code == 200 and QQ_UNAVAILABLE_TEXT in page.text
-    assert 'action="/qq' not in page.text and INLINE_STYLE_PATTERN.search(page.text) is None
+    assert page.status_code == 200 and QQ_APPLY_MARKER in page.text and QQ_WIZARD_MARKER not in page.text
+    assert INLINE_STYLE_PATTERN.search(page.text) is None
     for path in QQ_POST_PATHS:
-        assert (await client.post(path, data={"csrf_token": csrf})).status_code == 403, path
+        response = await client.post(path, data={"csrf_token": csrf})
+        assert response.status_code == 303 and response.headers["location"] == QQ_NO_RUNTIME_LOCATION, path
+    for path in QQ_PASSWORD_PATHS:
+        assert (await client.post(path, data={"csrf_token": csrf})).status_code == 404, path
     for path in QQ_POLL_PATHS:
-        assert (await client.get(path)).status_code == 403, path
-    # 非 owner 的请求一条都没有发到 LLBot
+        assert (await client.get(path)).status_code == 409, path
+    # 没有槽位的用户的请求一条都没有发到 LLBot
     assert unreachable_llbot.requests == []
+    # owner 照常使用自己的 0 号槽位
     await _login(client)
     owner_page = await client.get("/qq")
-    assert owner_page.status_code == 200 and QQ_UNAVAILABLE_TEXT not in owner_page.text
+    assert owner_page.status_code == 200 and QQ_WIZARD_MARKER in owner_page.text
+    assert QQ_APPLY_MARKER not in owner_page.text
     assert (await client.get("/qq/status")).status_code == 200
+    assert unreachable_llbot.requests

@@ -256,3 +256,126 @@ docker compose --profile llbot --profile pg start app
   - 不放在 Web 可访问的目录、不放公开分享链接；
   - 定期删除过期备份，删用户数据时（用户注销）要记得旧备份里还有，按保留期限自然过期。
 - **注册提示**：服务器上保存着同学的 QQ 登录会话，注册页应写明这一点，让同学知情后再接入。
+
+## 7. 槽位：每人一个 LLBot 容器
+
+owner 用原有的 `llbot` 服务（0 号槽位）。其他用户每人占一个**槽位**：一个 LLBot 容器 `slotN-llbot`，加一个与它共用网络的出口边车 `slotN-egress`。槽位数量在部署时定好，note-cue 只负责把空闲槽位分给用户和回收，不能自己增减容器。
+
+- 槽位不发布端口，只有 compose 网络内能访问。
+- 没分配的槽位出站全部断开；分配时 note-cue 才写入直连或代理的配置。代理不通时断网，不会改走服务器 IP。
+- 容量：每个槽位未登录时约 80–110 MiB，登录后估计 200–300 MiB（未实测）。默认生成 10 个，先少放几个人，观察内存与 QQ 风控情况再加。
+
+### 7.1 首次启用
+
+1. **生成**（在部署目录执行，需要宿主机有 Python 3.10 以上，不用装依赖）：
+
+   ```bash
+   python3 deploy/gen_slots.py --count 10
+   ```
+
+   生成 `deploy/compose.slots.yaml` 与清单 `data/llbot-slots/slots.json`，并建好 `data/llbot-slots/<编号>/`、`data/proxy-slots/<编号>/`。`data/` 不属于当前用户时加 `sudo` 运行。输出样例见 `deploy/compose.slots.example.yaml`。
+
+2. **改属主**：脚本会打印这条命令，Linux 上必须执行，否则 LLBot（uid 1000）写不了数据，note-cue 也写不了代理配置：
+
+   ```bash
+   sudo chown -R 1000:1000 data/llbot-slots data/proxy-slots
+   ```
+
+3. **`.env`** 加一行：
+
+   ```dotenv
+   SLOT_MANIFEST_PATH=data/llbot-slots/slots.json
+   ```
+
+4. **构建镜像并启动**：
+
+   ```bash
+   docker compose -f compose.yaml -f deploy/compose.slots.yaml --profile llbot build slot1-egress slot1-llbot
+   docker compose -f compose.yaml -f deploy/compose.slots.yaml --profile llbot up -d --no-build
+   ```
+
+   所有槽位共用同两个镜像，构建一次即可。公网入口、PostgreSQL 的覆盖文件和 profile 照旧叠加，`compose.yaml` 必须放在第一个 `-f`。
+
+5. **检查**：`docker compose -f compose.yaml -f deploy/compose.slots.yaml --profile llbot ps`，各 `slotN-egress`、`slotN-llbot` 都是 healthy。
+
+6. **装上看门狗**（7.3），否则边车崩溃重启后对应用户的 QQ 会一直断网。
+
+### 7.2 服务器部署的差别
+
+`deploy/deploy.sh` 目前还不认识槽位（计划在第三期接入），启用前要知道：
+
+- **自动部署会移除槽位容器**：`deploy.sh` 执行 `up -d --remove-orphans` 时没有带 `compose.slots.yaml`，槽位容器会被当作多余的删掉。数据目录不受影响，但用户的 QQ 会掉线，每次部署后都要重新执行第 4 步的 `up`。接入 `deploy.sh` 之前，不建议在自动部署的服务器上给用户开放槽位。
+- 部署目录里没有完整源码，脚本要从版本目录复制，镜像也从版本目录构建：
+
+  ```bash
+  cp releases/<提交哈希>/deploy/{gen_slots,slot_watchdog}.py deploy/
+  docker build -t note-cue/llbot-slot:9.0.13-p1 releases/<提交哈希>/deploy/llbot-slot
+  docker build -t note-cue-proxy-slot:local \
+    --build-arg APT_MIRROR=http://mirrors.cloud.tencent.com releases/<提交哈希>/deploy/proxy-slot
+  NOTE_CUE_TAG=<当前运行的提交哈希> docker compose -f compose.yaml -f deploy/compose.deploy.yaml \
+    -f deploy/compose.slots.yaml --profile llbot up -d --no-build
+  ```
+
+### 7.3 看门狗
+
+边车容器被 Docker 重启后，LLBot 会留在旧的网络里、完全断网，必须重启 LLBot 才能恢复。note-cue 不接触 Docker，所以由宿主机每分钟跑一次 `deploy/slot_watchdog.py`：发现边车比 LLBot 晚启动，就重启对应的 `slotN-llbot`。
+
+- 只处理清单里的槽位；人工停掉的 LLBot 不会被拉起。
+- 边车还没健康（防火墙没就位）时不重启，打印 `waiting-for-egress`，等下一轮。
+- 先用 `--dry-run` 看它会执行什么：
+
+  ```bash
+  python3 deploy/slot_watchdog.py --dry-run
+  ```
+
+退出码：`0` 正常；`1` 有槽位没能重启；`2` 清单或 docker 命令有误。运行它的用户要能执行 `docker`。服务器上也不用带 `compose.deploy.yaml`：看门狗只查询和重启已有容器，不会重建。
+
+**systemd timer**（推荐，上一轮没跑完不会重复启动）。把 `<用户>` 换成部署用户：
+
+```ini
+# /etc/systemd/system/note-cue-slot-watchdog.service
+[Unit]
+Description=note-cue slot watchdog
+After=docker.service
+
+[Service]
+Type=oneshot
+User=<用户>
+ExecStart=/usr/bin/python3 /home/<用户>/note-cue/deploy/slot_watchdog.py --project-dir /home/<用户>/note-cue
+```
+
+```ini
+# /etc/systemd/system/note-cue-slot-watchdog.timer
+[Unit]
+Description=Run note-cue slot watchdog every minute
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=1min
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target
+```
+
+```bash
+sudo systemctl daemon-reload && sudo systemctl enable --now note-cue-slot-watchdog.timer
+journalctl -u note-cue-slot-watchdog.service --since today
+```
+
+**cron**（`crontab -e`；`flock` 防止上一轮没结束又起一轮）：
+
+```cron
+* * * * * flock -n /tmp/note-cue-slot-watchdog.lock python3 $HOME/note-cue/deploy/slot_watchdog.py --project-dir $HOME/note-cue 2>&1 | logger -t note-cue-slot-watchdog
+```
+
+### 7.4 增减槽位
+
+- **增加**：用更大的 `--count` 重新运行 `gen_slots.py`（已有槽位的内容不变），执行 `chown`，再 `up -d --no-build`，最后 `restart app` 让 note-cue 重读清单。
+- **减少**：先在管理端回收要去掉的槽位（编号最大的几个），再用更小的 `--count` 重新生成，`up -d --no-build --remove-orphans`，重启 `app`。没回收就去掉的槽位，note-cue 会标成异常。数据目录不会自动删除，确认槽位已回收后再手工删。
+- 不要手工改 `deploy/compose.slots.yaml` 和 `slots.json`，下次生成会被覆盖。
+
+### 7.5 敏感数据与备份
+
+- `data/llbot-slots/` 里是各用户的 QQ 登录会话、LLBot Auth Token 与 WebUI 口令；`data/proxy-slots/` 里的 `egress.conf` 含用户的代理口令。两者都按第 6 节对 `data/llbot/` 的要求处理。
+- 备份 `data/llbot-slots/` 前先停对应的 LLBot，避免拷到写了一半的文件；丢了用户要重新录入 Token 并扫码。

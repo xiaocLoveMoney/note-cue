@@ -89,6 +89,15 @@
   background: var(--muted); color: var(--foreground); overflow-wrap: anywhere; user-select: all;
 }
 
+/* ---------------- QQ 槽位 ---------------- */
+.admin-slot-actions { max-width: 18rem; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.admin-slot-actions .admin-sensitive { width: 15rem; white-space: normal; }
+.admin-table .admin-slot-state { min-width: 9rem; white-space: normal; }
+.admin-log {
+  max-height: 70vh; margin: 0; padding: var(--space-3); overflow: auto; border-radius: var(--radius-md);
+  background: var(--muted); color: var(--foreground); font-size: var(--text-sm); white-space: pre-wrap; overflow-wrap: anywhere;
+}
+
 @media (max-width: 720px) {
   .admin-meta, .admin-form-grid { grid-template-columns: minmax(0, 1fr); }
   /* 窄屏只留用户名、角色、状态、邮箱、最近登录，次要列去详情页看 */

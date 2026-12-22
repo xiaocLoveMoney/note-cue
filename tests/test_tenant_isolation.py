@@ -16,7 +16,9 @@ import httpx
 import pytest
 from sqlalchemy import select
 
+from note_cue.api import qq_routes
 from note_cue.api.app import create_app
+from note_cue.api.security import CooldownLimiter
 from note_cue.app_context import AppContext, build_context
 from note_cue.clock import now_millis
 from note_cue.consts.auth_consts import AccountTab
@@ -24,7 +26,14 @@ from note_cue.consts.group_consts import GroupTier
 from note_cue.consts.item_consts import FeedbackVerdict, ItemCategory, ItemStatus, Urgency
 from note_cue.consts.message_consts import PrefilterResult
 from note_cue.consts.notify_consts import NotifyChannel, NotifyKind, NotifyResult
+from note_cue.consts.qq_slot_consts import (
+    SLOT_CANCEL_ROUTE,
+    SLOT_REQUEST_ROUTE,
+    SLOT_RESUME_ROUTE,
+    SLOT_STATUS_ROUTE,
+)
 from note_cue.consts.setting_consts import UserSettingKey
+from note_cue.consts.slot_consts import LEGACY_SLOT_ID, SLOT_REQUEST_COOLDOWN_SECONDS
 from note_cue.consts.time_consts import MILLIS_PER_SECOND
 from note_cue.consts.web_consts import CalendarView, SettingsTab, UiLayout
 from note_cue.dao import (
@@ -49,14 +58,16 @@ from note_cue.model.orm import (
     LlmUsage,
     NoticeItem,
     NotificationLog,
+    QqSlot,
     RawMessage,
     SyncCursor,
     UserProfile,
     UserSetting,
 )
 from note_cue.model.schemas import ProfileConfig
-from tests.conftest import TEST_BASE_URL, MakeUser
+from tests.conftest import TEST_BASE_URL, MakeUser, UnreachableLlbot
 from tests.fakes import TEST_SECRET_BYTES, ScriptedCompleter, TestUser, login_as, make_settings
+from tests.fakes_llbot import bind_legacy_slot
 from tests.web_support import RouteKey, isolate_rate_limiters, list_route_keys
 
 MARKER_BYTES = 6
@@ -76,6 +87,7 @@ HTTP_BAD_REQUEST = 400
 HTTP_SEE_OTHER = 303
 HTTP_FORBIDDEN = 403
 HTTP_NOT_FOUND = 404
+HTTP_CONFLICT = 409
 HTTP_SERVER_ERROR = 500
 CORRECTED_TITLE = "改过的标题"
 PUBLIC_IP_URL = "https://1.1.1.1"
@@ -166,7 +178,19 @@ CREDENTIAL_WRITE_ROUTES: tuple[RouteKey, ...] = (
 
 QQ_PAGE: RouteKey = ("GET", "/qq")
 QQ_PREFIX = "/qq"
-"""``/qq*``：第一期只有 owner 能用，普通用户看到说明页、其余接口 403（本文件顺带断言），不涉及别人的数据。"""
+"""``/qq*``：不带 id，只操作当前用户自己的槽位；没有槽位时碰不到任何槽位（本文件逐条断言）。"""
+QQ_NO_RUNTIME_LOCATION = "/qq?slot_notice=no_runtime"
+QQ_SLOT_ACTIONS: frozenset[RouteKey] = frozenset(
+    {("POST", SLOT_REQUEST_ROUTE), ("POST", SLOT_CANCEL_ROUTE), ("POST", SLOT_RESUME_ROUTE)}
+)
+"""开通、取消排队、恢复：没有槽位也能提交，跳转时带各自的提示。"""
+QQ_STATUS_EXCEPTIONS: dict[RouteKey, int] = {
+    QQ_PAGE: HTTP_OK,
+    ("GET", SLOT_STATUS_ROUTE): HTTP_OK,
+    ("POST", "/qq/password"): HTTP_NOT_FOUND,
+    ("POST", "/qq/password/clear"): HTTP_NOT_FOUND,
+}
+"""没有槽位时不按「要运行时」回应的 ``/qq*`` 路由；其余 POST 跳回 ``/qq``、GET 返回 409。"""
 ADMIN_PREFIX = "/admin"
 """``/admin/*``：普通用户一律 403，按角色的允许 / 拒绝由 ``test_permission_matrix`` 覆盖。"""
 
@@ -594,14 +618,40 @@ async def test_own_writes_never_touch_other_tenant(env: IsolationEnv) -> None:
         assert row is not None and row.nickname == "alice-new"
 
 
-async def test_qq_is_owner_only_for_plain_user(env: IsolationEnv) -> None:
+async def _legacy_slot_row(session_factory: SessionFactory) -> dict[str, object]:
+    async with session_factory() as session:
+        slot = await session.get(QqSlot, LEGACY_SLOT_ID)
+        assert slot is not None
+        return {column.name: getattr(slot, column.name) for column in QqSlot.__table__.columns}
+
+
+async def test_qq_routes_without_slot_never_reach_others_slot(
+    env: IsolationEnv, owner_user: TestUser, unreachable_llbot: UnreachableLlbot, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """alice 没有槽位，owner 占着 0 号：alice 走遍 ``/qq*`` 的每条路由，0 号槽位那一行与它的 LLBot 都没有被碰到。
+
+    路由从路由表里枚举：新增的 ``/qq*`` 路由默认按「要运行时」断言，不符合时要在 ``QQ_STATUS_EXCEPTIONS`` 里写明。
+    """
+    monkeypatch.setattr(qq_routes, "slot_request_limiter", CooldownLimiter(SLOT_REQUEST_COOLDOWN_SECONDS))
+    runtime = await bind_legacy_slot(env.context, owner_user.id)
+    before = await _legacy_slot_row(env.context.session_factory)
     routes = list_route_keys(env.alice_client._transport.app)  # noqa: SLF001 - 取被测应用
-    qq_routes = sorted(key for key in routes if key[1].startswith(QQ_PREFIX))
-    assert QQ_PAGE in qq_routes
-    for method, path in qq_routes:
+    qq_route_keys = sorted(key for key in routes if key[1].startswith(QQ_PREFIX))
+    assert set(QQ_STATUS_EXCEPTIONS) | QQ_SLOT_ACTIONS <= set(qq_route_keys)
+    for key in qq_route_keys:
+        method, path = key
         response = await env.alice_client.request(method, path, data={"csrf_token": env.alice_csrf})
-        expected = HTTP_OK if (method, path) == QQ_PAGE else HTTP_FORBIDDEN
-        assert response.status_code == expected, path
+        default_status = HTTP_CONFLICT if method == "GET" else HTTP_SEE_OTHER
+        assert response.status_code == QQ_STATUS_EXCEPTIONS.get(key, default_status), path
+        if response.status_code == HTTP_SEE_OTHER and key not in QQ_SLOT_ACTIONS:
+            assert response.headers["location"] == QQ_NO_RUNTIME_LOCATION, path
+    assert unreachable_llbot.requests == []
+    assert await _legacy_slot_row(env.context.session_factory) == before
+    assert env.context.tenants.get(owner_user.id) is runtime
+    # alice 申请过开通，但 0 号不参与分配：她只是在排队，没有得到任何槽位
+    assert env.context.tenants.get(env.alice.user.id) is None
+    view = await env.context.slots.view_for_user(env.alice.user.id)
+    assert not view.has_slot and view.queue_position == 1
 
 
 # ---------------------------------------------------------------- 注销

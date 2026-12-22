@@ -1,6 +1,7 @@
 {# 设置页（当前用户）。变量：tab (SettingsTab)、tabs、ui (UiPreferences)、overview、notice、error (FormError | None)、limits；
    外观标签另有 layouts、homes；邮件标签另有 mail_logs、mail_template、is_custom_template、template_error、smtp_securities；
-   画像标签另有 profile（字段名 → 每行一项的文本）；日历标签另有 calendar_url（只在重置那次响应里非空）。 #}
+   画像标签另有 profile（字段名 → 每行一项的文本）；日历标签另有 calendar_url（只在重置那次响应里非空）；
+   网络标签另有 slot_egress (SlotEgressView | None)、is_http_proxy。 #}
 {% extends "base.html" %}
 {% from "_icons.html" import icon, badge %}
 {% block title %}设置 · note-cue{% endblock %}
@@ -59,6 +60,14 @@
   ('ignore_topics', '不关心', '明确不关心的主题，这类消息会被跳过。', '二手交易'),
   ('alert_keywords', '提醒关键词', '消息里出现就直接整理出来，如自己的姓名。只在本机匹配，不发给模型。', '自己的姓名'),
 ] %}
+{# 网络标签：代理覆盖不到的部分（依据 docs/design/multi-user/proxy-slot.md §5.3、§5.6、§6） #}
+{% set PROXY_DNS_NOTICE = '域名解析（DNS）不经代理，由服务器所在网络完成：QQ 看到的来源仍是代理 IP，但服务器使用的 DNS 服务商能看到解析了哪些域名。' %}
+{% set PROXY_UDP_NOTICE = '配了代理后，以及出口异常断网时，UDP 与 IPv6 连接一律被拦截；目前 QQ 协议只用 TCP，不受影响。' %}
+{% set PROXY_MULTI_ADDRESS_NOTICE = '代理域名对应多个 IP 时，QQ 连接只用其中第一个；DNS 轮换会让 QQ 断开重连，建议填固定 IP，或只有一条解析记录的域名。' %}
+{% set HTTP_PROXY_NOTICE = 'HTTP 代理通常只允许连 443 端口，QQ 连接可能连不上，建议使用 SOCKS5。' %}
+{% set PROXY_SWITCH_NOTICE = '切换代理时 QQ 会断开重连。代理连不上时 QQ 保持断网，不会改为直连。' %}
+{% set LEGACY_SLOT_NOTICE = 'QQ 连接不走代理，只有模型、Bark 与 LLBot 插件请求经代理。' %}
+{% set NO_SLOT_NOTICE = '你还没有 QQ 槽位；开通后，QQ 的连接也会经这个代理。' %}
 {% block content %}
 <header class="page-header settings-header">
   <div class="page-heading">
@@ -411,8 +420,22 @@ items              事务列表（即时邮件 1 条，每日摘要多条），�
     <h2 class="settings-group-title">出口代理
       {% if overview.proxy_masked %}<span class="pk-badge" data-variant="success">已配置</span>{% else %}<span class="pk-badge" data-variant="secondary">未配置，直接连接</span>{% endif %}
     </h2>
-    <p class="settings-group-hint">配置后，note-cue 替你调用模型接口和发送 Bark 推送时只经这个代理；代理连不上时请求直接失败，不会改为直连。目前只覆盖这两类请求：邮件（含你自己的发件服务器）不经过代理，QQ 的连接将在之后的版本支持。</p>
+    <p class="settings-group-hint">配置后，note-cue 替你调用模型接口和发送 Bark 推送时只经这个代理；代理连不上时请求直接失败，不会改为直连。邮件（含你自己的发件服务器）不经过代理。QQ 连接的情况见下方「QQ 连接」。</p>
   </header>
+  {% if is_http_proxy %}
+  <div class="pk-alert" data-variant="warning" role="status">
+    {{ icon('alert') }}
+    <div class="pk-alert-title">建议使用 SOCKS5</div>
+    <div class="pk-alert-description">{{ HTTP_PROXY_NOTICE }}</div>
+  </div>
+  {% endif %}
+  {% if slot_egress and slot_egress.is_sync_pending %}
+  <div class="pk-alert" data-variant="warning" role="status">
+    {{ icon('alert') }}
+    <div class="pk-alert-title">代理设置未同步到 QQ 槽位</div>
+    <div class="pk-alert-description">{% if slot_egress.is_suspended %}槽位暂停中，恢复时会按新的设置启动。{% elif slot_egress.has_egress and overview.proxy_masked %}为避免经服务器 IP 直连，QQ 已停止；系统会自动重试，成功后恢复。{% else %}系统会自动重试；在那之前槽位沿用原来的出口。{% endif %}</div>
+  </div>
+  {% endif %}
   {% if overview.proxy_masked %}
   <div class="setting-row">
     <div class="setting-label"><span>当前代理</span></div>
@@ -437,6 +460,25 @@ items              事务列表（即时邮件 1 条，每日摘要多条），�
     {% endif %}
   </div>
   <p class="form-hint">测试会用当前的出站设置访问一个固定的探测地址：配了代理就经代理，没配就直接连接。</p>
+</section>
+<section class="settings-group">
+  <header class="settings-group-head">
+    <h2 class="settings-group-title">QQ 连接
+      {% if slot_egress and slot_egress.has_egress %}<span class="pk-badge" data-variant="{{ 'success' if slot_egress.is_healthy else 'warning' }}">{{ slot_egress.hint }}</span>{% endif %}
+    </h2>
+    {% if not slot_egress %}
+    <p class="settings-group-hint">{{ NO_SLOT_NOTICE }}</p>
+    {% elif slot_egress.has_egress %}
+    <p class="settings-group-hint">你的 QQ 槽位的全部 TCP 连接（登录、收发消息、图片，以及 LLBot 插件的请求）都按上面的代理设置出网。{{ PROXY_SWITCH_NOTICE }}</p>
+    {% else %}
+    <p class="settings-group-hint">{{ LEGACY_SLOT_NOTICE }}</p>
+    {% endif %}
+  </header>
+  {% if not slot_egress or slot_egress.has_egress %}
+  <p class="form-hint">{{ PROXY_DNS_NOTICE }}</p>
+  <p class="form-hint">{{ PROXY_UDP_NOTICE }}</p>
+  <p class="form-hint">{{ PROXY_MULTI_ADDRESS_NOTICE }}</p>
+  {% endif %}
 </section>
 {% endif %}
 {% endblock %}

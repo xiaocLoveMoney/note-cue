@@ -158,3 +158,82 @@ async def test_ws_url_query_not_logged(caplog) -> None:
     assert "onebot connection failed" in caplog.text
     assert secret not in caplog.text
     assert "access_token" not in caplog.text
+
+
+async def test_connection_ignores_proxy_environment(onebot_url: str, monkeypatch) -> None:
+    """OneBot 是内部连接：环境里配了代理也直连。代理地址不可达，走了代理就连不上。"""
+    for name in ("no_proxy", "NO_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+    for name in ("ws_proxy", "http_proxy", "all_proxy", "socks_proxy"):
+        monkeypatch.setenv(name, "socks5h://127.0.0.1:1")
+    client = OneBotClient(onebot_url, TOKEN)
+    logins: list[Any] = []
+
+    async def ignore(_event: dict[str, Any]) -> None:
+        return None
+
+    async def on_connected(conn: OneBotClient) -> None:
+        logins.append(await conn.call(ActionName.GET_LOGIN_INFO))
+        await conn.stop()
+
+    await asyncio.wait_for(client.run(ignore, on_connected), WAIT_SECONDS)
+    assert logins == [LOGIN_INFO]
+
+
+async def test_rejected_connection_backs_off(onebot_url: str, monkeypatch, caplog) -> None:
+    """token 不对时连上就被关掉：间隔逐次加长，不是每次都从头开始。"""
+    monkeypatch.setattr(onebot_module, "RECONNECT_INITIAL_DELAY_SECONDS", FAST_RETRY_SECONDS)
+    delays: list[float] = []
+    client = OneBotClient(onebot_url, secrets.token_urlsafe(TOKEN_BYTES))
+    original_sleep = asyncio.sleep
+
+    async def record_sleep(delay: float) -> None:
+        if asyncio.current_task() is runner:
+            delays.append(delay)
+            if len(delays) == 3:
+                await client.stop()
+        await original_sleep(0)
+
+    async def ignore(_event: dict[str, Any]) -> None:
+        return None
+
+    async def on_connected(conn: OneBotClient) -> None:
+        await conn.call(ActionName.GET_LOGIN_INFO)
+
+    monkeypatch.setattr(onebot_module.asyncio, "sleep", record_sleep)
+    runner = asyncio.create_task(client.run(ignore, on_connected))
+    await asyncio.wait_for(runner, WAIT_SECONDS)
+    assert delays == [FAST_RETRY_SECONDS, FAST_RETRY_SECONDS * 2, FAST_RETRY_SECONDS * 4]
+
+
+async def test_non_object_frame_is_skipped() -> None:
+    async def odd_onebot(ws: ServerConnection) -> None:
+        for payload in ([], 1, None, GROUP_EVENT):
+            await ws.send(json.dumps(payload))
+        await ws.wait_closed()
+
+    events: list[dict[str, Any]] = []
+    async with serve(odd_onebot, "127.0.0.1", 0) as server:
+        client = OneBotClient(f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}")
+
+        async def on_event(event: dict[str, Any]) -> None:
+            events.append(event)
+            await client.stop()
+
+        await asyncio.wait_for(client.run(on_event), WAIT_SECONDS)
+    assert events == [GROUP_EVENT]
+
+
+async def test_invalid_url_is_not_logged(caplog) -> None:
+    secret = secrets.token_urlsafe(TOKEN_BYTES)
+    client = OneBotClient(f"http://127.0.0.1:9/?access_token={secret}")
+
+    async def ignore(_event: dict[str, Any]) -> None:
+        return None
+
+    task = asyncio.create_task(client.run(ignore))
+    await asyncio.sleep(FAST_RETRY_SECONDS)
+    assert not task.done()
+    task.cancel()
+    await asyncio.wait([task])
+    assert "invalid url" in caplog.text and secret not in caplog.text

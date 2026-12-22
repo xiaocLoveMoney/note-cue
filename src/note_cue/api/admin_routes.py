@@ -1,4 +1,4 @@
-"""管理后台（``/admin/*``）：用户、邀请码、审计、系统设置、公告。
+"""管理后台（``/admin/*``）：用户、邀请码、审计、系统设置、公告、QQ 槽位。
 
 每条路由都挂 ``require_permission(...)``（Web 层），Service 层再按操作者的库内角色校验一次（两层校验）。
 页面只输出账号元数据（契约「管理端可见字段」），不出任何人的事务、群消息、画像、设置值、密钥。
@@ -59,17 +59,26 @@ from note_cue.consts.auth_consts import (
 )
 from note_cue.consts.egress_consts import MAX_ALLOWED_PORT
 from note_cue.consts.notify_consts import SmtpSecurity
+from note_cue.consts.quota_consts import QUOTA_RANGES
 from note_cue.consts.setting_consts import (
     MAX_EMAIL_LENGTH,
     MAX_HOSTNAME_LENGTH,
     MAX_MAIL_FROM_NAME_LENGTH,
     MAX_SECRET_LENGTH,
 )
+from note_cue.consts.slot_consts import MAX_SLOT_DAYS, MAX_SLOT_ID, MIN_SLOT_IDLE_DAYS, SLOT_POLICY_OFF
 from note_cue.consts.web_consts import CHECKBOX_ON, MAX_PAGE_NUMBER, MAX_PASSWORD_LENGTH, AdminSection, NavKey
 from note_cue.dao.audit_dao import AuditQuery
 from note_cue.dao.user_dao import UserQuery
+from note_cue.manager.llbot_client import LlbotError
 from note_cue.service.errors import InvalidInputError
 from note_cue.service.invite_service import CreatedInvite, InviteLimitError
+from note_cue.service.slot_admin_service import (
+    SlotAssignRejectedError,
+    SlotEgressRequiredError,
+    SlotManifestFaultError,
+    SlotTargetError,
+)
 from note_cue.service.user_admin_service import (
     AdminForbiddenError,
     AdminPage,
@@ -94,6 +103,7 @@ AUDIT_PATH = "/admin/audit"
 SYSTEM_PATH = "/admin/system"
 SYSTEM_SMTP_PATH = "/admin/system/smtp"
 ANNOUNCEMENTS_PATH = "/admin/announcements"
+SLOTS_PATH = "/admin/slots"
 OWNER_TRANSFER_PATH = "/admin/owner/transfer"
 RESET_PAGE_PATH = "/reset-password"
 """A 的重置页；管理员生成的链接指向它（令牌用途 ``admin_reset``）。"""
@@ -104,12 +114,15 @@ DETAIL_AUDIT_LIMIT = 10
 NOT_FOUND_MESSAGE = "账号不存在"
 INVITE_NOT_FOUND_MESSAGE = "邀请码不存在或已吊销"
 ANNOUNCEMENT_NOT_FOUND_MESSAGE = "公告不存在"
+SLOT_NOT_FOUND_MESSAGE = "槽位不存在"
 REENTER_MESSAGE = "SMTP 服务器地址变了，请重新填写授权码"
 SMTP_TEST_IP_MAX_PER_HOUR = SMTP_TEST_ACCOUNT_MAX_PER_HOUR
 """系统发信测试按来源 IP 的每小时上限，与按账号的相同（只有 admin 及以上能用）。"""
 CHECKBOX_LENGTH = len(CHECKBOX_ON)
 NUMBER_FIELD_LENGTH = 16
 HTTP_OK = 200
+HTTP_BAD_GATEWAY = 502
+NO_STORE_HEADERS = {"Cache-Control": "no-store"}
 
 reauth_limiter = LoginRateLimiter()
 """敏感动作二次验证失败的计数，按操作者 id；连续失败达到上限后锁定一段时间。测试里可 monkeypatch。"""
@@ -147,6 +160,16 @@ class AdminNotice(StrEnum):
     RESET_LINK_MAILED = "reset_link_mailed"
     RESET_MAIL_FAILED = "reset_mail_failed"
     RESET_MAIL_UNAVAILABLE = "reset_mail_unavailable"
+    SLOT_ASSIGNED = "slot_assigned"
+    SLOT_RECLAIMED = "slot_reclaimed"
+    SLOT_DISABLED = "slot_disabled"
+    SLOT_ENABLED = "slot_enabled"
+    SLOT_FAULT_CLEARED = "slot_fault_cleared"
+    SLOT_RETRIED = "slot_retried"
+    SLOT_CONFLICT = "slot_conflict"
+    SLOT_TARGET_INVALID = "slot_target_invalid"
+    SLOT_EGRESS_REQUIRED = "slot_egress_required"
+    SLOT_MANIFEST_MISSING = "slot_manifest_missing"
 
 
 SMTP_TEST_NOTICES = {
@@ -167,11 +190,13 @@ SECTION_PERMISSIONS: dict[AdminSection, Permission] = {
     AdminSection.AUDIT: Permission.AUDIT_VIEW,
     AdminSection.SYSTEM: Permission.SYSTEM_SETTINGS,
     AdminSection.ANNOUNCEMENTS: Permission.ANNOUNCEMENT_MANAGE,
+    AdminSection.SLOTS: Permission.SLOT_MANAGE,
 }
 """管理页二级导航：每个分区需要的权限点，没有的不显示。"""
 
 UserId = Annotated[int, Path(ge=1, le=MAX_ITEM_ID)]
 RecordId = Annotated[int, Path(ge=1, le=MAX_ITEM_ID)]
+SlotId = Annotated[int, Path(ge=0, le=MAX_SLOT_ID)]
 PageParam = Annotated[int, Query(ge=1, le=MAX_PAGE_NUMBER)]
 NoticeParam = Annotated[AdminNotice | None, Query()]
 ReauthPasswordField = Annotated[str, Form(alias="current_password", max_length=MAX_PASSWORD_LENGTH)]
@@ -195,6 +220,7 @@ AuditUser = Annotated[CurrentUser, Depends(require_permission(Permission.AUDIT_V
 SystemUser = Annotated[CurrentUser, Depends(require_permission(Permission.SYSTEM_SETTINGS))]
 SmtpUser = Annotated[CurrentUser, Depends(require_permission(Permission.SYSTEM_SMTP))]
 AnnouncementUser = Annotated[CurrentUser, Depends(require_permission(Permission.ANNOUNCEMENT_MANAGE))]
+SlotUser = Annotated[CurrentUser, Depends(require_permission(Permission.SLOT_MANAGE))]
 
 AdminAction = Callable[[], Awaitable[Any]]
 
@@ -256,9 +282,11 @@ async def users_page(
         page=page,
         page_size=ADMIN_PAGE_SIZE,
     )
-    result = await get_context(request).user_admin.list_users(user, query)
+    context = get_context(request)
+    result = await context.user_admin.list_users(user, query)
     values = {
         "listing": result.listing,
+        "slots": await context.admin_stats.slots_for_users(user, [row.id for row in result.listing.rows]),
         "status_counts": result.status_counts,
         "statuses": list(UserStatus),
         "roles": list(Role),
@@ -284,13 +312,18 @@ async def _render_user_detail(
     except AdminTargetNotFoundError:
         return await _not_found(request, NOT_FOUND_MESSAGE)
     stats = await context.admin_stats.stats_for_users(user, [detail.id])
+    slots = await context.admin_stats.slots_for_users(user, [detail.id])
     history = []
     if user.can(Permission.AUDIT_VIEW):
         history = await context.user_admin.list_audit_for_target(user, detail.id, DETAIL_AUDIT_LIMIT)
+    can_view_quota = user.can(Permission.SYSTEM_SETTINGS)
     is_other = detail.id != user.id
     values = {
         "detail": detail,
         "stats": stats.get(detail.id),
+        "slot": slots[detail.id],
+        "quota": await context.quota_admin.get_user_quota(user, detail.id) if can_view_quota else None,
+        "quota_ranges": QUOTA_RANGES,
         "history": history,
         "can_operate": is_other and outranks(user.role, detail.role),
         "can_transfer": is_other and user.can(Permission.OWNER_TRANSFER) and detail.status == UserStatus.ACTIVE,
@@ -627,6 +660,10 @@ async def _render_system(
     values = {
         # 系统 SMTP 只有 owner 能看能改（system.smtp）；admin 的页面不显示 SMTP 区
         "overview": overview,
+        "slot_policy": await get_context(request).user_admin.get_slot_policy(user),
+        "slot_day_limits": {"idle_min": MIN_SLOT_IDLE_DAYS, "max": MAX_SLOT_DAYS},
+        "quota": await get_context(request).quota_admin.get_defaults(user),
+        "quota_ranges": QUOTA_RANGES,
         "can_manage_smtp": user.can(Permission.SYSTEM_SMTP),
         "notice": notice,
         "secret_error": secret_error,
@@ -644,7 +681,10 @@ async def _render_system(
 
 @router.get(SYSTEM_PATH, response_class=HTMLResponse)
 async def system_page(request: Request, user: SystemUser, notice: NoticeParam = None) -> HTMLResponse:
-    """系统设置：注册开关；owner 另有系统 SMTP（账号邮件只用它）与发件人显示名。授权码只显示来源。"""
+    """系统设置：注册开关、QQ 槽位的不活跃策略；owner 另有系统 SMTP（账号邮件只用它）与发件人显示名。
+
+    授权码只显示来源。
+    """
     return await _render_system(request, user, notice=notice)
 
 
@@ -652,14 +692,44 @@ SmtpCodeField = Annotated[str, Form(alias="smtp_password", max_length=MAX_SECRET
 ClearSmtpCodeField = Annotated[str, Form(alias="clear_smtp_password", max_length=CHECKBOX_LENGTH)]
 
 
+SlotDaysField = Annotated[str, Form(max_length=NUMBER_FIELD_LENGTH)]
+
+
+def _parse_slot_days(raw: str) -> int:
+    """解析不活跃策略的天数。0 表示关闭；非 0 的下限只对「暂停」有，由 Service 层校验。
+
+    Raises:
+        InvalidInputError: 不是整数，或不在 0–``MAX_SLOT_DAYS``。
+    """
+    text = raw.strip()
+    if not text.isdecimal() or not SLOT_POLICY_OFF <= int(text) <= MAX_SLOT_DAYS:
+        raise InvalidInputError("slot policy days")
+    return int(text)
+
+
 @router.post(SYSTEM_PATH)
 async def update_system(
-    request: Request, user: SystemUser, csrf: CsrfField, registration_open: CheckboxField = ""
+    request: Request,
+    user: SystemUser,
+    csrf: CsrfField,
+    registration_open: CheckboxField = "",
+    slot_idle_days: SlotDaysField = "",
+    slot_reclaim_days: SlotDaysField = "",
 ) -> Response:
-    """保存系统设置里 SMTP 以外的部分（注册开关）。"""
+    """保存系统设置里 SMTP 以外的部分：注册开关，以及 QQ 槽位的不活跃策略（两项都没提交时不改策略）。
+
+    策略不合法时整个表单都不保存。
+    """
     verify_csrf(request, csrf)
+    service = get_context(request).user_admin
     try:
-        await get_context(request).user_admin.update_system_settings(user, registration_open == CHECKBOX_ON, request)
+        if slot_idle_days or slot_reclaim_days:
+            await service.update_slot_policy(
+                user, _parse_slot_days(slot_idle_days), _parse_slot_days(slot_reclaim_days), request
+            )
+        await service.update_system_settings(user, registration_open == CHECKBOX_ON, request)
+    except InvalidInputError:
+        return redirect(f"{SYSTEM_PATH}?notice={AdminNotice.INVALID.value}")
     except AdminForbiddenError as e:
         raise PermissionDeniedError(str(e)) from e
     return redirect(f"{SYSTEM_PATH}?notice={AdminNotice.SAVED.value}")
@@ -800,3 +870,159 @@ async def delete_announcement(
     except AdminForbiddenError as e:
         raise PermissionDeniedError(str(e)) from e
     return redirect(f"{ANNOUNCEMENTS_PATH}?notice={AdminNotice.ANNOUNCEMENT_DELETED.value}")
+
+
+# ---------------------------------------------------------------------- QQ 槽位
+
+
+SLOT_ERROR_NOTICES: tuple[tuple[type[InvalidInputError], AdminNotice], ...] = (
+    (SlotTargetError, AdminNotice.SLOT_TARGET_INVALID),
+    (SlotEgressRequiredError, AdminNotice.SLOT_EGRESS_REQUIRED),
+    (SlotManifestFaultError, AdminNotice.SLOT_MANIFEST_MISSING),
+    (InvalidInputError, AdminNotice.SLOT_CONFLICT),
+)
+"""槽位动作被拒的原因 → 提示；基类放最后兜底。"""
+SlotReauthField = Annotated[str, Form(alias="password", max_length=MAX_PASSWORD_LENGTH)]
+SlotReauthCodeField = Annotated[str, Form(alias="code", max_length=MAX_TOTP_CODE_LENGTH)]
+
+
+def _slots_redirect(notice: AdminNotice) -> RedirectResponse:
+    return redirect(f"{SLOTS_PATH}?notice={notice.value}")
+
+
+async def _run_slot_action(request: Request, action: AdminAction, success: AdminNotice) -> Response:
+    """执行一个槽位动作，把业务异常翻译成页面响应；二次验证失败、分配被拒由调用方处理。"""
+    try:
+        await action()
+    except AdminTargetNotFoundError:
+        return await _not_found(request, SLOT_NOT_FOUND_MESSAGE)
+    except AdminForbiddenError as e:
+        raise PermissionDeniedError(str(e)) from e
+    except SlotAssignRejectedError:
+        raise
+    except InvalidInputError as e:
+        return _slots_redirect(next(notice for kind, notice in SLOT_ERROR_NOTICES if isinstance(e, kind)))
+    return _slots_redirect(success)
+
+
+async def _render_slots(
+    request: Request,
+    user: CurrentUser,
+    *,
+    notice: AdminNotice | None = None,
+    assign_error: str = "",
+    status_code: int = HTTP_OK,
+) -> HTMLResponse:
+    overview = await get_context(request).slot_admin.overview(user)
+    values = {"overview": overview, "notice": notice, "assign_error": assign_error}
+    return await _render_admin(request, user, "admin/slots.html", AdminSection.SLOTS, values, status_code)
+
+
+@router.get(SLOTS_PATH, response_class=HTMLResponse)
+async def slots_page(request: Request, user: SlotUser, notice: NoticeParam = None) -> HTMLResponse:
+    """QQ 槽位表与排队表，只有元数据。"""
+    return await _render_slots(request, user, notice=notice)
+
+
+@router.get(SLOTS_PATH + "/{slot_id}/logs", response_class=HTMLResponse)
+async def slot_logs_page(request: Request, user: SlotUser, slot_id: SlotId) -> HTMLResponse:
+    """LLBot 实例日志：只在页面上显示，不写日志、不缓存；别人占用的槽位只有 owner 能看，每次查看写审计。"""
+    lines: list[str] = []
+    status_code = HTTP_OK
+    try:
+        lines = await get_context(request).slot_admin.instance_logs(user, slot_id, request)
+    except AdminTargetNotFoundError:
+        return await _not_found(request, SLOT_NOT_FOUND_MESSAGE)
+    except AdminForbiddenError as e:
+        raise PermissionDeniedError(str(e)) from e
+    except LlbotError as e:
+        # 只记错误类型：异常里可能带 LLBot 返回的内容
+        logger.warning("slot logs unavailable: slot_id=%d error=%s", slot_id, type(e).__name__)
+        status_code = HTTP_BAD_GATEWAY
+    values = {"slot_id": slot_id, "lines": lines, "is_unavailable": status_code != HTTP_OK}
+    response = await _render_admin(request, user, "admin/slot_logs.html", AdminSection.SLOTS, values, status_code)
+    response.headers.update(NO_STORE_HEADERS)
+    return response
+
+
+@router.post(SLOTS_PATH + "/{slot_id}/assign")
+async def assign_slot(
+    request: Request,
+    user: SlotUser,
+    slot_id: SlotId,
+    csrf: CsrfField,
+    username: Annotated[str, Form(max_length=MAX_USERNAME_LENGTH)] = "",
+) -> Response:
+    """把空闲槽位手动分给一个 active、还没有槽位的用户；被拒时（如对方的代理与边车不兼容）在页面上显示原因。"""
+    verify_csrf(request, csrf)
+    service = get_context(request).slot_admin
+
+    async def action() -> None:
+        await service.assign(user, slot_id, await service.find_target(user, username), request)
+
+    try:
+        return await _run_slot_action(request, action, AdminNotice.SLOT_ASSIGNED)
+    except SlotAssignRejectedError as e:
+        return await _render_slots(request, user, assign_error=str(e), status_code=HTTP_BAD_REQUEST)
+
+
+@router.post(SLOTS_PATH + "/{slot_id}/reclaim")
+async def reclaim_slot(
+    request: Request,
+    user: SlotUser,
+    slot_id: SlotId,
+    csrf: CsrfField,
+    reauth_code: SlotReauthField = "",
+    totp_code: SlotReauthCodeField = "",
+) -> Response:
+    """回收槽位，清除对方的 QQ 登录会话（要求当前口令；开了 TOTP 的还要验证码或恢复码）。"""
+    verify_csrf(request, csrf)
+    limiter_key = str(user.id)
+    if reauth_limiter.is_locked(limiter_key):
+        return _slots_redirect(AdminNotice.REAUTH_LOCKED)
+    reauth = Reauth(reauth_code, totp_code.strip())
+    service = get_context(request).slot_admin
+    try:
+        response = await _run_slot_action(
+            request, lambda: service.reclaim(user, slot_id, reauth, request), AdminNotice.SLOT_RECLAIMED
+        )
+    except ReauthFailedError:
+        reauth_limiter.record_failure(limiter_key)
+        logger.warning("admin reauth failed: actor=%s ip=%s", user.id, client_ip(request))
+        return _slots_redirect(AdminNotice.REAUTH_FAILED)
+    reauth_limiter.reset(limiter_key)
+    return response
+
+
+@router.post(SLOTS_PATH + "/{slot_id}/disable")
+async def disable_slot(request: Request, user: SlotUser, slot_id: SlotId, csrf: CsrfField) -> Response:
+    """停用空闲槽位。"""
+    verify_csrf(request, csrf)
+    service = get_context(request).slot_admin
+    return await _run_slot_action(request, lambda: service.disable(user, slot_id, request), AdminNotice.SLOT_DISABLED)
+
+
+@router.post(SLOTS_PATH + "/{slot_id}/enable")
+async def enable_slot(request: Request, user: SlotUser, slot_id: SlotId, csrf: CsrfField) -> Response:
+    """启用停用的槽位。"""
+    verify_csrf(request, csrf)
+    service = get_context(request).slot_admin
+    return await _run_slot_action(request, lambda: service.enable(user, slot_id, request), AdminNotice.SLOT_ENABLED)
+
+
+@router.post(SLOTS_PATH + "/{slot_id}/clear-fault")
+async def clear_slot_fault(request: Request, user: SlotUser, slot_id: SlotId, csrf: CsrfField) -> Response:
+    """清除槽位异常；清掉后会让 QQ 直连、或只能由清单同步清除的，拒绝并说明原因。"""
+    verify_csrf(request, csrf)
+    service = get_context(request).slot_admin
+    return await _run_slot_action(
+        request, lambda: service.clear_fault(user, slot_id, request), AdminNotice.SLOT_FAULT_CLEARED
+    )
+
+
+@router.post(SLOTS_PATH + "/{slot_id}/retry")
+async def retry_slot(request: Request, user: SlotUser, slot_id: SlotId, csrf: CsrfField) -> Response:
+    """重试失败的分配或回收。"""
+    verify_csrf(request, csrf)
+    service = get_context(request).slot_admin
+    return await _run_slot_action(request, lambda: service.retry(user, slot_id, request), AdminNotice.SLOT_RETRIED)

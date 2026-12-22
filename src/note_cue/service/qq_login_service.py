@@ -79,6 +79,7 @@ class QqLoginView:
         qrcode_error: 最近一次取码失败时 LLBot 给出的原因。
         is_sign_rejected_suspected: Auth Token 校验通过却连续取不到码，可能是签名服务拒绝。
         is_password_device: 当前设备类型走账号密码登录，不取二维码。
+        is_llbot_responding: 阶段是「连不上」时，LLBot 是否其实有回应（只是接口报错，例如实例正在启动）。
     """
 
     stage: QqLoginStage
@@ -95,6 +96,7 @@ class QqLoginView:
     qrcode_error: str = ""
     is_sign_rejected_suspected: bool = False
     is_password_device: bool = False
+    is_llbot_responding: bool = False
 
 
 class QqLoginService:
@@ -139,7 +141,7 @@ class QqLoginService:
             return QqLoginView(QqLoginStage.WEBUI_PASSWORD_REJECTED)
         except LlbotRequestError as e:
             logger.warning("llbot auth token status failed, status=%d", e.status_code)
-            return QqLoginView(QqLoginStage.UNREACHABLE, message=e.message)
+            return QqLoginView(QqLoginStage.UNREACHABLE, message=e.message, is_llbot_responding=True)
         message = str(status.get("loginError") or status.get("message") or "")[:MAX_LLBOT_MESSAGE_LENGTH]
         validation = str(status.get("validation") or "")
         token = {"has_auth_token": bool(status.get("hasToken")), "token_validation": validation}

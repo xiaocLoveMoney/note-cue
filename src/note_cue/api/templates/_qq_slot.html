@@ -1,0 +1,73 @@
+{# 「QQ 接入」页在没有可用向导时的内容：开通、排队、准备中、暂停、维护等。panel 是 QqSlotPanel，由服务端算出。
+   全部操作都是普通表单；js/qq-slot.js 只负责自动刷新，没有 JS 时手动刷新即可。 #}
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% from "_macros.html" import csrf_field with context %}
+{% block title %}QQ 接入 · note-cue{% endblock %}
+{% block styles %}<link rel="stylesheet" href="/static/css/settings.css"><link rel="stylesheet" href="/static/css/qq-wizard.css">{% endblock %}
+{% block scripts %}<script src="/static/js/qq-slot.js" defer></script>{% endblock %}
+{% set kind = panel.value %}
+{% block content %}
+<header class="page-header">
+  <div class="page-heading">
+    <h1 class="settings-title">QQ 接入</h1>
+    <p class="page-subtitle">note-cue 借助 LuckyLilliaBot（下面简称 LLBot）登录一个 QQ 号，只读接收它所在群的消息并整理成事务。每个人用自己单独的一个 LLBot，称为「槽位」。</p>
+  </div>
+</header>
+{% include "_qq_slot_notice.html" %}
+<div class="qq-layout qq-wizard" data-slot-panel="{{ kind }}" data-slot-snapshot='{{ snapshot | tojson }}'{% if is_retrying %} data-slot-reload-seconds="{{ retry_seconds }}"{% elif kind != 'apply' %} data-slot-poll-seconds="{{ poll_seconds }}"{% endif %}>
+  <section class="pk-card qq-slot-card" aria-labelledby="qq-slot-title">
+    {% if kind == 'apply' %}
+    <h2 class="qq-step-title" id="qq-slot-title">开通前请先了解</h2>
+    <ul class="qq-slot-points">
+      <li><strong>QQ 登录会话保存在服务器上。</strong>其他用户和管理员在页面上看不到它，但部署这台服务器的人技术上能接触到，拿到它就能以你的 QQ 身份收发消息。介意的话请不要开通。</li>
+      <li><strong>有被 QQ 风控的风险。</strong>同一台服务器上会登录多个 QQ 号，可能触发安全验证、被迫下线甚至限制登录。建议先用小号。note-cue 只读取消息，不会主动在群里发言。</li>
+      <li><strong>需要自备 Auth Token。</strong>LLBot 登录 QQ 时要用它，请到 <a class="link" href="https://auth.luckylillia.com" target="_blank" rel="noopener noreferrer">auth.luckylillia.com</a>（新标签页）自己申请，开通后按页面提示填写。</li>
+    </ul>
+    <form method="post" action="/qq/slot/request" class="form-actions">{{ csrf_field() }}<button type="submit" class="pk-btn">我已了解，开通</button></form>
+    <p class="muted">没有空闲槽位时会自动排队。</p>
+
+    {% elif kind == 'queued' %}
+    <h2 class="qq-step-title" id="qq-slot-title">排在第 {{ slot.queue_position }} 位，共 {{ slot.queue_length }} 人</h2>
+    <p>现在没有空闲槽位。轮到你时会自动开通，不用一直开着本页。</p>
+    <form method="post" action="/qq/slot/cancel" class="form-actions">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">取消排队</button></form>
+
+    {% elif kind == 'preparing' %}
+    <h2 class="qq-step-title" id="qq-slot-title">正在准备你的 QQ 槽位</h2>
+    <p role="status">通常不到一分钟，好了本页会自动刷新，接着填写 Auth Token。</p>
+
+    {% elif kind == 'starting' %}
+    <h2 class="qq-step-title" id="qq-slot-title">QQ 接入正在启动</h2>
+    <p role="status">好了本页会自动刷新。如果几分钟后还是这样，请联系管理员。</p>
+
+    {% elif kind == 'suspended' %}
+    <h2 class="qq-step-title" id="qq-slot-title">因长期未使用已暂停，数据保留</h2>
+    <p>暂停期间收不到群消息，账号被停用过也会这样。恢复后会用原来的登录会话，会话失效时需要重新登录 QQ。</p>
+    {% if slot.reclaim_at is not none %}
+    <div class="pk-alert" data-variant="warning" role="status">
+      {{ icon('alert') }}
+      <div class="pk-alert-title">将在 {{ slot.reclaim_at | display_time }} 之后回收</div>
+      <div class="pk-alert-description">回收会清掉 QQ 登录会话和 Auth Token，之后要重新开通。已经整理好的事务不受影响。想继续用，请在此之前点「恢复」。</div>
+    </div>
+    {% endif %}
+    <form method="post" action="/qq/slot/resume" class="form-actions">{{ csrf_field() }}<button type="submit" class="pk-btn">恢复</button></form>
+
+    {% elif kind == 'egress_fault' %}
+    <h2 class="qq-step-title" id="qq-slot-title">出口边车异常，等待运维处理</h2>
+    <p>你的 QQ 槽位暂时不能联网，这期间收不到群消息。恢复后本页会自动刷新；如果一直这样，请联系管理员。</p>
+
+    {% elif kind == 'llbot_not_ready' %}
+    <h2 class="qq-step-title" id="qq-slot-title">LLBot 还没有准备好</h2>
+    <p>可能正在启动，本页会自动重试。如果几分钟后还是这样，请先看下面的网络出口是否正常，再联系管理员。</p>
+    {% if llbot_message %}
+    <p class="muted">LLBot 的提示：{{ llbot_message }}</p>
+    {% endif %}
+
+    {% else %}
+    <h2 class="qq-step-title" id="qq-slot-title">槽位维护中，请联系管理员</h2>
+    <p>这期间收不到群消息，已经整理好的事务不受影响。</p>
+    {% endif %}
+  </section>
+  {% include "_qq_egress.html" %}
+</div>
+{% endblock %}
