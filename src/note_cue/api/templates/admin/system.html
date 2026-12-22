@@ -66,7 +66,7 @@
       <label class="pk-label" for="slot_idle_days">不活跃多少天后暂停</label>
       <div class="admin-field">
         <input class="pk-input numeric" id="slot_idle_days" name="slot_idle_days" type="number" min="0" max="{{ slot_day_limits.max }}" value="{{ slot_policy.idle_days }}" required>
-        <p class="form-hint">0（不暂停）或 {{ slot_day_limits.idle_min }}–{{ slot_day_limits.max }}。这么久没登录看板，或 QQ 一直不在线，就停掉槽位；数据保留，对方可以自己恢复。</p>
+        <p class="form-hint">0（不暂停）或 {{ slot_day_limits.idle_min }}–{{ slot_day_limits.max }}。这么久既没登录看板、QQ 也没在线，就停掉槽位；数据保留，对方可以自己恢复，恢复后重新计时。</p>
       </div>
       <label class="pk-label" for="slot_reclaim_days">暂停多少天后回收</label>
       <div class="admin-field">

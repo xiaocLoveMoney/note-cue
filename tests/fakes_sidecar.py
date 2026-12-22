@@ -166,6 +166,13 @@ class StubSlotEgress:
     async def on_proxy_changed(self, user_id: int) -> None:
         self._record("on_proxy_changed", user_id)
 
+    async def on_role_changed(self, user_id: int) -> None:
+        self._record("on_role_changed", user_id)
+
+    async def sync_saved(self) -> int:
+        self._record("sync_saved", 0)
+        return 0
+
     async def write_for_slot(self, slot_id: int, user_id: int) -> SidecarStatus:
         self._record("write_for_slot", slot_id)
         return self._status()

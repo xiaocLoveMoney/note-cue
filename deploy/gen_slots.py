@@ -73,9 +73,18 @@ x-slot-egress: &slot-egress
   profiles: ["llbot"]
   init: true
   restart: unless-stopped
-  # 只有边车能改网络规则
+  # 只留用得到的权限：NET_ADMIN 改网络规则；DAC_OVERRIDE 读写属主为 uid 1000 的配置目录；
+  # SETUID、SETGID、KILL 用来以专用账号启动、停止中继
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
   cap_add:
     - NET_ADMIN
+    - DAC_OVERRIDE
+    - SETUID
+    - SETGID
+    - KILL
   # 只表示「防火墙已就位」，不表示代理可用；LLBot 等它健康后才启动，保证第一个包发出前出站已收紧
   healthcheck:
     test: ["CMD", "/usr/local/bin/proxy-slot-health.sh"]
@@ -101,6 +110,8 @@ x-slot-llbot: &slot-llbot
   init: true
   stop_grace_period: 30s
   restart: unless-stopped
+  security_opt:
+    - no-new-privileges:true
   # 防止用 AF_PACKET 原始套接字绕过边车的 iptables
   cap_drop:
     - NET_RAW

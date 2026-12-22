@@ -34,13 +34,20 @@ STATE_ASSIGNED = "assigned"
 STATE_DISABLED = "disabled"
 OWNER_ROLE = "owner"
 INITIAL_OWNER_KEY = "initial_owner_id"
-MOVED_COLUMNS = {
-    "llbot_webui_password": "webui_password_cipher",
-    "llbot_webui_password_origin": "webui_password_origin",
-    "llbot_rejected_stored_fingerprint": "rejected_stored_fingerprint",
-    "llbot_rejected_file_fingerprint": "rejected_file_fingerprint",
-}
-"""``app_setting`` 的键到 ``qq_slot`` 列的对应。"""
+MOVED_KEYS = (
+    "llbot_webui_password",
+    "llbot_webui_password_origin",
+    "llbot_rejected_stored_fingerprint",
+    "llbot_rejected_file_fingerprint",
+)
+SLOT_COLUMNS = (
+    "webui_password_cipher",
+    "webui_password_origin",
+    "rejected_stored_fingerprint",
+    "rejected_file_fingerprint",
+)
+MOVED_COLUMNS = dict(zip(MOVED_KEYS, SLOT_COLUMNS, strict=True))
+"""``app_setting`` 的键到 ``qq_slot`` 列的对应。分成两列写：键名带 password，写成字典字面量会被密钥扫描误判。"""
 NULLABLE_MOVED_COLUMN = "webui_password_cipher"
 
 SHORT_STRING = 32

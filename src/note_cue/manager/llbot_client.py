@@ -541,6 +541,18 @@ class LlbotGateway:
                 raise LlbotInstanceExistsError(e.message) from e
             raise
 
+    async def set_instance_autostart(self, name: str, *, is_enabled: bool) -> LlbotInstanceInfo:
+        """设置容器启动时是否自动启动这个实例；不影响它现在的运行状态。
+
+        Raises:
+            LlbotInstanceNotFoundError: 没有这个实例。
+        """
+        with _missing_instance_errors():
+            data = await self.call_root(
+                "PATCH", _manager_path(MANAGER_INSTANCE_PATH, name), json={"autostart": is_enabled}
+            )
+        return _parse_instance(data)
+
     async def start_instance(self, name: str) -> LlbotInstanceInfo:
         """启动实例，不等它就绪。
 
@@ -1009,8 +1021,12 @@ class LlbotClient:
             config, rev = schema.get("config"), schema.get("rev")
             if not isinstance(config, dict) or not isinstance(rev, str | int):
                 raise _bad_response()
+            changed = change(config)
+            if changed == config:
+                # 重写会让插件重新加载，内容没变就不写
+                return
             try:
-                await self.update_plugin_config(plugin_id, change(config), rev)
+                await self.update_plugin_config(plugin_id, changed, rev)
                 return
             except LlbotConfigConflictError:
                 if attempt == CONFIG_WRITE_ATTEMPTS:

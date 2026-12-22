@@ -281,12 +281,14 @@ async def test_registered_jobs(web) -> None:
         "message_retention",
         "digest",
         "slot_queue",
+        "slot_converge",
         "slot_reconcile",
         "slot_inactivity",
         "qq_presence",
     }
     assert jobs["slot_inactivity"].misfire_grace_time == DIGEST_MISFIRE_GRACE_SECONDS
     assert jobs["slot_queue"].func == web.context.slots.process_queue
+    assert jobs["slot_converge"].func == web.context.slots.converge_instances
     assert jobs["slot_reconcile"].func == web.context.slots.reconcile
     assert jobs["slot_inactivity"].func == web.context.slots.run_inactivity
     assert jobs["qq_presence"].func == web.context.tenants.record_presence

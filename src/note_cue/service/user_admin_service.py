@@ -284,7 +284,7 @@ class UserAdminService:
             totp: TOTP 服务（敏感动作校验验证码或恢复码）。
             system_settings: 系统设置（系统 SMTP、注册开关）。
             reset_mailer: 发重置邮件（通常是 ``AuthService``）；为空时按「没配系统发信」处理。
-            slot_hooks: 禁用、删除账号时处理对方的 QQ 槽位；为空时跳过。
+            slot_hooks: 禁用、删除账号与转让 owner 时处理对方的 QQ 槽位；为空时跳过。
         """
         self._session_factory = session_factory
         self._hasher = hasher
@@ -631,6 +631,8 @@ class UserAdminService:
             await session.commit()
             refreshed = await user_dao.get_user(session, actor_row.id)
         logger.info("owner transferred: from=%s to=%s", actor_row.id, target_user_id)
+        if self._slot_hooks is not None:
+            await self._slot_hooks.on_owner_transferred(actor_row.id, target_user_id)
         if refreshed is None:
             raise AdminTargetNotFoundError(str(actor_row.id))
         return refreshed

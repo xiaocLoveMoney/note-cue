@@ -27,6 +27,39 @@ jobs:
       - name: Test
         run: pytest -q
 
+  test-postgres:
+    # 与 test 相同的全量测试，换成 PostgreSQL 跑（大规模部署方案）；每个测试开始前由夹具清空重建表
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        # 与 compose.yaml 里的 postgres 同一个镜像，升级时两处一起改（tests/test_deploy_script.py 会核对）
+        image: postgres:18.7-alpine3.25@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+        env:
+          POSTGRES_USER: note_cue
+          POSTGRES_DB: note_cue
+          # 一次性数据库，只在本次运行的 runner 上可达；口令取本次运行的编号，不写固定值
+          POSTGRES_PASSWORD: ${{ github.run_id }}
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U note_cue -d note_cue -h 127.0.0.1"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install locked dependencies
+        run: |
+          pip install -r requirements.lock -r requirements-dev.lock
+          pip install --no-deps -e .
+      - name: Test on PostgreSQL
+        env:
+          TEST_DATABASE_URL: postgresql+asyncpg://note_cue:${{ github.run_id }}@127.0.0.1:5432/note_cue
+        run: pytest -q
+
   audit:
     # 依赖漏洞扫描单独成 job：与测试并行，不影响测试 job 的安装与缓存
     runs-on: ubuntu-latest

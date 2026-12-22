@@ -193,6 +193,25 @@ def write_config(egress_dir: Path, config: SidecarConfig) -> str:
     return hashlib.sha256(content).hexdigest()
 
 
+def read_config(egress_dir: Path) -> bytes | None:
+    """读 ``egress.conf`` 原文，用来判断要不要重写；内容含口令，不能进日志。
+
+    没有文件、不是普通文件、过大或读不了时返回 None。
+    """
+    try:
+        descriptor = os.open(egress_dir / EGRESS_CONFIG_NAME, OPEN_STATUS_FLAGS)
+        with os.fdopen(descriptor, "rb") as file:
+            if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
+                return None
+            content = file.read(MAX_EGRESS_CONFIG_BYTES + 1)
+    except FileNotFoundError:
+        return None
+    except OSError as e:
+        logger.warning("cannot read egress config, error=%s", type(e).__name__)
+        return None
+    return content if len(content) <= MAX_EGRESS_CONFIG_BYTES else None
+
+
 def _secure_dir(egress_dir: Path) -> None:
     """目录必须是真实目录，权限统一成 ``EGRESS_DIR_MODE``。"""
     info = os.lstat(egress_dir)

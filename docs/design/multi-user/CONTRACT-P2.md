@@ -109,10 +109,13 @@ F 于 2026-12-21 起草，同日经协调者审定为定稿。范围与已定决
 | 情况 | 处理 |
 |---|---|
 | 清单里有、库里没有 | 插入，`state = free` |
-| 清单里有、库里有 | 更新 `service_name`、地址、目录、`has_egress`、`is_reclaimable`；`fault = manifest_missing` 的清掉异常 |
-| 库里有、清单里没有，且没有占用者（`user_id` 为空，状态是 `free` / `disabled`，或带异常） | 删除该行 |
-| 库里有、清单里没有，且有占用者 | 设 `fault = manifest_missing`，记 WARNING 日志和审计 `slot.fault`，不自动处理 |
-| 已分配的槽位 `has_egress` 由真变假，且占用者配了代理 | 设 `fault = egress_removed` |
+| 清单里有、库里有 | 更新 `service_name`、地址、目录、`has_egress`、`is_reclaimable`；`fault = manifest_missing` 的清掉异常，状态不变：没回收完的仍是 `reclaiming`，继续回收 |
+| 清单里有、库里没有，但数据目录里已有用户数据（`plugin-data/`、`temp/` 下有文件） | 插入为 `reclaiming`，由 `reconcile` 清理并校验通过后才变成 `free` |
+| 库里有、清单里没有，状态是 `free` / `disabled` 且没有占用者 | 删除该行 |
+| 库里有、清单里没有，其余情况（有占用者，或 `provisioning`、`reclaiming` 没做完，不论 `user_id` 是否为空） | 设 `fault = manifest_missing`，记 WARNING 日志和审计 `slot.fault`，不自动处理 |
+| 有占用者的槽位 `has_egress` 由真变假，且占用者配了代理 | 设 `fault = egress_removed`；`assigned`、`suspended` 等各状态都停掉实例。装回边车后仍由管理员「清除异常」，清除时先重写边车配置再启动 |
+| 槽位失去边车 | 删除旧边车目录里的 `egress.conf`（里面有代理口令） |
+| 有占用者的槽位重新带上边车 | 标 `is_proxy_sync_pending`，先写好边车配置再启动实例 |
 | 0 号槽位 | 每次启动用环境变量刷新它的地址；迁移已建好这一行，同步时不会删除 |
 
 ## 数据模型
@@ -134,7 +137,7 @@ F 于 2026-12-21 起草，同日经协调者审定为定稿。范围与已定决
 | `fault` | String(32) 可空 | `SlotFault`；非空即「异常」：不参与分配，不建运行时 |
 | `fault_step` | String(32)，默认 `""` | 出错的步骤（`SlotStep`），只放枚举值，不放异常文本 |
 | `user_id` | FK `app_user.id` SET NULL，可空，**唯一**（`uq_qq_slot_user`） | 占用者 |
-| `assigned_at` / `suspended_at` / `reclaim_warned_at` / `qq_last_online_at` | BigInteger 可空 | |
+| `assigned_at` / `suspended_at` / `resumed_at` / `reclaim_warned_at` / `qq_last_online_at` | BigInteger 可空 | `resumed_at` 是最近一次恢复的时刻，由迁移 `f4d2b8a7c130` 加上，回收时清空 |
 | `webui_password_cipher` | Text 可空 | WebUI 口令密文（系统级 `SecretBox`） |
 | `webui_password_origin` | String(32)，默认 `""` | `WebuiPasswordSource` 的 `dashboard` / `generated` |
 | `rejected_stored_fingerprint` / `rejected_file_fingerprint` | String(64)，默认 `""` | 被拒口令指纹（沿用现有 HMAC 算法） |
@@ -154,6 +157,8 @@ F 于 2026-12-21 起草，同日经协调者审定为定稿。范围与已定决
    - `user_id` 取 `app_setting.initial_owner_id` 记下的初始 owner（不是当前 `role='owner'` 的那一行：转让 owner 不带走 QQ 接入），该账号已不存在时为空、`state=disabled`；`assigned_at` 取迁移时刻。
 3. 把 `app_setting` 里的 `llbot_webui_password`、`llbot_webui_password_origin`、`llbot_rejected_stored_fingerprint`、`llbot_rejected_file_fingerprint` 原样搬进 0 号行的对应列。密文是系统级 `SecretBox` 加密的，不用解密，可以直接搬。搬完从 `app_setting` 删除。
 4. 降级：把这四个值搬回 `app_setting`，删两张表。
+
+之后的 `f4d2b8a7c130`（接在 `e7b3c9d2a615` 之后，当前 head）只给 `qq_slot` 加 `resumed_at`，降级时删掉。
 
 ### 配置与常量
 
@@ -237,8 +242,8 @@ free ⇄ disabled（管理员停用 / 启用，只在空闲时）
 2. 用户配了代理时，只挑 `has_egress` 的槽位；挑不到就继续排队。
 3. 生成新的 OneBot token 加密存库。WebUI 口令为空时生成一个，否则沿用。
 4. **带边车的槽位先写边车配置**：用户的代理写 `mode=proxy` 加 `proxy=<地址>`，没配写 `mode=direct`。按「出口代理三层」的「判断生效」等待：「就绪」与「已生效，代理不可用」都继续往下走（后者边车断网，不会泄露，页面提示用户修代理）；写入失败或超时按分配失败处理。
-5. `restart_instance(default)` → `wait_instance_ready`。这一步在边车配置生效后执行，所以实例启动后第一个出站包就按新配置走。
-6. 校验全新：`hasToken` 为假，快速登录列表为空；不满足说明上一次回收有问题，标 `fault = provision_failed`。
+5. 关掉实例的 `autostart`，`restart_instance(default)` → `wait_instance_ready`。这一步在边车配置生效后执行，所以实例启动后第一个出站包就按新配置走。
+6. 校验全新（启动实例之前先查数据目录，`plugin-data/`、`temp/` 下有文件就不通过）：`hasToken` 为假，快速登录列表为空；不满足说明上一次回收有问题，标 `fault = provision_failed`。
 7. 写 OneBot WS：`configure_onebot_ws(SLOT_ONEBOT_WS_HOST, SLOT_ONEBOT_WS_PORT, token)` → `restart_instance` → `wait_instance_ready`。
 8. 仅当 `has_egress` 为假（只有 `--no-egress` 生成的测试槽位会走到这一步）时写 `builtin:proxy`；带边车的槽位跳过。
 9. `state = assigned`，从排队表删除该用户，记审计 `slot.assign`，`registry.start(user_id)`。
@@ -254,10 +259,10 @@ free ⇄ disabled（管理员停用 / 启用，只在空闲时）
 3. `DELETE /api/manager/instances/default`，404 也算成功。
 4. 删除槽位数据目录里的 `plugin-data/*`、`temp/*`、`logs/llbot-*.log`，清空 `logs/webui_access.log`。保留 `webui_token.txt`、`manager.json`、`state/`、`plugins/`。路径安全见硬约束 19。
 5. 带边车的槽位：删除 `egress.conf`，槽位断网。
-6. `POST /api/manager/instances {"name":"default","autostart":true,"start":true}`，然后 `wait_instance_ready`。
+6. `POST /api/manager/instances {"name":"default","autostart":false,"start":true}`，然后 `wait_instance_ready`。
 7. 校验：`hasToken` 为假、`quick-login-list` 的列表为空、nt-protocol 插件 `active`。
 8. `stop_instance(default)`：空闲槽位只留管理器（约 44 MiB），分配时再启动。
-9. 清空 `user_id`、`onebot_token_cipher`、`assigned_at`、`suspended_at`、`reclaim_warned_at`、`qq_last_online_at`、`is_proxy_sync_pending`；`state = free`、`fault = NULL`。记审计 `slot.reclaim`，然后 `process_queue()`。
+9. 清空 `user_id`、`onebot_token_cipher`、`assigned_at`、`suspended_at`、`resumed_at`、`reclaim_warned_at`、`qq_last_online_at`、`is_proxy_sync_pending`；`state = free`、`fault = NULL`。记审计 `slot.reclaim`，然后 `process_queue()`。
 
 任何一步失败：`fault = reclaim_failed`、`fault_step = <步骤>`，状态停在 `reclaiming`。槽位不会再分配，管理员可以「重试回收」。
 
@@ -269,26 +274,36 @@ free ⇄ disabled（管理员停用 / 启用，只在空闲时）
 |---|---|---|
 | 用户自助注销 | `AccountDataService.delete_account` | 口令与 TOTP 都校验通过之后、打开删除事务之前，`slot_hooks.release_for_user(actor.id, reason=ACCOUNT_DELETED)` |
 | 管理员删除用户 | `UserAdminService.delete_user` | 现在的写法是在一个会话里先查目标再删除。M2 改成两段：先开一个只读会话 `_load_outranked_target` 做完权限检查；通过后 `release_for_user(target_user_id, reason=USER_DELETED)`；再开原来那个「写审计 + 删除」的事务（里面照旧重新查一次目标）。目的是只在所有检查都通过后才释放槽位，并且在删除用户数据之前先停掉运行时，避免运行时往已删除用户名下写数据 |
-| 管理员手动回收 | `SlotAdminService.reclaim` | 要求操作者重新输入口令（开了 TOTP 的加验证码） |
+| 管理员手动回收 | `SlotAdminService.reclaim` | 要求操作者重新输入口令（开了 TOTP 的加验证码）；表单带页面上看到的占用者 `expected_user_id`，与库里不一致就什么都不做并提示刷新 |
 | 长期不活跃 | `SlotService.run_inactivity` | 见下 |
 | 用户被删后留下的「已分配、无占用者」槽位 | `SlotService.reconcile` | 自动回收 |
 
-`release_for_user` 本身只同步做「排队记录删除，槽位标 `reclaiming`，停运行时」，真正的回收放进后台任务。`reconcile` 负责续跑进程重启时中断的 `provisioning`、`reclaiming`（没有 `fault` 的）。0 号槽位调 `release_for_user` 时只停运行时、停实例并标 `disabled`，不删文件（「已定事项」第 3 条）；管理端槽位页对这种状态的 0 号槽位显示「原占用者已删除，需人工处理」。
+`release_for_user` 本身只同步做「排队记录删除，槽位标 `reclaiming`，停运行时」，真正的回收放进后台任务。`reclaim` 也会删掉占用者的排队记录：分配失败的槽位回收后不会立刻又分给同一个人。`reconcile` 负责续跑进程重启时中断的 `provisioning`、`reclaiming`（没有 `fault` 的）。0 号槽位调 `release_for_user` 时只停运行时、停实例并标 `disabled`，不删文件（「已定事项」第 3 条）；管理端槽位页对这种状态的 0 号槽位显示「原占用者已删除，需人工处理」。
+
+### 实例只由 note-cue 启动
+
+1 号及以后的槽位，实例的 `autostart` 一律为 false（分配、暂停、回收、定期核对都会关掉它）：容器、dockerd 或宿主机重启后，LLBot 只起管理器，不会自己登录 QQ。0 号槽位不受影响。
+
+`SlotService.converge_instances()` 在启动时跑一次，之后每 `SLOT_CONVERGE_MINUTES`（1）分钟跑一次，逐个核对实例：
+
+- 不该运行的停掉：`free`、`disabled`、`suspended`，以及带任何异常的槽位。
+- 该运行而停着的启动：`assigned`、没有异常、占用者 `active`、没有待同步的代理；带边车的还要边车状态没过期，并先重写一次边车配置再启动。
+- 跳过 0 号、槽位锁被占用的、分配或回收正在进行的（后者由 `reconcile` 续跑）。
+
+代价：槽位容器重启后，QQ 最多约 1 分钟才重新上线。
 
 ### 暂停与恢复（不活跃策略）
 
 系统设置 N = `slot_idle_days`、M = `slot_reclaim_days`，在管理端「系统设置」里改，0 表示关闭对应的一步。N 不为 0 时取值范围是 `MIN_SLOT_IDLE_DAYS`–`MAX_SLOT_DAYS`：「没登录看板」按 `last_login_at` 判断，会话最长 7 天，一直在用的人至少每 7 天登录一次；下限取会话有效期的两倍，正常使用的人不会被误判。Web 表单与 Service 两处都校验。库里已存的值低于下限时（例如以后会话有效期调长了），读取时按下限算并记 WARNING。M 的范围是 0–`MAX_SLOT_DAYS`。`run_inactivity(now)` 每天 `SLOT_INACTIVITY_HOUR` 点跑一次，0 号与不可回收的槽位跳过：
 
-- `assigned` 的槽位满足任一条件即**暂停**：
-  - 占用者 `last_login_at` 早于 `now - N 天`，没登录过就按 `assigned_at` 算；
-  - `qq_last_online_at` 早于 `now - N 天`，从没在线过就按 `assigned_at` 算。
+- `assigned` 的槽位，**最后活跃时间**早于 `now - N 天` 即**暂停**。最后活跃时间取占用者 `last_login_at`、`qq_last_online_at`、`resumed_at` 三者中最晚的，都没有就按 `assigned_at` 算。所以只要还在登录看板或 QQ 还在线就不会暂停；恢复后重新计满 N 天。
 
   暂停的做法：`registry.stop` → `stop_instance(default)` → `state = suspended`、`suspended_at = now`，记审计 `slot.suspend`。数据目录不动。
 - `suspended` 的槽位：
   - 到 `suspended_at + (M - SLOT_RECLAIM_NOTICE_DAYS) 天`、且还没通知过时，用系统 SMTP 发「X 天后将回收 QQ 槽位」邮件（模板常量），写 `reclaim_warned_at`；没配系统 SMTP 就只写审计。
   - 到 `suspended_at + M 天`就回收（`INACTIVE`）。
   - `reclaim_warned_at` 为空时（例如 M 改小了）先发通知，再顺延 `SLOT_RECLAIM_NOTICE_DAYS` 天。
-- **恢复**：用户在 `/qq` 点「恢复」→ `start_instance(default)` → `wait_instance_ready` → `state = assigned`、清空 `suspended_at` 与 `reclaim_warned_at` → `registry.start`，记审计 `slot.resume`。
+- **恢复**：用户在 `/qq` 点「恢复」→ 写边车配置并等到生效 → `start_instance(default)` → `wait_instance_ready` → `state = assigned`、`resumed_at = now`、清空 `suspended_at` 与 `reclaim_warned_at` → `registry.start`，记审计 `slot.resume`。
 - **账号被禁用**：`UserAdminService.disable` 的 `_change_status` 提交成功后调 `slot_hooks.on_user_disabled(target_user_id)`（`enable` 不挂钩子），做法同暂停；之后同样受 M 天回收约束（「已定事项」第 8 条）。重新启用后不自动恢复，由用户自己点「恢复」。
 
 ### QQ 在线时间
@@ -308,7 +323,8 @@ free ⇄ disabled（管理员停用 / 启用，只在空闲时）
 - 写入失败按硬约束 23 处理。`reconcile` 对 `is_proxy_sync_pending` 的槽位重试，成功后清掉标记，实例是因此停掉的就重新启动。
 - 带边车的槽位不写 `builtin:proxy`，直接按 `qq_slot.has_egress` 判断，没有开关常量（「已定事项」第 6 条）。第 3 层已经覆盖容器内全部 TCP，包括插件经 `ctx.http` 发的请求。
 - 第 2、3 层写入的代理地址都取自 `user_settings.get_egress_profile(user_id).proxy_url`，与第 1 层同源；地址已在保存时经 `check_proxy` 校验，非 owner 的代理主机不能指向受限网段，这条约束对三层一样有效。
-- README「出口代理能管到哪些流量」一节里「三层都写」的表述与此不符，由 G 在阶段三同步更正为「带边车的槽位只写第 3 层，0 号槽位只写第 2 层」。
+- owner 转让提交后，立即对转让双方调 `SlotEgressService.on_role_changed(user_id)`：重写各自槽位的 `egress.conf` 并丢弃旧的 HTTP 客户端，原 owner 的 `allow_private=1` 不会留到下次写配置。
+- 启动时后台跑一次 `SlotEgressService.sync_saved()`：把已保存的代理同步到槽位，文件已是最新的不重写。
 - **`egress.conf` 的格式以 `proxy-slot.md` §3.1 为准**，本节只摘要，有出入时以那一节为准：
   - 三态：`mode=direct` 显式直连；`mode=proxy` 加一行 `proxy=<URL>` 强制走代理；其余一切情况（文件缺失、内容非法、未知键、重复键、`mode` 缺失或未知、代理主机名解析失败、代理主机解析到受限网段）一律断网。直连只能显式写出，不是缺省，也不是出错时的回落。
   - 可选键 `allow_private=1`：只能与 `mode=proxy` 一起出现，其他值或重复都是非法配置。**note-cue 只在占用者是 owner（`EgressProfile.is_trusted`）时写它**。没有这个键时，边车每次解析代理主机都按与 `EgressPolicy` 相同的受限网段检查全部地址，任何一个受限就断网，状态为 `proxy_address_blocked`（防 DNS 重绑定，`proxy-slot.md` §3.1）。
@@ -613,8 +629,10 @@ def build_context(settings, completer=None, notifiers=None, llbot_http_client=No
 3. `build_context`
 4. `specs = [legacy_slot_spec(settings), *load_manifest(...)]`
 5. `await slots.sync_manifest(specs)`
-6. `await tenants.start_all()`
-7. 启动调度器，开始提供 Web 服务
+6. `slots.start_background_converge()`：后台核对各槽位实例，不该运行的立即停掉
+7. `await tenants.start_all()`
+8. `slots.start_background_sync()`：后台跑一次 `reconcile`，再同步已保存的代理
+9. 启动调度器，开始提供 Web 服务
 
 关闭顺序：`tenants.aclose()` → `slots.aclose()` → `context.close()`。
 
@@ -628,6 +646,7 @@ def build_context(settings, completer=None, notifiers=None, llbot_http_client=No
 |---|---|
 | `slots.process_queue` | 每 `SLOT_QUEUE_MINUTES` 分钟 |
 | `slots.reconcile` | 每 `SLOT_RECONCILE_MINUTES` 分钟 |
+| `slots.converge_instances` | 每 `SLOT_CONVERGE_MINUTES` 分钟 |
 | `slots.run_inactivity` | 每天 `SLOT_INACTIVITY_HOUR` 点，宽限同摘要 |
 | `tenants.record_presence` | 每 `QQ_PRESENCE_MINUTES` 分钟 |
 
@@ -642,12 +661,12 @@ def build_context(settings, completer=None, notifiers=None, llbot_http_client=No
 | `GET /qq` | `qq.html`、新 `_qq_slot.html` | Q | 登录即可。按 `slots.view_for_user` 分支（见下表）；有运行中的槽位时显示现有向导 |
 | `POST /qq/slot/request` | — | Q | 登录，账号 active；`CooldownLimiter(SLOT_REQUEST_COOLDOWN_SECONDS)` 按用户冷却 |
 | `POST /qq/slot/cancel` | — | Q | 取消排队 |
-| `POST /qq/slot/resume` | — | Q | 只有 `suspended` 可用 |
+| `POST /qq/slot/resume` | — | Q | 只有 `suspended` 可用；与开通共用按用户的冷却；槽位正忙时直接提示，不排队；出口原因导致的失败单独提示 |
 | `GET /qq/slot/status` | JSON | Q | `{"state", "queue_position", "queue_length"}`，`Cache-Control: no-store`；分配、恢复过程中供页面轮询 |
 | `GET /qq/status`、`POST /qq/token`、`/qq/qrcode/refresh`、`/qq/quick-login`、`/qq/logout`、`qq_device_routes` 的全部路由 | 不变 | Q | 删除 `require_qq_access` 与 `QQ_OWNER_ONLY_REASON`，换成依赖 `require_tenant_runtime(user) -> TenantRuntime`（`context.tenants.require(user.id)`）。没有运行时：POST 跳回 `/qq` 并带提示，轮询返回 409 JSON。`load_qq_page` 改为接收 `TenantRuntime` |
 | `POST /qq/password`、`/qq/password/clear`（LLBot 管理口令卡片） | — | Q | 只在当前用户占的是 0 号槽位时可用，否则 404；由 `context.system_settings.*_llbot_password` 改为 0 号的 `SlotPasswordStore.update_password / clear_password` |
 | `GET /admin/slots` | `admin/slots.html` | M2 | `slot.manage`；槽位表 + 排队表 |
-| `POST /admin/slots/{id}/assign`（字段 `username`）、`reclaim`（字段 `password` 与可选 `code`）、`disable`、`enable`、`clear-fault`、`retry` | — | M2 | `slot.manage`；每个动作写审计 |
+| `POST /admin/slots/{id}/assign`（字段 `username`）、`reclaim`（字段 `password`、`expected_user_id` 与可选 `code`）、`disable`、`enable`、`clear-fault`、`retry` | — | M2 | `slot.manage`；每个动作写审计 |
 | `GET /admin/slots/{id}/logs` | `admin/slot_logs.html` | M2 | `slot.manage`；只显示，不落日志 |
 | `/admin/users`、`/admin/users/{id}` | 现有 | M2 | 加列：是否有槽位、槽位状态、QQ 是否在线、最近在线时间 |
 | `/admin/system` | 现有 | M2 | 加 N、M 两个整数字段：N 为 0 或 `MIN_SLOT_IDLE_DAYS`–`MAX_SLOT_DAYS`，M 为 0–`MAX_SLOT_DAYS`。`update_system_settings` 的签名不动，另加 `UserAdminService.update_slot_policy(actor, idle_days, reclaim_days, request=None)`（权限 `system.settings`，Service 层再校验一次范围，审计 `system.settings_update`，detail 记两个数值）；读写落在 G 给 `SystemSettingsService` 加的 `get_slot_policy() / set_slot_policy(idle_days, reclaim_days)` |
@@ -739,11 +758,12 @@ def build_context(settings, completer=None, notifiers=None, llbot_http_client=No
 
 - **分配**：空闲槽位分配成功的完整顺序（先写边车配置并等到生效，再启动实例；token 写入后才进入 `assigned`）；两个用户并发开通同一个最后的空闲槽位，只有一个成功、另一个排队；配了代理的用户不会分到不带边车的槽位。
 - **排队**：没有空闲槽位时进队列，位置正确；回收完成后队首自动分配；取消排队后位置前移。
-- **暂停与恢复**：N 天没登录、QQ 离线超过 N 天都会暂停（实例被停、数据目录不动）；恢复后实例启动、运行时重建；禁用账号等同暂停。
+- **暂停与恢复**：登录、QQ 在线、恢复三者中最晚的一次也超过 N 天才暂停（实例被停、数据目录不动），任一项在 N 天内都不暂停；恢复后实例启动、运行时重建，重新计满 N 天；禁用账号等同暂停。
+- **容器重启**：暂停、禁用、空闲、回收中、有异常的槽位，容器重启后实例不运行；正常槽位由定期核对启动。
 - **回收**：完整流程删干净，按 `llbot-instances.md` §11.2 的「必须删除的路径」逐项断言，「必须保留的路径」也逐项断言；回收后实例是停止的；M 天到期前发通知（无系统 SMTP 时只写审计），到期回收。
 - **回收失败**：分别让删除实例、删文件、重建、校验（`hasToken` 仍为真）失败，槽位都停在 `reclaiming` + `reclaim_failed`，`fault_step` 正确，不会分给排队的人；重试成功后才变成 `free`。
 - **路径安全**：数据目录里放指向目录外的符号链接，回收后目录外的文件完好；清单里的目录越界被拒。
-- **清单同步**：新增、删除空闲、已分配的标异常、重新出现后异常清除。
+- **清单同步**：新增、删除空闲、已分配的标异常、重新出现后异常清除；没回收完的去掉再加回，仍要回收完才空闲。
 - **0 号槽位**：永远不进入分配池，不会被暂停或回收。
 - **进程重启**：`provisioning`、`reclaiming` 中途「重启」（重建服务对象）后，`reconcile` 能续跑完成。
 
@@ -798,7 +818,7 @@ def build_context(settings, completer=None, notifiers=None, llbot_http_client=No
 
 前提：本机或服务器有 Docker；构建 `deploy/llbot-slot/`、`deploy/proxy-slot/` 两个镜像；`python deploy/gen_slots.py --count 2` 生成覆盖文件与清单；`.env` 配 `SLOT_MANIFEST_PATH`；`docker compose -f compose.yaml -f deploy/compose.slots.yaml --profile llbot up -d`。
 
-1. `docker compose ps`：两个边车健康，两个 LLBot 在运行；`docker stats` 记下空闲槽位的内存（预期约 44 MiB，实例已在回收后停掉；首次部署时实例在运行，约 80 MiB）。
+1. `docker compose ps`：两个边车健康，两个 LLBot 在运行；`docker stats` 记下空闲槽位的内存（预期约 44 MiB；note-cue 启动后会停掉空闲槽位的实例）。
 2. note-cue 启动日志显示清单同步了 2 个槽位，管理端槽位页显示 1、2 号空闲，0 号属于 owner。
 3. 建两个测试账号 A、B，各自在 `/qq` 点「开通」，分别分到 1、2 号。两个页面都停在「提交 Auth Token」；`status.json` 显示 `direct`。
 4. ★ A 提交真实 Auth Token：A 的页面进入校验或扫码，B 的页面刷新后仍是「提交 Auth Token」（`hasToken` 为假）。
@@ -839,10 +859,10 @@ python deploy/gen_slots.py --count 2 --output /tmp/compose.slots.yaml --manifest
 4. **`gen_slots.py` 一律按设计生成**：派生镜像、`user: "1000:1000"`、不设 `ONEBOT_WS_TOKEN`、目录按编号命名（`data/llbot-slots/<编号>/`、`data/proxy-slots/<编号>/`）。X 的示例 compose 用的是原版镜像、root 运行、`slotN` 目录，不作为生成依据。边车防火墙按中继 uid 61080 区分流量，与 LLBot 的 uid 无关；换成派生镜像、uid 1000 后的行为在真实环境验收第 1、3、7 步确认。
 5. **HTTP 代理只提示、不拒绝**。能否 CONNECT 到非 443 端口取决于代理方的端口白名单，默认多半只放 443。用户填 HTTP 代理时提示「QQ 连接可能连不上，建议用 SOCKS5」；第 3 层照写 `mode=proxy`，连不上就断网，不回落直连。QQ 实际用的端口列入「上线前需真号验证」第 1 条。
 6. **带边车的槽位不写 `builtin:proxy`**，只有不带边车的槽位（生产中只有 0 号）写。第 3 层已经覆盖容器内全部 TCP，不为未验证的「代理套代理」留一条路径；直接按 `has_egress` 判断，不设开关常量。README 里「三层都写」的表述由 G 在阶段三同步更正。
-7. **「N 天没登录看板」按 `app_user.last_login_at` 判断**。N 不为 0 时下限是会话最长有效期的两倍（`MIN_SLOT_IDLE_DAYS`，由 `SESSION_MAX_AGE_SECONDS` 推出，现在是 14 天），Web 表单与 Service 两处校验，不写死数字。
+7. **不活跃从最近登录看板（`app_user.last_login_at`）、QQ 最近在线、最近一次恢复三者中最晚的算起**（2026-12-22 由协调者改定，原来是任一项超过 N 天就暂停）。N 不为 0 时下限是会话最长有效期的两倍（`MIN_SLOT_IDLE_DAYS`，由 `SESSION_MAX_AGE_SECONDS` 推出，现在是 14 天），Web 表单与 Service 两处校验，不写死数字。
 8. **禁用账号等同暂停**：停运行时、停实例、保留数据，同样受 M 天回收约束。重新启用后不自动恢复，由用户自己在 `/qq` 点「恢复」。
 9. **LLBot 口令统一迁进 `qq_slot`**。迁移直接搬 0 号的四个 `app_setting` 键（密文同属系统级 `SecretBox`，不用解密）。`WebuiPasswordStore` 协议不变，实现换成 `SlotPasswordStore`，`LlbotClient` 的候选、被拒、锁定逻辑原样保留，口令文件路径按槽位配置。0 号与新槽位的差别只剩口令文件路径，以及页面上是否显示口令卡片。
-10. **空闲槽位停掉实例**。回收校验通过后 `stop_instance`，空闲槽位只剩管理器（约 44 MiB，实测），分配时再启动。首次部署时新槽位的实例在运行（`autostart`），第一次分配并回收之后才进入停止状态。
+10. **空闲槽位停掉实例**。回收校验通过后 `stop_instance`，空闲槽位只剩管理器（约 44 MiB，实测），分配时再启动。首次部署时新槽位的实例会先自己起来一次（镜像自带的 `autostart`），note-cue 同步清单后立即停掉并关掉 `autostart`。
 11. **`gen_slots.py --count` 默认 10**。容量依据：30 个已提交 Token 的槽位约 4.6 GiB（V §11.5），另加边车（每个 4.5–8.7 MiB）、note-cue 与数据库；README 风险一节建议先放 5 到 10 人。
 12. **QQ 私聊推送第二期仍只发给初始 owner**（环境变量开启），经 registry 找初始 owner（`operator_id`）的运行时发送。
 
@@ -953,3 +973,13 @@ async def test_x(slot_env, make_slot_user):
 - `UserSettingsService.update_proxy` 仍返回脱敏地址，不带「同步失败」标记；页面按 `SlotEgressView.is_sync_pending` 提示。用户有槽位或在排队而地址与边车不兼容时抛 `SidecarConfigError`。
 - `get_egress_profile`：配了代理而密文解不开时抛 `InvalidProxyError`，不再当作没配代理。
 - `egress.conf` 的可选键 `allow_private=1`：只在代理的主人是 owner（`is_trusted`）时写；格式以 `proxy-slot.md` §3 为准。
+
+### 10. 阶段三新增（G 于 2026-12-22 登记）
+
+- 迁移 head 是 `f4d2b8a7c130`（`qq_slot.resumed_at`）；`qq_slot_dao.set_resumed`；`upsert_from_spec(..., new_state=)`；`delete_unassigned` 只删 `free` / `disabled`。
+- `SlotService`：`converge_instances()`、`start_background_converge()`、`start_background_sync()`、`on_owner_transferred(...)`；`reclaim(..., expected_user_id=...)`，占用者不符抛 `SlotOccupantChangedError`（`InvalidInputError` 的子类）；槽位锁被占用时 `resume` 抛 `SlotBusyError`；`SlotOperationError.is_egress_failure` 区分出口原因。
+- `SlotEgressService`：`on_role_changed(user_id)`、`sync_saved()`，两者自己取槽位锁，调用方不得持锁。
+- `LlbotGateway.set_instance_autostart(name, *, is_enabled)`；`egress_sidecar.read_config`；`slot_files.has_user_data(data_dir, *, data_root)`。
+- `UserHttpClients.for_user` 的缓存按整份出口配置（含是否 owner）比较，身份变了就换客户端。
+- 开通时 `request_slot` 抛的 `InvalidInputError`（代理与边车不兼容）由路由接住，页面显示原因并给出设置页入口。
+- 边车的直连模式同样拦截受限网段（内网、其他容器、云元数据），只放行回包；边车只留 5 项能力，两类容器都加 `no-new-privileges`。见 `proxy-slot.md` §2.1、§6。

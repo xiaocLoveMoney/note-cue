@@ -590,7 +590,7 @@ POST /i/default/api/auth-token {"token":"ncv-fake-…"} → 200 {"success":true,
 | 1 | （可选）`POST /i/default/api/logout` | 让 QQ 端也下线；会不会删会话文件【未能验证】，反正第 3 步会删 |
 | 2 | `DELETE /api/manager/instances/default` | 实例在运行时，管理器会先停止它并**等进程退出**，然后删除 `data/instances/default/` 和 `data/state/instances/default.{json,sock}`。必须等进程退出：nt-protocol 把 GUID、设备信息缓存在进程内存里（`loadMachineGuidSync` 的 `cache`、`getMobileDevice` 的 `cache3`），进程不退出就可能把它们写回去 |
 | 3 | 删除共享目录里的用户文件（见下表） | note-cue 经共享挂载直接删 |
-| 4 | `POST /api/manager/instances` `{"name":"default","autostart":true,"start":true}` | 重建并启动；插件由环境变量自动启用 |
+| 4 | `POST /api/manager/instances` `{"name":"default","autostart":false,"start":true}` | 重建并启动；插件由环境变量自动启用。`autostart` 必须是 false：槽位里的 QQ 只由 note-cue 启动，容器重启后不能自己上线（`CONTRACT-P2.md`「实例只由 note-cue 启动」） |
 | 5 | 轮询 `/i/default/api/auth-token/status` 直到 200 | 实测从第 2 步到这里共 0.4 秒 |
 | 6 | 写入新用户的 OneBot WS token（§11.3）、按需写 `builtin:proxy` | 回收后插件配置是全新的 |
 

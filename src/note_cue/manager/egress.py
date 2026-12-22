@@ -416,7 +416,8 @@ class _ProxyErrorTransport(httpx.AsyncBaseTransport):
 
 @dataclass(slots=True)
 class _CachedClient:
-    proxy_url: str = field(repr=False)
+    profile: EgressProfile = field(repr=False)
+    """建客户端时的代理与身份；owner 转让后只有身份变，也要重建，否则内网代理的许可会一直有效。"""
     client: httpx.AsyncClient
 
 
@@ -465,13 +466,13 @@ class UserHttpClients:
         profile = await self._profile_provider(user_id)
         async with self._lock:
             cached = self._clients.get(user_id)
-            if cached is not None and cached.proxy_url == profile.proxy_url:
+            if cached is not None and cached.profile == profile:
                 self._clients.move_to_end(user_id)
                 return cached.client
             client = await self._build(profile)
             if cached is not None:
                 self._retire(cached.client)
-            self._clients[user_id] = _CachedClient(profile.proxy_url, client)
+            self._clients[user_id] = _CachedClient(profile, client)
             while len(self._clients) > self._capacity:
                 _, evicted = self._clients.popitem(last=False)
                 self._retire(evicted.client)

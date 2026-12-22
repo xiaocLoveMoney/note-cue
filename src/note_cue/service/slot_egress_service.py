@@ -30,8 +30,10 @@ from note_cue.manager.egress_sidecar import (
     SidecarStatus,
     build_proxy_url,
     check_sidecar_compatible,
+    read_config,
     read_status,
     remove_config,
+    render_config,
     wait_applied,
     write_config,
 )
@@ -159,6 +161,71 @@ class SlotEgressService:
                 return
             if not await self._sync(slot, user_id):
                 raise SlotEgressSyncError(f"proxy not synced to slot, slot_id={slot.id}")
+
+    async def on_role_changed(self, user_id: int) -> None:
+        """用户成为或不再是 owner：按新角色重写槽位的出口配置（只有 owner 能用内网里的代理）。
+
+        与 ``on_proxy_changed`` 不同，暂停中的槽位也立即写。不再允许的代理会被拒绝：删掉旧配置并停掉实例。
+        自己取 ``slot_lock``（不可重入），调用方不得持有。没有同步成功时留着待同步标记，由 ``retry_pending`` 重试。
+
+        Raises:
+            DAOError: 读写库失败。
+        """
+        await self._http_clients.invalidate(user_id)
+        slot = await self._slot_of(user_id)
+        if slot is None:
+            return
+        async with self._gateways.slot_lock(slot.id):
+            slot = await self._slot_of(user_id)
+            if slot is None or slot.state not in WRITABLE_STATES:
+                return
+            if slot.state == SlotState.ASSIGNED or slot.has_egress:
+                await self._sync(slot, user_id)
+                return
+            await self._set_pending(slot.id, is_pending=True)
+
+    async def sync_saved(self) -> int:
+        """启动时把已保存的代理补写到槽位，返回写了几个；已经一致的不动。单个失败只记日志，由 ``retry_pending`` 重试。
+
+        只处理保存过代理的用户：没保存过的，0 号槽位的 ``builtin:proxy`` 可能是部署者在 LLBot 里自己填的，不能清掉。
+
+        Raises:
+            DAOError: 读槽位列表失败。
+        """
+        async with self._session_factory() as session:
+            slots = await qq_slot_dao.list_by_state(session, {SlotState.ASSIGNED, SlotState.SUSPENDED})
+        written = 0
+        for slot in slots:
+            try:
+                written += slot.user_id is not None and await self._sync_saved_one(slot.id, slot.user_id)
+            except Exception:
+                logger.exception("saved proxy not synced at startup, slot_id=%d", slot.id)
+        return written
+
+    async def _sync_saved_one(self, slot_id: int, user_id: int) -> bool:
+        async with self._gateways.slot_lock(slot_id):
+            slot = await self._get_slot(slot_id)
+            if slot is None or slot.user_id != user_id or slot.is_proxy_sync_pending:
+                # 本来就待同步的由 retry_pending 处理
+                return False
+            is_suspended = slot.state == SlotState.SUSPENDED
+            if slot.state != SlotState.ASSIGNED and not (is_suspended and slot.has_egress):
+                return False
+            if await self._is_up_to_date(slot, user_id):
+                return False
+            return await self._sync(slot, user_id)
+
+    async def _is_up_to_date(self, slot: QqSlot, user_id: int) -> bool:
+        """槽位里的配置是否已与保存的代理一致；没保存过代理也算一致。读不出来时算不一致，由 ``_sync`` 善后。"""
+        try:
+            if not (await self._user_settings.get_egress_profile(user_id)).proxy_url:
+                return True
+            if slot.egress_dir is None:
+                return False
+            expected = render_config(await self._desired_config(user_id))
+        except (InvalidProxyError, SidecarConfigError):
+            return False
+        return await asyncio.to_thread(read_config, Path(slot.egress_dir)) == expected
 
     async def write_for_slot(self, slot_id: int, user_id: int) -> SidecarStatus | None:
         """启动实例之前写边车配置并等它生效；槽位不带边车时返回 None。成功后清掉待同步标记。

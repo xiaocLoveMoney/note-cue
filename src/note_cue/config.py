@@ -136,6 +136,12 @@ class Settings(BaseSettings):
             raise ValueError(f"{APP_ENV_VAR} 只能是 {' / '.join(allowed)}，当前值：{value!r}")
         return value
 
+    @field_validator("qq_push_user_id", mode="before")
+    @classmethod
+    def _blank_push_user_id_is_unset(cls, value: Any) -> Any:
+        """``QQ_PUSH_USER_ID`` 留空（``.env.example`` 的写法）等同于没设置，不挡住启动。"""
+        return None if isinstance(value, str) and not value.strip() else value
+
     @field_validator("public_base_url", mode="after")
     @classmethod
     def _check_public_base_url(cls, value: str) -> str:

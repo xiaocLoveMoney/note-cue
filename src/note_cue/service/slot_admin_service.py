@@ -30,7 +30,7 @@ from note_cue.model.orm import AppUser, QqSlot
 from note_cue.service.audit_service import AuditService
 from note_cue.service.errors import InvalidInputError
 from note_cue.service.slot_gateways import LlbotGatewayPool
-from note_cue.service.slot_service import SlotService
+from note_cue.service.slot_service import SlotOccupantChangedError, SlotService
 from note_cue.service.tenant_runtime import TenantRegistry
 from note_cue.service.totp_service import TotpService
 from note_cue.service.user_admin_service import (
@@ -243,10 +243,21 @@ class SlotAdminService:
             raise SlotAssignRejectedError(str(e)) from e
         await self._record(AuditAction.SLOT_ASSIGN, actor_row, slot_id, target_user_id, request)
 
-    async def reclaim(self, actor: AdminActor, slot_id: int, reauth: Reauth, request: Request | None = None) -> None:
+    async def reclaim(
+        self,
+        actor: AdminActor,
+        slot_id: int,
+        reauth: Reauth,
+        request: Request | None = None,
+        *,
+        expected_user_id: int | None,
+    ) -> None:
         """手动回收，要求操作者重新输入口令（开了 TOTP 的加验证码）。对方的 QQ 登录会话随之清除，不能恢复。
 
+        ``expected_user_id`` 是操作者在页面上看到的占用者（None 表示没有）：页面打开期间槽位可能已经换了人。
+
         Raises:
+            SlotOccupantChangedError: 占用者已经换了。
             ReauthFailedError: 二次验证没通过。
             AdminForbiddenError: 占用者既不是操作者本人，等级也不低于操作者。
             AdminTargetNotFoundError: 没有这个槽位。
@@ -255,9 +266,11 @@ class SlotAdminService:
         actor_row = await self._load_actor(actor)
         await verify_reauth(self._hasher, self._totp, actor_row, reauth)
         slot = await self._load_operable_slot(actor_row, slot_id)
+        if slot.user_id != expected_user_id:
+            raise SlotOccupantChangedError(f"slot occupant changed, slot_id={slot_id}")
         if not _can_reclaim(slot):
             raise InvalidInputError("slot is not reclaimable")
-        await self._slots.reclaim(slot_id, reason=SlotReleaseReason.ADMIN)
+        await self._slots.reclaim(slot_id, reason=SlotReleaseReason.ADMIN, expected_user_id=expected_user_id)
         await self._record(AuditAction.SLOT_RECLAIM, actor_row, slot_id, slot.user_id, request)
 
     async def disable(self, actor: AdminActor, slot_id: int, request: Request | None = None) -> None:

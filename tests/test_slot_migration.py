@@ -18,17 +18,25 @@ from tests.test_multi_user_migration import _execute, _migrate, _rows, _tables, 
 PREVIOUS_REVISION = "c5e8a1d4f7b2"
 SINGLE_USER_REVISION = "361ed094ab61"
 SLOT_REVISION = "e7b3c9d2a615"
+RESUMED_REVISION = "f4d2b8a7c130"
 NOW_MILLIS = 1_766_000_000_000
 SECOND_USER_ID = 77
 MISSING_USER_ID = 999
 OTHER_KEY = "registration_open"
 SLOT_TABLES = {"qq_slot", "qq_slot_request"}
-MOVED = {
-    "llbot_webui_password": "webui_password_cipher",
-    "llbot_webui_password_origin": "webui_password_origin",
-    "llbot_rejected_stored_fingerprint": "rejected_stored_fingerprint",
-    "llbot_rejected_file_fingerprint": "rejected_file_fingerprint",
-}
+MOVED_KEYS = (
+    "llbot_webui_password",
+    "llbot_webui_password_origin",
+    "llbot_rejected_stored_fingerprint",
+    "llbot_rejected_file_fingerprint",
+)
+SLOT_COLUMNS = (
+    "webui_password_cipher",
+    "webui_password_origin",
+    "rejected_stored_fingerprint",
+    "rejected_file_fingerprint",
+)
+MOVED = dict(zip(MOVED_KEYS, SLOT_COLUMNS, strict=True))
 SLOT_SQL = "SELECT state, user_id, service_name, webui_url, has_egress, is_reclaimable, assigned_at FROM qq_slot"
 
 
@@ -91,6 +99,18 @@ async def test_password_settings_move_and_come_back(migration_db) -> None:  # no
     assert (await _rows(engine, "SELECT webui_password_cipher, user_id FROM qq_slot")) == [
         (values["llbot_webui_password"], owner_id)
     ]
+
+
+async def test_resumed_at_is_added_and_removed(migration_db) -> None:  # noqa: F811
+    url, engine = migration_db
+    await _migrate(url, SLOT_REVISION)
+    before = await _rows(engine, SLOT_SQL)
+    for _ in range(2):
+        await _migrate(url, RESUMED_REVISION)
+        assert await _rows(engine, "SELECT resumed_at FROM qq_slot") == [(None,)]
+        assert await _rows(engine, SLOT_SQL) == before
+        await _migrate(url, SLOT_REVISION, down=True)
+        assert await _rows(engine, SLOT_SQL) == before
 
 
 async def test_absent_password_settings_stay_absent(migration_db) -> None:  # noqa: F811

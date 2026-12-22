@@ -38,6 +38,7 @@ from tests.web_support import isolate_rate_limiters
 
 HEAD_REVISION = "head"
 SLOT_REVISION = "e7b3c9d2a615"
+HEAD_SLOT_REVISION = "f4d2b8a7c130"
 HASH_ROW_KEY = "dashboard_password_hash"
 CALENDAR_ROW_KEY = "calendar_token"
 ARGON2_PREFIX = "$argon2id$"
@@ -99,7 +100,8 @@ async def _owner(engine: AsyncEngine) -> tuple:
 
 def test_single_alembic_head() -> None:
     script = ScriptDirectory.from_config(_config("sqlite+aiosqlite://"))
-    assert script.get_heads() == [SLOT_REVISION]
+    assert script.get_heads() == [HEAD_SLOT_REVISION]
+    assert script.get_revision(HEAD_SLOT_REVISION).down_revision == SLOT_REVISION
     assert script.get_revision(SLOT_REVISION).down_revision == MULTI_USER_REVISION
     assert script.get_revision(MULTI_USER_REVISION).down_revision == PREVIOUS_REVISION
 

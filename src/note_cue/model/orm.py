@@ -516,6 +516,8 @@ class QqSlot(Base):
     )
     assigned_at: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     suspended_at: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    resumed_at: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    """最近一次从暂停恢复的时间；不活跃的天数从这里重新算起。"""
     reclaim_warned_at: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     qq_last_online_at: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     webui_password_cipher: OptStr = mapped_column(Text, nullable=True)

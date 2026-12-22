@@ -8,6 +8,7 @@ import stat
 from pathlib import Path
 
 import httpx
+import pyotp
 import pytest
 
 from note_cue.api.app import create_app
@@ -20,9 +21,9 @@ from note_cue.consts.setting_consts import UserSettingKey
 from note_cue.consts.slot_consts import SidecarMode, SidecarState, SlotState
 from note_cue.dao import qq_slot_dao, user_setting_dao
 from note_cue.manager import egress_sidecar
-from note_cue.manager.egress import InvalidProxyError, UserHttpClients
+from note_cue.manager.egress import EgressDeniedError, InvalidProxyError, UserHttpClients
 from note_cue.manager.egress_sidecar import EGRESS_CONFIG_NAME, SidecarConfigError
-from note_cue.model.orm import QqSlot
+from note_cue.model.orm import AppUser, QqSlot
 from note_cue.service import slot_egress_service
 from note_cue.service.slot_egress_service import (
     PROXY_DOWN_STATES,
@@ -32,6 +33,7 @@ from note_cue.service.slot_egress_service import (
     SlotEgressSyncError,
     describe_sidecar,
 )
+from note_cue.service.user_admin_service import Reauth
 from tests import fakes_sidecar
 from tests.conftest import TEST_BASE_URL
 from tests.fakes import login_as
@@ -274,6 +276,119 @@ async def test_only_owner_may_use_private_proxies(slot_env, make_slot_user) -> N
         with pytest.raises(SidecarConfigError):
             await context.slot_egress.write_for_slot(2, member.id)
     assert not _config(env, 2).exists() and _phase(env, 2) == LlbotInstancePhase.STOPPED
+
+
+async def test_layer_one_follows_the_role(slot_env, make_user) -> None:
+    """只有身份变、代理没变时，缓存的客户端也要换：它带着内网代理的许可。"""
+    context = await slot_env(0).open_context()
+    owner = await make_user(role=Role.OWNER)
+    await context.user_settings.update_proxy(owner.id, PRIVATE_PROXY)
+    clients = UserHttpClients(context.user_settings.get_egress_profile, context.egress)
+    try:
+        await clients.for_user(owner.id)
+        async with context.session_factory() as session:
+            (await session.get(AppUser, owner.id)).role = Role.ADMIN
+            await session.commit()
+        with pytest.raises(EgressDeniedError):
+            await clients.for_user(owner.id)
+    finally:
+        await clients.aclose()
+
+
+PRIVATE_PROXY = "socks5://10.0.0.9:1080"
+
+
+async def _transfer(context: AppContext, owner, target_id: int) -> None:
+    reauth = Reauth(owner.password, pyotp.TOTP(owner.totp_seed).now())
+    await context.user_admin.transfer_owner(owner, target_id, reauth)
+    await context.slots.wait_idle()
+
+
+@pytest.mark.parametrize("state", [SlotState.ASSIGNED, SlotState.SUSPENDED])
+async def test_owner_transfer_rewrites_both_slots_at_once(slot_env, make_slot_user, state) -> None:
+    env = slot_env(2)
+    context = await env.open_context()
+    owner = await make_slot_user(context, 1, role=Role.OWNER, username="boss")
+    member = await make_slot_user(context, 2, username="alice")
+    async with env.sidecars[1].run(), env.sidecars[2].run():
+        await context.user_settings.update_proxy(owner.id, PROXY)
+        await context.user_settings.update_proxy(member.id, OTHER_PROXY)
+        assert b"allow_private=1" in _config(env, 1).read_bytes()
+        await _set_slot(context, 1, state=state)
+        await _transfer(context, owner, member.id)
+    assert _config(env, 1).read_bytes() == f"mode=proxy\nproxy={PROXY}\n".encode()
+    assert b"allow_private=1" in _config(env, 2).read_bytes()
+    assert _phase(env, 1) == _phase(env, 2) == LlbotInstancePhase.RUNNING
+
+
+async def test_former_owner_loses_the_private_proxy(slot_env, make_slot_user, make_user) -> None:
+    env = slot_env(1)
+    context = await env.open_context()
+    owner = await make_slot_user(context, 1, role=Role.OWNER, username="boss")
+    successor = await make_user(username="alice")
+    async with env.sidecars[1].run():
+        await context.user_settings.update_proxy(owner.id, PRIVATE_PROXY)
+        await _transfer(context, owner, successor.id)
+        assert not _config(env).exists() and _phase(env) == LlbotInstancePhase.STOPPED
+        assert (await _slot(context)).is_proxy_sync_pending
+        # 换成允许的代理后自己恢复
+        await context.user_settings.update_proxy(owner.id, PROXY)
+    assert b"allow_private" not in _config(env).read_bytes() and _phase(env) == LlbotInstancePhase.RUNNING
+
+
+async def _store_proxy(context: AppContext, user_id: int, proxy: str) -> None:
+    """直接存库，相当于第一期留下的设置。"""
+    async with context.session_factory() as session:
+        cipher = context.secret_box.for_user(user_id).encrypt(proxy)
+        await user_setting_dao.upsert_value(session, user_id, UserSettingKey.PROXY_URL, cipher, now_millis())
+        await session.commit()
+
+
+async def test_startup_syncs_proxies_saved_earlier(slot_env, make_slot_user, make_user) -> None:
+    env = slot_env(3)
+    context = await env.open_context()
+    operator = await make_user(role=Role.OWNER)
+    await bind_legacy_slot(context, operator.id)
+    stale, current, _ = [await make_slot_user(context, i, username=f"user{i}") for i in (1, 2, 3)]
+    await _store_proxy(context, operator.id, OTHER_PROXY)
+    async with env.sidecars[1].run(), env.sidecars[2].run(), env.sidecars[3].run():
+        await context.user_settings.update_proxy(current.id, PROXY)
+        await _store_proxy(context, stale.id, PROXY)
+        untouched = _config(env, 2).stat().st_mtime_ns
+        context.slots.start_background_sync()
+        await context.slots.wait_idle()
+        assert b"mode=proxy" in _config(env, 1).read_bytes()
+        assert _config(env, 2).stat().st_mtime_ns == untouched
+        assert not _config(env, 3).exists() and not (await _slot(context, 3)).is_proxy_sync_pending
+        plugin = env.llbot[0].default.plugin(PROXY_PLUGIN)
+        assert plugin.config["proxyAgent"] == OTHER_PROXY
+        # 再启动一次：内容一致的 builtin:proxy 不重写，免得插件重新加载
+        writes = [line for line in env.llbot[0].requests if not line.startswith("GET ")]
+        await context.slot_egress.sync_saved()
+        assert [line for line in env.llbot[0].requests if not line.startswith("GET ")] == writes
+
+
+async def test_startup_keeps_a_builtin_proxy_nobody_saved(slot_env, make_user) -> None:
+    env = slot_env(0)
+    context = await env.open_context()
+    operator = await make_user(role=Role.OWNER)
+    await bind_legacy_slot(context, operator.id)
+    plugin = env.llbot[0].default.plugin(PROXY_PLUGIN)
+    plugin.config["proxyAgent"] = OTHER_PROXY
+    assert await context.slot_egress.sync_saved() == 0
+    assert plugin.config["proxyAgent"] == OTHER_PROXY
+
+
+async def test_startup_sync_failure_is_retried_later(slot_env, make_slot_user) -> None:
+    env = slot_env(1)
+    context = await env.open_context()
+    user = await make_slot_user(context, 1)
+    await _store_proxy(context, user.id, PROXY)
+    assert await context.slot_egress.sync_saved() == 0
+    assert (await _slot(context)).is_proxy_sync_pending and _phase(env) == LlbotInstancePhase.STOPPED
+    async with env.sidecars[1].run():
+        assert await context.slot_egress.retry_pending() == 1
+    assert _phase(env) == LlbotInstancePhase.RUNNING
 
 
 async def test_rebound_proxy_stays_cut_off_without_restarts(slot_env, make_slot_user) -> None:

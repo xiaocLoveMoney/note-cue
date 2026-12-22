@@ -51,6 +51,9 @@ readonly WEBUI_PORT=3080
 readonly ONEBOT_PORT=3001
 readonly MIN_HOST_PORT=20000
 readonly HOST_PORT_SPAN=20000
+# 与 deploy/gen_slots.py 生成的边车权限一致
+readonly SIDECAR_PRIVILEGES=(--security-opt no-new-privileges --cap-drop ALL --cap-add NET_ADMIN
+    --cap-add DAC_OVERRIDE --cap-add SETUID --cap-add SETGID --cap-add KILL)
 readonly PROBE_SECONDS=3
 readonly STATUS_REFRESH_SECONDS=2
 # 边车不带任何环境变量时的刷新周期（proxy-slot.sh 的缺省值），示例 compose 用的就是它
@@ -366,6 +369,10 @@ write_tinyproxy_conf() {
     chmod 0644 "$1"
 }
 
+public_ip() {
+    docker inspect -f "{{with index .NetworkSettings.Networks \"$PUBLIC_NET\"}}{{.IPAddress}}{{end}}" "$1"
+}
+
 start_environment() {
     say "---- start environment"
     if docker network create --ipv6 "$NET" >/dev/null 2>&1; then
@@ -397,6 +404,8 @@ start_environment() {
     docker run -d --name "$C_SOCKS_PUB" --network "$NET" "$TOOLS_IMAGE" gost -L "socks5://:$SOCKS_PORT" >/dev/null \
         || die "socks-pub start failed"
     docker network connect "$PUBLIC_NET" "$C_SOCKS_PUB" || die "cannot connect socks-pub to $PUBLIC_NET"
+    # 直连模式不能主动连内网，直连的目标用模拟公网里的地址
+    docker network connect "$PUBLIC_NET" "$C_TARGET" || die "cannot connect target to $PUBLIC_NET"
 
     write_tinyproxy_conf "$WORK_DIR/tinyproxy-strict.conf" "$HTTP_USER" "$HTTP_PASS" strict
     write_tinyproxy_conf "$WORK_DIR/tinyproxy-open.conf" "$HTTP_USER" "$HTTP_PASS" open
@@ -411,7 +420,7 @@ start_environment() {
     HOST_ONEBOT_PORT=$(pick_free_port) || die "no free host port"
     mkdir -p "$SLOT_DIR"
     chmod 0700 "$SLOT_DIR"
-    docker run -d --name "$C_SLOT" --network "$NET" --cap-add NET_ADMIN --init \
+    docker run -d --name "$C_SLOT" --network "$NET" "${SIDECAR_PRIVILEGES[@]}" --init \
         -e "PROXY_SLOT_PROBE_SECONDS=$PROBE_SECONDS" -e "PROXY_SLOT_STATUS_REFRESH_SECONDS=$STATUS_REFRESH_SECONDS" \
         -p "127.0.0.1:$HOST_WEBUI_PORT:$WEBUI_PORT" -p "127.0.0.1:$HOST_ONEBOT_PORT:$ONEBOT_PORT" \
         -v "$SLOT_DIR:/proxy-slot" "$SIDECAR_IMAGE" >/dev/null || die "sidecar start failed"
@@ -430,14 +439,15 @@ start_environment() {
     TARGET_IP=$(container_ip "$C_TARGET")
     TARGET_IP6=$(container_ip6 "$C_TARGET")
     SLOT_IP=$(container_ip "$C_SLOT")
+    TARGET_PUBLIC_IP=$(public_ip "$C_TARGET")
+    SLOT_PUBLIC_IP=$(public_ip "$C_SLOT")
     SLOT_IP6=$(container_ip6 "$C_SLOT")
     SOCKS_A_IP=$(container_ip "$C_SOCKS_A")
     SOCKS_B_IP=$(container_ip "$C_SOCKS_B")
     HTTP_STRICT_IP=$(container_ip "$C_HTTP_STRICT")
     HTTP_OPEN_IP=$(container_ip "$C_HTTP_OPEN")
     SOCKS_PUB_IP=$(container_ip "$C_SOCKS_PUB")
-    SOCKS_PUB_PUBLIC_IP=$(docker inspect \
-        -f "{{with index .NetworkSettings.Networks \"$PUBLIC_NET\"}}{{.IPAddress}}{{end}}" "$C_SOCKS_PUB")
+    SOCKS_PUB_PUBLIC_IP=$(public_ip "$C_SOCKS_PUB")
     PROXY_IPS="$SOCKS_A_IP $SOCKS_B_IP $HTTP_STRICT_IP $HTTP_OPEN_IP $SOCKS_PUB_PUBLIC_IP"
     info "ips: slot=$SLOT_IP ${SLOT_IP6:+slot6=$SLOT_IP6 }target=$TARGET_IP ${TARGET_IP6:+target6=$TARGET_IP6 }socks-a=$SOCKS_A_IP socks-b=$SOCKS_B_IP http-strict=$HTTP_STRICT_IP http-open=$HTTP_OPEN_IP"
     [ "$HAS_IPV6" -eq 1 ] || info "IPv6 network not available on this Docker; IPv6 checks skipped"
@@ -652,7 +662,7 @@ report_counters() {
 
 hold_open() {
     docker exec "$C_APP" rm -f /tmp/hold.log
-    docker exec -d "$C_APP" node -e "$NODE_HOLD" "$TARGET_IP" "$TARGET_HOLD_PORT"
+    docker exec -d "$C_APP" node -e "$NODE_HOLD" "${1:-$TARGET_IP}" "$TARGET_HOLD_PORT"
     sleep 1
 }
 
@@ -674,17 +684,24 @@ test_direct() {
     write_config "mode=direct"
     check "mode=direct: status direct" wait_state direct match-sha
     expect_heartbeat "mode=direct" direct
-    expect_peer "mode=direct: app -> target:$TARGET_ALT_PORT goes out directly" "$TARGET_IP" "$TARGET_ALT_PORT" "$SLOT_IP"
-    expect_peer "mode=direct: app -> target:$TARGET_TLS_PORT goes out directly" "$TARGET_IP" "$TARGET_TLS_PORT" "$SLOT_IP"
+    expect_peer "mode=direct: app -> public target:$TARGET_ALT_PORT goes out directly" \
+        "$TARGET_PUBLIC_IP" "$TARGET_ALT_PORT" "$SLOT_PUBLIC_IP"
+    expect_peer "mode=direct: app -> public target:$TARGET_TLS_PORT goes out directly" \
+        "$TARGET_PUBLIC_IP" "$TARGET_TLS_PORT" "$SLOT_PUBLIC_IP"
+    blocked_round "mode=direct, private network"
+    expect_blocked "mode=direct: cloud metadata address" 169.254.169.254 80
+    local code
+    code=$(wait_webui "$C_SLOT")
+    check "mode=direct: other container still reaches LLBot WebUI (HTTP $code)" test "$code" != "none"
     info "mode=direct: app UDP -> target:$TARGET_UDP_PORT: $(app_udp_send "$TARGET_IP" "$TARGET_UDP_PORT")"
     sleep 1
     held=$(hold_log)
     check "proxy->direct: old proxied connection was closed ($held)" sh -c "printf '%s' '$held' | grep -q close"
 
     # 直连 -> 代理：直连期间建立的长连接在下一个出站包时被 RST，新连接走代理
-    hold_open
+    hold_open "$TARGET_PUBLIC_IP"
     held=$(hold_log)
-    check "direct->proxy: long-lived direct connection opened ($held)" test "$held" = "data:peer=$SLOT_IP "
+    check "direct->proxy: long-lived direct connection opened ($held)" test "$held" = "data:peer=$SLOT_PUBLIC_IP "
     write_config "$(proxy_conf "socks5h://$C_SOCKS_B:$SOCKS_PORT")"
     check "direct->proxy: status active on socks-b" wait_state active match-sha
     cap_from=$(cap_mark)

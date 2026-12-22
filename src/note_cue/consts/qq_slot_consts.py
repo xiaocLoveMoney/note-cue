@@ -9,6 +9,8 @@ SLOT_STATUS_ROUTE = "/qq/slot/status"
 SLOT_NOTICE_QUERY_KEY = "slot_notice"
 SLOT_RETRY_SECONDS = 15
 """出口边车异常、LLBot 还没准备好时，页面隔多久整页刷新一次看是否恢复。"""
+PROXY_SETTINGS_PATH = "/settings?tab=network"
+"""改出口代理的地方。"""
 
 
 class QqSlotPanel(StrEnum):
@@ -41,5 +43,14 @@ class QqSlotNotice(StrEnum):
     NOT_QUEUED = "not_queued"
     RESUMED = "resumed"
     NOT_SUSPENDED = "not_suspended"
+    SLOT_BUSY = "slot_busy"
     RESUME_FAILED = "resume_failed"
+    RESUME_EGRESS_FAILED = "resume_egress_failed"
+    """恢复失败，原因在出口配置；代理与槽位不兼容时页面另外显示具体原因。"""
+    PROXY_UNSUPPORTED = "proxy_unsupported"
+    """没有开通：保存的代理不能用于槽位，具体原因由页面现查。"""
     NO_RUNTIME = "no_runtime"
+
+
+PROXY_NOTICES = frozenset({QqSlotNotice.PROXY_UNSUPPORTED, QqSlotNotice.RESUME_EGRESS_FAILED})
+"""与出口代理有关的提示：附上具体原因与设置页入口。"""

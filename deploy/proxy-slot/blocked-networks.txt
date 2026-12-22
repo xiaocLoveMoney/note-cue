@@ -1,4 +1,5 @@
 # 代理主机不得解析到的网段：解析结果里任何一个地址落在其中，边车就断网（egress.conf 带 allow_private=1 时除外）。
+# mode=direct 时，槽位也不能主动连这些网段（其他容器、宿主机内网、云元数据）。
 # 与 note-cue 的 EgressPolicy（src/note_cue/manager/egress.py 的 is_blocked_ip）保持一致，
 # tests/test_proxy_slot_blocklist.py 会比对两边；改任何一边都要跑它。每行一个 CIDR，# 之后是注释。
 

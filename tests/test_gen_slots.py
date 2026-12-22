@@ -67,8 +67,11 @@ def test_llbot_service_is_unprivileged_and_behind_sidecar() -> None:
 
 
 def test_sidecar_service() -> None:
-    egress = _compose()["services"]["slot2-egress"]
-    assert egress["cap_add"] == ["NET_ADMIN"]
+    services = _compose()["services"]
+    egress, llbot = services["slot2-egress"], services["slot2-llbot"]
+    assert egress["cap_drop"] == ["ALL"]
+    assert egress["cap_add"] == ["NET_ADMIN", "DAC_OVERRIDE", "SETUID", "SETGID", "KILL"]
+    assert egress["security_opt"] == llbot["security_opt"] == ["no-new-privileges:true"]
     assert egress["build"]["context"] == "./deploy/proxy-slot"
     assert "APT_MIRROR" in egress["build"]["args"]
     assert egress["networks"]["default"]["aliases"] == ["slot2-llbot"]

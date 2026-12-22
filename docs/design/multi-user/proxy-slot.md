@@ -42,7 +42,7 @@
 filter `OUTPUT`（策略 DROP，第一条跳 `PSLOT_OUT`）：
 
 1. `-o lo` 放行；`-m addrtype --dst-type LOCAL` 放行（被 REDIRECT 到本机中继的包在 filter 里出接口仍是 eth0，按目的地址类型放行；发往本机地址的包不会离开本机）。
-2. 跳 `PSLOT_DIRECT`：`mode=direct` 时这条链里是「NEW 连接打 conntrack 标记 0x100 + ACCEPT」，其他模式为空。
+2. 跳 `PSLOT_DIRECT`：`mode=direct` 时这条链里先逐条拒绝到受限网段（`blocked-networks.txt`：内网、其他容器、云元数据等）的 NEW 连接，再是「NEW 连接打 conntrack 标记 0x100 + ACCEPT」，其他模式为空。别的容器连进来的回包不是 NEW，不受影响。
 3. 带 0x100 标记的连接拒绝（TCP 用 `tcp-reset`）：**离开 direct 后，直连期间建立的连接在下一个出站包时被 RST**，不会继续直连。
 4. `ESTABLISHED,RELATED` 放行（入站连接的回包、中继到代理的已建立连接）。
 5. 中继 uid 61080 跳 `PSLOT_RELAY`：只有一条「TCP 到当前代理 IP:端口 ACCEPT」，没有代理时为空。
@@ -63,7 +63,7 @@ nat `OUTPUT`（追加在 Docker 的 `DOCKER_OUTPUT` 之后，不影响内置 DNS
 | `egress.conf` | note-cue | `0600`，属主 note-cue（uid 1000） | 出站模式与代理地址，含代理口令 |
 | `status.json` | 边车（root） | `0644` | 当前状态，不含口令 |
 
-目录建议属主 uid 1000、`0700`。边车以 root 运行且保留 Docker 默认能力（含 `DAC_OVERRIDE`），能读 `0600` 的配置、能在该目录写 `status.json`。部署时要预先建好目录并 `chown 1000`：Docker 自动创建的绑定目录属于 root，note-cue 写不进去。
+目录建议属主 uid 1000、`0700`。边车以 root 运行，去掉全部能力后只加回 `NET_ADMIN`、`DAC_OVERRIDE`、`SETUID`、`SETGID`、`KILL`，另加 `no-new-privileges`（2026-12-22 用这组权限跑过 `verify.sh`：223 passed，0 failed），能读 `0600` 的配置、能在该目录写 `status.json`。部署时要预先建好目录并 `chown 1000`：Docker 自动创建的绑定目录属于 root，note-cue 写不进去。
 
 ### 3.1 `egress.conf` 完整格式
 
@@ -293,6 +293,8 @@ redsocks 的 http-connect 第一次发 CONNECT 不带口令，收到 407 后带 
 
 - **UDP**：proxy 与断网状态下全部拒绝（应用 `send` 得到 `EPERM`），不经 SOCKS5 UDP ASSOCIATE 转发。QQ NT 协议插件用 `node:net`（TCP），目前不受影响；以后若用到 UDP（例如音视频）在 proxy 模式下不可用。direct 模式下 UDP 放行。
 - **IPv6**：proxy 与断网状态下全部拒绝（实测双栈网络上 IPv6 TCP 被拒，应用会回落 IPv4）；代理地址本身不能是 IPv6。direct 模式下放行。
+- **直连模式不能主动连受限网段**：服务器上如有 fake-IP 模式（`198.18.0.0/15`）的透明代理，直连的槽位会连不上外网。不带边车的槽位（0 号，或 `--no-egress`）没有这层拦截。
+- **宿主机或 dockerd 重启**：重启策略不等健康检查，LLBot 可能先于防火墙起来。槽位实例的 `autostart` 是关的，此时只有 LLBot 管理器在运行，QQ 要等 note-cue 确认边车状态正常后才启动。
 - **ICMP**：proxy 与断网状态下拒绝（ping 不通）。
 - **DNS 不经代理**：见 §5.6。
 - **边车重启会让应用断网**：边车容器重启（崩溃后被重启策略拉起、`docker restart`）后网络命名空间重建，已在运行的应用容器留在旧命名空间里，只剩 `lo`（实测 `ENETUNREACH`，入站也断）。这是断网方向，不会泄露，但 LLBot 不可用，必须重启 LLBot 容器才恢复（实测重启后正常）。`depends_on.restart: true` 只覆盖经 compose 操作的重启。缓解：边车脚本从不主动退出；部署侧需要一个看门狗（宿主机 cron / systemd timer：边车 `StartedAt` 晚于 LLBot 时重启 LLBot），note-cue 本身不挂 Docker socket，做不了这件事。

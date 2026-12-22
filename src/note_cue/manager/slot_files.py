@@ -21,6 +21,8 @@ WEBUI_PASSWORD_FILE_NAME = "webui_token.txt"  # noqa: S105 文件名，不是口
 WIPE_DIR_NAMES = ("plugin-data", "temp", "instances")
 """整个清空的目录：实例目录（OneBot token、插件配置与数据）、插件的全局数据（Auth Token、QQ 会话、设备信息、消息库）
 与收发的临时文件。实例目录正常由 LLBot 的删除接口清掉；接口答「没有实例」而目录仍在时靠这里兜底。"""
+USER_DATA_DIR_NAMES = ("plugin-data", "temp")
+"""有文件就说明有人用过的目录；``instances`` 不在内，全新实例也有自己的配置与数据库。"""
 LOGS_DIR_NAME = "logs"
 INSTANCE_LOG_PATTERN = "llbot-*.log"
 ACCESS_LOG_NAME = "webui_access.log"
@@ -83,6 +85,47 @@ def wipe_user_data(data_dir: Path, *, data_root: Path) -> WipeReport:
             removed += _wipe_children(slot_fd, LOGS_DIR_NAME, _is_instance_log)
             log_removed, truncated = _reset_access_log(slot_fd)
     return WipeReport(removed=removed + log_removed, truncated=truncated)
+
+
+def has_user_data(data_dir: Path, *, data_root: Path) -> bool:
+    """槽位里是否留有用户数据：``plugin-data`` 或 ``temp`` 下有任何文件（会话、设备信息、消息库、收发的图片）。
+
+    全新的槽位在有人提交 Auth Token 之前，这两个目录里没有文件。``logs`` 不算：全新实例自己也写日志。
+    本函数阻塞，异步代码里用 ``asyncio.to_thread`` 调用。
+
+    Args:
+        data_dir: 槽位数据目录；还不存在时返回 False。
+        data_root: 全部槽位数据目录的根。
+
+    Raises:
+        SlotFilesError: 目录越界、是符号链接或读不了，无法判断。
+    """
+    if not data_dir.is_symlink() and not data_dir.exists():
+        return False
+    _check_inside_root(data_dir, data_root)
+    with _open_slot_dir(data_dir, data_root) as slot_fd:
+        return any(_holds_files(slot_fd, name) for name in USER_DATA_DIR_NAMES)
+
+
+def _holds_files(slot_fd: int, dir_name: str) -> bool:
+    with _wrap_os_error(dir_name):
+        dir_fd = _open_child_dir(slot_fd, dir_name)
+        if dir_fd is None:
+            return False
+        try:
+            walked = os.fwalk(".", dir_fd=dir_fd, onerror=_raise_walk_error)
+            # fwalk 把指向目录的符号链接列在子目录里，它不是空目录，同样算残留
+            return any(files or any(_is_symlink(fd, name) for name in dirs) for _, dirs, files, fd in walked)
+        finally:
+            os.close(dir_fd)
+
+
+def _is_symlink(dir_fd: int, name: str) -> bool:
+    return stat.S_ISLNK(os.stat(name, dir_fd=dir_fd, follow_symlinks=False).st_mode)
+
+
+def _raise_walk_error(error: OSError) -> None:
+    raise error
 
 
 def _check_inside_root(data_dir: Path, data_root: Path) -> None:

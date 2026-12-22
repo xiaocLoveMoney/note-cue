@@ -347,6 +347,7 @@ def _form(route: RouteKey, scenario: Scenario) -> dict[str, str]:
     if path.endswith("/reclaim"):
         fields = reauth_fields(scenario.actor)
         form.update({"password": fields["current_password"], "code": fields["totp_code"]})
+        form["expected_user_id"] = str(scenario.target.id)
     if path.endswith("/assign"):
         form["username"] = scenario.target.username
     if path.endswith("/role"):

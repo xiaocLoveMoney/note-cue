@@ -153,8 +153,11 @@ async def list_sync_pending(session: AsyncSession) -> list[QqSlot]:
 
 
 @wrap_dao_errors
-async def upsert_from_spec(session: AsyncSession, spec: SlotSpecLike, now: int) -> None:
-    """按清单新增或刷新一个槽位：新增时为空闲；已存在时只更新服务名、地址、目录、是否带边车与是否可回收。
+async def upsert_from_spec(
+    session: AsyncSession, spec: SlotSpecLike, now: int, *, new_state: SlotState = SlotState.FREE
+) -> None:
+    """按清单新增或刷新一个槽位：新增时状态为 ``new_state``（数据目录里有残留时传回收中）；
+    已存在时只更新服务名、地址、目录、是否带边车与是否可回收，不改状态。
 
     异常标记不在这里改：清掉 ``manifest_missing``、标记 ``egress_removed`` 由 ``SlotService.sync_manifest`` 决定。
     0 号槽位首次插入用 ``insert_legacy_slot``，之后同样经这里刷新。
@@ -171,7 +174,7 @@ async def upsert_from_spec(session: AsyncSession, spec: SlotSpecLike, now: int) 
     }
     insert = upsert_insert(session, QqSlot)
     await session.execute(
-        insert.values(id=spec.id, state=SlotState.FREE, gmt_create=now, **described).on_conflict_do_update(
+        insert.values(id=spec.id, state=new_state, gmt_create=now, **described).on_conflict_do_update(
             index_elements=[QqSlot.id], set_=described
         )
     )
@@ -209,11 +212,14 @@ async def insert_legacy_slot(session: AsyncSession, spec: SlotSpecLike, user_id:
 
 @wrap_dao_errors
 async def delete_unassigned(session: AsyncSession, slot_id: int) -> bool:
-    """删除没有占用者的槽位（空闲、停用，或带异常）；有人占用、正在处理中或是 0 号时不删，返回 False。"""
-    is_idle = or_(QqSlot.state.in_(DELETABLE_STATES), QqSlot.fault.is_not(None))
+    """删除没有占用者的空闲或停用槽位；其余状态与 0 号不删，返回 False。
+
+    回收没完成的（含失败的）必须留着：删掉就忘了数据还没清，槽位再加回清单时会被当成新的分给别人。
+    """
     result = await session.execute(
         delete(QqSlot)
-        .where(QqSlot.id == slot_id, QqSlot.id != LEGACY_SLOT_ID, QqSlot.user_id.is_(None), is_idle)
+        .where(QqSlot.id == slot_id, QqSlot.id != LEGACY_SLOT_ID, QqSlot.user_id.is_(None))
+        .where(QqSlot.state.in_(DELETABLE_STATES))
         .execution_options(synchronize_session=False)
     )
     return result.rowcount > 0
@@ -313,6 +319,7 @@ async def reset_after_reclaim(session: AsyncSession, slot_id: int, now: int) -> 
         onebot_token_cipher=None,
         assigned_at=None,
         suspended_at=None,
+        resumed_at=None,
         reclaim_warned_at=None,
         qq_last_online_at=None,
         is_proxy_sync_pending=False,
@@ -347,6 +354,12 @@ async def set_proxy_sync_pending(session: AsyncSession, slot_id: int, is_pending
 async def set_suspended(session: AsyncSession, slot_id: int, now: int) -> None:
     """记下暂停时间，并清掉上一次的回收通知时间。"""
     await _update(session, QqSlot.id == slot_id, suspended_at=now, reclaim_warned_at=None, gmt_modified=now)
+
+
+@wrap_dao_errors
+async def set_resumed(session: AsyncSession, slot_id: int, now: int) -> None:
+    """记下从暂停恢复的时间，不活跃的天数从这时重新算起。"""
+    await _update(session, QqSlot.id == slot_id, resumed_at=now, gmt_modified=now)
 
 
 @wrap_dao_errors

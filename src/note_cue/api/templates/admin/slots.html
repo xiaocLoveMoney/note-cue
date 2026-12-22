@@ -59,6 +59,7 @@
                 <summary class="link">回收</summary>
                 <form class="admin-sensitive admin-danger" method="post" action="/admin/slots/{{ row.slot_id }}/reclaim">
                   {{ csrf_field() }}
+                  <input type="hidden" name="expected_user_id" value="{{ row.user_id if row.user_id is not none else '' }}">
                   <p class="form-hint">会退出 {{ row.username }} 的 QQ，并清除登录会话、Auth Token 与消息库，不能恢复。</p>
                   <label class="pk-label" for="reclaim-{{ row.slot_id }}-current">你的当前口令</label>
                   <input class="pk-input" id="reclaim-{{ row.slot_id }}-current" type="password" name="password" maxlength="{{ form_limits.password }}" autocomplete="current-password" required>

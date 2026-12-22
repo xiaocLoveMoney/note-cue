@@ -3,7 +3,8 @@
 #
 # 应用容器与边车共用网络命名空间。边车启动即装好防火墙（先于读配置），之后轮询配置文件 egress.conf，
 # 按其中显式写出的 mode 切换三种出站状态：
-#   mode=direct            出站不经代理直接放行（必须显式写出，绝不是缺省或出错时的回落）
+#   mode=direct            出站不经代理直接放行（必须显式写出，绝不是缺省或出错时的回落）；
+#                          受限网段（内网、其他容器、云元数据等）仍不能主动连，回包不受影响
 #   mode=proxy + proxy=URL 出站 TCP 一律 REDIRECT 到本机 redsocks，只有中继 uid 能连当前代理的 IP:端口；
 #                          UDP、ICMP、IPv6 拒绝；代理不通时连接失败，不回落直连
 #                          代理主机解析出的任何一个地址落在受限网段（内网、回环、云元数据等）时断网，
@@ -217,6 +218,25 @@ set_relay_target() {
     "$IPT" -A "$CHAIN_RELAY" -p tcp -d "$1" --dport "$2" -j ACCEPT
 }
 
+blocked_networks() {
+    # blocked_networks 4|6：受限网段清单里该协议族的网段，每行一个
+    sed -e 's/#.*//' -e 's/[[:space:]]//g' "$BLOCKED_NETWORKS_FILE" | while IFS= read -r network; do
+        case "$1:$network" in
+            4:*:* | *:) ;;
+            4:* | 6:*:*) printf '%s\n' "$network" ;;
+        esac
+    done
+}
+
+reject_blocked_networks() {
+    # 直连链的开头：不能主动连受限网段。只拦新连接，别的容器（note-cue）连进来的回包照常放行
+    networks=$(blocked_networks "$2")
+    [ -n "$networks" ] || return 1
+    for network in $networks; do
+        "$1" -A "$CHAIN_DIRECT" -d "$network" -m conntrack --ctstate NEW -j REJECT || return 1
+    done
+}
+
 set_direct() {
     # set_direct on|off；关闭总是先做，且任何一步失败都视为错误
     "$IPT" -F "$CHAIN_DIRECT" || return 1
@@ -226,9 +246,11 @@ set_direct() {
     fi
     [ "$1" = "on" ] || return 0
     "$IPT" -t nat -A "$CHAIN_NAT_DIRECT" -j ACCEPT || return 1
+    reject_blocked_networks "$IPT" 4 || return 1
     "$IPT" -A "$CHAIN_DIRECT" -m conntrack --ctstate NEW -j CONNMARK --set-xmark "$DIRECT_CONNMARK" || return 1
     "$IPT" -A "$CHAIN_DIRECT" -j ACCEPT || return 1
     if [ "$IPV6_RULES" -eq 1 ]; then
+        reject_blocked_networks "$IPT6" 6 || return 1
         "$IPT6" -A "$CHAIN_DIRECT" -m conntrack --ctstate NEW -j CONNMARK --set-xmark "$DIRECT_CONNMARK" || return 1
         "$IPT6" -A "$CHAIN_DIRECT" -j ACCEPT || return 1
     fi

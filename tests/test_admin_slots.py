@@ -70,8 +70,8 @@ class SlotCalls:
             raise InvalidInputError(self.assign_error)
         self.calls.append(("assign", slot_id, user_id))
 
-    async def reclaim(self, slot_id: int, *, reason: SlotReleaseReason) -> None:
-        self.calls.append(("reclaim", slot_id, reason))
+    async def reclaim(self, slot_id: int, *, reason: SlotReleaseReason, expected_user_id: int | None) -> None:
+        self.calls.append(("reclaim", slot_id, reason, expected_user_id))
 
     async def set_disabled(self, slot_id: int, *, is_disabled: bool) -> bool:
         self.calls.append(("set_disabled", slot_id, is_disabled))
@@ -161,6 +161,10 @@ def reauth(actor: TestUser) -> dict[str, str]:
     return {"password": actor.password, "code": pyotp.TOTP(actor.totp_seed).now()}
 
 
+def reclaim_form(actor: TestUser, occupant_id: int) -> dict[str, str]:
+    return {**reauth(actor), "expected_user_id": str(occupant_id)}
+
+
 def notice_of(response: httpx.Response) -> str:
     assert response.status_code == HTTP_SEE_OTHER, response.status_code
     return parse_qs(urlsplit(response.headers["location"]).query)["notice"][0]
@@ -245,14 +249,17 @@ async def test_every_action_runs_and_is_audited(env, make_user, make_slot_user) 
     assert "准备失败" in page.text and "步骤：等待就绪" in page.text
     assert notice_of(await env.post(admin, "/admin/slots/2/retry")) == "slot_retried"
     assert notice_of(await env.post(admin, "/admin/slots/2/clear-fault")) == "slot_fault_cleared"
-    assert notice_of(await env.post(admin, "/admin/slots/2/reclaim", **reauth(admin))) == "slot_reclaimed"
+    assert (
+        notice_of(await env.post(admin, "/admin/slots/2/reclaim", **reclaim_form(admin, occupant.id)))
+        == "slot_reclaimed"
+    )
     assert env.calls.calls == [
         ("assign", 1, target.id),
         ("set_disabled", 1, True),
         ("set_disabled", 1, False),
         ("retry", 2),
         ("clear_fault", 2),
-        ("reclaim", 2, SlotReleaseReason.ADMIN),
+        ("reclaim", 2, SlotReleaseReason.ADMIN, occupant.id),
     ]
     expected = {
         AuditAction.SLOT_ASSIGN: [(target.id, {"slot_id": 1}), (occupant.id, {"slot_id": 2, "is_retry": True})],
@@ -367,7 +374,9 @@ async def test_admin_can_manage_own_slot(env, make_slot_user) -> None:
     admin = await make_slot_user(env.context, 1, role=Role.ADMIN)
     env.slots.llbot[1].instances[SLOT_INSTANCE_NAME].logs = ["own line"]
     assert "own line" in (await env.get(admin, LOGS_LINK.format(1))).text
-    assert notice_of(await env.post(admin, "/admin/slots/1/reclaim", **reauth(admin))) == "slot_reclaimed"
+    assert (
+        notice_of(await env.post(admin, "/admin/slots/1/reclaim", **reclaim_form(admin, admin.id))) == "slot_reclaimed"
+    )
 
 
 # ---------------------------------------------------------------- 回收的二次验证
@@ -380,6 +389,21 @@ async def test_reclaim_needs_password_and_totp(env, make_slot_user) -> None:
         response = await env.post(env.owner, "/admin/slots/1/reclaim", **form)
         assert notice_of(response) == "reauth_failed"
     assert env.calls.calls == [] and await env.audit(AuditAction.SLOT_RECLAIM) == []
+
+
+@pytest.mark.parametrize("has_field", [True, False])
+async def test_stale_page_cannot_reclaim_the_next_occupant(env, make_user, make_slot_user, has_field) -> None:
+    before = await make_slot_user(env.context, 1)
+    page = await env.get(env.owner, "/admin/slots")
+    assert f'name="expected_user_id" value="{before.id}"' in page.text
+    after = await make_user()
+    await env.edit_slot(1, user_id=after.id)
+    form = reclaim_form(env.owner, before.id) if has_field else reauth(env.owner)
+    assert notice_of(await env.post(env.owner, "/admin/slots/1/reclaim", **form)) == "slot_occupant_changed"
+    assert "槽位已经换了占用者" in (await env.get(env.owner, "/admin/slots?notice=slot_occupant_changed")).text
+    assert env.calls.calls == [] and await env.audit(AuditAction.SLOT_RECLAIM) == []
+    bad = {**reauth(env.owner), "expected_user_id": "1 or 1"}
+    assert (await env.post(env.owner, "/admin/slots/1/reclaim", **bad)).status_code == HTTP_UNPROCESSABLE
 
 
 async def test_reclaim_failures_lock_the_actor(env, make_slot_user) -> None:
@@ -579,7 +603,7 @@ async def test_real_lifecycle_behind_admin_actions(slot_env, owner_user, make_sl
     context = await slots.open_context(operator_id=owner_user.id)
     reclaimed, deleted, disabled = [await make_slot_user(context, slot_id) for slot_id in (1, 2, 3)]
     credentials = [Reauth(owner_user.password, code) for code in _distinct_codes(owner_user)]
-    await context.slot_admin.reclaim(owner_user, 1, credentials[0])
+    await context.slot_admin.reclaim(owner_user, 1, credentials[0], expected_user_id=reclaimed.id)
     await context.user_admin.delete_user(owner_user, deleted.id, credentials[1])
     await context.user_admin.disable(owner_user, disabled.id)
     await context.slots.wait_idle()

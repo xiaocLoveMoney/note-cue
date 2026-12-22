@@ -36,19 +36,22 @@ from note_cue.consts.qq_slot_consts import (
     QqSlotNotice,
     QqSlotPanel,
 )
+from note_cue.consts.setting_consts import UserSettingKey
 from note_cue.consts.slot_consts import (
     SIDECAR_STALE_SECONDS,
     SLOT_REQUEST_COOLDOWN_SECONDS,
     SidecarState,
     SlotRequestOutcome,
     SlotState,
+    SlotStep,
 )
 from note_cue.consts.time_consts import MILLIS_PER_SECOND
-from note_cue.manager.egress_sidecar import SidecarStatus
+from note_cue.dao import user_setting_dao
+from note_cue.manager.egress_sidecar import SidecarConfigError, SidecarStatus
 from note_cue.manager.llbot_client import LlbotUnreachableError
 from note_cue.service.errors import InvalidInputError
 from note_cue.service.slot_egress_service import SIDECAR_STATE_HINTS
-from note_cue.service.slot_service import UserSlotView
+from note_cue.service.slot_service import SlotBusyError, SlotOperationError, UserSlotView
 from tests.conftest import TEST_BASE_URL
 from tests.fakes import TestUser, login_as
 from tests.fakes_llbot import FAKE_QRCODE, bind_legacy_slot
@@ -64,6 +67,7 @@ LEGACY_EGRESS_TEXT = "QQ 连接不走代理"
 MAINTENANCE_TEXT = "槽位维护中，请联系管理员"
 EGRESS_FAULT_TEXT = "出口边车异常，等待运维处理"
 ASSIGNED = UserSlotView(slot_id=1, state=SlotState.ASSIGNED, has_egress=True)
+SUSPENDED = UserSlotView(slot_id=1, state=SlotState.SUSPENDED, has_egress=True)
 LEGACY = UserSlotView(slot_id=0, state=SlotState.ASSIGNED)
 PASSWORD_ROUTES = ("/qq/password", "/qq/password/clear")
 RUNTIME_POST_ROUTES = (
@@ -93,6 +97,7 @@ class SlotStub:
     sidecar: SidecarStatus | None = field(default_factory=_sidecar)
     outcome: SlotRequestOutcome = SlotRequestOutcome.ASSIGNED
     is_cancelled: bool = True
+    request_error: Exception | None = None
     resume_error: Exception | None = None
     calls: list[tuple[str, int]] = field(default_factory=list)
 
@@ -101,6 +106,8 @@ class SlotStub:
 
     async def request_slot(self, user_id: int) -> SlotRequestOutcome:
         self.calls.append(("request", user_id))
+        if self.request_error is not None:
+            raise self.request_error
         return self.outcome
 
     async def cancel_request(self, user_id: int) -> bool:
@@ -350,12 +357,45 @@ async def test_cancel_request(env: PageEnv, is_cancelled: bool, notice: str) -> 
         (InvalidInputError("not suspended"), "not_suspended"),
         (LlbotUnreachableError("down"), "resume_failed"),
         (TimeoutError(), "resume_failed"),
+        (SlotBusyError("busy"), "slot_busy"),
+        (SlotOperationError(1, SlotStep.EGRESS_APPLY), "resume_egress_failed"),
+        (SlotOperationError(1, SlotStep.START_INSTANCE), "resume_failed"),
     ],
 )
 async def test_resume(env: PageEnv, error: Exception | None, notice: str) -> None:
     env.stub.resume_error = error
     assert (await env.post(SLOT_RESUME_ROUTE)).headers["location"] == f"/qq?slot_notice={notice}"
     assert env.stub.calls == [("resume", env.user.id)]
+
+
+async def test_resume_shares_the_request_cooldown(env: PageEnv) -> None:
+    """失败的恢复不能连着重试：每次都会启停实例，还要占住槽位锁。"""
+    env.stub.resume_error = TimeoutError()
+    await env.post(SLOT_RESUME_ROUTE)
+    for route in (SLOT_RESUME_ROUTE, SLOT_REQUEST_ROUTE):
+        assert (await env.post(route)).headers["location"] == f"/qq?slot_notice={QqSlotNotice.TOO_FREQUENT.value}"
+    assert env.stub.calls == [("resume", env.user.id)]
+
+
+async def test_incompatible_proxy_reason_is_shown(env: PageEnv, caplog) -> None:
+    """保存的代理不能用于槽位：开通被拒、恢复失败时，页面写明原因并给出设置入口，地址与账号不出现。"""
+    account = f"only{secrets.token_hex(4)}"
+    # 第一期存下、边车用不了的地址：直接写库，绕过保存时的检查
+    cipher = env.context.secret_box.for_user(env.user.id).encrypt(f"socks5://{account}@9.9.9.9:1080")
+    async with env.context.session_factory() as session:
+        await user_setting_dao.upsert_value(session, env.user.id, UserSettingKey.PROXY_URL, cipher, now_millis())
+        await session.commit()
+    with pytest.raises(SidecarConfigError) as caught:
+        await env.context.slot_egress.check_user_proxy(env.user.id)
+    env.stub.request_error = InvalidInputError(str(caught.value))
+    location = (await env.post(SLOT_REQUEST_ROUTE)).headers["location"]
+    assert location == "/qq?slot_notice=proxy_unsupported"
+    for view, notice in ((UserSlotView(), "proxy_unsupported"), (SUSPENDED, "resume_egress_failed")):
+        page = await env.page(view, f"?slot_notice={notice}")
+        assert str(caught.value) in page and "/settings?tab=network" in page
+        assert account not in page
+    assert str(caught.value) not in await env.page(UserSlotView(), "?slot_notice=assigned")
+    assert account not in caplog.text
 
 
 async def test_every_slot_notice_renders(env: PageEnv) -> None:
@@ -466,7 +506,7 @@ async def test_views_and_queue_with_real_slot_service(slot_env, make_slot_user, 
         assert _panel((await client.get("/qq")).text) == QqSlotPanel.APPLY
 
 
-async def test_open_then_suspend_and_resume_with_real_slot_service(slot_env, make_user) -> None:
+async def test_open_then_suspend_and_resume_with_real_slot_service(slot_env, make_user, monkeypatch) -> None:
     slots = slot_env(1)
     context = await slots.open_context()
     user = await make_user(username="alice", role=Role.USER)
@@ -477,6 +517,10 @@ async def test_open_then_suspend_and_resume_with_real_slot_service(slot_env, mak
         assert 'data-current-step="token"' in (await client.get("/qq")).text
         await context.slots.suspend(1)
         assert _panel((await client.get("/qq")).text) == QqSlotPanel.SUSPENDED
+        # 恢复与开通共用冷却：失败后连点会反复启停实例
+        response = await client.post(SLOT_RESUME_ROUTE, data={"csrf_token": csrf})
+        assert response.headers["location"] == "/qq?slot_notice=too_frequent"
+        monkeypatch.setattr(qq_routes, "slot_request_limiter", CooldownLimiter(SLOT_REQUEST_COOLDOWN_SECONDS))
         response = await client.post(SLOT_RESUME_ROUTE, data={"csrf_token": csrf})
         assert response.headers["location"] == "/qq?slot_notice=resumed"
         await context.slots.wait_idle()

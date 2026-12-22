@@ -80,6 +80,7 @@ from note_cue.service.slot_admin_service import (
     SlotManifestFaultError,
     SlotTargetError,
 )
+from note_cue.service.slot_service import SlotOccupantChangedError
 from note_cue.service.user_admin_service import (
     AdminForbiddenError,
     AdminPage,
@@ -171,6 +172,7 @@ class AdminNotice(StrEnum):
     SLOT_TARGET_INVALID = "slot_target_invalid"
     SLOT_EGRESS_REQUIRED = "slot_egress_required"
     SLOT_MANIFEST_MISSING = "slot_manifest_missing"
+    SLOT_OCCUPANT_CHANGED = "slot_occupant_changed"
 
 
 SMTP_TEST_NOTICES = {
@@ -876,14 +878,21 @@ async def delete_announcement(
 # ---------------------------------------------------------------------- QQ 槽位
 
 
+OCCUPANT_ID_PATTERN = r"^[0-9]*$"
+MAX_OCCUPANT_ID_LENGTH = 18
 SLOT_ERROR_NOTICES: tuple[tuple[type[InvalidInputError], AdminNotice], ...] = (
     (SlotTargetError, AdminNotice.SLOT_TARGET_INVALID),
     (SlotEgressRequiredError, AdminNotice.SLOT_EGRESS_REQUIRED),
     (SlotManifestFaultError, AdminNotice.SLOT_MANIFEST_MISSING),
+    (SlotOccupantChangedError, AdminNotice.SLOT_OCCUPANT_CHANGED),
     (InvalidInputError, AdminNotice.SLOT_CONFLICT),
 )
 """槽位动作被拒的原因 → 提示；基类放最后兜底。"""
 SlotReauthField = Annotated[str, Form(alias="password", max_length=MAX_PASSWORD_LENGTH)]
+ExpectedOccupantField = Annotated[
+    str, Form(alias="expected_user_id", pattern=OCCUPANT_ID_PATTERN, max_length=MAX_OCCUPANT_ID_LENGTH)
+]
+"""页面上看到的占用者 id；空串表示没有占用者。"""
 SlotReauthCodeField = Annotated[str, Form(alias="code", max_length=MAX_TOTP_CODE_LENGTH)]
 
 
@@ -975,17 +984,24 @@ async def reclaim_slot(
     csrf: CsrfField,
     reauth_code: SlotReauthField = "",
     totp_code: SlotReauthCodeField = "",
+    expected_user: ExpectedOccupantField = "",
 ) -> Response:
-    """回收槽位，清除对方的 QQ 登录会话（要求当前口令；开了 TOTP 的还要验证码或恢复码）。"""
+    """回收槽位，清除对方的 QQ 登录会话（要求当前口令；开了 TOTP 的还要验证码或恢复码）。
+
+    表单带着页面上看到的占用者；槽位已经换了人就不回收，提示刷新。
+    """
     verify_csrf(request, csrf)
     limiter_key = str(user.id)
     if reauth_limiter.is_locked(limiter_key):
         return _slots_redirect(AdminNotice.REAUTH_LOCKED)
     reauth = Reauth(reauth_code, totp_code.strip())
+    expected_user_id = int(expected_user) if expected_user else None
     service = get_context(request).slot_admin
     try:
         response = await _run_slot_action(
-            request, lambda: service.reclaim(user, slot_id, reauth, request), AdminNotice.SLOT_RECLAIMED
+            request,
+            lambda: service.reclaim(user, slot_id, reauth, request, expected_user_id=expected_user_id),
+            AdminNotice.SLOT_RECLAIMED,
         )
     except ReauthFailedError:
         reauth_limiter.record_failure(limiter_key)

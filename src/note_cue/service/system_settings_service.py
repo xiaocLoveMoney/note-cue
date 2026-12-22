@@ -64,7 +64,7 @@ class SlotPolicy:
     """槽位不活跃策略；两个天数为 0 都表示关闭对应的一步。
 
     Attributes:
-        idle_days: 多少天没登录看板或 QQ 不在线就暂停。
+        idle_days: 多少天既没登录看板、QQ 也没在线就暂停。
         reclaim_days: 暂停多少天后回收。
     """
 

@@ -12,6 +12,7 @@ import pytest
 
 from note_cue.clock import now_millis
 from note_cue.consts.slot_consts import (
+    MAX_EGRESS_CONFIG_BYTES,
     MAX_SIDECAR_STATUS_BYTES,
     SIDECAR_STALE_SECONDS,
     SidecarMode,
@@ -27,6 +28,7 @@ from note_cue.manager.egress_sidecar import (
     SidecarConfig,
     SidecarConfigError,
     check_sidecar_compatible,
+    read_config,
     read_status,
     remove_config,
     render_config,
@@ -207,6 +209,20 @@ def test_symlinks_are_refused(egress_dir: Path, tmp_path: Path) -> None:
         write_config(linked_dir, DIRECT)
     with pytest.raises(SidecarConfigError):
         write_config(tmp_path / "missing", DIRECT)
+
+
+def test_read_config_only_returns_regular_small_files(egress_dir: Path, tmp_path: Path) -> None:
+    path = egress_dir / EGRESS_CONFIG_NAME
+    assert read_config(egress_dir) is None
+    write_config(egress_dir, DIRECT)
+    assert read_config(egress_dir) == render_config(DIRECT)
+    path.write_bytes(b"#" * (MAX_EGRESS_CONFIG_BYTES + 1))
+    assert read_config(egress_dir) is None
+    path.unlink()
+    outside = tmp_path / "outside"
+    outside.write_text("keep", encoding="utf-8")
+    path.symlink_to(outside)
+    assert read_config(egress_dir) is None
 
 
 def test_leftover_temp_file_is_cleaned(egress_dir: Path) -> None:

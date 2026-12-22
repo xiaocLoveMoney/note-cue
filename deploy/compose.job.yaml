@@ -1,0 +1,11 @@
+# 只给 deploy.sh 跑一次性容器（配置检查、备份、迁移）用，不要用来启动服务。
+#
+# 这些容器在旧版本还运行时就要跑。它们若照常接入 compose 网络，而新版本改过网络定义，compose 会当场删掉重建网络，
+# 把正在运行的旧版本断开。所以这里不接入项目网络，由 deploy.sh 按数据库类型给出网络模式：
+#   none                  SQLite，不需要网络
+#   container:<容器 ID>    compose 里的 postgres，借用它的网络，主机名 postgres 照常能解析
+#   bridge                外部 PostgreSQL
+services:
+  app:
+    network_mode: ${DEPLOY_JOB_NETWORK:?只由 deploy.sh 设置}
+    networks: !reset null

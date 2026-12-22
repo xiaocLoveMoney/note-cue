@@ -340,15 +340,14 @@ async def test_enabling_slot_serves_the_queue(slot_env, make_user) -> None:
 # ---------- 暂停与恢复 ----------
 
 
-@pytest.mark.parametrize("stale", ["login", "qq"])
-async def test_inactive_slot_is_suspended_then_resumed(slot_env, make_slot_user, stale) -> None:
+async def test_inactive_slot_is_suspended_then_resumed(slot_env, make_slot_user) -> None:
     env = slot_env(1)
     context = await env.open_context()
     now = context.slots._clock()
     user = await make_slot_user(context, 1, username="alice", start=True)
     old = now - (IDLE_DAYS + 1) * MILLIS_PER_DAY
-    await _set(context, AppUser, user.id, last_login_at=old if stale == "login" else now)
-    await _set(context, QqSlot, 1, assigned_at=old, qq_last_online_at=old if stale == "qq" else now)
+    await _set(context, AppUser, user.id, last_login_at=old)
+    await _set(context, QqSlot, 1, assigned_at=old, qq_last_online_at=old)
     await context.system_settings.set_slot_policy(IDLE_DAYS, RECLAIM_DAYS)
     env.llbot[1].sign_in(UIN)
     before = _files(env)
@@ -368,6 +367,32 @@ async def test_inactive_slot_is_suspended_then_resumed(slot_env, make_slot_user,
     assert context.tenants.get(user.id) is not None
     with pytest.raises(InvalidInputError):
         await context.slots.resume(user.id)
+
+    # 恢复后重新计满 N 天：登录与 QQ 在线时间都还是旧的，也不会马上又被暂停
+    assert (await _slot(context)).resumed_at >= now
+    assert (await context.slots.run_inactivity()).suspended == ()
+    await _set(context, QqSlot, 1, resumed_at=old)
+    assert (await context.slots.run_inactivity()).suspended == (1,)
+
+
+@pytest.mark.parametrize("recent", ["login", "qq", "resumed", "assigned"])
+async def test_latest_activity_decides(slot_env, make_slot_user, recent) -> None:
+    """四个时间里只要有一个在期限内就不暂停；那一个也过期后才暂停。"""
+    context = await slot_env(1).open_context()
+    now = context.slots._clock()
+    old = now - (IDLE_DAYS + 1) * MILLIS_PER_DAY
+    user = await make_slot_user(context, 1, username="alice")
+    await context.system_settings.set_slot_policy(IDLE_DAYS, RECLAIM_DAYS)
+
+    async def apply(moment: int) -> None:
+        await _set(context, AppUser, user.id, last_login_at=moment if recent == "login" else old)
+        times = {"qq": "qq_last_online_at", "resumed": "resumed_at", "assigned": "assigned_at"}
+        await _set(context, QqSlot, 1, **{name: moment if recent == key else old for key, name in times.items()})
+
+    await apply(now - (IDLE_DAYS - 1) * MILLIS_PER_DAY)
+    assert (await context.slots.run_inactivity()).suspended == ()
+    await apply(old)
+    assert (await context.slots.run_inactivity()).suspended == (1,)
 
 
 def _files(env, slot_id: int = 1) -> set[str]:

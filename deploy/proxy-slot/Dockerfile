@@ -7,7 +7,7 @@
 #
 # 构建时只访问 Debian 软件源（不从 GitHub 下载任何东西）；国内服务器传 APT_MIRROR 走镜像（用 http，slim 镜像没有 CA 证书，
 # apt 仍会校验软件包签名），例如
-#   docker build --build-arg APT_MIRROR=http://mirrors.cloud.tencent.com -t note-cue-proxy-slot:local .
+#   docker build --build-arg APT_MIRROR=http://mirrors.ustc.edu.cn -t note-cue-proxy-slot:local .
 # 基础镜像经 Docker 已配置的镜像源拉取；也可用 BASE_IMAGE 指向私有仓库里的同版本镜像。
 ARG BASE_IMAGE=debian:trixie-slim
 FROM ${BASE_IMAGE}

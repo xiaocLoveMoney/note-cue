@@ -25,6 +25,7 @@ from note_cue.consts.notify_consts import (
 from note_cue.consts.quota_consts import RETENTION_CLEANUP_MINUTES
 from note_cue.consts.slot_consts import (
     QQ_PRESENCE_MINUTES,
+    SLOT_CONVERGE_MINUTES,
     SLOT_INACTIVITY_HOUR,
     SLOT_QUEUE_MINUTES,
     SLOT_RECONCILE_MINUTES,
@@ -135,6 +136,9 @@ def _add_slot_jobs(scheduler: AsyncIOScheduler, context: AppContext) -> None:
     """QQ 槽位的维护任务：分配排队的、续跑中断的流程、记录在线时间、每天检查一次不活跃的。"""
     scheduler.add_job(context.slots.process_queue, IntervalTrigger(minutes=SLOT_QUEUE_MINUTES), id="slot_queue")
     scheduler.add_job(context.slots.reconcile, IntervalTrigger(minutes=SLOT_RECONCILE_MINUTES), id="slot_reconcile")
+    scheduler.add_job(
+        context.slots.converge_instances, IntervalTrigger(minutes=SLOT_CONVERGE_MINUTES), id="slot_converge"
+    )
     scheduler.add_job(context.tenants.record_presence, IntervalTrigger(minutes=QQ_PRESENCE_MINUTES), id="qq_presence")
     scheduler.add_job(
         context.slots.run_inactivity,

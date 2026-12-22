@@ -9,7 +9,7 @@
 # - 只有 Caddy 发布端口：80（签发证书与跳转 HTTPS）、443/tcp（HTTPS）、443/udp（HTTP/3）。
 # - app 不再发布 127.0.0.1:8000；LLBot 的 3080 / 3001 仍只绑 127.0.0.1，PostgreSQL 不发布端口。
 # - Caddy 与 app 之间走单独的 edge 网络，Caddy 碰不到 LLBot 与数据库；Caddy 在 edge 上的地址固定，
-#   app 只信任来自这个地址的 X-Real-IP。网段与本机已有网络冲突时，三处地址一起改。
+#   app 只信任来自这个地址的 X-Real-IP。网段与本机已有网络冲突时，四处地址一起改。
 # - WEB_HTTPS_ONLY 固定为 true：会话 Cookie 只走 HTTPS。
 services:
   caddy:
@@ -50,3 +50,5 @@ networks:
     ipam:
       config:
         - subnet: 172.30.250.0/28
+          # 自动分配只用后一半地址：app 先于 Caddy 启动，不限制的话会占走 Caddy 的固定地址 172.30.250.2，Caddy 起不来
+          ip_range: 172.30.250.8/29

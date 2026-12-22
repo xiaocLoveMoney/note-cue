@@ -140,7 +140,10 @@ async def _run(settings: Settings, exit_event: asyncio.Event) -> None:
     context = build_context(settings, operator_id=operator_id)
     try:
         await context.slots.sync_manifest(load_slot_specs(settings))
+        # 先把不该运行的实例停掉，不等运行时全部建好
+        context.slots.start_background_converge()
         await context.tenants.start_all()
+        context.slots.start_background_sync()
         scheduler = build_scheduler(context)
         scheduler.start()
         try:

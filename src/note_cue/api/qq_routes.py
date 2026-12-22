@@ -44,6 +44,8 @@ from note_cue.consts.qq_device_consts import (
     QqDeviceNotice,
 )
 from note_cue.consts.qq_slot_consts import (
+    PROXY_NOTICES,
+    PROXY_SETTINGS_PATH,
     SLOT_CANCEL_ROUTE,
     SLOT_NOTICE_QUERY_KEY,
     SLOT_REQUEST_ROUTE,
@@ -66,12 +68,12 @@ from note_cue.consts.web_consts import (
     QqNotice,
 )
 from note_cue.labels import TOKEN_VALIDATION_LABELS, WEBUI_PASSWORD_SOURCE_LABELS
-from note_cue.manager.egress_sidecar import SidecarStatus
+from note_cue.manager.egress_sidecar import SidecarConfigError, SidecarStatus
 from note_cue.manager.llbot_client import LlbotError
 from note_cue.service.errors import InvalidInputError
 from note_cue.service.qq_login_service import QqLoginView, ReplaceConfirmationRequiredError, build_wizard
 from note_cue.service.slot_egress_service import SIDECAR_STATE_HINTS
-from note_cue.service.slot_service import UserSlotView
+from note_cue.service.slot_service import SlotBusyError, SlotOperationError, UserSlotView
 
 logger = logging.getLogger(__name__)
 
@@ -158,6 +160,17 @@ def _slot_snapshot(slot: UserSlotView, *, is_running: bool) -> dict[str, Any]:
     }
 
 
+async def _proxy_problem(request: Request, user_id: int, notice: QqSlotNotice | None) -> str:
+    """提示与出口代理有关时，查出保存的代理为什么不能用于槽位；没有问题或提示无关时为空串。"""
+    if notice not in PROXY_NOTICES:
+        return ""
+    try:
+        await get_context(request).slot_egress.check_user_proxy(user_id)
+    except SidecarConfigError as e:
+        return str(e)
+    return ""
+
+
 async def _render_slot_panel(
     request: Request, panel: QqSlotPanel, values: dict[str, Any], *, is_running: bool, login: QqLoginView | None = None
 ) -> HTMLResponse:
@@ -211,6 +224,8 @@ async def qq_page(
         "is_sidecar_stale": is_sidecar_stale,
         "sidecar_hint": SIDECAR_STATE_HINTS.get(sidecar.state, "") if sidecar is not None and sidecar.state else "",
         "slot_notice": slot_notice,
+        "proxy_problem": await _proxy_problem(request, user.id, slot_notice),
+        "proxy_settings_path": PROXY_SETTINGS_PATH if slot_notice in PROXY_NOTICES else "",
         "nav": NavKey.QQ,
     }
     panel = slot_panel(slot, is_running=is_running, is_sidecar_stale=is_sidecar_stale)
@@ -269,7 +284,11 @@ async def request_qq_slot(request: Request, csrf: CsrfField, user: CurrentUserDe
     verify_csrf(request, csrf)
     if not slot_request_limiter.try_acquire(str(user.id)):
         return _slot_redirect(QqSlotNotice.TOO_FREQUENT)
-    outcome = await get_context(request).slots.request_slot(user.id)
+    try:
+        outcome = await get_context(request).slots.request_slot(user.id)
+    except InvalidInputError:
+        # 具体原因不放进地址栏，由页面按当前设置现查
+        return _slot_redirect(QqSlotNotice.PROXY_UNSUPPORTED)
     return _slot_redirect(REQUEST_NOTICES[outcome])
 
 
@@ -283,14 +302,20 @@ async def cancel_qq_slot_request(request: Request, csrf: CsrfField, user: Curren
 
 @router.post(SLOT_RESUME_ROUTE)
 async def resume_qq_slot(request: Request, csrf: CsrfField, user: CurrentUserDep) -> RedirectResponse:
-    """恢复自己暂停的槽位；不是暂停状态时只给提示。"""
+    """恢复自己暂停的槽位；不是暂停状态时只给提示。与开通共用按用户的冷却。"""
     verify_csrf(request, csrf)
+    if not slot_request_limiter.try_acquire(str(user.id)):
+        return _slot_redirect(QqSlotNotice.TOO_FREQUENT)
     try:
         await get_context(request).slots.resume(user.id)
     except InvalidInputError:
         return _slot_redirect(QqSlotNotice.NOT_SUSPENDED)
+    except SlotBusyError:
+        return _slot_redirect(QqSlotNotice.SLOT_BUSY)
     except (LlbotError, TimeoutError) as e:
         logger.warning("qq slot resume failed, user_id=%d, error=%s", user.id, type(e).__name__)
+        if isinstance(e, SlotOperationError) and e.is_egress_failure:
+            return _slot_redirect(QqSlotNotice.RESUME_EGRESS_FAILED)
         return _slot_redirect(QqSlotNotice.RESUME_FAILED)
     return _slot_redirect(QqSlotNotice.RESUMED)
 

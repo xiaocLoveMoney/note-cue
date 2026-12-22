@@ -149,6 +149,11 @@ class FakeLlbotSlot:
         """``default`` 实例。"""
         return self.instances["default"]
 
+    def reboot(self) -> None:
+        """模拟容器重启（宿主机重启、重新部署、看门狗）：只有 ``autostart`` 为真的实例会自己起来。"""
+        for instance in self.instances.values():
+            instance.phase = LlbotInstancePhase.RUNNING if instance.autostart else LlbotInstancePhase.STOPPED
+
     def lock_now(self) -> None:
         """立即进入锁定。"""
         self.locked_until = self.clock() + LOCK_MINUTES * MILLIS_PER_MINUTE
@@ -174,7 +179,7 @@ class FakeLlbotSlot:
         if path == "/api/manager/instances":
             return self._instances(request)
         if match := MANAGER_PATH_PATTERN.fullmatch(path):
-            return self._manage(request.method, match[1], match[2])
+            return self._manage(request.method, match[1], match[2], _body(request) if request.content else {})
         if match := INSTANCE_PATH_PATTERN.fullmatch(path):
             return self._instance_api(request, match[1], match[2])
         return _refuse(404, "接口不存在")
@@ -222,7 +227,7 @@ class FakeLlbotSlot:
             self._start(instance)
         return _ok(instance.info())
 
-    def _manage(self, method: str, name: str, action: str | None) -> httpx.Response:
+    def _manage(self, method: str, name: str, action: str | None, body: dict[str, Any]) -> httpx.Response:
         instance = self.instances.get(name)
         if instance is None:
             return _refuse(404, f"没有实例 {name}")
@@ -230,6 +235,8 @@ class FakeLlbotSlot:
             del self.instances[name]
             self.online_uin = ""
             return _ok()
+        if method == "PATCH" and action is None:
+            instance.autostart = body["autostart"]
         if method == "GET" and action == "logs":
             return _ok({"name": name, "lines": list(instance.logs)})
         if method == "POST" and action in ("stop", "restart"):

@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from note_cue.manager import slot_files
-from note_cue.manager.slot_files import SlotFilesError, WipeReport, webui_password_file, wipe_user_data
+from note_cue.manager.slot_files import SlotFilesError, WipeReport, has_user_data, webui_password_file, wipe_user_data
 
 NT_PLUGIN = "plugin-data/@luckylillia-dev+plugin-nt-protocol"
 FAKE_UIN = "10001"
@@ -108,6 +108,25 @@ def test_wipe_deletes_every_user_path(slot_dir: Path, data_root: Path) -> None:
 def test_wipe_keeps_slot_path(slot_dir: Path, data_root: Path, relative: str) -> None:
     wipe_user_data(slot_dir, data_root=data_root)
     assert (slot_dir / relative).read_text(encoding="utf-8") == CONTENT
+
+
+def test_user_data_is_detected_until_wiped(slot_dir: Path, data_root: Path, tmp_path: Path) -> None:
+    assert has_user_data(slot_dir, data_root=data_root)
+    wipe_user_data(slot_dir, data_root=data_root)
+    assert not has_user_data(slot_dir, data_root=data_root)
+    # 空目录与实例自己的日志不算
+    (slot_dir / NT_PLUGIN / "database").mkdir(parents=True)
+    (slot_dir / "logs" / "llbot-new.log").write_text(CONTENT, encoding="utf-8")
+    assert not has_user_data(slot_dir, data_root=data_root)
+    (slot_dir / NT_PLUGIN / "database" / f"{FAKE_UIN}.v3.db").symlink_to(tmp_path)
+    assert has_user_data(slot_dir, data_root=data_root)
+
+
+def test_user_data_check_refuses_other_dirs(data_root: Path, outside: Path) -> None:
+    assert not has_user_data(data_root / "missing", data_root=data_root)
+    for data_dir in (outside, data_root):
+        with pytest.raises(SlotFilesError):
+            has_user_data(data_dir, data_root=data_root)
 
 
 def test_wipe_is_repeatable_and_accepts_fresh_dir(slot_dir: Path, data_root: Path) -> None:

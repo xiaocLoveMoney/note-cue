@@ -2,11 +2,25 @@
 
 本文讲多用户版 note-cue 的部署：数据库怎么选、怎么从 SQLite 升到 PostgreSQL、怎么开公网入口、怎么备份，以及哪些数据是敏感数据。
 
-下文命令都在部署目录（仓库根目录，或服务器上的 `~/note-cue`）执行。服务器上的 compose 命令要多带部署覆盖文件和当前版本号，下文写作 `docker compose ...` 的地方，在服务器上换成：
+下文命令都在部署目录（仓库根目录，或服务器上的 `~/note-cue`）执行。由 GitHub Actions 自动部署的服务器上，下文写作 `docker compose [-f ...] [--profile ...] <子命令>` 的地方一律换成：
 
 ```bash
-NOTE_CUE_TAG=<当前运行的提交哈希> docker compose -f compose.yaml -f deploy/compose.deploy.yaml ...
+bash deploy/compose.sh <子命令>        # 例如 bash deploy/compose.sh logs --tail 50 app
 ```
+
+它自动带上部署覆盖文件、当前版本号，以及这台服务器启用了的槽位、PostgreSQL 与公网入口。不要手工拼 `-f`：漏带一个文件再执行 `up --remove-orphans`，对应的容器就被删掉。
+
+**从单用户版升级，先看第 8 节；经 EdgeOne、nginx 访问的，看第 9 节。**
+
+自动部署时启用哪些可选部分，只由服务器上的配置决定，什么都不配就是 SQLite、不带槽位、不带 Caddy：
+
+| 部分 | 怎么启用 |
+|---|---|
+| PostgreSQL | `.env` 里 `DEPLOY_PG=true`，并按 2.2 填口令与 `DATABASE_URL` |
+| Caddy 公网入口 | `.env` 里 `DEPLOY_PUBLIC=true` 与 `NOTE_CUE_DOMAIN` |
+| 槽位 | 存在 `deploy/compose.slots.yaml`（7.1 生成），并设置 `SLOT_MANIFEST_PATH` |
+
+改完先看会用到哪些文件（不调用 docker，也不改任何东西）：`bash releases/<提交哈希>/deploy/deploy.sh --dry-run <提交哈希>`。
 
 ## 1. 两套方案怎么选
 
@@ -162,19 +176,21 @@ docker compose --profile llbot --profile pg up -d
    docker compose -f compose.yaml -f deploy/compose.public.yaml --profile llbot up -d
    # PostgreSQL 方案
    docker compose -f compose.yaml -f deploy/compose.public.yaml --profile llbot --profile pg up -d
-   # 服务器上：在 compose.yaml 后面先加 -f deploy/compose.deploy.yaml，再加 -f deploy/compose.public.yaml
+   # 自动部署的服务器：在 .env 加 DEPLOY_PUBLIC=true，然后重新部署当前版本
    ```
 
 6. **验证**：`curl -I https://notes.example.com/login` 返回 200；`curl -I http://notes.example.com/` 跳转到 HTTPS；看板登录正常。日历订阅地址变成 `https://notes.example.com/calendar/<token>.ics`，已经订阅的同学需要换成新地址。
 
 ### 4.2 说明
 
-- **来源地址**：Caddy 用 `X-Real-IP` 把客户端真实地址传给后端，客户端自己伪造的同名头会被覆写。note-cue 只在对端是 Caddy 固定地址（`172.30.250.2`，在单独的 `edge` 网络上）时读这个头，由环境变量 `CLIENT_IP_HEADER` 和 `TRUSTED_PROXY_CIDRS` 配置；它们会覆盖 `deploy/compose.deploy.yaml` 里 EdgeOne 用的那一组，所以同一套部署只能走一种公网入口。若 `172.30.250.0/28` 与服务器上已有网络冲突，在 `deploy/compose.public.yaml` 里把网段、Caddy 地址、`TRUSTED_PROXY_CIDRS` 三处一起改。
+- **来源地址**：Caddy 用 `X-Real-IP` 把客户端真实地址传给后端，客户端自己伪造的同名头会被覆写。note-cue 只在对端是 Caddy 固定地址（`172.30.250.2`，在单独的 `edge` 网络上）时读这个头，由环境变量 `CLIENT_IP_HEADER` 和 `TRUSTED_PROXY_CIDRS` 配置；它们会覆盖 `deploy/compose.deploy.yaml` 里 EdgeOne 用的那一组，所以同一套部署只能走一种公网入口。若 `172.30.250.0/28` 与服务器上已有网络冲突，在仓库的 `deploy/compose.public.yaml` 里把网段、`ip_range`、Caddy 地址、`TRUSTED_PROXY_CIDRS` 四处一起改。自动部署的服务器上，`deploy/` 里除 `compose.slots.yaml` 外的文件每次部署都会被仓库里的版本覆盖，直接在服务器上改会丢。
 - **证书数据**：在 `data/caddy/`，含 TLS 私钥，按敏感数据处理（第 6 节）；丢了会自动重新申请，但频繁重签可能被限流。
 - **改 `deploy/Caddyfile` 后**重启 Caddy 容器生效。
 - Caddy 不记访问日志：日历订阅地址里带 token，访问日志会把它写到磁盘上。
 
 ## 5. 备份与恢复
+
+自动部署只在这次要改表结构时备份数据库，放在 `data/backups/`（`auto-<UTC 时间>-<提交哈希>.db` 或 `.dump`，保留最近 5 份）。它只用来应付升级失败，和数据库在同一块盘上，不能代替下面的定期备份。
 
 备份文件一律按第 6 节的要求存放。建议每天一次，至少保留 7 份；每次大版本升级前额外手工备份一次。
 
@@ -220,6 +236,8 @@ docker compose --profile pg exec -T postgres \
 docker compose --profile llbot --profile pg start app
 ```
 
+只适用于备份与当前程序版本相同的情况。跨版本恢复时，新版本多出来的表不在备份里、`--clean` 清不掉，要先清空：停掉 `app` 后执行 `docker compose --profile pg exec postgres psql -U note_cue -d note_cue -c 'DROP SCHEMA public CASCADE; CREATE SCHEMA public;'`，再执行上面的 `pg_restore`，并去掉 `--clean --if-exists`。
+
 `--single-transaction` 让恢复要么全部成功、要么不动原库。恢复到一台新服务器时，先按 2.2 起一个空的 `postgres`，再执行上面的 `pg_restore`。
 
 ### 5.3 其他要一起备份的
@@ -237,6 +255,7 @@ docker compose --profile llbot --profile pg start app
 | `.env` | 数据库口令、`SESSION_SECRET`、各类 token | 拿到就能登录看板、解密数据库里加密保存的密钥、连上数据库 |
 | `data/note_cue.db`（SQLite）/ `data/postgres/`（PostgreSQL） | 全部用户的账号、群消息原文、事务、画像、加密后的模型 key 与 SMTP 口令 | 同学的聊天内容与个人信息 |
 | `data/llbot/` | 每个用户的 QQ 登录会话、LLBot Auth Token、WebUI 口令 | 拿到就能以同学的 QQ 身份收发消息，**风险最高** |
+| `data/backups/` | 部署时自动做的数据库备份，与数据库同等敏感 | 同上 |
 | `data/caddy/` | TLS 证书私钥、ACME 账户密钥 | 可被用来冒充站点 |
 | `data/records/` | 录制的原始 QQ 事件 | 含他人聊天原文 |
 
@@ -263,6 +282,8 @@ owner 用原有的 `llbot` 服务（0 号槽位）。其他用户每人占一个
 
 - 槽位不发布端口，只有 compose 网络内能访问。
 - 没分配的槽位出站全部断开；分配时 note-cue 才写入直连或代理的配置。代理不通时断网，不会改走服务器 IP。
+- 直连的槽位也连不到内网、其他容器和云元数据地址。服务器上装了 fake-IP 模式（`198.18.0.0/15`）的透明代理时，直连的槽位会断网，要让槽位绕开它。
+- 槽位里的 QQ 只由 note-cue 启动：容器或宿主机重启后，正常的槽位最多约 1 分钟恢复；已暂停、停用、回收中和有异常的不会自己上线。note-cue 没在运行时，重启过的槽位会一直停着。
 - 容量：每个槽位未登录时约 80–110 MiB，登录后估计 200–300 MiB（未实测）。默认生成 10 个，先少放几个人，观察内存与 QQ 风控情况再加。
 
 ### 7.1 首次启用
@@ -300,21 +321,18 @@ owner 用原有的 `llbot` 服务（0 号槽位）。其他用户每人占一个
 
 6. **装上看门狗**（7.3），否则边车崩溃重启后对应用户的 QQ 会一直断网。
 
-### 7.2 服务器部署的差别
+### 7.2 自动部署的服务器
 
-`deploy/deploy.sh` 目前还不认识槽位（计划在第三期接入），启用前要知道：
+`gen_slots.py` 从第一次部署多用户版起就在部署目录的 `deploy/` 里。按 7.1 做完第 1–3 步，第 4 步换成重新部署当前版本：
 
-- **自动部署会移除槽位容器**：`deploy.sh` 执行 `up -d --remove-orphans` 时没有带 `compose.slots.yaml`，槽位容器会被当作多余的删掉。数据目录不受影响，但用户的 QQ 会掉线，每次部署后都要重新执行第 4 步的 `up`。接入 `deploy.sh` 之前，不建议在自动部署的服务器上给用户开放槽位。
-- 部署目录里没有完整源码，脚本要从版本目录复制，镜像也从版本目录构建：
+```bash
+bash releases/<当前提交哈希>/deploy/deploy.sh <当前提交哈希>
+```
 
-  ```bash
-  cp releases/<提交哈希>/deploy/{gen_slots,slot_watchdog}.py deploy/
-  docker build -t note-cue/llbot-slot:9.0.13-p1 releases/<提交哈希>/deploy/llbot-slot
-  docker build -t note-cue-proxy-slot:local \
-    --build-arg APT_MIRROR=http://mirrors.cloud.tencent.com releases/<提交哈希>/deploy/proxy-slot
-  NOTE_CUE_TAG=<当前运行的提交哈希> docker compose -f compose.yaml -f deploy/compose.deploy.yaml \
-    -f deploy/compose.slots.yaml --profile llbot up -d --no-build
-  ```
+- 之后每次自动部署都会带上槽位。两种镜像按内容打标签，`deploy/llbot-slot/`、`deploy/proxy-slot/` 没变就不重新构建，槽位容器不重建，用户的 QQ 不掉线；内容变了才会重建并短暂断线。
+- 边车镜像默认用 `http://mirrors.ustc.edu.cn` 安装 Debian 软件包，要换就在 `.env` 设 `APT_MIRROR`。必须是**不跳转 https** 的 http 源：`mirrors.cloud.tencent.com` 会跳转，而基础镜像里没有 CA 证书，构建会失败。
+- `deploy/compose.slots.yaml` 丢了而槽位容器还在时，部署会拒绝执行，不会把它们删掉。
+- `gen_slots.py` 的模板在新版本里改过时，要用原来的 `--count` 重新生成一次才会生效。
 
 ### 7.3 看门狗
 
@@ -330,44 +348,20 @@ owner 用原有的 `llbot` 服务（0 号槽位）。其他用户每人占一个
 
 退出码：`0` 正常；`1` 有槽位没能重启；`2` 清单或 docker 命令有误。运行它的用户要能执行 `docker`。服务器上也不用带 `compose.deploy.yaml`：看门狗只查询和重启已有容器，不会重建。
 
-**systemd timer**（推荐，上一轮没跑完不会重复启动）。把 `<用户>` 换成部署用户：
+部署脚本只把这些文件放进 `deploy/`，不会自动安装，二选一：
 
-```ini
-# /etc/systemd/system/note-cue-slot-watchdog.service
-[Unit]
-Description=note-cue slot watchdog
-After=docker.service
-
-[Service]
-Type=oneshot
-User=<用户>
-ExecStart=/usr/bin/python3 /home/<用户>/note-cue/deploy/slot_watchdog.py --project-dir /home/<用户>/note-cue
-```
-
-```ini
-# /etc/systemd/system/note-cue-slot-watchdog.timer
-[Unit]
-Description=Run note-cue slot watchdog every minute
-
-[Timer]
-OnBootSec=1min
-OnUnitActiveSec=1min
-AccuracySec=5s
-
-[Install]
-WantedBy=timers.target
-```
+**systemd timer**（推荐，上一轮没跑完不会重复启动）。示例在 `deploy/systemd/`，把 `<部署用户>` 换成实际用户名：
 
 ```bash
+for unit in service timer; do
+  sed 's/<用户>/<部署用户>/g' deploy/systemd/note-cue-slot-watchdog.$unit \
+    | sudo tee /etc/systemd/system/note-cue-slot-watchdog.$unit > /dev/null
+done
 sudo systemctl daemon-reload && sudo systemctl enable --now note-cue-slot-watchdog.timer
 journalctl -u note-cue-slot-watchdog.service --since today
 ```
 
-**cron**（`crontab -e`；`flock` 防止上一轮没结束又起一轮）：
-
-```cron
-* * * * * flock -n /tmp/note-cue-slot-watchdog.lock python3 $HOME/note-cue/deploy/slot_watchdog.py --project-dir $HOME/note-cue 2>&1 | logger -t note-cue-slot-watchdog
-```
+**cron**：把 `deploy/slot-watchdog.cron` 里那一行加进 `crontab -e`。
 
 ### 7.4 增减槽位
 
@@ -379,3 +373,105 @@ journalctl -u note-cue-slot-watchdog.service --since today
 
 - `data/llbot-slots/` 里是各用户的 QQ 登录会话、LLBot Auth Token 与 WebUI 口令；`data/proxy-slots/` 里的 `egress.conf` 含用户的代理口令。两者都按第 6 节对 `data/llbot/` 的要求处理。
 - 备份 `data/llbot-slots/` 前先停对应的 LLBot，避免拷到写了一半的文件；丢了用户要重新录入 Token 并扫码。
+
+## 8. 从单用户版升级到多用户版
+
+单用户版（main 上原来的版本）第一次部署多用户版时，会把数据库改成多用户结构。**升级不丢数据，但上线后再退回去会丢**：旧版本只能装下一个人的数据。所以先备份，上线后尽早核对。
+
+### 8.1 升级前
+
+1. **手工备份一份，放到服务器以外**：数据库（5.1，容器名和命令对旧版本同样适用）、`.env`、`data/llbot/`。
+2. **留一份旧版本源码包**：服务器只保留最近 3 个版本，回滚要用它。旧版本号用 `docker inspect -f '{{.Config.Image}}' note-cue-app-1` 查：
+
+   ```bash
+   mkdir -p ~/note-cue-backup && cp -a ~/note-cue/releases/<旧提交哈希> ~/note-cue-backup/
+   ```
+
+3. **补 `.env`**。下面几项缺了，部署会在动数据库之前失败，并一次列出缺哪些：
+
+   | 变量 | 说明 |
+   |---|---|
+   | `SESSION_SECRET` | **保持原值**。换掉的话，看板上保存过的密钥与日历订阅都解不开 |
+   | `OWNER_USERNAME` | 你的登录名，3–32 位小写字母、数字、下划线；只在第一次启动时采用，之后不能改 |
+   | `OWNER_EMAIL` | 你的邮箱，之后可在看板「账号」页改 |
+   | `PUBLIC_BASE_URL` | 看板对外的根地址，如 `https://note.example.com`，用于邮件里的链接；只用 SSH 转发访问就填 `http://127.0.0.1:8000` |
+   | `WEB_HTTPS_ONLY` | 上一项是 https 时必须明确写，正常填 `true`（登录 Cookie 只走 HTTPS）。用 Caddy 公网入口时不用填 |
+
+   有条件的几项：
+   - `DASHBOARD_PASSWORD`：在单用户版看板上登录过的，口令已在数据库里，可以不填；否则必须有，至少 16 位。以后可能要回滚的话先留着。
+   - `DASHBOARD_PASSWORD`、`CALENDAR_TOKEN` 只要填了就必须至少 16 位。
+   - `CLIENT_IP_HEADER`、`TRUSTED_PROXY_CIDRS` **不要**写在 `.env` 里：服务器上以 `deploy/` 下的 compose 文件为准，见第 9 节。
+
+### 8.2 部署时发生什么
+
+1. 检查 `.env`；构建新镜像；用新镜像核对配置取值与数据库版本。到这里为止旧版本照常运行，失败了不受影响。
+2. 停掉旧版本的看板，备份数据库，执行迁移。
+3. 启动新版本，等 `/healthz` 与登录页都正常。看板从第 2 步起停止服务，一般不到一分钟。
+4. 第 2、3 步任何一步失败，都会恢复备份、还原部署文件、重新启动旧版本，部署任务显示失败。连恢复也失败时，看板保持停止并打印备份位置，这时不要直接启动旧版本。
+
+迁移做的事：建账号、邀请码、审计等新表；插入 owner 账号；原有的事务、群消息、群分级、设置全部归 owner；看板口令转成 owner 的口令；日历订阅地址继续可用。
+
+外部 PostgreSQL（不是 compose 里的 `postgres`）脚本没法代为备份，需要迁移时会停下来，备份后按它打印的命令带上 `DEPLOY_BACKUP_CONFIRMED=<提交哈希>` 在服务器上执行。
+
+### 8.3 owner 首次登录
+
+所有旧登录都会失效。打开登录页，用户名填 `OWNER_USERNAME`，口令用**原来的看板口令**，登录后会要求开启二步验证，恢复码只显示一次，当场存好。如果原来从没在看板上登录过，口令是 `DASHBOARD_PASSWORD`，会先要求改掉。
+
+然后核对：事务与群分级都在；「QQ 接入」页显示在线；日历客户端能刷新；「管理 → 审计日志」里登录记录的 IP 是你自己的公网 IP（不是就看第 9 节）。
+
+### 8.4 回滚
+
+部署失败时会自动回到旧版本，不用手工处理。下面是**已经上线后**又要退回单用户版的做法。
+
+代价：升级之后产生的数据全部丢失，包括其他同学的账号、设置和事务，以及你自己这段时间的新事务。所有槽位和 Caddy 也会停掉。
+
+先在服务器上回滚，再去还原 `main`。顺序反了的话，CI 会把旧代码部署到新数据库上，看板起不来。
+
+```bash
+cd ~/note-cue
+bash deploy/compose.sh stop app
+ls -l data/backups/            # 找升级当天的 auto-<时间>-<新版本哈希>.db
+# 当前的库挪走留底；data/ 收紧过权限时，下面的命令要加 sudo
+mkdir -p data/replaced && mv data/note_cue.db* data/replaced/
+cp data/backups/<备份文件> data/note_cue.db && sudo chown 1000:1000 data/note_cue.db
+[ -d releases/<旧提交哈希> ] || cp -a ~/note-cue-backup/<旧提交哈希> releases/
+bash releases/<旧提交哈希>/deploy/deploy.sh <旧提交哈希>
+```
+
+`.env` 里新加的变量不用删，旧版本会忽略。确认旧版本正常后，在 GitHub 上 revert 合并提交。其他同学的 QQ 登录会话还在 `data/llbot-slots/`，确定不再升级就删掉。
+
+`alembic downgrade` 也能降级，但它在当前数据上直接删除其他用户的数据，且 owner 登录过之后口令、加密的密钥都带不回去，不如恢复备份。
+
+## 9. EdgeOne → nginx → 容器：可信代理怎么配
+
+线上链路是：用户 → EdgeOne → 服务器上的 nginx → `127.0.0.1:8000` → 容器。容器看到的对端地址永远是 docker 网关，真实 IP 在 EdgeOne 加的 `EO-Connecting-IP` 头里。登录、注册、找回口令等按来源的频控，以及审计日志里的 IP，都靠它。
+
+`deploy/compose.deploy.yaml` 已经配好应用这一段，不用在 `.env` 里填：
+
+```yaml
+CLIENT_IP_HEADER: EO-Connecting-IP
+TRUSTED_PROXY_CIDRS: 172.29.254.1/32   # 只信任 default 网络的网关，即 nginx 经端口映射进来的请求
+```
+
+改网段时与同文件里的 `networks` 一起改。另外两段要你自己保证：
+
+1. **nginx 原样转发这个头**。默认就会转发，不要用 `proxy_set_header EO-Connecting-IP ...` 改写它；同时传 `proxy_set_header Host $host;`。
+2. **只有 EdgeOne 能连到 nginx**。应用信任的是「从 nginx 来的请求」，分不出它原先是不是经过 EdgeOne。谁都能直连服务器 80 / 443 的话，自己带一个 `EO-Connecting-IP` 就能冒充任意来源。任选一种：
+   - 安全组只放行 EdgeOne 的回源网段（[源站防护](https://www.tencentcloud.com/document/product/1145/48535)，需付费套餐；网段会变，要跟着更新）；
+   - 在 EdgeOne 规则里给回源请求加一个只有你知道的头，nginx 校验不符就拒绝。这个值是密钥，不要写进仓库。
+
+配错的后果：
+
+| 情况 | 后果 |
+|---|---|
+| 没设 `CLIENT_IP_HEADER`，或 `TRUSTED_PROXY_CIDRS` 没包含网关 | 所有人算成同一个来源：一个人连续输错口令，全站都登录不了；审计日志的 IP 全是网关 |
+| `TRUSTED_PROXY_CIDRS` 太宽，或能绕过 EdgeOne 直连 nginx | 客户端可以伪造来源：换着 IP 无限次试口令，审计日志也不可信 |
+| 头名写成 `X-Forwarded-For` | 它可以由客户端预先填写，同样可伪造；带多个地址时会被忽略，退回成同一个来源 |
+
+上线后各验证一次：
+
+- 用手机流量和电脑各登录一次，审计日志里应是两个不同的公网 IP。
+- `curl -H 'EO-Connecting-IP: 203.0.113.9' https://<域名>/login` 走 EdgeOne 发一次伪造的头，在 nginx 日志（临时记录 `$http_eo_connecting_ip`）里应看到你的真实 IP。[EdgeOne 文档](https://www.tencentcloud.com/document/product/1145/54211)只说默认携带这个头，没有写明会覆盖客户端自带的值，所以要实测。
+- 从外网直连服务器 IP 的 443，应该连不上或被拒绝。
+
+改用 Caddy 公网入口（第 4 节）时不经过 EdgeOne 与 nginx，由 `deploy/compose.public.yaml` 换成 `X-Real-IP` 和 Caddy 的固定地址。同一台机器上 nginx 与 Caddy 会抢 80 / 443，只能选一个。
