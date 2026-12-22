@@ -1,0 +1,104 @@
+# 代理槽位示例（第二期用；当前不被任何部署脚本引用）。
+#
+# 一个槽位 = 一个透明代理边车 slotN-egress + 一个与它共用网络命名空间的 LLBot 容器 slotN-llbot：
+#   - 只有边车有 NET_ADMIN；LLBot 不加任何权限，反而去掉 NET_RAW（防止用 AF_PACKET 原始套接字绕过 iptables）。
+#   - 出站按 <槽位目录>/egress.conf 里显式写的 mode 走：direct 直连；proxy 全部 TCP 强制走代理、代理不通即断网；
+#     没有文件、内容非法、mode 缺失或未知时出站全部失败，不会回落直连。所有用户的槽位结构一致，加 / 去代理只改这个文件。
+#   - 别的容器访问 LLBot 用边车的名字（或下面给边车加的别名 slotN-llbot），端口照旧是 3080（WebUI）与 3001（OneBot WS）。
+#   - 槽位目录由 note-cue 写 egress.conf、读 status.json，格式见 docs/design/multi-user/proxy-slot.md。
+#
+# 单独使用时项目目录就是本文件所在目录，下面的相对路径相对本文件：
+#   docker compose -f deploy/proxy-slot/compose.proxy-slot.example.yaml up -d
+# 并入根 compose.yaml 时用 `include:`（被 include 的文件保持自己的相对路径），不要用 `-f` 叠加（叠加时相对路径按第一个文件解析）。
+# 加槽位：复制一对 slotN-egress / slotN-llbot，改编号、槽位目录与 OneBot token 变量。
+
+x-proxy-slot-egress: &proxy-slot-egress
+  image: ${PROXY_SLOT_IMAGE:-note-cue-proxy-slot:local}
+  build:
+    context: .
+    args:
+      # 国内服务器传 Debian 镜像源（http），例如 http://mirrors.cloud.tencent.com
+      APT_MIRROR: ${APT_MIRROR:-}
+  init: true
+  restart: unless-stopped
+  cap_add:
+    - NET_ADMIN
+  # 只表示「防火墙已就位」；LLBot 等它健康后才启动，保证第一个包发出前出站已收紧
+  healthcheck:
+    test: ["CMD", "/usr/local/bin/proxy-slot-health.sh"]
+    interval: 30s
+    timeout: 5s
+    retries: 3
+    start_period: 30s
+    start_interval: 1s
+
+x-proxy-slot-llbot: &proxy-slot-llbot
+  image: linyuchen/llbot:9.0.13@sha256:24e9a9e37773391769a78e4f67d195f39a07e2ea6890cf8825760622daba4f71
+  init: true
+  stop_grace_period: 30s
+  restart: unless-stopped
+  cap_drop:
+    - NET_RAW
+  command: ["--plugin", "@luckylillia-dev/plugin-nt-protocol", "--plugin", "@luckylillia-dev/plugin-onebot11"]
+  healthcheck:
+    test:
+      - CMD-SHELL
+      - node -e "fetch('http://127.0.0.1:'+(process.env.WEBUI_PORT||3080)).then(()=>process.exit(0),()=>process.exit(1))"
+    interval: 30s
+    timeout: 10s
+    retries: 3
+    start_period: 40s
+
+x-proxy-slot-llbot-env: &proxy-slot-llbot-env
+  WEBUI_PORT: "3080"
+  NTQQ_MODE: direct
+  ONEBOT_WS_HOST: 0.0.0.0
+  ONEBOT_WS_PORT: "3001"
+
+services:
+  # ---------- 槽位 1 ----------
+  slot1-egress:
+    <<: *proxy-slot-egress
+    volumes:
+      - ${PROXY_SLOT_DATA_DIR:-../../data/proxy-slots}/slot1:/proxy-slot
+    networks:
+      default:
+        aliases:
+          - slot1-llbot
+
+  slot1-llbot:
+    <<: *proxy-slot-llbot
+    network_mode: service:slot1-egress
+    depends_on:
+      slot1-egress:
+        condition: service_healthy
+        # 边车经 compose 重建 / 重启时连带重启 LLBot：边车重启后旧的网络命名空间只剩 lo，LLBot 必须重新加入
+        restart: true
+    environment:
+      <<: *proxy-slot-llbot-env
+      ONEBOT_WS_TOKEN: ${SLOT1_ONEBOT_TOKEN:-}
+    volumes:
+      - ${LLBOT_SLOT_DATA_DIR:-../../data/llbot-slots}/slot1:/app/llbot/data:rw
+
+  # ---------- 槽位 2（与槽位 1 相同，只换编号） ----------
+  slot2-egress:
+    <<: *proxy-slot-egress
+    volumes:
+      - ${PROXY_SLOT_DATA_DIR:-../../data/proxy-slots}/slot2:/proxy-slot
+    networks:
+      default:
+        aliases:
+          - slot2-llbot
+
+  slot2-llbot:
+    <<: *proxy-slot-llbot
+    network_mode: service:slot2-egress
+    depends_on:
+      slot2-egress:
+        condition: service_healthy
+        restart: true
+    environment:
+      <<: *proxy-slot-llbot-env
+      ONEBOT_WS_TOKEN: ${SLOT2_ONEBOT_TOKEN:-}
+    volumes:
+      - ${LLBOT_SLOT_DATA_DIR:-../../data/llbot-slots}/slot2:/app/llbot/data:rw

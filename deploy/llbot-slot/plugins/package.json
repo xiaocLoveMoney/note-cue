@@ -1,0 +1,9 @@
+{
+  "name": "note-cue-llbot-slot-plugins",
+  "private": true,
+  "description": "LLBot 槽位镜像预装的插件，版本固定；改版本后在容器里重新生成 package-lock.json（见 ../Dockerfile 顶部说明）",
+  "dependencies": {
+    "@luckylillia-dev/plugin-nt-protocol": "1.1.9",
+    "@luckylillia-dev/plugin-onebot11": "1.2.0"
+  }
+}
