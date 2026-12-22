@@ -13,9 +13,13 @@ import uvicorn
 from note_cue.api.app import create_app
 from note_cue.app_context import AppContext, MissingConfigError, build_context
 from note_cue.config import Settings
+from note_cue.dao.database import create_engine, create_session_factory
 from note_cue.dao.migration import upgrade_to_head
 from note_cue.manager.onebot_client import OneBotClient
+from note_cue.manager.password_hasher import PasswordHasher
+from note_cue.manager.secret_box import SecretBox
 from note_cue.scheduler import build_scheduler
+from note_cue.service.bootstrap_service import BootstrapService
 
 logger = logging.getLogger(__name__)
 
@@ -36,6 +40,24 @@ async def _serve_web(context: AppContext) -> None:
     await uvicorn.Server(config).serve()
 
 
+async def bootstrap(settings: Settings) -> int | None:
+    """迁移之后的启动初始化（幂等，见 ``BootstrapService``），用一个临时连接池执行。
+
+    Returns:
+        初始 owner（部署者本人）的用户 id；该账号已被删除时为 None。
+
+    Raises:
+        ConfigFileError: 画像或群分级文件格式错误。
+    """
+    engine = create_engine(settings.database_url)
+    try:
+        box = SecretBox(settings.session_secret.get_secret_value())
+        service = BootstrapService(create_session_factory(engine), settings, box, PasswordHasher())
+        return await service.run()
+    finally:
+        await engine.dispose()
+
+
 async def run(settings: Settings) -> None:
     """运行直到 Web 服务退出（Ctrl+C / SIGTERM）。
 
@@ -43,8 +65,8 @@ async def run(settings: Settings) -> None:
         ConfigFileError: 画像或群分级文件格式错误。
     """
     await upgrade_to_head(settings.database_url)
-    context = build_context(settings)
-    await context.ingest.apply_config_rules()
+    operator_id = await bootstrap(settings)
+    context = build_context(settings, operator_id=operator_id)
     client = OneBotClient(settings.onebot_ws_url, settings.onebot_token.get_secret_value())
     scheduler = build_scheduler(context)
     scheduler.start()

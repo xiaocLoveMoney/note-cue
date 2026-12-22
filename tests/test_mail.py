@@ -8,15 +8,21 @@ from note_cue.clock import now_millis
 from note_cue.config import Settings
 from note_cue.consts.item_consts import Urgency
 from note_cue.consts.notify_consts import NotifyKind, SmtpSecurity
-from note_cue.manager.notifier import EmailNotifier, NotifyError, NotifyMessage, SmtpConfig
+from note_cue.manager.egress import EgressPolicy
+from note_cue.manager.mailer import MailRoute, SmtpConfig
+from note_cue.manager.notifier import EmailNotifier, NotifyError, NotifyMessage
 from note_cue.manager.secret_box import SecretBox
 from note_cue.model.orm import NoticeItem, RawMessage
 from note_cue.service.notify_service import format_item_mail, mail_subject
-from note_cue.service.settings_service import SettingsService
+from note_cue.service.system_settings_service import SystemSettingsService
+from note_cue.service.user_settings_service import UserSettingsService
+from tests.fakes import SESSION_SECRET
 
 TZ = ZoneInfo("Asia/Shanghai")
 MAIL_LABELS = ["环境", "类型", "标题", "类别", "开始", "截止", "地点", "需要做", "紧急度", "状态", "置信度", "事务编号"]
 RECIPIENT = "reader@example.com"
+MAIL_USER_ID = 1
+"""渠道测试不落库，用户 id 只是传给配置提供者的参数。"""
 SENDER = "bot@example.com"
 DATA_TERMINATOR = b"\r\n.\r\n"
 
@@ -110,19 +116,20 @@ def test_mail_body_has_fixed_labels_and_masks_sources() -> None:
 async def test_email_notifier_delivers_to_current_recipient() -> None:
     recipient: list[str | None] = [RECIPIENT]
 
-    async def provider() -> str | None:
-        return recipient[0]
-
     async with FakeSmtpServer() as server:
 
-        async def smtp() -> SmtpConfig | None:
-            return SmtpConfig("127.0.0.1", server.port, SENDER, "", SmtpSecurity.PLAIN)
+        async def route(_user_id: int) -> MailRoute | None:
+            if recipient[0] is None:
+                return None
+            config = SmtpConfig("127.0.0.1", server.port, SENDER, "", SmtpSecurity.PLAIN)
+            return MailRoute(config, recipient[0], is_system=False)
 
-        notifier = EmailNotifier(smtp, provider)
+        notifier = EmailNotifier(route)
         message = NotifyMessage(
             title="【新通知】班会",
             body="短正文",
             kind=NotifyKind.IMMEDIATE,
+            user_id=MAIL_USER_ID,
             item_id=17,
             mail_subject=mail_subject(NotifyKind.IMMEDIATE, "班会\r\nBcc: evil@example.com"),
             mail_body="类型: 新通知\n标题: 班会",
@@ -143,34 +150,36 @@ async def test_email_notifier_delivers_to_current_recipient() -> None:
 
 
 async def test_email_notifier_reports_connection_failure() -> None:
-    async def provider() -> str | None:
-        return RECIPIENT
-
     async with FakeSmtpServer() as server:
         closed_port = server.port
 
-    async def smtp() -> SmtpConfig | None:
-        return SmtpConfig("127.0.0.1", closed_port, SENDER, "", SmtpSecurity.PLAIN)
+    async def route(_user_id: int) -> MailRoute | None:
+        config = SmtpConfig("127.0.0.1", closed_port, SENDER, "", SmtpSecurity.PLAIN)
+        return MailRoute(config, RECIPIENT, is_system=False)
 
-    notifier = EmailNotifier(smtp, provider)
+    notifier = EmailNotifier(route)
     try:
-        await notifier.send(NotifyMessage("t", "b", NotifyKind.TEST))
+        await notifier.send(NotifyMessage("t", "b", NotifyKind.TEST, MAIL_USER_ID))
         raise AssertionError("expected NotifyError")
     except NotifyError as e:
         assert RECIPIENT not in str(e)
 
 
-async def test_settings_service_fallback_update_and_disable(session_factory) -> None:
+async def test_settings_service_fallback_update_and_disable(session_factory, owner_user) -> None:
     env = Settings(_env_file=None, mail_to="env@example.com")
-    service = SettingsService(session_factory, env, SecretBox("k" * 32))
-    assert await service.current_recipient() == "env@example.com"
-    await service.update_mail_settings("new@example.com", True)
-    assert await service.current_recipient() == "new@example.com"
-    await service.update_mail_settings("new@example.com", False)
-    assert await service.current_recipient() is None
-    settings = await service.get_mail_settings()
+    box = SecretBox(SESSION_SECRET)
+    service = UserSettingsService(
+        session_factory, env, box, SystemSettingsService(session_factory, env, box), EgressPolicy()
+    )
+    user_id = owner_user.id
+    assert await service.current_recipient(user_id) == "env@example.com"
+    await service.update_mail_settings(user_id, "new@example.com", True)
+    assert await service.current_recipient(user_id) == "new@example.com"
+    await service.update_mail_settings(user_id, "new@example.com", False)
+    assert await service.current_recipient(user_id) is None
+    settings = await service.get_mail_settings(user_id)
     assert settings.mail_to == "new@example.com" and settings.is_enabled is False
     # 清空后不再回退到环境变量里的旧地址
-    await service.update_mail_settings("", True)
-    assert await service.current_recipient() is None
-    assert await service.list_recent_mail_logs() == []
+    await service.update_mail_settings(user_id, "", True)
+    assert await service.current_recipient(user_id) is None
+    assert await service.list_recent_mail_logs(user_id) == []

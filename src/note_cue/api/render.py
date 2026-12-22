@@ -1,4 +1,4 @@
-"""Web 层公共件：页面渲染（带导航计数与外观偏好）、重定向、表单字段类型、HTTP 状态码。"""
+"""Web 层公共件：页面渲染（带当前用户、公告、导航计数与外观偏好）、重定向、表单字段类型、HTTP 状态码。"""
 
 from typing import Annotated, Any
 
@@ -6,7 +6,7 @@ from fastapi import Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from note_cue.api.deps import get_context
-from note_cue.api.security import is_session_valid
+from note_cue.api.security import current_user
 from note_cue.consts.web_consts import (
     CSRF_FORM_FIELD,
     MAX_CSRF_FIELD_LENGTH,
@@ -15,12 +15,14 @@ from note_cue.consts.web_consts import (
     ReturnTo,
 )
 from note_cue.service.dashboard_service import BoardSnapshot
-from note_cue.service.settings_service import UiPreferences
+from note_cue.service.user_settings_service import UiPreferences
 
 HTTP_SEE_OTHER = 303
 HTTP_BAD_REQUEST = 400
 HTTP_UNAUTHORIZED = 401
+HTTP_FORBIDDEN = 403
 HTTP_NOT_FOUND = 404
+HTTP_CONFLICT = 409
 HTTP_UNPROCESSABLE_ENTITY = 422
 HTTP_TOO_MANY_REQUESTS = 429
 MAX_ITEM_ID = 2**31 - 1
@@ -51,7 +53,11 @@ async def render_page(
     ui: UiPreferences | None = None,
     snapshot: BoardSnapshot | None = None,
 ) -> HTMLResponse:
-    """渲染页面。已登录时附带外壳要用的数据：外观偏好 ``ui`` 与导航计数 ``nav_counts``。
+    """渲染页面，并注入外壳要用的变量。
+
+    每个页面都有：``current_user``（未登录为 None）、``announcements``（生效中的公告；只给已登录用户，未登录的
+    登录、注册、找回口令等页面为空列表，公告可能含站内信息）、``onebot_connected``
+    （第一期只对初始 owner 为真）、``return_query``。已登录时另有外观偏好 ``ui`` 与导航计数 ``nav_counts``。
 
     Args:
         name: 模板名。
@@ -61,20 +67,20 @@ async def render_page(
         snapshot: 调用方已经载入的看板快照，导航计数直接取它的，省掉计数查询。
 
     Raises:
-        DAOError: 读取会话版本号、外观偏好或导航计数失败。
+        DAOError: 读取当前用户、公告、外观偏好或导航计数失败。
     """
     app_context = get_context(request)
+    user = await current_user(request)
     values: dict[str, Any] = {
-        "onebot_connected": app_context.sync.is_connected,
+        "current_user": user,
+        "announcements": await app_context.announcements.list_active() if user is not None else [],
+        "onebot_connected": user is not None and user.id == app_context.operator_id and app_context.sync.is_connected,
         "return_query": lambda return_to: return_query(request, return_to),
     }
-    # 与 require_login 同一套判断：会话版本被吊销的旧 Cookie 按未登录渲染，外壳不读偏好和计数
-    is_logged_in = await is_session_valid(request)
-    values["is_session_valid"] = is_logged_in
-    if is_logged_in:
-        values["ui"] = ui or await app_context.app_settings.get_ui_preferences()
+    if user is not None:
+        values["ui"] = ui or await app_context.user_settings.get_ui_preferences(user.id)
         # 有快照时直接用它带的计数；没有时只跑几条 COUNT，不为侧栏两个数字载入事务列表
-        values["nav_counts"] = snapshot.nav_counts() if snapshot else await app_context.dashboard.nav_counts()
+        values["nav_counts"] = snapshot.nav_counts() if snapshot else await app_context.dashboard.nav_counts(user.id)
     values.update(context or {})
     return request.app.state.templates.TemplateResponse(request, name, values, status_code=status_code)
 

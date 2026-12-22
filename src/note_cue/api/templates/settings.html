@@ -1,5 +1,6 @@
-{# 设置页。变量：tab (SettingsTab)、tabs、ui (UiPreferences)、layouts、homes、overview、mail_logs、
-   mail_template、is_custom_template、template_error、secret_error、smtp_securities、notice、limits。 #}
+{# 设置页（当前用户）。变量：tab (SettingsTab)、tabs、ui (UiPreferences)、overview、notice、error (FormError | None)、limits；
+   外观标签另有 layouts、homes；邮件标签另有 mail_logs、mail_template、is_custom_template、template_error、smtp_securities；
+   画像标签另有 profile（字段名 → 每行一项的文本）；日历标签另有 calendar_url（只在重置那次响应里非空）。 #}
 {% extends "base.html" %}
 {% from "_icons.html" import icon, badge %}
 {% block title %}设置 · note-cue{% endblock %}
@@ -9,7 +10,8 @@
   'invalid': ('destructive', '内容不合法，没有保存', '请检查地址、端口和账号的格式。'),
   'cooldown': ('warning', '操作太频繁', '同一项测试两次之间需要间隔一分钟。'),
   'mail_test_sent': ('success', '测试邮件已发出', '请到收件箱确认；没收到的话看看垃圾邮件。'),
-  'mail_test_skipped': ('warning', '没有发送', '需要先填好发件服务器、收件邮箱，并打开发送开关。'),
+  'mail_test_skipped': ('warning', '没有发送', '需要打开发送开关，并且：用自己的发件服务器时填好收件邮箱；用系统发件服务器时先验证注册邮箱。'),
+  'mail_test_rate_limited': ('warning', '操作太频繁', '发信测试每小时有次数上限，请稍后再试。'),
   'mail_test_failed': ('destructive', '测试邮件发送失败', '错误类型见下方的发送记录。'),
   'bark_test_sent': ('success', '测试推送已发出', '请在手机上确认。'),
   'bark_test_skipped': ('warning', '没有发送', '需要先填写 Bark 设备 key。'),
@@ -19,6 +21,11 @@
   'llm_test_failed': ('destructive', '模型连接失败', '请检查 API Key、接口地址和模型名。'),
   'template_invalid': ('destructive', '邮件模板有错误，没有保存', '修改后再保存；你的草稿还在下面的编辑框里。'),
   'template_reset': ('success', '已恢复默认邮件模板', '之后的邮件使用内置模板。'),
+  'egress_denied': ('destructive', '地址不被允许，没有保存', '服务地址不能指向内网、本机或保留地址。'),
+  'proxy_cleared': ('success', '已清除出口代理', '之后替你调用模型接口和 Bark 的请求直接连接。'),
+  'proxy_test_ok': ('success', '出口连接正常', '已用当前的出站设置成功访问探测地址。'),
+  'proxy_test_failed': ('destructive', '出口连接失败', '请检查代理地址、端口和账号口令；配了代理时请求不会改为直连。'),
+  'calendar_reset': ('success', '已生成新的订阅地址', '旧地址已经失效。新地址只显示这一次，请现在复制到日历应用里。'),
 } %}
 {% macro csrf_field() -%}
 <input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
@@ -43,7 +50,15 @@
   'triage': '三栏高密度，右侧直接看来源消息，键盘操作，适合批量处理。',
 } %}
 {% set ACCENT_NAMES = {'neutral': '中性', 'blue': '蓝', 'violet': '紫', 'cyan': '青', 'green': '绿', 'amber': '琥珀', 'orange': '橙', 'rose': '玫红'} %}
-{% set TAB_LABELS = {'appearance': '外观', 'llm': '模型', 'mail': '邮件', 'bark': 'Bark'} %}
+{% set TAB_LABELS = {'appearance': '外观', 'llm': '模型', 'mail': '邮件', 'bark': 'Bark', 'profile': '画像', 'calendar': '日历', 'network': '网络'} %}
+{% set ENV_CLEAR_HINT = '（.env 里的值也不再使用）' if overview.is_trusted else '' %}
+{% set PROFILE_SECTIONS = [
+  ('identity', '身份', '学校、年级、专业、班级等，帮助判断哪些通知与你有关。', '计算机学院 2023 级'),
+  ('roles', '职务与组织', '担任的职务、加入的社团或项目组。', '班级学习委员'),
+  ('interests', '关注', '你关心的主题，相关消息更容易被整理出来。', '竞赛'),
+  ('ignore_topics', '不关心', '明确不关心的主题，这类消息会被跳过。', '二手交易'),
+  ('alert_keywords', '提醒关键词', '消息里出现就直接整理出来，如自己的姓名。只在本机匹配，不发给模型。', '自己的姓名'),
+] %}
 {% block content %}
 <header class="page-header settings-header">
   <div class="page-heading">
@@ -53,11 +68,11 @@
 <nav class="settings-tabs" aria-label="设置分类">
   {% for value in tabs %}<a class="settings-tab" href="/settings?tab={{ value }}" {% if tab == value %}aria-current="page"{% endif %}>{{ TAB_LABELS[value] }}</a>{% endfor %}
 </nav>
-{% if secret_error %}
+{% if error %}
 <div class="pk-alert" data-variant="destructive" role="alert">
   {{ icon('alert') }}
-  <div class="pk-alert-title">{{ secret_error }}</div>
-  <div class="pk-alert-description">服务地址换了，已保存的密钥不会发往新地址。请在密钥栏重新填写后再保存；这次没有保存任何改动。</div>
+  <div class="pk-alert-title">{{ error.title }}</div>
+  <div class="pk-alert-description">{{ error.detail }}</div>
 </div>
 {% endif %}
 {% if notice %}
@@ -151,11 +166,11 @@
 <section class="settings-group">
   <header class="settings-group-head">
     <h2 class="settings-group-title">模型</h2>
-    <p class="settings-group-hint">用于判断消息是否与你相关并抽取时间、地点。兼容 OpenAI 接口的 DeepSeek。保存在本机数据库，优先于 .env 里的初始值；密钥加密保存，页面上只显示来源，不显示内容。</p>
+    <p class="settings-group-hint">用于判断消息是否与你相关并抽取时间、地点。兼容 OpenAI 接口的 DeepSeek。{% if overview.is_trusted %}保存在本机数据库，优先于 .env 里的初始值；{% else %}没填 API Key 时不做智能判断，消息照常入库；{% endif %}密钥按账号加密保存，页面上只显示来源，不显示内容。{% if overview.proxy_masked %}配了出口代理时，模型请求只经代理发出。{% endif %}</p>
   </header>
   <form method="post" action="/settings/llm" class="settings-form" id="llm-form">
     {{ csrf_field() }}
-    {{ secret_input('api_key', 'API Key', overview.llm_api_key_source, 'clear_api_key', '清除 Key（.env 里的值也不再使用）') }}
+    {{ secret_input('api_key', 'API Key', overview.llm_api_key_source, 'clear_api_key', '清除 Key' ~ ENV_CLEAR_HINT) }}
     <div class="setting-row">
       <div class="setting-label"><label for="base_url">接口地址</label></div>
       <div class="setting-control"><input class="pk-input mono" id="base_url" name="base_url" value="{{ overview.llm_base_url }}" required maxlength="{{ limits.url }}"></div>
@@ -191,7 +206,11 @@
       <div class="setting-label"><label for="mail_to">收件邮箱</label></div>
       <div class="setting-control">
         <input class="pk-input" id="mail_to" type="email" name="mail_to" value="{{ overview.mail.mail_to }}" maxlength="{{ limits.email }}" placeholder="you@example.com" autocomplete="email">
+        {% if current_user.is_owner %}
         <p class="form-hint">留空则不发送邮件。</p>
+        {% else %}
+        <p class="form-hint">只在你配好了自己的发件服务器（下方「发件服务器」填全）时生效；留空则不发送。用系统发件服务器时，邮件只发到你已验证的注册邮箱，这里填的地址不起作用。</p>
+        {% endif %}
       </div>
     </div>
     <div class="setting-row">
@@ -207,10 +226,10 @@
 
 <section class="settings-group">
   <header class="settings-group-head">
-    <h2 class="settings-group-title">发件服务器
-      {% if overview.is_smtp_ready %}<span class="pk-badge" data-variant="success">可用</span>{% else %}<span class="pk-badge" data-variant="warning">未配置</span>{% endif %}
+    <h2 class="settings-group-title">我的发件服务器
+      {% if overview.is_smtp_ready %}<span class="pk-badge" data-variant="success">使用中</span>{% elif overview.is_system_smtp_ready %}<span class="pk-badge" data-variant="secondary">未配置，使用系统发件服务器</span>{% else %}<span class="pk-badge" data-variant="warning">未配置，系统发件服务器也不可用</span>{% endif %}
     </h2>
-    <p class="settings-group-hint">邮箱服务商提供的 SMTP 信息。授权码一般在邮箱设置里单独生成，不是登录密码。</p>
+    <p class="settings-group-hint">可选。默认由系统发件服务器统一发信；填完整（服务器、发件账号、授权码）后改用你自己的邮箱发信，服务器留空则恢复用系统的。授权码一般在邮箱设置里单独生成，不是登录密码。发信不经过出口代理。</p>
   </header>
   <form method="post" action="/settings/smtp" class="settings-form" id="smtp-form">
     {{ csrf_field() }}
@@ -234,7 +253,7 @@
       <div class="setting-label"><label for="smtp_user">发件账号</label></div>
       <div class="setting-control"><input class="pk-input mono" id="smtp_user" name="smtp_user" value="{{ overview.smtp_user }}" maxlength="{{ limits.email }}" placeholder="you@example.com" autocomplete="off"></div>
     </div>
-    {{ secret_input('smtp_password', '授权码', overview.smtp_auth_code_origin, 'clear_smtp_password', '清除授权码（.env 里的值也不再使用）') }}
+    {{ secret_input('smtp_password', '授权码', overview.smtp_auth_code_origin, 'clear_smtp_password', '清除授权码') }}
   </form>
   <div class="settings-actions">
     <button type="submit" class="pk-btn" form="smtp-form">保存</button>
@@ -321,11 +340,11 @@ items              事务列表（即时邮件 1 条，每日摘要多条），�
 <section class="settings-group">
   <header class="settings-group-head">
     <h2 class="settings-group-title">Bark 推送</h2>
-    <p class="settings-group-hint">iOS 推送，只发紧急事务、改期和开始前提醒。</p>
+    <p class="settings-group-hint">iOS 推送，只发紧急事务、改期和开始前提醒。{% if overview.proxy_masked %}配了出口代理时，推送只经代理发出。{% endif %}{% if not overview.is_trusted %}服务地址不能指向内网或本机。{% endif %}</p>
   </header>
   <form method="post" action="/settings/bark" class="settings-form" id="bark-form">
     {{ csrf_field() }}
-    {{ secret_input('bark_key', '设备 key', overview.bark_key_source, 'clear_bark_key', '清除 key，停用 Bark（.env 里的值也不再使用）') }}
+    {{ secret_input('bark_key', '设备 key', overview.bark_key_source, 'clear_bark_key', '清除 key，停用 Bark' ~ ENV_CLEAR_HINT) }}
     <div class="setting-row">
       <div class="setting-label"><label for="bark_server">服务地址</label></div>
       <div class="setting-control"><input class="pk-input mono" id="bark_server" name="bark_server" value="{{ overview.bark_server }}" required maxlength="{{ limits.url }}"></div>
@@ -335,6 +354,89 @@ items              事务列表（即时邮件 1 条，每日摘要多条），�
     <button type="submit" class="pk-btn" form="bark-form">保存</button>
     <form method="post" action="/settings/bark/test">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">{{ icon('bell') }} 发送测试推送</button></form>
   </div>
+</section>
+{% endif %}
+
+{% if tab == 'profile' %}
+<section class="settings-group">
+  <header class="settings-group-head">
+    <h2 class="settings-group-title">个人画像</h2>
+    <p class="settings-group-hint">判断一条消息是否与你相关时，会把画像（提醒关键词除外）写进给模型的说明里。每行一项，每栏最多 {{ limits.profile_entries }} 行、每行最多 {{ limits.profile_entry }} 个字；空行和重复的行会被去掉。保存后下一条消息就按新画像判断。</p>
+  </header>
+  <form method="post" action="/settings/profile" class="settings-form" id="profile-form">
+    {{ csrf_field() }}
+    {% for name, title, hint, example in PROFILE_SECTIONS %}
+    <div class="setting-row">
+      <div class="setting-label"><label for="profile-{{ name }}">{{ title }}</label></div>
+      <div class="setting-control">
+        <textarea class="pk-textarea profile-editor" id="profile-{{ name }}" name="{{ name }}" maxlength="{{ limits.profile_field }}" rows="4" spellcheck="false" placeholder="例如：{{ example }}">{{ profile[name] }}</textarea>
+        <p class="form-hint">{{ hint }}</p>
+      </div>
+    </div>
+    {% endfor %}
+  </form>
+  <div class="settings-actions">
+    <button type="submit" class="pk-btn" form="profile-form">保存</button>
+  </div>
+</section>
+{% endif %}
+
+{% if tab == 'calendar' %}
+<section class="settings-group">
+  <header class="settings-group-head">
+    <h2 class="settings-group-title">日历订阅
+      {% if overview.has_calendar_token %}<span class="pk-badge" data-variant="success">已启用</span>{% else %}<span class="pk-badge" data-variant="secondary">未启用</span>{% endif %}
+    </h2>
+    <p class="settings-group-hint">把你的事务订阅到手机或电脑的日历应用里。订阅地址本身就是凭据，拿到它的人都能看到你的日程，不要分享；看板只保存它的摘要，生成后无法再次查看。地址泄露或忘记时，重新生成即可，旧地址会立即失效。</p>
+  </header>
+  {% if calendar_url %}
+  <div class="setting-row">
+    <div class="setting-label"><label for="calendar-url">订阅地址</label></div>
+    <div class="setting-control">
+      <input class="pk-input mono calendar-url" id="calendar-url" value="{{ calendar_url }}" readonly autocomplete="off" spellcheck="false">
+      <p class="form-hint">只显示这一次。离开或刷新本页后就看不到了，请现在复制到日历应用的「添加订阅」里。</p>
+    </div>
+  </div>
+  {% endif %}
+  <div class="settings-actions">
+    <form method="post" action="/settings/calendar/reset">{{ csrf_field() }}<button type="submit" class="pk-btn" {% if overview.has_calendar_token %}data-variant="outline"{% endif %}>{{ icon('calendar') }} {{ '重新生成订阅地址' if overview.has_calendar_token else '生成订阅地址' }}</button></form>
+    {% if overview.has_calendar_token %}<span class="form-hint">重新生成后，之前添加过的订阅会停止更新。</span>{% endif %}
+  </div>
+</section>
+{% endif %}
+
+{% if tab == 'network' %}
+<section class="settings-group">
+  <header class="settings-group-head">
+    <h2 class="settings-group-title">出口代理
+      {% if overview.proxy_masked %}<span class="pk-badge" data-variant="success">已配置</span>{% else %}<span class="pk-badge" data-variant="secondary">未配置，直接连接</span>{% endif %}
+    </h2>
+    <p class="settings-group-hint">配置后，note-cue 替你调用模型接口和发送 Bark 推送时只经这个代理；代理连不上时请求直接失败，不会改为直连。目前只覆盖这两类请求：邮件（含你自己的发件服务器）不经过代理，QQ 的连接将在之后的版本支持。</p>
+  </header>
+  {% if overview.proxy_masked %}
+  <div class="setting-row">
+    <div class="setting-label"><span>当前代理</span></div>
+    <div class="setting-control"><code class="mono proxy-current">{{ overview.proxy_masked }}</code></div>
+  </div>
+  {% endif %}
+  <form method="post" action="/settings/proxy" class="settings-form" id="proxy-form">
+    {{ csrf_field() }}
+    <div class="setting-row">
+      <div class="setting-label"><label for="proxy_url">{{ '更换代理' if overview.proxy_masked else '代理地址' }}</label></div>
+      <div class="setting-control">
+        <input class="pk-input mono" id="proxy_url" type="password" name="proxy_url" maxlength="{{ limits.proxy }}" autocomplete="off" spellcheck="false" placeholder="socks5://主机:端口" required>
+        <p class="form-hint">支持 http://、socks5://、socks5h://（由代理解析域名），端口必须写明；需要认证时写成 socks5://账号:口令@主机:端口。整条地址加密保存，页面上只显示协议、主机和端口。{% if not overview.is_trusted %}代理不能指向内网或本机地址。{% endif %}</p>
+      </div>
+    </div>
+  </form>
+  <div class="settings-actions">
+    <button type="submit" class="pk-btn" form="proxy-form">保存</button>
+    <form method="post" action="/settings/proxy/test">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">{{ icon('zap') }} 测试出口连接</button></form>
+    {% if overview.proxy_masked %}
+    <form method="post" action="/settings/proxy/clear">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="ghost">清除代理</button></form>
+    {% endif %}
+  </div>
+  <p class="form-hint">测试会用当前的出站设置访问一个固定的探测地址：配了代理就经代理，没配就直接连接。</p>
 </section>
 {% endif %}
 {% endblock %}

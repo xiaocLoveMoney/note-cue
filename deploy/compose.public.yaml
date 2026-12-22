@@ -1,0 +1,50 @@
+# 公网入口覆盖文件：在 compose.yaml（以及服务器上的 deploy/compose.deploy.yaml）之后叠加，用 Caddy 对外提供 HTTPS。
+#
+#   docker compose -f compose.yaml -f deploy/compose.public.yaml --profile llbot up -d
+#   （PostgreSQL 方案再加 --profile pg；服务器部署再在中间加 -f deploy/compose.deploy.yaml）
+#
+# 需要 .env 里配置 NOTE_CUE_DOMAIN（已备案、已解析到本机的域名）。详见 docs/deploy.md「公网入口」。
+#
+# 启用后：
+# - 只有 Caddy 发布端口：80（签发证书与跳转 HTTPS）、443/tcp（HTTPS）、443/udp（HTTP/3）。
+# - app 不再发布 127.0.0.1:8000；LLBot 的 3080 / 3001 仍只绑 127.0.0.1，PostgreSQL 不发布端口。
+# - Caddy 与 app 之间走单独的 edge 网络，Caddy 碰不到 LLBot 与数据库；Caddy 在 edge 上的地址固定，
+#   app 只信任来自这个地址的 X-Forwarded-For。网段与本机已有网络冲突时，三处地址一起改。
+# - WEB_HTTPS_ONLY 固定为 true：会话 Cookie 只走 HTTPS。
+services:
+  caddy:
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    profiles: ["llbot"]
+    restart: unless-stopped
+    depends_on:
+      - app
+    environment:
+      NOTE_CUE_DOMAIN: ${NOTE_CUE_DOMAIN:?NOTE_CUE_DOMAIN 未设置：在 .env 中填写已备案并解析到本机的域名}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      # 证书、私钥与 ACME 账户：丢失会触发重新签发，频繁重签可能被 CA 限流
+      - ./data/caddy/data:/data
+      - ./data/caddy/config:/config
+    networks:
+      edge:
+        ipv4_address: 172.30.250.2
+
+  app:
+    ports: !reset []
+    environment:
+      WEB_HTTPS_ONLY: "true"
+      # uvicorn 只对来自这些地址的连接采信 X-Forwarded-For / X-Forwarded-Proto（与上面 Caddy 的地址一致）
+      FORWARDED_ALLOW_IPS: 172.30.250.2
+    networks:
+      default: {}
+      edge: {}
+
+networks:
+  edge:
+    ipam:
+      config:
+        - subnet: 172.30.250.0/28

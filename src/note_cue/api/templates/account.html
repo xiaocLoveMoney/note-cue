@@ -1,0 +1,212 @@
+{# 账号页。变量：tab（AccountTab）、tab_links（(标签, 地址) 列表）、account（AppUser 行）、notice（AccountNotice）、
+   error、is_totp_enabled、is_totp_required（staff 及以上）、is_mail_available、remaining_recovery_codes、
+   totp_setup（{seed, uri}，未开 TOTP 时）、recovery_codes（刚开启时一次性展示）。 #}
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% block title %}账号 · note-cue{% endblock %}
+{% block styles %}<link rel="stylesheet" href="/static/css/settings.css"><link rel="stylesheet" href="/static/css/auth.css">{% endblock %}
+{% set TAB_LABELS = {'profile': '资料', 'password': '口令', 'totp': '二步验证', 'data': '数据与注销'} %}
+{# 角色名与管理后台（admin/_admin.html）保持一致 #}
+{% set ROLE_LABELS = {'user': '普通用户', 'staff': '协管', 'admin': '管理员', 'owner': '所有者'} %}
+{% set NOTICES = {
+  'profile_saved': ('success', '资料已保存', ''),
+  'email_changed': ('success', '邮箱已修改', '新邮箱需要重新验证，验证邮件已发出。'),
+  'credential_changed': ('success', '口令已修改', '其他设备上的登录已全部失效，当前设备保持登录。'),
+  'totp_disabled': ('warning', '二步验证已关闭', '建议尽快重新开启。'),
+  'verify_sent': ('success', '验证邮件已发出', '请到邮箱点击链接完成验证；没收到的话看看垃圾邮件。'),
+  'verify_unavailable': ('warning', '没有发送', '站点还没有配置发信服务，暂时不能发验证邮件。'),
+  'already_verified': ('success', '邮箱已经验证过了', ''),
+  'verify_limited': ('warning', '操作太频繁', '请一小时后再试。'),
+} %}
+{% macro csrf_field() -%}
+<input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
+{%- endmacro %}
+{% block content %}
+<header class="page-header settings-header">
+  <div class="page-heading">
+    <h1 class="settings-title">账号</h1>
+    <p class="page-subtitle account-meta">{{ account.username }} · {{ ROLE_LABELS.get(account.role, account.role) }}</p>
+  </div>
+</header>
+<nav class="settings-tabs" aria-label="账号分类">
+  {% for value, href in tab_links %}<a class="settings-tab" href="{{ href }}" {% if tab == value %}aria-current="page"{% endif %}>{{ TAB_LABELS[value] }}</a>{% endfor %}
+</nav>
+{% if account.must_change_password %}
+<div class="pk-alert" data-variant="warning" role="alert">
+  {{ icon('shield') }}
+  <div class="pk-alert-title">请先修改口令</div>
+  <div class="pk-alert-description">这是首次登录或口令被重置过，修改口令后才能使用其他功能。</div>
+</div>
+{% elif is_totp_required and not is_totp_enabled %}
+<div class="pk-alert" data-variant="warning" role="alert">
+  {{ icon('shield') }}
+  <div class="pk-alert-title">请先开启二步验证</div>
+  <div class="pk-alert-description">管理角色必须开启二步验证，开启后才能使用其他功能。</div>
+</div>
+{% endif %}
+{% if error %}
+<div class="pk-alert" data-variant="destructive" role="alert">
+  {{ icon('alert') }}
+  <div class="pk-alert-title">{{ error }}</div>
+</div>
+{% endif %}
+{% if notice and notice in NOTICES %}
+<div class="pk-alert" data-variant="{{ NOTICES[notice][0] }}" role="status">
+  {{ icon('check') }}
+  <div class="pk-alert-title">{{ NOTICES[notice][1] }}</div>
+  {% if NOTICES[notice][2] %}<div class="pk-alert-description">{{ NOTICES[notice][2] }}</div>{% endif %}
+</div>
+{% endif %}
+
+{% if tab == 'profile' %}
+<section class="settings-group">
+  <header class="settings-group-head">
+    <h2 class="settings-group-title">资料</h2>
+    <p class="settings-group-hint">用户名注册后不能修改。改邮箱需要输入当前口令，改后要重新验证。</p>
+  </header>
+  <form method="post" action="/account/profile" class="settings-form" id="profile-form">
+    {{ csrf_field() }}
+    <div class="setting-row">
+      <div class="setting-label"><span>用户名</span></div>
+      <div class="setting-control"><span class="mono">{{ account.username }}</span></div>
+    </div>
+    <div class="setting-row">
+      <div class="setting-label"><label for="nickname">昵称</label></div>
+      <div class="setting-control"><input class="pk-input" id="nickname" name="nickname" value="{{ account.nickname }}" maxlength="{{ form_limits.nickname }}" autocomplete="nickname"></div>
+    </div>
+    <div class="setting-row">
+      <div class="setting-label">
+        <label for="email">邮箱</label>
+        <span class="pk-badge" data-variant="{{ 'success' if account.is_email_verified else 'warning' }}">{{ '已验证' if account.is_email_verified else '未验证' }}</span>
+        {% if not account.is_email_verified and not is_mail_available %}<span class="form-hint">站点还没有配置发信服务，暂时发不了验证邮件；不影响登录和使用，配好后再来这里重发。</span>{% endif %}
+      </div>
+      <div class="setting-control"><input class="pk-input" id="email" type="email" name="email" value="{{ account.email }}" required maxlength="{{ form_limits.email }}" autocomplete="email"></div>
+    </div>
+    <div class="setting-row">
+      <div class="setting-label"><label for="profile_current">当前口令</label><span class="form-hint">只在修改邮箱时需要</span></div>
+      <div class="setting-control"><input class="pk-input" id="profile_current" type="password" name="current_password" maxlength="{{ form_limits.password }}" autocomplete="current-password"></div>
+    </div>
+  </form>
+  <div class="settings-actions">
+    <button type="submit" class="pk-btn" form="profile-form">保存</button>
+    {% if not account.is_email_verified %}
+    <form method="post" action="/account/verify-email/resend">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline" {% if not is_mail_available %}disabled{% endif %}>{{ icon('mail') }} 重发验证邮件</button></form>
+    {% endif %}
+  </div>
+</section>
+{% endif %}
+
+{% if tab == 'password' %}
+<section class="settings-group">
+  <header class="settings-group-head">
+    <h2 class="settings-group-title">修改口令</h2>
+    <p class="settings-group-hint">修改后其他设备上的登录全部失效，当前设备保持登录。</p>
+  </header>
+  <form method="post" action="/account/password" class="settings-form" id="password-form">
+    {{ csrf_field() }}
+    <div class="setting-row">
+      <div class="setting-label"><label for="current_password">当前口令</label></div>
+      <div class="setting-control"><input class="pk-input" id="current_password" type="password" name="current_password" required maxlength="{{ form_limits.password }}" autocomplete="current-password"></div>
+    </div>
+    <div class="setting-row">
+      <div class="setting-label"><label for="password">新口令</label><span class="form-hint">至少 10 位</span></div>
+      <div class="setting-control"><input class="pk-input" id="password" type="password" name="password" required maxlength="{{ form_limits.password }}" autocomplete="new-password"></div>
+    </div>
+    <div class="setting-row">
+      <div class="setting-label"><label for="password_confirm">再输一次</label></div>
+      <div class="setting-control"><input class="pk-input" id="password_confirm" type="password" name="password_confirm" required maxlength="{{ form_limits.password }}" autocomplete="new-password"></div>
+    </div>
+  </form>
+  <div class="settings-actions"><button type="submit" class="pk-btn" form="password-form">修改口令</button></div>
+</section>
+{% endif %}
+
+{% if tab == 'totp' %}
+<section class="settings-group">
+  <header class="settings-group-head">
+    <h2 class="settings-group-title">二步验证（TOTP）</h2>
+    <p class="settings-group-hint">登录时除口令外，还要输入认证器 App（如 Google Authenticator、Microsoft Authenticator、1Password）上的 6 位验证码。</p>
+  </header>
+  {% if recovery_codes %}
+  <div class="pk-alert" data-variant="success" role="status">
+    {{ icon('check') }}
+    <div class="pk-alert-title">二步验证已开启</div>
+    <div class="pk-alert-description">下面是 {{ recovery_codes | length }} 个恢复码，每个只能用一次，手机丢失时用它登录。现在就抄下或存进口令管理器——离开本页后不会再显示。</div>
+  </div>
+  <ul class="recovery-codes" aria-label="恢复码">
+    {% for code in recovery_codes %}<li>{{ code }}</li>{% endfor %}
+  </ul>
+  {% elif is_totp_enabled %}
+  <div class="setting-row">
+    <div class="setting-label"><span>状态</span></div>
+    <div class="setting-control"><span><span class="pk-badge" data-variant="success">已开启</span> 剩余恢复码 {{ remaining_recovery_codes }} 个</span></div>
+  </div>
+  <form method="post" action="/account/totp/disable" class="settings-form" id="totp-disable-form">
+    {{ csrf_field() }}
+    <div class="setting-row">
+      <div class="setting-label"><label for="totp_disable_current">当前口令</label></div>
+      <div class="setting-control">
+        <input class="pk-input" id="totp_disable_current" type="password" name="current_password" required maxlength="{{ form_limits.password }}" autocomplete="current-password">
+        {% if is_totp_required %}<p class="form-hint">管理角色关闭后需要立即重新绑定，可用于更换手机。</p>{% endif %}
+      </div>
+    </div>
+  </form>
+  <div class="settings-actions"><button type="submit" class="pk-btn" data-variant="outline" form="totp-disable-form">关闭二步验证</button></div>
+  {% elif totp_setup %}
+  <form method="post" action="/account/totp/enable" class="settings-form" id="totp-enable-form">
+    {{ csrf_field() }}
+    <div class="setting-row">
+      <div class="setting-label"><span>1. 添加到认证器</span></div>
+      <div class="setting-control">
+        <p class="form-hint">在认证器 App 里选择「手动输入密钥」，账号填 {{ account.username }}，密钥填下面这串；在手机上打开本页时也可以直接点链接添加。</p>
+        <code class="totp-seed">{{ totp_setup.seed }}</code>
+        <a class="totp-uri" href="{{ totp_setup.uri }}">在认证器中打开</a>
+      </div>
+    </div>
+    <div class="setting-row">
+      <div class="setting-label"><label for="code">2. 输入验证码</label></div>
+      <div class="setting-control"><input class="pk-input numeric setting-narrow" id="code" name="code" required maxlength="{{ form_limits.totp_code }}" autocomplete="one-time-code" inputmode="numeric"></div>
+    </div>
+  </form>
+  <div class="settings-actions"><button type="submit" class="pk-btn" form="totp-enable-form">{{ icon('shield') }} 开启二步验证</button></div>
+  {% endif %}
+</section>
+{% endif %}
+
+{% if tab == 'data' %}
+<section class="settings-group">
+  <header class="settings-group-head">
+    <h2 class="settings-group-title">导出数据</h2>
+    <p class="settings-group-hint">下载一个 JSON 文件，包含你的事务、反馈、群分级、画像与账号资料；不含任何密钥。</p>
+  </header>
+  <form method="post" action="/account/export" class="settings-actions">
+    {{ csrf_field() }}
+    <button type="submit" class="pk-btn" data-variant="outline">{{ icon('archive') }} 导出我的数据</button>
+  </form>
+</section>
+<section class="settings-group account-danger">
+  <header class="settings-group-head">
+    <h2 class="settings-group-title">注销账号</h2>
+    <p class="settings-group-hint">账号与全部数据（事务、群消息、画像、设置）会立即删除，不能恢复。建议先导出数据。</p>
+  </header>
+  {% if current_user.is_owner %}
+  <p class="settings-prose">owner 账号不能注销；如需交接，请先在管理后台把 owner 转让给他人。</p>
+  {% else %}
+  <form method="post" action="/account/delete" class="settings-form" id="delete-form">
+    {{ csrf_field() }}
+    <div class="setting-row">
+      <div class="setting-label"><label for="delete_current">当前口令</label></div>
+      <div class="setting-control"><input class="pk-input" id="delete_current" type="password" name="current_password" required maxlength="{{ form_limits.password }}" autocomplete="current-password"></div>
+    </div>
+    {% if is_totp_enabled %}
+    <div class="setting-row">
+      <div class="setting-label"><label for="delete_code">验证码</label></div>
+      <div class="setting-control"><input class="pk-input numeric setting-narrow" id="delete_code" name="code" required maxlength="{{ form_limits.totp_code }}" autocomplete="one-time-code"></div>
+    </div>
+    {% endif %}
+  </form>
+  <div class="settings-actions"><button type="submit" class="pk-btn" data-variant="destructive" form="delete-form">永久注销账号</button></div>
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}

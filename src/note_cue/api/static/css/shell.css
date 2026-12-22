@@ -79,6 +79,16 @@ button { font: inherit; }
   margin-top: auto; padding: 0 var(--space-1);
 }
 .sidebar-foot .status { flex-basis: 100%; }
+.sidebar-user {
+  display: flex; flex-basis: 100%; align-items: center; gap: var(--space-2); min-width: 0;
+  color: var(--foreground); font-size: var(--text-sm); font-weight: var(--font-weight-medium);
+}
+.sidebar-user:hover { color: var(--primary); }
+.sidebar-user-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* 站内公告条：页面顶部，最多 MAX_ACTIVE_ANNOUNCEMENTS 条；正文是纯文本，自动转义 */
+.announcement-bar { display: flex; flex-direction: column; gap: var(--space-2); margin-bottom: var(--space-4); }
+.announcement { background: var(--primary-soft); white-space: pre-line; }
 .sidebar-actions { display: flex; flex: 1; align-items: center; gap: 2px; }
 .sidebar-actions .density-switch { margin-right: auto; }
 .status { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--muted-foreground); font-size: var(--text-xs); }

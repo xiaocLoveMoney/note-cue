@@ -14,9 +14,10 @@ from note_cue.config import Settings
 from note_cue.consts.item_consts import ItemStatus, Urgency
 from note_cue.consts.time_consts import MILLIS_PER_DAY
 from note_cue.consts.web_consts import HomePage, UiLayout
-from note_cue.model.orm import Base, GroupInfo, NoticeItem
-from note_cue.service.settings_service import UiPreferences
+from note_cue.model.orm import GroupInfo, NoticeItem
+from note_cue.service.user_settings_service import UiPreferences
 from tests.fakes import ScriptedCompleter
+from tests.test_web import _login, ensure_owner
 
 GROUP_ID = 900000001
 CSRF_PATTERN = re.compile(r'name="csrf_token" value="([^"]+)"')
@@ -50,7 +51,7 @@ def _item(title: str, status: ItemStatus, now: int, **fields) -> NoticeItem:
 
 
 @pytest.fixture
-async def triage(tmp_path: Path):
+async def triage(tmp_path: Path, database_url: str, session_factory):
     """登录好、板式切到分诊的客户端，以及按标题索引的事务 id。口令与签名密钥运行时生成。"""
     login_word = secrets.token_urlsafe(LOGIN_WORD_BYTES)
     credentials = {
@@ -60,14 +61,13 @@ async def triage(tmp_path: Path):
     }
     settings = Settings(
         _env_file=None,
-        database_url=f"sqlite+aiosqlite:///{tmp_path / 'triage.db'}",
+        database_url=database_url,
         profile_path=tmp_path / "missing-profile.yaml",
         groups_path=tmp_path / "missing-groups.yaml",
         **credentials,
     )
-    context = build_context(settings, completer=ScriptedCompleter(["{}"]), notifiers=[])
-    async with context.engine.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
+    owner_id = await ensure_owner(session_factory, settings)
+    context = build_context(settings, completer=ScriptedCompleter(["{}"]), notifiers=[], operator_id=owner_id)
     now = now_millis()
     items = [
         _item("逾期的作业", ItemStatus.EXPIRED, now, category="deadline", deadline_at=now - PAST_DAYS * MILLIS_PER_DAY),
@@ -76,21 +76,31 @@ async def triage(tmp_path: Path):
         _item("已确认的考试", ItemStatus.CONFIRMED, now, category="exam", start_at=now + FAR_DAYS * MILLIS_PER_DAY),
         _item("已忽略的活动", ItemStatus.IGNORED, now),
     ]
+    for item in items:
+        item.user_id = owner_id
     async with context.session_factory() as session:
         session.add(
-            GroupInfo(group_id=GROUP_ID, name="虚构群", note="班级群", tier="full", gmt_create=now, gmt_modified=now)
+            GroupInfo(
+                user_id=owner_id,
+                group_id=GROUP_ID,
+                name="虚构群",
+                note="班级群",
+                tier="full",
+                gmt_create=now,
+                gmt_modified=now,
+            )
         )
         session.add_all(items)
         await session.commit()
         ids = {item.title: item.id for item in items}
-    await context.app_settings.update_ui_preferences(UiPreferences(UiLayout.TRIAGE, HomePage.TODAY))
+    await context.user_settings.update_ui_preferences(owner_id, UiPreferences(UiLayout.TRIAGE, HomePage.TODAY))
     transport = httpx.ASGITransport(app=create_app(context))
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
-        token = CSRF_PATTERN.search((await client.get("/login")).text).group(1)
-        response = await client.post("/login", data={"csrf_token": token, "password": login_word})
-        assert response.status_code == 303
-        yield client, ids
-    await context.close()
+    try:
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            await _login(client)
+            yield client, ids
+    finally:
+        await context.close()
 
 
 def _rows(page: str) -> list[tuple[str, bool]]:

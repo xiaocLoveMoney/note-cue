@@ -2,6 +2,9 @@
 平板、手机类型经 LLBot 完成账号密码登录、滑块与新设备验证。
 
 QQ 密码只经过 ``/qq/password-login`` 这一次请求：不入库、不记日志、不回填表单、不进跳转地址。
+
+第一期只有初始 owner（部署者本人，见 ``AppContext.operator_id``）能接 QQ：``/qq*`` 的操作与轮询接口都挂
+``require_qq_access``，其他用户（含转让后的新 owner）一律 403。
 """
 
 import logging
@@ -13,7 +16,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 
 from note_cue.api.deps import get_context
 from note_cue.api.render import CsrfField, redirect
-from note_cue.api.security import require_login, verify_csrf
+from note_cue.api.security import CurrentUser, CurrentUserDep, PermissionDeniedError, require_login, verify_csrf
 from note_cue.app_context import AppContext
 from note_cue.consts.llbot_consts import QqLoginStage
 from note_cue.consts.qq_device_consts import (
@@ -55,7 +58,28 @@ from note_cue.service.qq_password_login_service import (
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(dependencies=[Depends(require_login)])
+QQ_OWNER_ONLY_REASON = "qq access belongs to the initial owner in phase one"
+"""拒绝其他用户访问 QQ 接入时 ``PermissionDeniedError`` 的说明（只进异常，不展示给用户）。"""
+
+
+def is_qq_operator(request: Request, user: CurrentUser) -> bool:
+    """当前用户是否第一期 QQ 接入的归属者：初始 owner（部署者本人），不随 owner 转让变化。"""
+    operator_id = get_context(request).operator_id
+    return operator_id is not None and user.id == operator_id
+
+
+async def require_qq_access(request: Request, user: CurrentUserDep) -> CurrentUser:
+    """依赖：只有初始 owner 能使用 QQ 接入的操作与轮询接口（第一期规则），其他用户 403。
+
+    Raises:
+        PermissionDeniedError: 当前用户不是初始 owner（含转让后的新 owner）。
+    """
+    if not is_qq_operator(request, user):
+        raise PermissionDeniedError(QQ_OWNER_ONLY_REASON)
+    return user
+
+
+router = APIRouter(dependencies=[Depends(require_login), Depends(require_qq_access)])
 
 REFUSAL_NOTICES = {
     DeviceChangeRefusal.STATE_UNKNOWN: QqDeviceNotice.LLBOT_FAILED,

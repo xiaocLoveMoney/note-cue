@@ -1,4 +1,7 @@
-"""notice_item / item_source 表数据访问。"""
+"""notice_item / item_source 表数据访问（按用户隔离）。
+
+``item_source`` 不带 ``user_id``：写入时校验事务与来源消息都属于同一个用户，读取时经 ``notice_item.user_id`` 过滤。
+"""
 
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -10,12 +13,13 @@ from sqlalchemy.orm import selectinload
 from note_cue.consts.item_consts import ACTIVE_STATUSES, ItemStatus
 from note_cue.consts.message_consts import PrefilterResult
 from note_cue.consts.web_consts import ItemSortField
+from note_cue.dao.dialect import least
 from note_cue.dao.errors import wrap_dao_errors
 from note_cue.model.orm import Feedback, ItemSource, NoticeItem, RawMessage
 
 SORT_COLUMNS = {
     ItemSortField.CREATED: (NoticeItem.gmt_create.desc(),),
-    # SQLite 升序时 NULL 在前：按时间排序时先按「是否没有时间」排，无时间的放最后
+    # 两种库对 NULL 的默认次序不同：按时间排序时先按「是否没有时间」排，无时间的放最后
     ItemSortField.START: (NoticeItem.start_at.is_(None), NoticeItem.start_at.asc()),
     ItemSortField.DEADLINE: (NoticeItem.deadline_at.is_(None), NoticeItem.deadline_at.asc()),
 }
@@ -33,56 +37,95 @@ class ItemQuery:
     page_size: int
 
 
+def _owned(user_id: int) -> ColumnElement[bool]:
+    return NoticeItem.user_id == user_id
+
+
 @wrap_dao_errors
 async def insert_item(session: AsyncSession, item: NoticeItem) -> NoticeItem:
-    """新增事务并刷新出 id（调用方负责提交）。"""
+    """新增事务并刷新出 id（调用方负责提交）。调用方构造对象时必须填 ``user_id``。"""
     session.add(item)
     await session.flush()
     return item
 
 
 @wrap_dao_errors
-async def add_sources(session: AsyncSession, item_id: int, raw_message_ids: Sequence[int], now: int) -> None:
-    """关联来源消息；已关联的跳过。"""
-    statement = select(ItemSource.raw_message_id).where(ItemSource.item_id == item_id)
-    existing = set(await session.scalars(statement))
-    for raw_message_id in dict.fromkeys(raw_message_ids):
-        if raw_message_id not in existing:
+async def add_sources(
+    session: AsyncSession, user_id: int, item_id: int, raw_message_ids: Sequence[int], now: int
+) -> int:
+    """关联来源消息；已关联的跳过。事务不属于该用户时什么也不做，别人的消息 id 一律忽略。
+
+    Returns:
+        新关联的条数。
+    """
+    if await session.scalar(select(NoticeItem.id).where(_owned(user_id), NoticeItem.id == item_id)) is None:
+        return 0
+    wanted = list(dict.fromkeys(raw_message_ids))
+    if not wanted:
+        return 0
+    owned_messages = set(
+        await session.scalars(select(RawMessage.id).where(RawMessage.user_id == user_id, RawMessage.id.in_(wanted)))
+    )
+    existing = set(await session.scalars(select(ItemSource.raw_message_id).where(ItemSource.item_id == item_id)))
+    added = 0
+    for raw_message_id in wanted:
+        if raw_message_id in owned_messages and raw_message_id not in existing:
             session.add(ItemSource(item_id=item_id, raw_message_id=raw_message_id, gmt_create=now))
+            added += 1
+    return added
 
 
 @wrap_dao_errors
-async def get_item(session: AsyncSession, item_id: int) -> NoticeItem | None:
-    """按 id 查询事务。"""
-    return await session.get(NoticeItem, item_id)
+async def get_item(session: AsyncSession, user_id: int, item_id: int) -> NoticeItem | None:
+    """按 id 查询该用户的事务；不存在或不是该用户的都返回 None。"""
+    return await session.scalar(select(NoticeItem).where(_owned(user_id), NoticeItem.id == item_id))
 
 
 @wrap_dao_errors
-async def get_item_with_sources(session: AsyncSession, item_id: int) -> NoticeItem | None:
-    """按 id 查询事务，并加载来源消息。"""
+async def lock_item(session: AsyncSession, user_id: int, item_id: int) -> bool:
+    """在当前事务里锁住该用户的一条事务（``SELECT ... FOR UPDATE``），直到提交或回滚。
+
+    「先判断状态有没有变、再写」的操作（反馈）先调它：PostgreSQL 默认读已提交，带子查询的条件 UPDATE
+    在等行锁之后只重新检查目标行本身，子查询仍按语句开始时的快照，看不到对方刚提交的反馈，并发的相同反馈
+    会各写一条；先拿到行锁再执行 UPDATE，语句的快照就包含了对方已提交的内容。SQLite 不支持也不需要
+    ``FOR UPDATE``（写事务本身串行），SQLAlchemy 在 SQLite 上不渲染它。
+
+    Returns:
+        是否锁到了；False 表示事务不存在或不是该用户的。
+    """
+    statement = select(NoticeItem.id).where(_owned(user_id), NoticeItem.id == item_id).with_for_update()
+    return await session.scalar(statement) is not None
+
+
+@wrap_dao_errors
+async def get_item_with_sources(session: AsyncSession, user_id: int, item_id: int) -> NoticeItem | None:
+    """按 id 查询该用户的事务，并加载来源消息。"""
     statement = (
         select(NoticeItem)
-        .where(NoticeItem.id == item_id)
+        .where(_owned(user_id), NoticeItem.id == item_id)
         .options(selectinload(NoticeItem.sources).selectinload(ItemSource.raw_message))
     )
     return await session.scalar(statement)
 
 
 @wrap_dao_errors
-async def get_latest_item_id(session: AsyncSession) -> int | None:
-    """最新创建的事务 id，没有事务时为 None。"""
-    return await session.scalar(select(NoticeItem.id).order_by(NoticeItem.id.desc()).limit(1))
+async def get_latest_item_id(session: AsyncSession, user_id: int) -> int | None:
+    """该用户最新创建的事务 id，没有事务时为 None。"""
+    return await session.scalar(select(NoticeItem.id).where(_owned(user_id)).order_by(NoticeItem.id.desc()).limit(1))
 
 
 @wrap_dao_errors
-async def list_by_fingerprint(session: AsyncSession, fingerprint: str, created_after: int) -> list[NoticeItem]:
-    """按文本指纹列出近期的事务，按创建先后排序。
+async def list_by_fingerprint(
+    session: AsyncSession, user_id: int, fingerprint: str, created_after: int
+) -> list[NoticeItem]:
+    """按文本指纹列出该用户近期的事务，按创建先后排序。
 
     包括已忽略的（抑制重复推送），不包括已过期的：每周重复的同一句通知应当是新事务。
     """
     statement = (
         select(NoticeItem)
         .where(
+            _owned(user_id),
             NoticeItem.fingerprint == fingerprint,
             NoticeItem.status != ItemStatus.EXPIRED,
             NoticeItem.gmt_create >= created_after,
@@ -93,40 +136,47 @@ async def list_by_fingerprint(session: AsyncSession, fingerprint: str, created_a
 
 
 @wrap_dao_errors
-async def get_first_source_sent_at(session: AsyncSession, item_id: int) -> int | None:
-    """事务最早一条来源消息的发出时间；没有来源时为 None。"""
+async def get_first_source_sent_at(session: AsyncSession, user_id: int, item_id: int) -> int | None:
+    """该用户某事务最早一条来源消息的发出时间；没有来源时为 None。"""
     statement = (
         select(func.min(RawMessage.sent_at))
         .join(ItemSource, ItemSource.raw_message_id == RawMessage.id)
-        .where(ItemSource.item_id == item_id)
+        .where(ItemSource.item_id == item_id, RawMessage.user_id == user_id)
     )
     return await session.scalar(statement)
 
 
-def _active_items_from_group_messages(group_id: int) -> Select[tuple[NoticeItem]]:
+def _active_items_from_group_messages(user_id: int, group_id: int) -> Select[tuple[NoticeItem]]:
     return (
         select(NoticeItem)
         .join(ItemSource, ItemSource.item_id == NoticeItem.id)
         .join(RawMessage, RawMessage.id == ItemSource.raw_message_id)
-        .where(NoticeItem.status.in_(ACTIVE_STATUSES), RawMessage.group_id == group_id)
+        .where(
+            _owned(user_id),
+            RawMessage.user_id == user_id,
+            NoticeItem.status.in_(ACTIVE_STATUSES),
+            RawMessage.group_id == group_id,
+        )
         .order_by(NoticeItem.id.desc())
         .limit(1)
     )
 
 
 @wrap_dao_errors
-async def find_active_by_source_message(session: AsyncSession, group_id: int, message_id: str) -> NoticeItem | None:
-    """来源里包含某条群消息的最新活跃事务。"""
-    statement = _active_items_from_group_messages(group_id).where(RawMessage.message_id == message_id)
+async def find_active_by_source_message(
+    session: AsyncSession, user_id: int, group_id: int, message_id: str
+) -> NoticeItem | None:
+    """来源里包含该用户某条群消息的最新活跃事务。"""
+    statement = _active_items_from_group_messages(user_id, group_id).where(RawMessage.message_id == message_id)
     return await session.scalar(statement)
 
 
 @wrap_dao_errors
 async def find_active_by_notice_sender(
-    session: AsyncSession, group_id: int, sender_id: int, created_after: int
+    session: AsyncSession, user_id: int, group_id: int, sender_id: int, created_after: int
 ) -> NoticeItem | None:
-    """某人在某群发的通知（直通消息）所生成的最新活跃事务。"""
-    statement = _active_items_from_group_messages(group_id).where(
+    """某人在某群发的通知（直通消息）所生成的、该用户的最新活跃事务。"""
+    statement = _active_items_from_group_messages(user_id, group_id).where(
         RawMessage.sender_id == sender_id,
         RawMessage.is_announcement.is_(False),
         RawMessage.prefilter_result == PrefilterResult.DIRECT,
@@ -136,27 +186,31 @@ async def find_active_by_notice_sender(
 
 
 @wrap_dao_errors
-async def list_merge_candidates(session: AsyncSession, created_after: int) -> list[NoticeItem]:
-    """列出可能与新候选合并的活跃事务。"""
-    statement = select(NoticeItem).where(NoticeItem.status.in_(ACTIVE_STATUSES), NoticeItem.gmt_create >= created_after)
+async def list_merge_candidates(session: AsyncSession, user_id: int, created_after: int) -> list[NoticeItem]:
+    """列出该用户可能与新候选合并的活跃事务。"""
+    statement = (
+        select(NoticeItem)
+        .where(_owned(user_id), NoticeItem.status.in_(ACTIVE_STATUSES), NoticeItem.gmt_create >= created_after)
+        .order_by(NoticeItem.id)
+    )
     return list(await session.scalars(statement))
 
 
-def _filtered(query: ItemQuery) -> Select[tuple[NoticeItem]]:
-    statement = select(NoticeItem)
+def _filtered(user_id: int, query: ItemQuery) -> Select[tuple[NoticeItem]]:
+    statement = select(NoticeItem).where(_owned(user_id))
     if query.statuses:
         statement = statement.where(NoticeItem.status.in_(query.statuses))
     return statement
 
 
 @wrap_dao_errors
-async def list_page(session: AsyncSession, query: ItemQuery) -> tuple[list[NoticeItem], int]:
-    """分页查询事务。
+async def list_page(session: AsyncSession, user_id: int, query: ItemQuery) -> tuple[list[NoticeItem], int]:
+    """分页查询该用户的事务。
 
     Returns:
         (当前页事务, 符合条件的总数)。
     """
-    base = _filtered(query)
+    base = _filtered(user_id, query)
     total = int(await session.scalar(select(func.count()).select_from(base.subquery())) or 0)
     statement = (
         base.order_by(*SORT_COLUMNS[query.sort], NoticeItem.id.desc())
@@ -167,9 +221,10 @@ async def list_page(session: AsyncSession, query: ItemQuery) -> tuple[list[Notic
 
 
 @wrap_dao_errors
-async def count_by_status(session: AsyncSession) -> dict[str, int]:
-    """各状态事务数量。"""
-    rows = await session.execute(select(NoticeItem.status, func.count()).group_by(NoticeItem.status))
+async def count_by_status(session: AsyncSession, user_id: int) -> dict[str, int]:
+    """该用户各状态事务数量。"""
+    statement = select(NoticeItem.status, func.count()).where(_owned(user_id)).group_by(NoticeItem.status)
+    rows = await session.execute(statement)
     return {status: count for status, count in rows}
 
 
@@ -185,8 +240,8 @@ def _all_times_before(cutoff: int) -> ColumnElement[bool]:
 
 
 @wrap_dao_errors
-async def expire_due(session: AsyncSession, now: int) -> int:
-    """把时间已全部过去的活跃事务标记为已过期（调用方负责提交）。
+async def expire_due(session: AsyncSession, user_id: int, now: int) -> int:
+    """把该用户时间已全部过去的活跃事务标记为已过期（调用方负责提交）。
 
     用一条带条件的 UPDATE 完成判断与写入：写入时才看状态，不会把刚被人工忽略或确认的事务覆盖回去。
 
@@ -195,7 +250,7 @@ async def expire_due(session: AsyncSession, now: int) -> int:
     """
     statement = (
         update(NoticeItem)
-        .where(_all_times_before(now))
+        .where(_owned(user_id), _all_times_before(now))
         .values(status=ItemStatus.EXPIRED, gmt_modified=now)
         .execution_options(synchronize_session=False)
     )
@@ -204,19 +259,19 @@ async def expire_due(session: AsyncSession, now: int) -> int:
 
 
 def _has_feedback() -> ColumnElement[bool]:
-    return exists().where(Feedback.item_id == NoticeItem.id)
+    return exists().where(Feedback.item_id == NoticeItem.id, Feedback.user_id == NoticeItem.user_id)
 
 
 @wrap_dao_errors
-async def mark_relevance(session: AsyncSession, item_id: int, *, is_relevant: bool, now: int) -> bool:
-    """按人工判断更新事务状态（调用方负责提交）。
+async def mark_relevance(session: AsyncSession, user_id: int, item_id: int, *, is_relevant: bool, now: int) -> bool:
+    """按人工判断更新该用户事务的状态（调用方负责提交）。
 
     相关：已过期的保持已过期（只记相关性），其余变为已确认；无关：变为已忽略。
     状态与相关性已经是目标值、且已经有过反馈时不更新。判断与写入在同一条 UPDATE 里完成，
     并发提交时以最后写入的为准。
 
     Returns:
-        是否更新了；False 表示事务不存在或状态没有变化。
+        是否更新了；False 表示事务不存在、不是该用户的，或状态没有变化。
     """
     if is_relevant:
         new_status = case(
@@ -230,7 +285,7 @@ async def mark_relevance(session: AsyncSession, item_id: int, *, is_relevant: bo
     is_unchanged = and_(is_target_status, NoticeItem.is_relevant.is_(is_relevant), _has_feedback())
     statement = (
         update(NoticeItem)
-        .where(NoticeItem.id == item_id, ~is_unchanged)
+        .where(_owned(user_id), NoticeItem.id == item_id, ~is_unchanged)
         .values(status=new_status, is_relevant=is_relevant, gmt_modified=now)
         .execution_options(synchronize_session=False)
     )
@@ -241,6 +296,7 @@ async def mark_relevance(session: AsyncSession, item_id: int, *, is_relevant: bo
 @wrap_dao_errors
 async def apply_correction(
     session: AsyncSession,
+    user_id: int,
     item_id: int,
     *,
     title: str,
@@ -255,11 +311,11 @@ async def apply_correction(
     一条 UPDATE 写全部字段，并发纠正时以最后写入的为准。
 
     Returns:
-        是否更新了；False 表示事务不存在。
+        是否更新了；False 表示事务不存在或不是该用户的。
     """
     statement = (
         update(NoticeItem)
-        .where(NoticeItem.id == item_id)
+        .where(_owned(user_id), NoticeItem.id == item_id)
         .values(
             status=ItemStatus.CONFIRMED,
             is_relevant=True,
@@ -277,20 +333,26 @@ async def apply_correction(
 
 
 @wrap_dao_errors
-async def list_due_soon(session: AsyncSession, now: int, until: int) -> list[NoticeItem]:
-    """列出开始或截止时间落在 [now, until) 内的活跃相关事务。"""
+async def list_due_soon(session: AsyncSession, user_id: int, now: int, until: int) -> list[NoticeItem]:
+    """列出该用户开始或截止时间落在 [now, until) 内的活跃相关事务。"""
     in_window_start = NoticeItem.start_at.between(now, until - 1)
     in_window_deadline = NoticeItem.deadline_at.between(now, until - 1)
-    statement = select(NoticeItem).where(
-        NoticeItem.status.in_(ACTIVE_STATUSES),
-        NoticeItem.is_relevant.is_(True),
-        or_(in_window_start, in_window_deadline),
+    statement = (
+        select(NoticeItem)
+        .where(
+            _owned(user_id),
+            NoticeItem.status.in_(ACTIVE_STATUSES),
+            NoticeItem.is_relevant.is_(True),
+            or_(in_window_start, in_window_deadline),
+        )
+        .order_by(NoticeItem.id)
     )
     return list(await session.scalars(statement))
 
 
-def _created_between_where(start: int, end: int, urgencies: Sequence[str]) -> list[ColumnElement[bool]]:
+def _created_between_where(user_id: int, start: int, end: int, urgencies: Sequence[str]) -> list[ColumnElement[bool]]:
     return [
+        _owned(user_id),
         NoticeItem.status.in_(ACTIVE_STATUSES),
         NoticeItem.urgency.in_(urgencies),
         NoticeItem.gmt_create.between(start, end - 1),
@@ -299,12 +361,12 @@ def _created_between_where(start: int, end: int, urgencies: Sequence[str]) -> li
 
 @wrap_dao_errors
 async def list_latest_created_between(
-    session: AsyncSession, start: int, end: int, urgencies: Sequence[str], limit: int
+    session: AsyncSession, user_id: int, start: int, end: int, urgencies: Sequence[str], limit: int
 ) -> list[NoticeItem]:
-    """某时间段内创建、指定紧急度的活跃事务中最新的 ``limit`` 条，按创建时间升序返回（每日摘要用）。"""
+    """该用户某时间段内创建、指定紧急度的活跃事务中最新的 ``limit`` 条，按创建时间升序返回（每日摘要用）。"""
     statement = (
         select(NoticeItem)
-        .where(*_created_between_where(start, end, urgencies))
+        .where(*_created_between_where(user_id, start, end, urgencies))
         .order_by(NoticeItem.gmt_create.desc(), NoticeItem.id.desc())
         .limit(limit)
     )
@@ -312,21 +374,27 @@ async def list_latest_created_between(
 
 
 @wrap_dao_errors
-async def count_created_between(session: AsyncSession, start: int, end: int, urgencies: Sequence[str]) -> int:
-    """某时间段内创建、指定紧急度的活跃事务总数（每日摘要用）。"""
-    statement = select(func.count()).select_from(NoticeItem).where(*_created_between_where(start, end, urgencies))
+async def count_created_between(
+    session: AsyncSession, user_id: int, start: int, end: int, urgencies: Sequence[str]
+) -> int:
+    """该用户某时间段内创建、指定紧急度的活跃事务总数（每日摘要用）。"""
+    statement = (
+        select(func.count()).select_from(NoticeItem).where(*_created_between_where(user_id, start, end, urgencies))
+    )
     return int(await session.scalar(statement) or 0)
 
 
 @wrap_dao_errors
-async def list_calendar_items(session: AsyncSession, min_confidence: float) -> list[NoticeItem]:
-    """列出可进日历的事务，条件见 ``calendar_export_condition``。"""
-    statement = select(NoticeItem).where(calendar_export_condition(min_confidence))
+async def list_calendar_items(session: AsyncSession, user_id: int, min_confidence: float) -> list[NoticeItem]:
+    """列出该用户可进日历的事务，条件见 ``calendar_export_condition``。"""
+    statement = (
+        select(NoticeItem).where(_owned(user_id), calendar_export_condition(min_confidence)).order_by(NoticeItem.id)
+    )
     return list(await session.scalars(statement))
 
 
 def calendar_export_condition(min_confidence: float) -> ColumnElement[bool]:
-    """可进 ICS 日历的条件：已确认，或待确认且相关、置信度达标；必须带时间。
+    """可进 ICS 日历的条件：已确认，或待确认且相关、置信度达标；必须带时间。不含用户条件，调用方另加。
 
     ICS 导出与详情页「日历」卡片共用这一个条件，两边的口径不会分叉。
     """
@@ -340,22 +408,25 @@ def calendar_export_condition(min_confidence: float) -> ColumnElement[bool]:
 
 
 @wrap_dao_errors
-async def is_calendar_item(session: AsyncSession, item_id: int, min_confidence: float) -> bool:
-    """某条事务是否会出现在 ICS 日历里（与 ``list_calendar_items`` 同一条件）。"""
-    statement = select(NoticeItem.id).where(NoticeItem.id == item_id, calendar_export_condition(min_confidence))
+async def is_calendar_item(session: AsyncSession, user_id: int, item_id: int, min_confidence: float) -> bool:
+    """该用户某条事务是否会出现在 ICS 日历里（与 ``list_calendar_items`` 同一条件）。"""
+    statement = select(NoticeItem.id).where(
+        _owned(user_id), NoticeItem.id == item_id, calendar_export_condition(min_confidence)
+    )
     return await session.scalar(statement) is not None
 
 
-def _active_where(statuses: Sequence[str], urgency: str | None) -> list[ColumnElement[bool]]:
-    conditions = [NoticeItem.status.in_(statuses)]
+def _active_where(user_id: int, statuses: Sequence[str], urgency: str | None) -> list[ColumnElement[bool]]:
+    conditions = [_owned(user_id), NoticeItem.status.in_(statuses)]
     if urgency is not None:
         conditions.append(NoticeItem.urgency == urgency)
     return conditions
 
 
-def _earliest_time() -> ColumnElement[int]:
-    """开始与截止里较早的那个（只有一个时取那一个，都没有为 NULL）。SQLite 的两参 min 遇 NULL 得 NULL，先各自补齐。"""
-    return func.min(
+def _earliest_time(session: AsyncSession) -> ColumnElement[int]:
+    """开始与截止里较早的那个（只有一个时取那一个，都没有为 NULL）。两种库遇 NULL 行为不同，先各自补齐。"""
+    return least(
+        session,
         func.coalesce(NoticeItem.start_at, NoticeItem.deadline_at),
         func.coalesce(NoticeItem.deadline_at, NoticeItem.start_at),
     )
@@ -364,21 +435,22 @@ def _earliest_time() -> ColumnElement[int]:
 @wrap_dao_errors
 async def list_active(
     session: AsyncSession,
+    user_id: int,
     limit: int,
     *,
     statuses: Sequence[str] = ACTIVE_STATUSES,
     urgency: str | None = None,
 ) -> list[NoticeItem]:
-    """列出活跃事务，按时间紧迫度取前 ``limit`` 条：时间早的在前，没有时间的最后，同序时新的在前。
+    """列出该用户的活跃事务，按时间紧迫度取前 ``limit`` 条：时间早的在前，没有时间的最后，同序时新的在前。
 
     Args:
         statuses: 只看这些状态，缺省为活跃（待确认、已确认）。
         urgency: 只看某个紧急度；None 表示不限。
     """
-    earliest = _earliest_time()
+    earliest = _earliest_time(session)
     statement = (
         select(NoticeItem)
-        .where(*_active_where(statuses, urgency))
+        .where(*_active_where(user_id, statuses, urgency))
         .order_by(earliest.is_(None), earliest, NoticeItem.id.desc())
         .limit(limit)
     )
@@ -387,16 +459,16 @@ async def list_active(
 
 @wrap_dao_errors
 async def count_active(
-    session: AsyncSession, *, statuses: Sequence[str] = ACTIVE_STATUSES, urgency: str | None = None
+    session: AsyncSession, user_id: int, *, statuses: Sequence[str] = ACTIVE_STATUSES, urgency: str | None = None
 ) -> int:
-    """活跃事务总数，条件同 ``list_active``（不受条数上限影响）。"""
-    statement = select(func.count()).select_from(NoticeItem).where(*_active_where(statuses, urgency))
+    """该用户的活跃事务总数，条件同 ``list_active``（不受条数上限影响）。"""
+    statement = select(func.count()).select_from(NoticeItem).where(*_active_where(user_id, statuses, urgency))
     return int(await session.scalar(statement) or 0)
 
 
 @wrap_dao_errors
-async def count_due_by(session: AsyncSession, now: int, until: int) -> int:
-    """锚点不晚于 ``until`` 的活跃事务数：还有时间落在 [now, until) 内，或时间已全部过去。
+async def count_due_by(session: AsyncSession, user_id: int, now: int, until: int) -> int:
+    """该用户锚点不晚于 ``until`` 的活跃事务数：还有时间落在 [now, until) 内，或时间已全部过去。
 
     与看板「今天」页里归入「已逾期」「今天」两个分组的活跃事务同口径（``until`` 取明天零点）。
     """
@@ -407,13 +479,18 @@ async def count_due_by(session: AsyncSession, now: int, until: int) -> int:
     statement = (
         select(func.count())
         .select_from(NoticeItem)
-        .where(or_(is_upcoming_soon, _all_times_before(now)), NoticeItem.status.in_(ACTIVE_STATUSES))
+        .where(
+            _owned(user_id),
+            or_(is_upcoming_soon, _all_times_before(now)),
+            NoticeItem.status.in_(ACTIVE_STATUSES),
+        )
     )
     return int(await session.scalar(statement) or 0)
 
 
-def _expired_unhandled_where(time_after: int, urgency: str | None) -> list[ColumnElement[bool]]:
+def _expired_unhandled_where(user_id: int, time_after: int, urgency: str | None) -> list[ColumnElement[bool]]:
     conditions = [
+        _owned(user_id),
         NoticeItem.status == ItemStatus.EXPIRED,
         or_(NoticeItem.start_at >= time_after, NoticeItem.deadline_at >= time_after),
         ~_has_feedback(),
@@ -425,9 +502,9 @@ def _expired_unhandled_where(time_after: int, urgency: str | None) -> list[Colum
 
 @wrap_dao_errors
 async def list_recent_expired_unhandled(
-    session: AsyncSession, time_after: int, limit: int, *, urgency: str | None = None
+    session: AsyncSession, user_id: int, time_after: int, limit: int, *, urgency: str | None = None
 ) -> list[NoticeItem]:
-    """列出自动过期、且从未收到过人工反馈的事务：开始或截止时间不早于 ``time_after``。
+    """列出该用户自动过期、且从未收到过人工反馈的事务：开始或截止时间不早于 ``time_after``。
 
     这些是「时间到了但你一直没处理」的事务，看板把它们显示为已逾期。
 
@@ -436,7 +513,7 @@ async def list_recent_expired_unhandled(
     """
     statement = (
         select(NoticeItem)
-        .where(*_expired_unhandled_where(time_after, urgency))
+        .where(*_expired_unhandled_where(user_id, time_after, urgency))
         .order_by(NoticeItem.id.desc())
         .limit(limit)
     )
@@ -444,26 +521,34 @@ async def list_recent_expired_unhandled(
 
 
 @wrap_dao_errors
-async def count_recent_expired_unhandled(session: AsyncSession, time_after: int, *, urgency: str | None = None) -> int:
+async def count_recent_expired_unhandled(
+    session: AsyncSession, user_id: int, time_after: int, *, urgency: str | None = None
+) -> int:
     """``list_recent_expired_unhandled`` 同口径的总数（不受条数上限影响）。"""
-    statement = select(func.count()).select_from(NoticeItem).where(*_expired_unhandled_where(time_after, urgency))
+    statement = (
+        select(func.count()).select_from(NoticeItem).where(*_expired_unhandled_where(user_id, time_after, urgency))
+    )
     return int(await session.scalar(statement) or 0)
 
 
 @wrap_dao_errors
-async def search_page(session: AsyncSession, keyword: str, page: int, page_size: int) -> tuple[list[NoticeItem], int]:
-    """按标题或摘要包含关键词分页搜索，新的在前。
+async def search_page(
+    session: AsyncSession, user_id: int, keyword: str, page: int, page_size: int
+) -> tuple[list[NoticeItem], int]:
+    """按标题或摘要包含关键词（不区分大小写）分页搜索该用户的事务，新的在前。
 
-    关键词作为绑定参数传入，其中的 ``%`` ``_`` 由 SQLAlchemy 转义，只按字面匹配。
+    关键词作为绑定参数传入，其中的 ``%`` ``_`` 由 SQLAlchemy 转义，只按字面匹配；两边都转小写后比较，
+    不依赖 SQLite ``LIKE`` 默认不区分大小写的行为。
 
     Returns:
         (当前页事务, 符合条件的总数)。
     """
+    lowered = keyword.lower()
     matched = or_(
-        NoticeItem.title.contains(keyword, autoescape=True),
-        NoticeItem.summary.contains(keyword, autoescape=True),
+        func.lower(NoticeItem.title).contains(lowered, autoescape=True),
+        func.lower(NoticeItem.summary).contains(lowered, autoescape=True),
     )
-    base = select(NoticeItem).where(matched)
+    base = select(NoticeItem).where(_owned(user_id), matched)
     total = int(await session.scalar(select(func.count()).select_from(base.subquery())) or 0)
     statement = base.order_by(NoticeItem.id.desc()).offset((page - 1) * page_size).limit(page_size)
     return list(await session.scalars(statement)), total
@@ -471,9 +556,9 @@ async def search_page(session: AsyncSession, keyword: str, page: int, page_size:
 
 @wrap_dao_errors
 async def list_timed_between(
-    session: AsyncSession, range_start: int, range_end: int, statuses: Sequence[str], limit: int
+    session: AsyncSession, user_id: int, range_start: int, range_end: int, statuses: Sequence[str], limit: int
 ) -> list[NoticeItem]:
-    """列出开始、截止或改期前的原定时间落在 [range_start, range_end) 内的事务（日历页用）。"""
+    """列出该用户开始、截止或改期前的原定时间落在 [range_start, range_end) 内的事务（日历页用）。"""
     last = range_end - 1
     in_range = or_(
         NoticeItem.start_at.between(range_start, last),
@@ -481,12 +566,25 @@ async def list_timed_between(
         NoticeItem.previous_start_at.between(range_start, last),
         NoticeItem.previous_deadline_at.between(range_start, last),
     )
-    statement = select(NoticeItem).where(NoticeItem.status.in_(statuses), in_range).order_by(NoticeItem.id).limit(limit)
+    statement = (
+        select(NoticeItem)
+        .where(_owned(user_id), NoticeItem.status.in_(statuses), in_range)
+        .order_by(NoticeItem.id)
+        .limit(limit)
+    )
     return list(await session.scalars(statement))
 
 
 @wrap_dao_errors
-async def count_by_group(session: AsyncSession) -> dict[int, int]:
-    """每个群整理出的事务数（按事务的首个来源群计）。"""
-    rows = await session.execute(select(NoticeItem.group_id, func.count()).group_by(NoticeItem.group_id))
+async def count_by_group(session: AsyncSession, user_id: int) -> dict[int, int]:
+    """该用户每个群整理出的事务数（按事务的首个来源群计）。"""
+    statement = select(NoticeItem.group_id, func.count()).where(_owned(user_id)).group_by(NoticeItem.group_id)
+    rows = await session.execute(statement)
     return {group_id: count for group_id, count in rows}
+
+
+@wrap_dao_errors
+async def list_all_for_export(session: AsyncSession, user_id: int, limit: int) -> list[NoticeItem]:
+    """该用户的全部事务（导出用），按 id 升序，最多 ``limit`` 条。"""
+    statement = select(NoticeItem).where(_owned(user_id)).order_by(NoticeItem.id).limit(limit)
+    return list(await session.scalars(statement))

@@ -1,0 +1,16 @@
+# note-cue 公网入口：由 deploy/compose.public.yaml 挂进 Caddy 容器。
+#
+# - 站点地址取环境变量 NOTE_CUE_DOMAIN（必须是已解析到本机、国内服务器还须已备案的域名），Caddy 自动申请并续期证书，
+#   80 端口的请求自动跳转到 HTTPS；证书与 ACME 账户数据在 /data（挂到 ./data/caddy/data）。
+# - 只反代 note-cue 看板（app:8000）。LLBot（3080 / 3001）与 PostgreSQL 不经过这里，继续只在本机或 compose 网络内可达。
+# - 来源地址：reverse_proxy 默认会设置 X-Forwarded-For / X-Forwarded-Proto / X-Forwarded-Host。全局没有配置
+#   trusted_proxies，客户端自己带来的这几个头一律丢弃、改写为真实连接地址，伪造不进后端。
+#   应用侧只信任来自 Caddy 固定地址的这些头（见 compose.public.yaml 的 FORWARDED_ALLOW_IPS）。
+# - 不开访问日志：日历订阅地址里带 token，访问日志会把它写进磁盘。
+# - 证书联系邮箱可选：需要到期提醒时在文件开头加一个全局块 `{ email 你的邮箱 }`。
+# - 改完本文件后重启 Caddy 容器生效（单文件挂载：编辑器整文件替换后，容器里看到的仍是旧文件）。
+
+{$NOTE_CUE_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy app:8000
+}

@@ -1,0 +1,22 @@
+{# 认证流程的结果提示页（注册成功、邮箱验证结果、链接失效）。变量：title、message、kind（success / warning / destructive）、
+   retry_href（可选：重置链接失效时指向找回口令页）。 #}
+{% extends "base.html" %}
+{% block title %}{{ title }} · note-cue{% endblock %}
+{% block styles %}<link rel="stylesheet" href="/static/css/auth.css">{% endblock %}
+{% block content %}
+<section class="auth-card">
+  <div class="auth-brand"><span class="brand-mark">N</span><span class="brand-name">note-cue</span></div>
+  <div class="pk-alert" data-variant="{{ kind }}" role="{{ 'alert' if kind == 'destructive' else 'status' }}">
+    <div class="pk-alert-title">{{ title }}</div>
+    <div class="pk-alert-description">{{ message }}</div>
+  </div>
+  {% if current_user %}
+  <a class="pk-btn auth-submit" href="/account">回到账号页</a>
+  {% else %}
+  <a class="pk-btn auth-submit" href="/login">去登录</a>
+  {% endif %}
+  {% if retry_href %}
+  <div class="auth-links"><a href="{{ retry_href }}">重新找回口令</a></div>
+  {% endif %}
+</section>
+{% endblock %}

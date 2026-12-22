@@ -1,0 +1,25 @@
+{# 登录第二步：输入认证器上的 6 位验证码，或一个恢复码。变量：error。 #}
+{% extends "base.html" %}
+{% block title %}二步验证 · note-cue{% endblock %}
+{% block styles %}<link rel="stylesheet" href="/static/css/auth.css">{% endblock %}
+{% block content %}
+<form method="post" action="/login/totp" class="auth-card">
+  <div class="auth-brand"><span class="brand-mark">N</span><span class="brand-name">note-cue</span></div>
+  <div class="auth-heading">
+    <h1 class="auth-title">二步验证</h1>
+    <p class="auth-hint">输入认证器 App 上的 6 位验证码。手机不在身边时，可以输入一个恢复码（每个只能用一次）。</p>
+  </div>
+  <input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
+  {% if error %}
+  <div class="pk-alert" data-variant="destructive" role="alert">
+    <div class="pk-alert-title">{{ error }}</div>
+  </div>
+  {% endif %}
+  <div class="form-field">
+    <label class="pk-label" for="code">验证码或恢复码</label>
+    <input class="pk-input" id="code" type="text" name="code" required autofocus maxlength="{{ form_limits.totp_code }}" autocomplete="one-time-code" inputmode="text" autocapitalize="none" spellcheck="false" {% if error %}aria-invalid="true"{% endif %}>
+  </div>
+  <button type="submit" class="pk-btn auth-submit">验证</button>
+  <div class="auth-links"><a href="/login">换个账号登录</a></div>
+</form>
+{% endblock %}

@@ -4,7 +4,9 @@ name: note-cue
 #   docker compose --profile demo up --build    无真实 QQ，模拟 OneBot 回放合成样例（演示 / 联调）
 #   docker compose --profile llbot up -d        真实 QQ：LuckyLilliaBot 有头模式 + note-cue
 #   docker compose --profile record up recorder M0 录制原始事件
-# 所有端口只绑定 127.0.0.1，远程访问请走 SSH 转发。
+#   docker compose --profile llbot --profile pg up -d   大规模部署：再起一个 PostgreSQL（需在 .env 配 POSTGRES_PASSWORD
+#                                               与指向它的 DATABASE_URL，见 docs/deploy.md）
+# 所有端口只绑定 127.0.0.1，远程访问请走 SSH 转发；公网入口见 deploy/compose.public.yaml。
 
 x-app: &app
   build: .
@@ -53,7 +55,12 @@ services:
     <<: *app
     profiles: ["llbot"]
     depends_on:
-      - llbot
+      llbot:
+        condition: service_started
+      # 只在启用 pg profile 时生效：等数据库健康后再启动；不启用时（SQLite 方案）忽略这条依赖
+      postgres:
+        condition: service_healthy
+        required: false
     environment:
       APP_ENV: prod
       ONEBOT_WS_URL: ws://llbot:3001
@@ -66,6 +73,38 @@ services:
       - ./config:/app/config:ro
     ports:
       - "127.0.0.1:8000:8000"
+
+  # ---------- 大规模部署：PostgreSQL（profile pg） ----------
+  # 口令只从 .env 的 POSTGRES_PASSWORD 注入，没配置就拒绝启动。这里不能用 ${VAR:?}：compose 会对所有 profile 的
+  # 服务做变量替换，未启用 pg 时也会因此报错，所以改在容器入口检查。
+  # 端口不发布：note-cue 经 compose 网络（主机名 postgres）连接；宿主机上要连就 docker compose exec postgres psql。
+  # 数据目录 ./data/postgres（18 起镜像把数据放在 /var/lib/postgresql/<主版本>/docker，挂载点是 /var/lib/postgresql）。
+  postgres:
+    image: postgres:18.7-alpine3.25@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+    profiles: ["pg"]
+    restart: unless-stopped
+    # 镜像以 SIGINT 做快速关闭，给足时间写完检查点
+    stop_grace_period: 60s
+    entrypoint:
+      - sh
+      - -c
+      - >-
+        if [ -z "$${POSTGRES_PASSWORD}" ]; then
+        echo "postgres: POSTGRES_PASSWORD 未在 .env 中配置，拒绝启动（见 docs/deploy.md）" >&2; exit 1;
+        fi;
+        exec docker-entrypoint.sh postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-note_cue}
+      POSTGRES_DB: ${POSTGRES_DB:-note_cue}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+    volumes:
+      - ./data/postgres:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\" -h 127.0.0.1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
 
   # ---------- 演示：模拟 OneBot 11 实现 + note-cue ----------
   mock-onebot:

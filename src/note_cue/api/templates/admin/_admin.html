@@ -1,0 +1,93 @@
+{# 管理后台共用：枚举的中文名、徽章样式、页头与二级导航、提示条。导入时带上下文：
+   {% import "admin/_admin.html" as admin with context %} #}
+{% from "_icons.html" import icon %}
+{% set ROLE_LABELS = {'user': '用户', 'staff': '协管', 'admin': '管理员', 'owner': '所有者'} %}
+{% set ROLE_VARIANTS = {'user': 'outline', 'staff': 'secondary', 'admin': 'default', 'owner': 'default'} %}
+{% set STATUS_LABELS = {'pending': '待审核', 'active': '已启用', 'disabled': '已禁用', 'rejected': '已拒绝'} %}
+{% set STATUS_VARIANTS = {'pending': 'warning', 'active': 'success', 'disabled': 'destructive', 'rejected': 'outline'} %}
+{% set SECTION_LABELS = {'users': '用户', 'invites': '邀请码', 'audit': '审计日志', 'system': '系统设置', 'announcements': '公告'} %}
+{% set SECTION_PATHS = {'users': '/admin/users', 'invites': '/admin/invites', 'audit': '/admin/audit', 'system': '/admin/system', 'announcements': '/admin/announcements'} %}
+{% set INVITE_STATE_LABELS = {'active': '可用', 'used_up': '已用完', 'expired': '已过期', 'revoked': '已吊销'} %}
+{% set INVITE_STATE_VARIANTS = {'active': 'success', 'used_up': 'secondary', 'expired': 'outline', 'revoked': 'destructive'} %}
+{% set ACTION_LABELS = {
+  'login.success': '登录成功', 'login.failure': '登录失败', 'login.totp_failure': '验证码错误', 'logout': '退出登录',
+  'register': '注册', 'email.verify': '验证邮箱', 'password.change': '修改口令', 'password.reset_request': '申请找回口令',
+  'password.reset': '重置口令', 'totp.enable': '开启二步验证', 'totp.disable': '关闭二步验证', 'account.export': '导出数据',
+  'account.delete': '注销账号', 'user.approve': '审批通过', 'user.reject': '拒绝注册', 'user.disable': '禁用账号',
+  'user.enable': '启用账号', 'user.reset_link': '生成重置链接', 'user.force_logout': '强制下线', 'user.role_change': '修改角色',
+  'user.delete': '删除账号', 'owner.transfer': '转让所有者', 'invite.create': '生成邀请码', 'invite.revoke': '吊销邀请码',
+  'system.settings_update': '修改系统设置', 'announcement.create': '发布公告', 'announcement.update': '修改公告',
+  'announcement.delete': '删除公告',
+} %}
+{% set NOTICES = {
+  'approved': ('success', '已审批通过', '已给对方发出审批结果邮件。'),
+  'approved_mail_skipped': ('warning', '已审批通过', '审批结果邮件没有发出（系统发件服务器或站点地址未配置，或发送失败），请另行通知对方。'),
+  'rejected': ('success', '已拒绝注册', '已给对方发出审批结果邮件。'),
+  'rejected_mail_skipped': ('warning', '已拒绝注册', '审批结果邮件没有发出（系统发件服务器或站点地址未配置，或发送失败）。'),
+  'disabled': ('success', '已禁用', '对方的所有登录已立即失效。'),
+  'enabled': ('success', '已启用', '对方可以重新登录。'),
+  'logged_out': ('success', '已强制下线', '对方所有设备上的登录都已失效。'),
+  'role_changed': ('success', '角色已修改', '对方需要重新登录，新角色才会生效。'),
+  'deleted': ('success', '账号已删除', '该账号及其全部数据已删除，审计记录保留。'),
+  'owner_transferred': ('success', '所有者已转让', '你现在是管理员。'),
+  'state_conflict': ('warning', '没有执行', '账号当前的状态或角色不允许这个操作，可能已被别人处理过。'),
+  'reauth_failed': ('destructive', '验证没通过', '当前口令或验证码不正确，没有执行任何操作。'),
+  'reauth_locked': ('destructive', '验证失败次数过多', '请稍后再试。'),
+  'invalid': ('destructive', '内容不合法，没有保存', '请检查填写的内容。'),
+  'invite_revoked': ('success', '邀请码已吊销', '之后不能再用它注册。'),
+  'saved': ('success', '已保存', '新的设置立即生效。'),
+  'smtp_test_sent': ('success', '测试邮件已发出', '已发到你自己的邮箱，请确认是否收到。'),
+  'smtp_test_skipped': ('warning', '没有发送', '需要先填好系统发件服务器与发件账号。'),
+  'smtp_test_failed': ('destructive', '测试邮件发送失败', '请检查服务器、端口、加密方式与授权码。'),
+  'rate_limited': ('warning', '操作太频繁', '发信测试每小时有次数上限，请稍后再试。'),
+  'announcement_created': ('success', '公告已发布', '所有人的页面顶部都会显示它。'),
+  'announcement_toggled': ('success', '公告状态已切换', ''),
+  'announcement_deleted': ('success', '公告已删除', ''),
+  'invite_limit': ('warning', '可用的邀请码太多', '你手里还能用的邀请码已达上限，请先吊销不用的，或等它们用完、过期。'),
+  'reset_link_mailed': ('success', '重置链接已发送', '链接已发到对方的注册邮箱，24 小时内有效、只能用一次；你看不到链接内容。'),
+  'reset_mail_failed': ('destructive', '重置邮件没有发出', '这次生成的链接已作废，请检查系统发件服务器后重试。'),
+  'reset_mail_unavailable': ('warning', '未配置发信', '系统发件服务器或站点地址没有配置，不能发送重置链接，请联系站长。'),
+} %}
+
+{% macro role_badge(role) -%}
+<span class="pk-badge" data-variant="{{ ROLE_VARIANTS.get(role, 'outline') }}">{{ ROLE_LABELS.get(role, role) }}</span>
+{%- endmacro %}
+
+{% macro status_badge(status) -%}
+<span class="pk-badge" data-variant="{{ STATUS_VARIANTS.get(status, 'outline') }}">{{ STATUS_LABELS.get(status, status) }}</span>
+{%- endmacro %}
+
+{% macro header(title, hint='') -%}
+<header class="page-header admin-header">
+  <div class="page-heading">
+    <h1 class="admin-title">{{ title }}</h1>
+    {% if hint %}<p class="muted">{{ hint }}</p>{% endif %}
+  </div>
+</header>
+<nav class="admin-tabs" aria-label="管理分区">
+  {% for value in sections %}<a class="admin-tab" href="{{ SECTION_PATHS[value] }}" {% if section == value %}aria-current="page"{% endif %}>{{ SECTION_LABELS[value] }}</a>{% endfor %}
+</nav>
+{%- endmacro %}
+
+{% macro notice_bar(notice) -%}
+{% if notice and notice in NOTICES %}
+{% set variant, title, text = NOTICES[notice] %}
+<div class="pk-alert admin-notice" data-variant="{{ variant }}" role="status">
+  {{ icon('alert') }}
+  <div class="pk-alert-title">{{ title }}</div>
+  {% if text %}<div class="pk-alert-description">{{ text }}</div>{% endif %}
+</div>
+{% endif %}
+{%- endmacro %}
+
+{# 敏感动作的二次验证字段：当前口令；操作者开了 TOTP 时再要验证码或恢复码。 #}
+{% macro reauth_fields(prefix) -%}
+<div class="admin-reauth">
+  <label class="pk-label" for="{{ prefix }}-current">当前口令</label>
+  <input class="pk-input" id="{{ prefix }}-current" type="password" name="current_password" maxlength="{{ form_limits.password }}" autocomplete="current-password" required>
+  {% if current_user.is_totp_enabled %}
+  <label class="pk-label" for="{{ prefix }}-totp">验证码或恢复码</label>
+  <input class="pk-input mono" id="{{ prefix }}-totp" name="totp_code" maxlength="{{ form_limits.totp_code }}" autocomplete="one-time-code" inputmode="text" required>
+  {% endif %}
+</div>
+{%- endmacro %}

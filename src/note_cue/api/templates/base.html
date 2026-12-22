@@ -1,6 +1,9 @@
 {% from "_icons.html" import icon %}
-{# 登录态由 render_page 按会话版本校验后给出；不经 render_page 的错误页退回只看登录标记。 #}
-{% set is_logged_in = is_session_valid if is_session_valid is defined else request.session.get('logged_in') %}
+{# 当前用户由 render_page 注入（未登录为 none）；不经 render_page 的错误页按未登录渲染外壳。 #}
+{% set user = current_user if current_user is defined else none %}
+{% set is_logged_in = user is not none %}
+{% set banners = announcements if announcements is defined else [] %}
+{% set can_manage = is_logged_in and (user.can('user.view_meta') or user.can('invite.manage')) %}
 {# 外壳要用的数据由 render_page 注入；错误页等少数情况下没有，这里兜底。 #}
 {% set layout = ui.layout if ui is defined else 'focus' %}
 {% set counts = nav_counts if nav_counts is defined else none %}
@@ -44,12 +47,15 @@
         {{ nav_link('archive', '/archive', 'archive', '已归档') }}
       </nav>
       <hr class="pk-separator">
-      <nav class="nav" aria-label="管理">
+      <nav class="nav" aria-label="配置">
         {{ nav_link('groups', '/groups', 'users', '群分级') }}
         {{ nav_link('qq', '/qq', 'qr', 'QQ 接入') }}
         {{ nav_link('settings', '/settings', 'settings', '设置') }}
+        {{ nav_link('account', '/account', 'user', '账号') }}
+        {% if can_manage %}{{ nav_link('admin', '/admin/users' if user.can('user.view_meta') else '/admin/invites', 'shield', '管理') }}{% endif %}
       </nav>
       <div class="sidebar-foot">
+        <a class="sidebar-user" href="/account" title="账号">{{ icon('user') }}<span class="sidebar-user-name">{{ user.display_name }}</span></a>
         <a class="status" href="/qq"><span class="status-dot" data-state="{{ 'on' if onebot_connected else 'off' }}"></span>{{ 'QQ 已连接' if onebot_connected else 'QQ 未连接' }}</a>
         <div class="sidebar-actions">
           <div class="density-switch" role="group" aria-label="排列密度">
@@ -66,7 +72,14 @@
       </div>
     </aside>
     {% endif %}
-    <main class="content{% block content_class %}{% endblock %}" id="main">{% block content %}{% endblock %}</main>
+    <main class="content{% block content_class %}{% endblock %}" id="main">
+      {%- if banners %}
+      <div class="announcement-bar" role="region" aria-label="站内公告">
+        {% for notice in banners %}<div class="pk-alert announcement">{{ icon('megaphone') }}<div class="pk-alert-description">{{ notice.body }}</div></div>{% endfor %}
+      </div>
+      {%- endif %}
+      {% block content %}{% endblock %}
+    </main>
   </div>
 </body>
 </html>

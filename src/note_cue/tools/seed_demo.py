@@ -1,6 +1,7 @@
 """演示数据工具：往一个空库里写入合成的群、消息、事务、反馈、推送记录与模型用量，方便看板截图与手动验证。
 
 运行：``python -m note_cue.tools.seed_demo``。读取 ``DATABASE_URL``，先迁移到最新版本再写入；
+数据全部写在 owner 名下（迁移会建好 owner 账号）。
 库里已经有事务时拒绝写入并以非 0 退出码结束，防止把演示数据混进真实数据库。
 
 全部内容虚构：群名、人名、正文都是编的，群号与 QQ 号用 9000000xx / 8000000xx 这类明显的假号。
@@ -27,6 +28,7 @@ from note_cue.consts.message_consts import PrefilterResult
 from note_cue.consts.notify_consts import NotifyChannel, NotifyKind, NotifyResult
 from note_cue.consts.time_consts import MILLIS_PER_DAY, MILLIS_PER_HOUR, MILLIS_PER_MINUTE
 from note_cue.consts.web_consts import DAYS_PER_WEEK
+from note_cue.dao import user_dao
 from note_cue.dao.database import create_engine, create_session_factory
 from note_cue.dao.migration import upgrade_to_head
 from note_cue.model.orm import (
@@ -457,13 +459,15 @@ def _local_hour(millis: int, tz: ZoneInfo) -> int:
 class Seeder:
     """把演示数据写进一个会话。"""
 
-    def __init__(self, session: AsyncSession, clock: Clock) -> None:
+    def __init__(self, session: AsyncSession, clock: Clock, user_id: int) -> None:
         """
         Args:
             session: 数据库会话，由调用方提交。
             clock: 演示时钟。
+            user_id: 演示数据所属用户。
         """
         self._session = session
+        self._user_id = user_id
         self._clock = clock
         self._random = random.Random(RANDOM_SEED)  # noqa: S311 只用于造演示数据
         self._next_message_id = 1
@@ -471,6 +475,7 @@ class Seeder:
     def _message(self, group: DemoGroup, sent_at: int, text: str, result: PrefilterResult) -> RawMessage:
         sender_id, sender_name = self._random.choice(SENDERS)
         message = RawMessage(
+            user_id=self._user_id,
             group_id=group.group_id,
             message_id=str(self._next_message_id),
             message_seq=self._next_message_id,
@@ -494,6 +499,7 @@ class Seeder:
         for group in DEMO_GROUPS:
             self._session.add(
                 GroupInfo(
+                    user_id=self._user_id,
                     group_id=group.group_id,
                     name=group.name,
                     note=group.note,
@@ -540,6 +546,7 @@ class Seeder:
         ]
         previous_start_at = spec.reschedule(clock, start_at) if spec.reschedule and start_at else None
         item = NoticeItem(
+            user_id=self._user_id,
             title=spec.title,
             summary=spec.summary,
             category=spec.category,
@@ -568,6 +575,7 @@ class Seeder:
         if spec.feedback is not None:
             self._session.add(
                 Feedback(
+                    user_id=self._user_id,
                     item_id=item.id,
                     verdict=spec.feedback,
                     source_text=spec.sources[0],
@@ -578,6 +586,7 @@ class Seeder:
         for channel, kind, result in spec.notifications:
             self._session.add(
                 NotificationLog(
+                    user_id=self._user_id,
                     dedup_key=f"demo:{item.id}:{kind}:{channel}:{result}",
                     item_id=item.id,
                     channel=channel,
@@ -596,6 +605,7 @@ class Seeder:
         for result, error, hours_ago in attempts:
             self._session.add(
                 NotificationLog(
+                    user_id=self._user_id,
                     dedup_key=f"demo:digest:{result}",
                     item_id=None,
                     channel=NotifyChannel.EMAIL,
@@ -615,6 +625,7 @@ class Seeder:
         for offset, (hit, miss, completion, cost, is_success) in enumerate(calls):
             self._session.add(
                 LlmUsage(
+                    user_id=self._user_id,
                     day=today,
                     model=DEMO_MODEL,
                     cache_hit_tokens=hit,
@@ -631,6 +642,10 @@ class DemoDatabaseNotEmptyError(Exception):
     """目标库里已经有事务，拒绝写入演示数据。"""
 
 
+class DemoOwnerMissingError(Exception):
+    """目标库里没有 owner 账号（迁移后应当总有），无处挂演示数据。"""
+
+
 async def seed(database_url: str, tz: ZoneInfo, now: int | None = None) -> int:
     """迁移数据库并写入演示数据。
 
@@ -644,6 +659,7 @@ async def seed(database_url: str, tz: ZoneInfo, now: int | None = None) -> int:
 
     Raises:
         DemoDatabaseNotEmptyError: 库里已经有事务。
+        DemoOwnerMissingError: 库里没有 owner 账号。
     """
     await upgrade_to_head(database_url)
     engine = create_engine(database_url)
@@ -651,7 +667,10 @@ async def seed(database_url: str, tz: ZoneInfo, now: int | None = None) -> int:
         async with create_session_factory(engine)() as session:
             if await session.scalar(select(func.count(NoticeItem.id))):
                 raise DemoDatabaseNotEmptyError("notice_item is not empty, refusing to seed demo data")
-            seeder = Seeder(session, Clock(now or now_millis(), tz))
+            owner = await user_dao.get_owner(session)
+            if owner is None:
+                raise DemoOwnerMissingError("no owner account to attach demo data to")
+            seeder = Seeder(session, Clock(now or now_millis(), tz), owner.id)
             seeder.add_groups()
             message_count = seeder.add_chatter()
             for index, spec in enumerate(DEMO_ITEMS):
@@ -672,6 +691,9 @@ def main() -> int:
         asyncio.run(seed(settings.database_url, settings.tz))
     except DemoDatabaseNotEmptyError:
         logger.error("refusing to seed: the database already has items; point DATABASE_URL at an empty database")
+        return EXIT_NOT_EMPTY
+    except DemoOwnerMissingError:
+        logger.error("refusing to seed: no owner account found after migration")
         return EXIT_NOT_EMPTY
     return 0
 

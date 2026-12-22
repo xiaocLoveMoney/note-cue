@@ -12,15 +12,26 @@ from starlette.middleware.sessions import SessionMiddleware
 from starlette.types import Scope
 
 from note_cue.api import (
+    account_routes,
+    admin_routes,
+    auth_routes,
     calendar_page_routes,
     calendar_routes,
-    dashboard_routes,
+    group_routes,
     health_routes,
     item_routes,
     qq_device_routes,
+    qq_routes,
+    settings_routes,
 )
 from note_cue.api.deps import STATIC_DIR, build_templates
-from note_cue.api.security import CsrfError, LoginRequiredError, csrf_token
+from note_cue.api.security import (
+    CsrfError,
+    GateRedirectError,
+    LoginRequiredError,
+    PermissionDeniedError,
+    csrf_token,
+)
 from note_cue.app_context import AppContext, MissingConfigError
 from note_cue.consts.web_consts import (
     CACHE_CONTROL_HEADER,
@@ -30,6 +41,7 @@ from note_cue.consts.web_consts import (
     HSTS_VALUE,
     HTML_CACHE_CONTROL,
     HTML_MEDIA_TYPE,
+    LOGIN_PATH,
     MAX_REQUEST_BODY_BYTES,
     MIN_SECRET_LENGTH,
     PERMISSIONS_POLICY,
@@ -49,6 +61,7 @@ APP_TITLE = "note-cue"
 CONTENT_TYPE_HEADER = "content-type"
 UNMATCHED_ROUTE = "<unmatched>"
 INTERNAL_ERROR_MESSAGE = "服务器出了点问题，请稍后再试"
+FORBIDDEN_MESSAGE = "没有权限访问这个页面"
 
 
 class CachedStaticFiles(StaticFiles):
@@ -88,22 +101,24 @@ def _route_template(scope: Scope) -> str:
 
 
 def validate_web_secrets(context: AppContext) -> None:
-    """看板口令与会话密钥必须配置且足够长；日历 token 可以为空（关闭订阅），非空时同样要足够长。
+    """会话密钥必须配置且足够长；看板口令与日历 token 可以为空，非空时同样要足够长。
+
+    多用户后 ``DASHBOARD_PASSWORD`` 只用来在首次启动时生成 owner 的口令哈希，``CALENDAR_TOKEN`` 只用来
+    保留 owner 现有的订阅地址；一旦配置就必须足够长，否则能被在线猜出来。
 
     Raises:
         MissingConfigError: 未配置或过短。
     """
     settings = context.settings
+    if len(settings.session_secret.get_secret_value()) < MIN_SECRET_LENGTH:
+        raise MissingConfigError(f"SESSION_SECRET must be at least {MIN_SECRET_LENGTH} characters")
     for name, secret in (
         ("DASHBOARD_PASSWORD", settings.dashboard_password),
-        ("SESSION_SECRET", settings.session_secret),
+        ("CALENDAR_TOKEN", settings.calendar_token),
     ):
-        if len(secret.get_secret_value()) < MIN_SECRET_LENGTH:
-            raise MissingConfigError(f"{name} must be at least {MIN_SECRET_LENGTH} characters")
-    # 日历 token 为空表示不开放订阅；一旦配置就必须足够长，否则能被在线猜出来
-    calendar_token = settings.calendar_token.get_secret_value()
-    if calendar_token and len(calendar_token) < MIN_SECRET_LENGTH:
-        raise MissingConfigError(f"CALENDAR_TOKEN must be empty or at least {MIN_SECRET_LENGTH} characters")
+        value = secret.get_secret_value()
+        if value and len(value) < MIN_SECRET_LENGTH:
+            raise MissingConfigError(f"{name} must be empty or at least {MIN_SECRET_LENGTH} characters")
 
 
 def create_app(context: AppContext) -> FastAPI:
@@ -146,7 +161,19 @@ def create_app(context: AppContext) -> FastAPI:
     @app.exception_handler(LoginRequiredError)
     async def on_login_required(_request: Request, _exc: LoginRequiredError) -> RedirectResponse:
         """未登录或会话失效：跳到登录页。"""
-        return RedirectResponse("/login", status_code=HTTP_SEE_OTHER)
+        return RedirectResponse(LOGIN_PATH, status_code=HTTP_SEE_OTHER)
+
+    @app.exception_handler(GateRedirectError)
+    async def on_gate_redirect(_request: Request, exc: GateRedirectError) -> RedirectResponse:
+        """登录后的强制步骤未完成（改口令、开 TOTP）：跳到对应页面。目标是代码里写定的路径。"""
+        return RedirectResponse(exc.location, status_code=HTTP_SEE_OTHER)
+
+    @app.exception_handler(PermissionDeniedError)
+    async def on_permission_denied(request: Request, _exc: PermissionDeniedError) -> HTMLResponse:
+        """已登录但没有权限：403 友好错误页。"""
+        return templates.TemplateResponse(
+            request, "error.html", {"message": FORBIDDEN_MESSAGE}, status_code=HTTP_FORBIDDEN
+        )
 
     @app.exception_handler(CsrfError)
     async def on_csrf_error(request: Request, _exc: CsrfError) -> HTMLResponse:
@@ -176,7 +203,12 @@ def create_app(context: AppContext) -> FastAPI:
     app.mount("/static", CachedStaticFiles(directory=str(STATIC_DIR)), name="static")
     app.include_router(health_routes.router)
     app.include_router(calendar_routes.router)
-    app.include_router(dashboard_routes.router)
+    app.include_router(auth_routes.router)
+    app.include_router(account_routes.router)
+    app.include_router(admin_routes.router)
+    app.include_router(group_routes.router)
+    app.include_router(settings_routes.router)
+    app.include_router(qq_routes.router)
     app.include_router(qq_device_routes.router)
     app.include_router(item_routes.router)
     app.include_router(calendar_page_routes.router)

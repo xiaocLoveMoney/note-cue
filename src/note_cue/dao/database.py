@@ -9,6 +9,14 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 
 SQLITE_BACKEND = "sqlite"
+POSTGRESQL_BACKEND = "postgresql"
+PG_POOL_SIZE = 10
+"""PostgreSQL 连接池常驻连接数：单进程 + 定时任务并发有限，10 个足够 30 人规模。"""
+PG_MAX_OVERFLOW = 10
+"""高峰时允许临时多开的连接数。"""
+PG_POOL_TIMEOUT_SECONDS = 30
+PG_POOL_RECYCLE_SECONDS = 1800
+"""连接最长复用时间，避免被数据库或中间网络设备的空闲超时断开后拿到死连接。"""
 IN_MEMORY_DATABASE = ":memory:"
 SQLITE_BUSY_TIMEOUT_MILLIS = 30_000
 """拿不到写锁时等待的毫秒数；sqlite3 默认只等 5 秒，补漏与实时消息并发写库时不够。"""
@@ -33,19 +41,31 @@ def _configure_sqlite_connection(dbapi_connection: Any, _record: Any) -> None:
 
 
 def create_engine(database_url: str) -> AsyncEngine:
-    """创建异步引擎；SQLite 会自动创建数据库所在目录，并开启外键约束、写锁等待与 WAL。
+    """创建异步引擎。
+
+    SQLite：自动创建数据库所在目录，并开启外键约束、写锁等待与 WAL。
+    PostgreSQL（``postgresql+asyncpg://``）：使用有上限的连接池，取连接前探活。
 
     报错时不在异常与日志里带 SQL 参数（``hide_parameters``）：参数里有消息原文、QQ 号与昵称。
 
     Args:
-        database_url: 如 ``sqlite+aiosqlite:///data/note_cue.db``。
+        database_url: 如 ``sqlite+aiosqlite:///data/note_cue.db`` 或 ``postgresql+asyncpg://user@host/db``。
     """
     url = make_url(database_url)
     if url.get_backend_name() == SQLITE_BACKEND and url.database and url.database != IN_MEMORY_DATABASE:
         Path(url.database).parent.mkdir(parents=True, exist_ok=True)
     # 即使应用开了 DEBUG，驱动日志也只放行 WARNING 以上，避免绕过 hide_parameters 泄露参数
     logging.getLogger(DRIVER_LOGGER_NAME).setLevel(logging.WARNING)
-    engine = create_async_engine(database_url, hide_parameters=True)
+    options: dict[str, Any] = {}
+    if url.get_backend_name() == POSTGRESQL_BACKEND:
+        options = {
+            "pool_size": PG_POOL_SIZE,
+            "max_overflow": PG_MAX_OVERFLOW,
+            "pool_timeout": PG_POOL_TIMEOUT_SECONDS,
+            "pool_recycle": PG_POOL_RECYCLE_SECONDS,
+            "pool_pre_ping": True,
+        }
+    engine = create_async_engine(database_url, hide_parameters=True, **options)
     if url.get_backend_name() == SQLITE_BACKEND:
         event.listen(engine.sync_engine, "connect", _configure_sqlite_connection)
     return engine

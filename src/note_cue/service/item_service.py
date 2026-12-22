@@ -166,7 +166,7 @@ def decide_urgency(
 
 
 class ItemService:
-    """事务整理服务。"""
+    """事务整理服务（单例，公开方法第一个参数是 ``user_id``；去重、合并、改期都只在该用户自己的事务里找）。"""
 
     def __init__(self, session_factory: SessionFactory, tz: ZoneInfo) -> None:
         """
@@ -178,9 +178,13 @@ class ItemService:
         self._tz = tz
 
     async def upsert(
-        self, candidate: Candidate, outcome: ClassifyOutcome, before_commit: ItemChangeHook | None = None
+        self,
+        user_id: int,
+        candidate: Candidate,
+        outcome: ClassifyOutcome,
+        before_commit: ItemChangeHook | None = None,
     ) -> UpsertResult:
-        """把一个候选的判断结果写入事务库。
+        """把一个候选的判断结果写入该用户的事务库。
 
         规则：模型高置信度判为无关且非直通 → 跳过；模型判定是在修改某个已有事务 → 直接更新它；
         近期文本指纹相同 → 按时间区分（见 ``_merge_same_text``）；
@@ -189,6 +193,7 @@ class ItemService:
         模型失败时降级为待确认事务，宁滥勿缺。
 
         Args:
+            user_id: 候选所属用户。
             candidate: 候选。
             outcome: 模型判断结果。
             before_commit: 写入后、提交前调用，与事务写入同时提交；跳过时也会调用（事务为 None）。
@@ -205,34 +210,35 @@ class ItemService:
             if is_confident_irrelevant and not candidate.is_direct:
                 result = UpsertResult(None, UpsertChange.SKIPPED)
             else:
-                draft = self._build_draft(candidate, outcome, now)
-                result = await self._merge_or_create(session, candidate, draft, outcome, now)
+                draft = self._build_draft(user_id, candidate, outcome, now)
+                result = await self._merge_or_create(session, user_id, candidate, draft, outcome, now)
             if before_commit is not None:
-                item = await item_dao.get_item(session, result.item_id) if result.item_id is not None else None
+                item = await item_dao.get_item(session, user_id, result.item_id) if result.item_id is not None else None
                 await before_commit(session, item, result.change)
             await session.commit()
         if result.change == UpsertChange.SKIPPED:
             return result
-        logger.info("item upsert, change=%s, item_id=%s", result.change, result.item_id)
+        logger.info("item upsert, user_id=%s, change=%s, item_id=%s", user_id, result.change, result.item_id)
         return result
 
-    async def expire_items(self) -> int:
-        """把时间已全部过去的活跃事务标记为已过期。
+    async def expire_items(self, user_id: int) -> int:
+        """把该用户时间已全部过去的活跃事务标记为已过期。
 
         Returns:
             过期的事务数。
         """
         now = now_millis()
         async with self._session_factory() as session:
-            expired_count = await item_dao.expire_due(session, now)
+            expired_count = await item_dao.expire_due(session, user_id, now)
             await session.commit()
         return expired_count
 
-    def _build_draft(self, candidate: Candidate, outcome: ClassifyOutcome, now: int) -> NoticeItem:
+    def _build_draft(self, user_id: int, candidate: Candidate, outcome: ClassifyOutcome, now: int) -> NoticeItem:
         judgement = outcome.judgement
         masked_text = mask_text(_source_text(candidate, self._tz))
         if judgement is None:
             return NoticeItem(
+                user_id=user_id,
                 title=masked_text[:FALLBACK_TITLE_LENGTH] or "（无文本）",
                 summary=masked_text[:MAX_SUMMARY_LENGTH],
                 category=ItemCategory.OTHER,
@@ -266,6 +272,7 @@ class ItemService:
             urgency = Urgency.DIGEST if urgency == Urgency.BOARD_ONLY else urgency
             summary = f"{UNREADABLE_NOTICE_HINT}{summary}"[:MAX_SUMMARY_LENGTH]
         return NoticeItem(
+            user_id=user_id,
             title=judgement.title,
             summary=summary,
             category=judgement.category,
@@ -288,34 +295,48 @@ class ItemService:
         )
 
     async def _merge_or_create(
-        self, session: AsyncSession, candidate: Candidate, draft: NoticeItem, outcome: ClassifyOutcome, now: int
+        self,
+        session: AsyncSession,
+        user_id: int,
+        candidate: Candidate,
+        draft: NoticeItem,
+        outcome: ClassifyOutcome,
+        now: int,
     ) -> UpsertResult:
-        updated = await self._related_target(session, candidate, outcome)
+        updated = await self._related_target(session, user_id, candidate, outcome)
         if updated is not None:
-            return await self._apply(session, updated, candidate, draft, now, is_explicit_update=True)
+            return await self._apply(session, user_id, updated, candidate, draft, now, is_explicit_update=True)
 
         # 只有图片 / 文件 / 转发的消息文本全是占位符：指纹都一样，模型起的标题也都差不多，
         # 不能据此判定是同一条通知，一律单独成为事务
         has_text = meaningful_length(candidate.text) > 0
         if has_text:
             created_after = now - MERGE_LOOKBACK_DAYS * MILLIS_PER_DAY
-            same_text = await item_dao.list_by_fingerprint(session, draft.fingerprint, created_after)
+            same_text = await item_dao.list_by_fingerprint(session, user_id, draft.fingerprint, created_after)
             if same_text:
-                return await self._merge_same_text(session, same_text, candidate, draft, now)
+                return await self._merge_same_text(session, user_id, same_text, candidate, draft, now)
 
         category = judgement_category(outcome)
-        target = await self._find_similar(session, draft, category, now) if has_text else None
+        target = await self._find_similar(session, user_id, draft, category, now) if has_text else None
         if target is None:
-            return await self._create(session, candidate, draft, now)
-        return await self._apply(session, target, candidate, draft, now, is_explicit_update=False)
+            return await self._create(session, user_id, candidate, draft, now)
+        return await self._apply(session, user_id, target, candidate, draft, now, is_explicit_update=False)
 
-    async def _create(self, session: AsyncSession, candidate: Candidate, draft: NoticeItem, now: int) -> UpsertResult:
+    async def _create(
+        self, session: AsyncSession, user_id: int, candidate: Candidate, draft: NoticeItem, now: int
+    ) -> UpsertResult:
         await item_dao.insert_item(session, draft)
-        await self._attach(session, draft, candidate, now)
+        await self._attach(session, user_id, draft, candidate, now)
         return UpsertResult(draft.id, UpsertChange.CREATED)
 
     async def _merge_same_text(
-        self, session: AsyncSession, same_text: list[NoticeItem], candidate: Candidate, draft: NoticeItem, now: int
+        self,
+        session: AsyncSession,
+        user_id: int,
+        same_text: list[NoticeItem],
+        candidate: Candidate,
+        draft: NoticeItem,
+        now: int,
     ) -> UpsertResult:
         """近期有措辞相同（文本指纹相同）的事务时，按这次模型抽出的时间决定合并、改期还是新建。
 
@@ -329,30 +350,31 @@ class ItemService:
         """
         compatible = next((item for item in same_text if is_time_compatible(item, draft)), None)
         if compatible is not None:
-            await self._attach(session, compatible, candidate, now)
+            await self._attach(session, user_id, compatible, candidate, now)
             return UpsertResult(compatible.id, UpsertChange.MERGED)
         latest = same_text[-1]
         if latest.status in ACTIVE_STATUSES:
-            first_sent_at = await item_dao.get_first_source_sent_at(session, latest.id)
+            first_sent_at = await item_dao.get_first_source_sent_at(session, user_id, latest.id)
             latest_day = day_key(first_sent_at if first_sent_at is not None else latest.gmt_create, self._tz)
             if latest_day == day_key(candidate.first_sent_at, self._tz):
-                return await self._apply(session, latest, candidate, draft, now, is_explicit_update=False)
-        return await self._create(session, candidate, draft, now)
+                return await self._apply(session, user_id, latest, candidate, draft, now, is_explicit_update=False)
+        return await self._create(session, user_id, candidate, draft, now)
 
     @staticmethod
     async def _related_target(
-        session: AsyncSession, candidate: Candidate, outcome: ClassifyOutcome
+        session: AsyncSession, user_id: int, candidate: Candidate, outcome: ClassifyOutcome
     ) -> NoticeItem | None:
         """模型判定候选是在修改给它看过的那个已有事务时，返回该事务（仍需是活跃状态）。"""
         related, judgement = candidate.related_item, outcome.judgement
         if related is None or judgement is None or not judgement.is_update:
             return None
-        target = await item_dao.get_item(session, related.item_id)
+        target = await item_dao.get_item(session, user_id, related.item_id)
         return target if target is not None and target.status in ACTIVE_STATUSES else None
 
     async def _apply(
         self,
         session: AsyncSession,
+        user_id: int,
         target: NoticeItem,
         candidate: Candidate,
         draft: NoticeItem,
@@ -379,7 +401,7 @@ class ItemService:
             or (is_location_changed and (is_explicit_update or is_change_notice))
             or (is_summary_changed and is_explicit_update)
         )
-        await self._attach(session, target, candidate, now)
+        await self._attach(session, user_id, target, candidate, now)
         target.gmt_modified = now
         if not is_changed:
             target.location = target.location or draft.location
@@ -400,9 +422,9 @@ class ItemService:
         return UpsertResult(target.id, UpsertChange.RESCHEDULED)
 
     async def _find_similar(
-        self, session: AsyncSession, draft: NoticeItem, category: ItemCategory | None, now: int
+        self, session: AsyncSession, user_id: int, draft: NoticeItem, category: ItemCategory | None, now: int
     ) -> NoticeItem | None:
-        recent = await item_dao.list_merge_candidates(session, now - MERGE_LOOKBACK_DAYS * MILLIS_PER_DAY)
+        recent = await item_dao.list_merge_candidates(session, user_id, now - MERGE_LOOKBACK_DAYS * MILLIS_PER_DAY)
         is_change = category == ItemCategory.SCHEDULE_CHANGE
         best: NoticeItem | None = None
         best_score = 0.0
@@ -418,9 +440,11 @@ class ItemService:
                 best, best_score = item, score
         return best
 
-    async def _attach(self, session: AsyncSession, item: NoticeItem, candidate: Candidate, now: int) -> None:
+    async def _attach(
+        self, session: AsyncSession, user_id: int, item: NoticeItem, candidate: Candidate, now: int
+    ) -> None:
         discussion_ids = [line.raw_message_id for line in candidate.discussion]
-        await item_dao.add_sources(session, item.id, [*candidate.raw_message_ids, *discussion_ids], now)
+        await item_dao.add_sources(session, user_id, item.id, [*candidate.raw_message_ids, *discussion_ids], now)
 
 
 def _source_text(candidate: Candidate, tz: ZoneInfo) -> str:

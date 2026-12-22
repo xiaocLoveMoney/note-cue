@@ -9,10 +9,20 @@ from fastapi.templating import Jinja2Templates
 
 from note_cue.app_context import AppContext
 from note_cue.clock import format_local, is_displayable, now_millis
+from note_cue.consts.auth_consts import (
+    MAX_ADMIN_SEARCH_LENGTH,
+    MAX_ANNOUNCEMENT_LENGTH,
+    MAX_EMAIL_LENGTH,
+    MAX_IDENTIFIER_LENGTH,
+    MAX_INVITE_NOTE_LENGTH,
+    MAX_NICKNAME_LENGTH,
+    MAX_TOTP_CODE_LENGTH,
+    MAX_USERNAME_LENGTH,
+)
 from note_cue.consts.item_consts import MAX_ACTION_LENGTH, MAX_LOCATION_LENGTH, MAX_TITLE_LENGTH, ItemStatus, Urgency
 from note_cue.consts.llm_consts import MICRO_USD_PER_USD
 from note_cue.consts.notify_consts import NotifyResult
-from note_cue.consts.setting_consts import SecretSource
+from note_cue.consts.setting_consts import MAX_PROXY_URL_LENGTH, SecretSource
 from note_cue.consts.web_consts import (
     DATETIME_DISPLAY_FORMAT,
     DATETIME_INPUT_FORMAT,
@@ -60,6 +70,15 @@ BADGE_VARIANTS: dict[str, str] = {
 """枚举值对应的 ProtoKit 徽章样式；未列出的用描边样式。"""
 FORM_LIMITS: dict[str, int] = {
     "password": MAX_PASSWORD_LENGTH,
+    "identifier": MAX_IDENTIFIER_LENGTH,
+    "username": MAX_USERNAME_LENGTH,
+    "email": MAX_EMAIL_LENGTH,
+    "nickname": MAX_NICKNAME_LENGTH,
+    "totp_code": MAX_TOTP_CODE_LENGTH,
+    "invite_note": MAX_INVITE_NOTE_LENGTH,
+    "announcement": MAX_ANNOUNCEMENT_LENGTH,
+    "admin_search": MAX_ADMIN_SEARCH_LENGTH,
+    "proxy_url": MAX_PROXY_URL_LENGTH,
     "search": MAX_SEARCH_LENGTH,
     "title": MAX_TITLE_LENGTH,
     "location": MAX_LOCATION_LENGTH,

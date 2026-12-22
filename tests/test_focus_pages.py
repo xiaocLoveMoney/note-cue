@@ -16,8 +16,9 @@ from note_cue.config import Settings
 from note_cue.consts.agenda_consts import WEEKDAY_TEXTS
 from note_cue.consts.item_consts import ItemStatus, Urgency
 from note_cue.consts.time_consts import MILLIS_PER_DAY, MILLIS_PER_MINUTE
-from note_cue.model.orm import Base, GroupInfo, NoticeItem
+from note_cue.model.orm import GroupInfo, NoticeItem
 from tests.fakes import ScriptedCompleter
+from tests.test_web import _login, ensure_owner
 
 SECRET_BYTES = 24
 CREDENTIAL_FIELDS = ("dashboard_password", "session_secret", "calendar_token")
@@ -77,34 +78,41 @@ def _seed_items(now: int, settings: Settings) -> dict[str, NoticeItem]:
 
 
 @pytest.fixture
-async def focus_web(tmp_path: Path):
+async def focus_web(tmp_path: Path, database_url: str, session_factory):
     credentials = {field: secrets.token_urlsafe(SECRET_BYTES) for field in CREDENTIAL_FIELDS}
     settings = Settings(
         _env_file=None,
-        database_url=f"sqlite+aiosqlite:///{tmp_path / 'focus.db'}",
+        database_url=database_url,
         profile_path=tmp_path / "missing-profile.yaml",
         groups_path=tmp_path / "missing-groups.yaml",
         **credentials,
     )
-    context = build_context(settings, completer=ScriptedCompleter(["{}"]), notifiers=[])
-    async with context.engine.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
+    owner_id = await ensure_owner(session_factory, settings)
+    context = build_context(settings, completer=ScriptedCompleter(["{}"]), notifiers=[], operator_id=owner_id)
     now = now_millis()
     items = _seed_items(now, settings)
+    for item in items.values():
+        item.user_id = owner_id
     async with context.session_factory() as session:
         group = GroupInfo(
-            group_id=GROUP_ID, name="虚构群", note="班级通知群", tier="full", gmt_create=now, gmt_modified=now
+            user_id=owner_id,
+            group_id=GROUP_ID,
+            name="虚构群",
+            note="班级通知群",
+            tier="full",
+            gmt_create=now,
+            gmt_modified=now,
         )
         session.add_all([group, *items.values()])
         await session.commit()
     ids = {key: item.id for key, item in items.items()}
     transport = httpx.ASGITransport(app=create_app(context))
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
-        login = {"csrf_token": CSRF_PATTERN.search((await client.get("/login")).text).group(1)}
-        login["password"] = credentials["dashboard_password"]
-        assert (await client.post("/login", data=login)).status_code == 303
-        yield client, ids, settings
-    await context.close()
+    try:
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            await _login(client)
+            yield client, ids, settings
+    finally:
+        await context.close()
 
 
 def _rows(page: str) -> list[str]:

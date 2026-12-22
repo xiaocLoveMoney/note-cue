@@ -1,24 +1,42 @@
-{# 登录页：未登录时外壳不显示侧边栏，内容居中。 #}
+{# 登录页：未登录时外壳不显示侧边栏，内容居中。变量：error、identifier、notice（LoginNotice）、is_registration_open。 #}
 {% extends "base.html" %}
 {% block title %}登录 · note-cue{% endblock %}
-{% block styles %}<link rel="stylesheet" href="/static/css/settings.css">{% endblock %}
+{% block styles %}<link rel="stylesheet" href="/static/css/auth.css">{% endblock %}
+{% set NOTICES = {
+  'reset': ('success', '口令已重置', '请用新口令登录；其他设备上的登录已全部失效。'),
+  'deleted': ('success', '账号已注销', '你的账号与全部数据已删除。'),
+} %}
 {% block content %}
 <form method="post" action="/login" class="auth-card">
   <div class="auth-brand"><span class="brand-mark">N</span><span class="brand-name">note-cue</span></div>
   <div class="auth-heading">
     <h1 class="auth-title">登录</h1>
-    <p class="page-subtitle">输入看板口令继续。</p>
+    <p class="page-subtitle">用用户名或邮箱登录。</p>
   </div>
   <input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
+  {% if notice and notice in NOTICES %}
+  <div class="pk-alert" data-variant="{{ NOTICES[notice][0] }}" role="status">
+    <div class="pk-alert-title">{{ NOTICES[notice][1] }}</div>
+    <div class="pk-alert-description">{{ NOTICES[notice][2] }}</div>
+  </div>
+  {% endif %}
   {% if error %}
   <div class="pk-alert" data-variant="destructive" role="alert">
     <div class="pk-alert-title">{{ error }}</div>
   </div>
   {% endif %}
   <div class="form-field">
+    <label class="pk-label" for="identifier">用户名或邮箱</label>
+    <input class="pk-input" id="identifier" type="text" name="identifier" value="{{ identifier or '' }}" required autofocus maxlength="{{ form_limits.identifier }}" autocomplete="username" autocapitalize="none" spellcheck="false">
+  </div>
+  <div class="form-field">
     <label class="pk-label" for="password">口令</label>
-    <input class="pk-input" id="password" type="password" name="password" required autofocus maxlength="{{ form_limits.password }}" autocomplete="current-password" {% if error %}aria-invalid="true"{% endif %}>
+    <input class="pk-input" id="password" type="password" name="password" required maxlength="{{ form_limits.password }}" autocomplete="current-password" {% if error %}aria-invalid="true"{% endif %}>
   </div>
   <button type="submit" class="pk-btn auth-submit">登录</button>
+  <div class="auth-links">
+    <a href="/forgot-password">忘记口令？</a>
+    {% if is_registration_open %}<a href="/register">有邀请码？注册</a>{% endif %}
+  </div>
 </form>
 {% endblock %}

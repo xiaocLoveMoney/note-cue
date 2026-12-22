@@ -1,4 +1,8 @@
-"""看板与日历：登录、CSRF、转义、反馈、群分级、邮件设置、ICS token。"""
+"""看板与日历：登录门、CSRF、转义、反馈、群分级、邮件设置、ICS token（按当前用户取数）。
+
+另提供给其他测试复用的 ``_settings`` ``_csrf`` ``_login`` ``make_owner``：``_login`` 以库里的 owner 登录
+（没有 owner 时现建一个），代替单用户时代按 ``DASHBOARD_PASSWORD`` 登录的写法。
+"""
 
 import re
 import secrets
@@ -8,7 +12,7 @@ import httpx
 import pytest
 from icalendar import Calendar
 
-from note_cue.api import dashboard_routes
+from note_cue.api import settings_routes
 from note_cue.api.app import create_app
 from note_cue.api.deps import usd
 from note_cue.api.security import CooldownLimiter
@@ -16,16 +20,32 @@ from note_cue.app_context import MissingConfigError, build_context
 from note_cue.clock import now_millis
 from note_cue.config import Settings
 from note_cue.consts.app_consts import APP_ENV_LABEL, APP_ENV_NAME
+from note_cue.consts.auth_consts import Role, UserStatus
+from note_cue.consts.calendar_consts import CalendarSyncState
 from note_cue.consts.group_consts import GroupTier
 from note_cue.consts.item_consts import FeedbackVerdict, ItemCategory, ItemStatus, Urgency
 from note_cue.consts.notify_consts import NotifyChannel, NotifyKind, NotifyResult, SmtpSecurity
+from note_cue.consts.qq_device_consts import (
+    DEVICE_CHANGE_PATH,
+    PASSWORD_CANCEL_ROUTE,
+    PASSWORD_CAPTCHA_ROUTE,
+    PASSWORD_LOGIN_ROUTE,
+    PASSWORD_NEW_DEVICE_ROUTE,
+    PASSWORD_STATUS_ROUTE,
+)
 from note_cue.consts.setting_consts import SecretSource
 from note_cue.consts.time_consts import MILLIS_PER_DAY
 from note_cue.consts.web_consts import HomePage, ItemSortField, SettingsTab, TimeTone, UiLayout
+from note_cue.dao import user_dao
+from note_cue.dao.database import SessionFactory
 from note_cue.labels import KIND_LABELS, LABELS, SORT_LABELS, kind_label, label, sort_label
-from note_cue.model.orm import Base, Feedback, GroupInfo, ItemSource, NoticeItem, RawMessage
-from note_cue.service.settings_service import UiPreferences
-from tests.fakes import ScriptedCompleter
+from note_cue.manager.password_hasher import token_digest
+from note_cue.model.orm import Feedback, GroupInfo, ItemSource, NoticeItem, RawMessage
+from note_cue.service.dashboard_service import NavCounts
+from note_cue.service.errors import ItemNotFoundError
+from note_cue.service.mail_template_service import default_template
+from note_cue.service.user_settings_service import UiPreferences
+from tests.fakes import ScriptedCompleter, TestUser, create_user, login_as
 from tests.test_notify_service import RecordingNotifier
 
 SECRET_BYTES = 24
@@ -59,6 +79,8 @@ STATIC_ASSETS = (
 )
 SMTP_USER = "sender@example.com"
 EXTERNAL_RESOURCE_PATTERN = re.compile(r"""(?:src|href|action)=["']?(?:https?:)?//""")
+OWNER_USERNAME = "owner_board"
+GROUP_ID = 900000001
 
 
 def _settings(tmp_path: Path, **overrides) -> Settings:
@@ -73,26 +95,87 @@ def _settings(tmp_path: Path, **overrides) -> Settings:
     return Settings(_env_file=None, **{**values, **overrides})
 
 
+async def make_owner(session_factory: SessionFactory, settings: Settings) -> TestUser:
+    """建 owner（已开 TOTP、不要求改口令）；``settings`` 里配了日历 token 时把它的摘要存给 owner。"""
+    owner = await create_user(
+        session_factory,
+        role=Role.OWNER,
+        username=OWNER_USERNAME,
+        session_secret=settings.session_secret.get_secret_value(),
+    )
+    token = settings.calendar_token.get_secret_value()
+    if token:
+        async with session_factory() as session:
+            await user_dao.set_calendar_token_hash(session, owner.id, token_digest(token), now_millis())
+            await session.commit()
+    return owner
+
+
+async def ensure_owner(session_factory: SessionFactory, settings: Settings | None = None) -> int:
+    """库里 owner 的 id；还没有 owner 时现建一个（给了 ``settings`` 时同 ``make_owner``）。"""
+    async with session_factory() as session:
+        owner = await user_dao.get_owner(session)
+    if owner is not None:
+        return owner.id
+    if settings is None:
+        return (await create_user(session_factory, role=Role.OWNER, username=OWNER_USERNAME)).id
+    return (await make_owner(session_factory, settings)).id
+
+
+async def _login(client: httpx.AsyncClient) -> None:
+    """以库里的 owner 登录（直接种会话 Cookie）；库里还没有 owner 时现建一个。"""
+    context = client._transport.app.state.context  # noqa: SLF001 - 测试替身：取被测应用的上下文
+    owner_id = await ensure_owner(context.session_factory, context.settings)
+    if context.operator_id is None:
+        # 与 main 一致：库里第一个 owner 就是初始 owner（QQ 接入的归属者）
+        context.operator_id = owner_id
+    async with context.session_factory() as session:
+        owner = await user_dao.get_user(session, owner_id)
+    await login_as(client, owner)
+
+
 @pytest.fixture
 def mail_notifier() -> RecordingNotifier:
     return RecordingNotifier(channel=NotifyChannel.EMAIL)
 
 
 @pytest.fixture
-async def web(tmp_path: Path, mail_notifier: RecordingNotifier, monkeypatch: pytest.MonkeyPatch):
+async def web(
+    tmp_path: Path,
+    database_url: str,
+    session_factory: SessionFactory,
+    mail_notifier: RecordingNotifier,
+    monkeypatch: pytest.MonkeyPatch,
+):
     for name in ("test_mail_limiter", "test_bark_limiter", "test_llm_limiter"):
-        monkeypatch.setattr(dashboard_routes, name, CooldownLimiter(60))
-    settings = _settings(tmp_path, mail_to="env@example.com", smtp_host="smtp.example.com", smtp_user=SMTP_USER)
-    context = build_context(settings, completer=ScriptedCompleter(["{}"]), notifiers=[mail_notifier])
-    async with context.engine.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
+        monkeypatch.setattr(settings_routes, name, CooldownLimiter(60))
+    settings = _settings(
+        tmp_path,
+        database_url=database_url,
+        mail_to="env@example.com",
+        smtp_host="smtp.example.com",
+        smtp_user=SMTP_USER,
+    )
+    owner = await make_owner(session_factory, settings)
+    context = build_context(
+        settings, completer=ScriptedCompleter(["{}"]), notifiers=[mail_notifier], operator_id=owner.id
+    )
     now = now_millis()
     async with context.session_factory() as session:
         session.add(
-            GroupInfo(group_id=900000001, name="虚构群", note="班级群", tier="full", gmt_create=now, gmt_modified=now)
+            GroupInfo(
+                user_id=owner.id,
+                group_id=GROUP_ID,
+                name="虚构群",
+                note="班级群",
+                tier="full",
+                gmt_create=now,
+                gmt_modified=now,
+            )
         )
         raw = RawMessage(
-            group_id=900000001,
+            user_id=owner.id,
+            group_id=GROUP_ID,
             message_id="1",
             sender_id=800000011,
             sent_at=now,
@@ -103,11 +186,12 @@ async def web(tmp_path: Path, mail_notifier: RecordingNotifier, monkeypatch: pyt
             gmt_modified=now,
         )
         item = NoticeItem(
+            user_id=owner.id,
             title="<b>直播</b>",
             category="activity",
             urgency=Urgency.DIGEST,
             fingerprint="f",
-            group_id=900000001,
+            group_id=GROUP_ID,
             confidence=0.9,
             start_at=now + MILLIS_PER_DAY,
             source_text=XSS_TEXT,
@@ -120,9 +204,11 @@ async def web(tmp_path: Path, mail_notifier: RecordingNotifier, monkeypatch: pyt
         await session.commit()
     app = create_app(context)
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
-        yield client, context, item.id
-    await context.close()
+    try:
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            yield client, context, item.id
+    finally:
+        await context.close()
 
 
 async def _csrf(client: httpx.AsyncClient, path: str) -> str:
@@ -131,19 +217,16 @@ async def _csrf(client: httpx.AsyncClient, path: str) -> str:
     return match.group(1)
 
 
-async def _login(client: httpx.AsyncClient) -> None:
-    token = await _csrf(client, "/login")
-    response = await client.post("/login", data={"csrf_token": token, "password": PASSWORD})
-    assert response.status_code == 303
-
-
-async def test_requires_login_and_rejects_bad_password(web) -> None:
+async def test_requires_login(web) -> None:
+    # 口令登录本身归账号模块（test_auth_*），这里只看看板页面的登录门与登录表单的 CSRF
     client, _, item_id = web
     assert (await client.get("/")).headers["location"] == "/login"
     assert (await client.get(f"/items/{item_id}")).status_code == 303
-    token = await _csrf(client, "/login")
-    assert (await client.post("/login", data={"csrf_token": token, "password": "wrong"})).status_code == 401
-    assert (await client.post("/login", data={"csrf_token": "bad", "password": PASSWORD})).status_code == 403
+    assert (await client.get("/calendar")).status_code == 303
+    assert (await client.get("/qq")).status_code == 303
+    await _csrf(client, "/login")
+    forged = {"csrf_token": "bad", "identifier": OWNER_USERNAME, "password": PASSWORD}
+    assert (await client.post("/login", data=forged)).status_code == 403
     response = await client.get("/healthz")
     assert response.json()["status"] == "ok"
     assert response.headers["x-frame-options"] == "DENY"
@@ -157,11 +240,12 @@ async def test_escaping_and_feedback(web) -> None:
     page = (await client.get("/items")).text
     assert "<b>直播</b>" not in page and "&lt;b&gt;直播&lt;/b&gt;" in page
     detail = (await client.get(f"/items/{item_id}")).text
-    view = (await context.dashboard.item_detail(item_id)).view
+    owner_id = context.operator_id
+    view = (await context.dashboard.item_detail(owner_id, item_id)).view
     assert view.item.id == item_id and view.anchor_at is not None and not view.is_deadline_anchor
     assert view.tone == TimeTone.ACCENT and view.relative_text == "明天" and not view.is_overdue
     assert view.group_label == "班级群"
-    week = (await context.dashboard.item_detail(item_id)).week
+    week = (await context.dashboard.item_detail(owner_id, item_id)).week
     assert len(week) == 7 and sum(cell.is_anchor for cell in week) == 1
     assert week[0].day.weekday() == 0 and not any(cell.is_previous for cell in week)
     # 紧急度与推送类型的取值重名（digest），标签不能串
@@ -222,17 +306,17 @@ async def test_group_tier_update(web) -> None:
     page = await client.get("/groups")
     assert page.status_code == 200 and "虚构群" in page.text
     token = await _csrf(client, "/groups")
-    response = await client.post("/groups/900000001/tier", data={"tier": "ignore", "csrf_token": token})
+    response = await client.post(f"/groups/{GROUP_ID}/tier", data={"tier": "ignore", "csrf_token": token})
     assert response.status_code == 303
     async with context.session_factory() as session:
-        assert (await session.get(GroupInfo, 900000001)).tier == "ignore"
+        assert (await session.get(GroupInfo, (context.operator_id, GROUP_ID))).tier == "ignore"
     missing = await client.post("/groups/900000009/tier", data={"tier": "ignore", "csrf_token": token})
     assert missing.status_code == 404
 
 
 async def test_calendar_feed(web) -> None:
     client, context, item_id = web
-    assert (await client.get("/calendar/wrong-token.ics")).status_code == 404
+    assert (await client.get(f"/calendar/{secrets.token_urlsafe(SECRET_BYTES)}.ics")).status_code == 404
     response = await client.get(f"/calendar/{CALENDAR_TOKEN}.ics")
     assert response.status_code == 200 and response.headers["content-type"].startswith("text/calendar")
     events = Calendar.from_ical(response.content).events
@@ -246,7 +330,7 @@ async def test_calendar_feed(web) -> None:
 
 async def test_weak_secrets_rejected(tmp_path: Path) -> None:
     context = build_context(
-        _settings(tmp_path, dashboard_password="short"), completer=ScriptedCompleter(["{}"]), notifiers=[]
+        _settings(tmp_path, calendar_token="short"), completer=ScriptedCompleter(["{}"]), notifiers=[]
     )
     with pytest.raises(MissingConfigError):
         create_app(context)
@@ -268,11 +352,17 @@ async def test_pages_follow_strict_csp(web) -> None:
     login_page = await client.get("/login")
     policy = login_page.headers["content-security-policy"]
     assert "script-src 'self'" in policy and "style-src 'self'" in policy and "unsafe" not in policy
+    assert (
+        INLINE_SCRIPT_PATTERN.search(login_page.text) is None and INLINE_STYLE_PATTERN.search(login_page.text) is None
+    )
     await _login(client)
     # 两种板式渲染的是不同模板，都要检查
     for layout in UiLayout:
-        await context.app_settings.update_ui_preferences(UiPreferences(layout, HomePage.TODAY, False))
-        for path in (*PAGES, f"/items/{item_id}", f"/today?item={item_id}", "/login"):
+        await context.user_settings.update_ui_preferences(
+            context.operator_id, UiPreferences(layout, HomePage.TODAY, False)
+        )
+        # 登录页的检查在上面（未登录时）；已登录再打开 /login 会被送回看板
+        for path in (*PAGES, f"/items/{item_id}", f"/today?item={item_id}"):
             response = await client.get(path)
             assert response.status_code == 200, (layout, path)
             # 邮件模板编辑框里是转义后的模板源码（文本，不是标记），检查前去掉
@@ -306,14 +396,15 @@ async def test_mail_settings_validation_and_save(web) -> None:
     assert (await client.get("/settings")).headers["location"] == "/login"
     await _login(client)
     page = (await client.get("/settings?tab=mail")).text
-    assert 'value="env@example.com"' in page and "可用" in page and SMTP_USER in page
+    # 环境变量里的 SMTP_* 现在是系统 SMTP，个人邮件页只显示「可用」，不显示系统发信账号
+    assert 'value="env@example.com"' in page and "可用" in page and SMTP_USER not in page
     rejected = await client.post("/settings/mail", data={"csrf_token": "x", "mail_to": "a@example.com"})
     assert rejected.status_code == 403
     token = await _csrf(client, "/settings?tab=mail")
     for bad in ("not-an-email", "a@example.com\nBcc: b@example.com", "a b@example.com", "<x>@example.com"):
         response = await client.post("/settings/mail", data={"csrf_token": token, "mail_to": bad, "enabled": "on"})
         assert response.headers["location"] == "/settings?tab=mail&notice=invalid", bad
-    assert await context.app_settings.current_recipient() == "env@example.com"
+    assert await context.user_settings.current_recipient(context.operator_id) == "env@example.com"
     too_long = "a" * 250 + "@example.com"
     assert (await client.post("/settings/mail", data={"csrf_token": token, "mail_to": too_long})).status_code == 422
 
@@ -321,11 +412,11 @@ async def test_mail_settings_validation_and_save(web) -> None:
         "/settings/mail", data={"csrf_token": token, "mail_to": " reader@example.com ", "enabled": "on"}
     )
     assert saved.headers["location"] == "/settings?tab=mail&notice=saved"
-    assert await context.app_settings.current_recipient() == "reader@example.com"
+    assert await context.user_settings.current_recipient(context.operator_id) == "reader@example.com"
     assert 'value="reader@example.com"' in (await client.get("/settings?tab=mail&notice=saved")).text
     # 不勾选开关即关闭
     await client.post("/settings/mail", data={"csrf_token": token, "mail_to": "reader@example.com"})
-    assert await context.app_settings.current_recipient() is None
+    assert await context.user_settings.current_recipient(context.operator_id) is None
     assert (await client.get("/settings?notice=bogus")).status_code == 422
     assert (await client.get("/settings?tab=bogus")).status_code == 422
     # 各表单只在自己的标签下渲染：其它标签看不到邮件收件地址
@@ -349,7 +440,7 @@ async def test_test_mail_is_rate_limited(web, mail_notifier: RecordingNotifier) 
 async def test_test_mail_skipped_without_recipient(web, mail_notifier: RecordingNotifier) -> None:
     client, context, _ = web
     await _login(client)
-    await context.app_settings.update_mail_settings("", True)
+    await context.user_settings.update_mail_settings(context.operator_id, "", True)
     token = await _csrf(client, "/settings?tab=mail")
     response = await client.post("/settings/mail/test", data={"csrf_token": token})
     assert (
@@ -369,12 +460,12 @@ async def test_mail_template_edit_preview_and_reset(web) -> None:
     for bad in ("{% for item in items %}", "{{ heading.__class__.__mro__ }}"):
         response = await client.post("/settings/mail/template", data={"csrf_token": token, "template": bad})
         assert response.status_code == 200 and "模板错误" in response.text, bad
-        assert await context.app_settings.get_mail_template() == ""
+        assert await context.user_settings.get_mail_template(context.operator_id) == ""
 
     custom = "<p>{{ heading }}</p>{% for item in items %}<h1>{{ item.title }}</h1>{% endfor %}"
     saved = await client.post("/settings/mail/template", data={"csrf_token": token, "template": custom})
     assert saved.headers["location"] == "/settings?tab=mail&notice=saved"
-    assert await context.app_settings.get_mail_template() == custom
+    assert await context.user_settings.get_mail_template(context.operator_id) == custom
 
     preview = await client.post(
         "/settings/mail/template/preview", data={"csrf_token": token, "template": custom + "<script>x</script>"}
@@ -391,7 +482,23 @@ async def test_mail_template_edit_preview_and_reset(web) -> None:
 
     reset = await client.post("/settings/mail/template/reset", data={"csrf_token": token})
     assert reset.headers["location"] == "/settings?tab=mail&notice=template_reset"
-    assert await context.app_settings.get_mail_template() == ""
+    assert await context.user_settings.get_mail_template(context.operator_id) == ""
+
+
+async def test_saving_default_template_clears_custom(web) -> None:
+    """原样提交默认模板（浏览器换行是 CRLF）时清掉已有的自定义模板，标签显示「默认」。"""
+    client, context, _ = web
+    await _login(client)
+    token = await _csrf(client, "/settings?tab=mail")
+    custom = "<p>{{ heading }}</p>"
+    await client.post("/settings/mail/template", data={"csrf_token": token, "template": custom})
+    assert await context.user_settings.get_mail_template(context.operator_id) == custom
+    browser_default = default_template().replace("\n", "\r\n")
+    saved = await client.post("/settings/mail/template", data={"csrf_token": token, "template": browser_default})
+    assert saved.headers["location"] == "/settings?tab=mail&notice=saved"
+    assert await context.user_settings.get_mail_template(context.operator_id) == ""
+    page = (await client.get("/settings?tab=mail")).text
+    assert "已自定义" not in page
 
 
 async def test_pages_survive_absurd_stored_times(web) -> None:
@@ -407,3 +514,113 @@ async def test_pages_survive_absurd_stored_times(web) -> None:
     for path in (*PAGES, f"/items/{item_id}", "/items?status=expired", "/archive", f"/today?item={item_id}"):
         response = await client.get(path)
         assert response.status_code == 200, path
+
+
+# ---------------- 多用户：看板只出当前用户的数据 ----------------
+
+OWNER_TITLE_ESCAPED = "&lt;b&gt;直播&lt;/b&gt;"
+QQ_UNAVAILABLE_TEXT = "QQ 接入将在下一版开放"
+QQ_POST_PATHS = (
+    "/qq/token",
+    "/qq/password",
+    "/qq/password/clear",
+    "/qq/qrcode/refresh",
+    "/qq/quick-login",
+    "/qq/logout",
+    DEVICE_CHANGE_PATH,
+    PASSWORD_LOGIN_ROUTE,
+    PASSWORD_CAPTCHA_ROUTE,
+    PASSWORD_NEW_DEVICE_ROUTE,
+    PASSWORD_CANCEL_ROUTE,
+)
+QQ_POLL_PATHS = ("/qq/status", PASSWORD_STATUS_ROUTE)
+
+
+async def _set_calendar_token(context, user_id: int) -> str:
+    """给用户设一个新的日历订阅 token，返回明文。"""
+    token = secrets.token_urlsafe(SECRET_BYTES)
+    async with context.session_factory() as session:
+        await user_dao.set_calendar_token_hash(session, user_id, token_digest(token), now_millis())
+        await session.commit()
+    return token
+
+
+async def test_other_user_sees_only_own_board(web, make_user) -> None:
+    client, context, item_id = web
+    other = await make_user(role=Role.USER)
+    csrf = await login_as(client, other)
+    for path in (*LIST_PAGES, "/calendar", "/search?q=直播", "/groups"):
+        response = await client.get(path)
+        assert response.status_code == 200, path
+        assert OWNER_TITLE_ESCAPED not in response.text and "虚构群" not in response.text, path
+    assert await context.dashboard.nav_counts(other.id) == NavCounts(today=0, inbox=0)
+    assert (await context.dashboard.stats(other.id)).status_counts == {}
+    # 按 id 访问别人的事务、群：与不存在一样是 404，不写任何东西
+    missing_item = item_id + 1000
+    for target in (item_id, missing_item):
+        assert (await client.get(f"/items/{target}")).status_code == 404, target
+        feedback = await client.post(f"/items/{target}/feedback", data={"csrf_token": csrf, "verdict": "irrelevant"})
+        assert feedback.status_code == 404, target
+    for group_id in (GROUP_ID, GROUP_ID + 1):
+        tier = await client.post(f"/groups/{group_id}/tier", data={"csrf_token": csrf, "tier": "ignore"})
+        assert tier.status_code == 404, group_id
+    with pytest.raises(ItemNotFoundError):
+        await context.dashboard.item_detail(other.id, item_id)
+    with pytest.raises(ItemNotFoundError):
+        await context.feedback.submit(other.id, item_id, FeedbackVerdict.RELEVANT)
+    async with context.session_factory() as session:
+        item = await session.get(NoticeItem, item_id)
+        group = await session.get(GroupInfo, (context.operator_id, GROUP_ID))
+        feedback_count = len((await session.execute(Feedback.__table__.select())).all())
+    assert item.status == ItemStatus.PENDING and group.tier == "full" and feedback_count == 0
+    # owner 自己照常看得到
+    await _login(client)
+    assert OWNER_TITLE_ESCAPED in (await client.get("/items")).text
+    assert (await client.get(f"/items/{item_id}")).status_code == 200
+
+
+async def test_calendar_feed_is_per_user(web, make_user) -> None:
+    client, context, _ = web
+    other = await make_user(role=Role.USER)
+    other_token = await _set_calendar_token(context, other.id)
+    # 别人的 token 只导出别人的事务（这里是空的），拿不到 owner 的
+    response = await client.get(f"/calendar/{other_token}.ics")
+    assert response.status_code == 200 and Calendar.from_ical(response.content).events == []
+    owner_events = Calendar.from_ical((await client.get(f"/calendar/{CALENDAR_TOKEN}.ics")).content).events
+    assert [str(event["summary"]) for event in owner_events] == ["<b>直播</b>"]
+    # 重置之后旧 token 失效
+    await _set_calendar_token(context, context.operator_id)
+    assert (await client.get(f"/calendar/{CALENDAR_TOKEN}.ics")).status_code == 404
+    # 账号不是启用状态时订阅地址也失效
+    disabled = await make_user(role=Role.USER, status=UserStatus.DISABLED)
+    disabled_token = await _set_calendar_token(context, disabled.id)
+    assert (await client.get(f"/calendar/{disabled_token}.ics")).status_code == 404
+
+
+async def test_detail_calendar_card_follows_users_own_token(web, make_user) -> None:
+    _, context, item_id = web
+    detail = await context.dashboard.item_detail(context.operator_id, item_id)
+    assert await context.calendar.sync_state(context.operator_id, detail.item) == CalendarSyncState.SYNCED
+    async with context.session_factory() as session:
+        await user_dao.set_calendar_token_hash(session, context.operator_id, None, now_millis())
+        await session.commit()
+    assert await context.calendar.sync_state(context.operator_id, detail.item) == CalendarSyncState.NO_FEED
+
+
+async def test_qq_is_owner_only(web, make_user, unreachable_llbot) -> None:
+    client, _, _ = web
+    other = await make_user(role=Role.USER)
+    csrf = await login_as(client, other)
+    page = await client.get("/qq")
+    assert page.status_code == 200 and QQ_UNAVAILABLE_TEXT in page.text
+    assert 'action="/qq' not in page.text and INLINE_STYLE_PATTERN.search(page.text) is None
+    for path in QQ_POST_PATHS:
+        assert (await client.post(path, data={"csrf_token": csrf})).status_code == 403, path
+    for path in QQ_POLL_PATHS:
+        assert (await client.get(path)).status_code == 403, path
+    # 非 owner 的请求一条都没有发到 LLBot
+    assert unreachable_llbot.requests == []
+    await _login(client)
+    owner_page = await client.get("/qq")
+    assert owner_page.status_code == 200 and QQ_UNAVAILABLE_TEXT not in owner_page.text
+    assert (await client.get("/qq/status")).status_code == 200

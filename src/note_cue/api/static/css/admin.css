@@ -1,0 +1,100 @@
+/* 管理后台样式：页头与二级导航、筛选条、卡片、元数据列表、统计数、敏感操作表单、一次性明文提示。
+   只引用 ProtoKit 与 css/app-tokens.css 的变量。 */
+
+.admin-title {
+  font-size: var(--text-4xl); line-height: 1.15; font-weight: var(--font-weight-bold); letter-spacing: var(--tracking-tight);
+}
+
+/* ---------------- 二级导航：当前分区主色下划线 ---------------- */
+.admin-tabs {
+  display: flex; gap: var(--space-card); overflow-x: auto;
+  border-bottom: 1px solid var(--border); max-width: 72rem;
+}
+.admin-tab {
+  position: relative; padding: var(--space-2) var(--space-1) var(--space-3);
+  color: var(--muted-foreground); font-size: var(--text-base); white-space: nowrap;
+  transition: color var(--duration-fast) var(--ease-power2-out);
+}
+.admin-tab:hover { color: var(--foreground); }
+.admin-tab[aria-current="page"] { color: var(--primary); font-weight: var(--font-weight-semibold); }
+.admin-tab[aria-current="page"]::after {
+  content: ""; position: absolute; right: 0; bottom: -1px; left: 0;
+  height: 2px; border-radius: 2px; background: var(--primary);
+}
+
+.admin-notice { max-width: 72rem; }
+
+/* ---------------- 筛选条与表单 ---------------- */
+.admin-filters {
+  display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-gap); max-width: 72rem;
+  padding-block: var(--space-section);
+}
+.admin-filter { display: grid; gap: var(--space-1); min-width: 9rem; }
+.admin-filter-grow { flex: 1 1 16rem; }
+.admin-pending-hint { font-size: var(--text-sm); }
+.admin-table td { white-space: nowrap; }
+.admin-table .admin-detail,
+.admin-table .admin-announcement-body { white-space: normal; overflow-wrap: anywhere; }
+.admin-announcement-body { max-width: 40rem; }
+
+/* ---------------- 卡片 ---------------- */
+.admin-card {
+  display: grid; gap: var(--space-gap); max-width: 72rem; min-width: 0;
+  padding: var(--space-section) 0 var(--space-card); border-bottom: 1px solid var(--border);
+}
+.admin-card:last-child { border-bottom: 0; }
+.admin-card-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.admin-card-title { font-size: var(--text-lg); font-weight: var(--font-weight-bold); }
+.admin-badges { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+
+.admin-meta {
+  display: grid; grid-template-columns: 8rem minmax(0, 1fr); gap: var(--space-2) var(--space-card);
+  margin: 0; font-size: var(--text-sm);
+}
+.admin-meta dt { color: var(--muted-foreground); }
+.admin-meta dd { margin: 0; overflow-wrap: anywhere; }
+
+.admin-stats { display: flex; flex-wrap: wrap; gap: var(--space-card); }
+.admin-stat { display: grid; gap: var(--space-1); min-width: 7rem; }
+.admin-stat-value { font-size: var(--text-2xl); font-weight: var(--font-weight-bold); }
+
+.admin-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-gap); padding-top: var(--space-row); }
+.admin-row-actions { display: flex; gap: var(--space-2); }
+.admin-stack { display: grid; gap: var(--space-2); max-width: 48rem; }
+
+.admin-form-grid {
+  display: grid; grid-template-columns: 10rem minmax(0, 28rem); gap: var(--space-gap) var(--space-card);
+  align-items: center;
+}
+.admin-field { display: grid; gap: var(--space-2); }
+.admin-check { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--muted-foreground); font-size: var(--text-sm); }
+.admin-switch {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--space-4);
+  max-width: 38rem; min-height: var(--row-min-height); cursor: pointer;
+}
+
+/* ---------------- 敏感操作：要求重新输入口令 ---------------- */
+.admin-sensitive {
+  display: grid; gap: var(--space-2); max-width: 32rem;
+  padding: var(--space-card); border: 1px solid var(--border); border-radius: var(--radius-lg);
+}
+.admin-danger { border-color: color-mix(in oklab, var(--destructive) 40%, var(--border)); }
+.admin-sensitive-title { font-size: var(--text-base); font-weight: var(--font-weight-semibold); }
+.admin-reauth { display: grid; gap: var(--space-1-5); }
+
+/* ---------------- 一次性明文（邀请码、重置链接） ---------------- */
+.admin-secret { max-width: 72rem; }
+.admin-secret-value {
+  padding: var(--space-2) var(--space-3); border-radius: var(--radius-md);
+  background: var(--muted); color: var(--foreground); overflow-wrap: anywhere; user-select: all;
+}
+
+@media (max-width: 720px) {
+  .admin-meta, .admin-form-grid { grid-template-columns: minmax(0, 1fr); }
+  /* 窄屏只留用户名、角色、状态、邮箱、最近登录，次要列去详情页看 */
+  .admin-table .admin-col-optional { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .admin-tab { transition: none; }
+}

@@ -8,8 +8,7 @@ from note_cue.app_context import build_context
 from note_cue.consts.item_consts import MAX_ACTION_LENGTH, MAX_LOCATION_LENGTH, MAX_TITLE_LENGTH
 from note_cue.consts.llm_consts import MICRO_USD_PER_USD
 from note_cue.consts.web_consts import MAX_PASSWORD_LENGTH, MAX_SEARCH_LENGTH
-from tests.fakes import ScriptedCompleter
-from tests.test_web import _settings
+from tests.fakes import ScriptedCompleter, make_settings
 
 LITERAL_MAXLENGTH_PATTERN = re.compile(r'maxlength="\d+"')
 ACCENT_LIST_PATTERN = re.compile(r"ACCENT_VALUES = \[([^\]]+)\]")
@@ -22,15 +21,16 @@ def _names(raw: str) -> list[str]:
 
 
 def test_template_globals_expose_form_limits(tmp_path: Path) -> None:
-    context = build_context(_settings(tmp_path), completer=ScriptedCompleter([]), notifiers=[])
+    context = build_context(make_settings(tmp_path), completer=ScriptedCompleter([]), notifiers=[])
     env = build_templates(context).env
-    assert env.globals["form_limits"] == {
+    expected = {
         "password": MAX_PASSWORD_LENGTH,
         "search": MAX_SEARCH_LENGTH,
         "title": MAX_TITLE_LENGTH,
         "location": MAX_LOCATION_LENGTH,
         "action": MAX_ACTION_LENGTH,
     }
+    assert expected.items() <= env.globals["form_limits"].items()
     assert env.globals["MICRO_USD_PER_USD"] == MICRO_USD_PER_USD
     assert "mask_email" not in env.filters
 

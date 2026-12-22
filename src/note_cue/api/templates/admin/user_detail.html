@@ -1,0 +1,150 @@
+{# 管理后台 · 用户详情。变量：detail (UserDetail)、stats (UserStats | None)、history (list[AuditLog])、can_operate、
+   can_transfer、assignable_roles、notice、reset_link、is_reset_link_relative、reset_mode（mail / show / unavailable）、
+   reset_valid_hours、section、sections。
+   只出契约「管理端可见字段」里的元数据；操作按钮按权限与等级显示，服务端另有校验。 #}
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% from "_macros.html" import csrf_field, empty_state with context %}
+{% import "admin/_admin.html" as admin with context %}
+{% block title %}{{ detail.username }} · 用户 · 管理 · note-cue{% endblock %}
+{% block styles %}<link rel="stylesheet" href="/static/css/admin.css">{% endblock %}
+{% block content %}
+{{ admin.header('管理') }}
+<p><a class="link" href="/admin/users">{{ icon('arrow-left') }} 返回用户列表</a></p>
+{{ admin.notice_bar(notice) }}
+
+{% if reset_link %}
+<div class="pk-alert admin-secret" data-variant="warning" role="status">
+  {{ icon('alert') }}
+  <div class="pk-alert-title">重置链接已生成，只显示这一次</div>
+  <div class="pk-alert-description">
+    <p>把下面的链接私下发给 {{ detail.username }}，{{ reset_valid_hours }} 小时内有效、只能用一次；对方用它设置新口令后，旧的登录全部失效。</p>
+    <p class="admin-secret-value mono" data-testid="reset-link">{{ reset_link }}</p>
+    {% if is_reset_link_relative %}<p>站点对外地址（PUBLIC_BASE_URL）还没配置，这是相对地址，请在前面补上站点的域名再发出。</p>{% endif %}
+  </div>
+</div>
+{% endif %}
+
+<section class="admin-card">
+  <header class="admin-card-head">
+    <h2 class="admin-card-title">{{ detail.username }}{% if detail.nickname %} <span class="muted">· {{ detail.nickname }}</span>{% endif %}</h2>
+    <div class="admin-badges">{{ admin.role_badge(detail.role) }} {{ admin.status_badge(detail.status) }}</div>
+  </header>
+  <dl class="admin-meta">
+    <dt>编号</dt><dd class="mono">#{{ detail.id }}</dd>
+    <dt>邮箱</dt><dd class="mono">{{ detail.email }} {% if detail.is_email_verified %}<span class="pk-badge" data-variant="success">已验证</span>{% else %}<span class="pk-badge" data-variant="outline">未验证</span>{% endif %}</dd>
+    <dt>二步验证</dt><dd>{{ '已开启' if detail.is_totp_enabled else '未开启' }}</dd>
+    <dt>邀请人</dt><dd>{{ detail.inviter_name or '—' }}</dd>
+    <dt>邀请码备注</dt><dd>{{ detail.invite_note or '—' }}</dd>
+    <dt>审批人</dt><dd>{{ detail.approver_name or '—' }}{% if detail.approved_at %} <span class="muted numeric">{{ detail.approved_at | display_time }}</span>{% endif %}</dd>
+    <dt>注册时间</dt><dd class="numeric">{{ detail.gmt_create | display_time }}</dd>
+    <dt>最近登录</dt><dd class="numeric">{{ detail.last_login_at | display_time }}</dd>
+  </dl>
+</section>
+
+{% if stats %}
+<section class="admin-card">
+  <header class="admin-card-head"><h2 class="admin-card-title">统计</h2><p class="muted">只有数量，不含任何内容。</p></header>
+  <div class="admin-stats">
+    <div class="admin-stat"><span class="admin-stat-value numeric">{{ stats.group_count }}</span><span class="muted">群</span></div>
+    <div class="admin-stat"><span class="admin-stat-value numeric">{{ stats.message_count }}</span><span class="muted">原始消息</span></div>
+    <div class="admin-stat"><span class="admin-stat-value numeric">{{ stats.item_count }}</span><span class="muted">事务</span></div>
+    <div class="admin-stat"><span class="admin-stat-value numeric">{{ stats.llm_calls_today }}</span><span class="muted">今日模型调用</span></div>
+    <div class="admin-stat"><span class="admin-stat-value numeric">{{ stats.llm_cost_today_micro_usd | usd }}</span><span class="muted">今日模型费用</span></div>
+  </div>
+</section>
+{% endif %}
+
+{% if can_operate %}
+<section class="admin-card">
+  <header class="admin-card-head"><h2 class="admin-card-title">操作</h2></header>
+  <div class="admin-actions">
+    {% if detail.status == 'pending' and current_user.can('user.approve') %}
+    <form method="post" action="/admin/users/{{ detail.id }}/approve">{{ csrf_field() }}<button type="submit" class="pk-btn">{{ icon('check') }} 审批通过</button></form>
+    <form method="post" action="/admin/users/{{ detail.id }}/reject">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">{{ icon('x') }} 拒绝</button></form>
+    {% endif %}
+    {% if detail.status == 'active' and current_user.can('user.disable') %}
+    <form method="post" action="/admin/users/{{ detail.id }}/disable">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">禁用</button></form>
+    {% endif %}
+    {% if detail.status == 'disabled' and current_user.can('user.disable') %}
+    <form method="post" action="/admin/users/{{ detail.id }}/enable">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">启用</button></form>
+    {% endif %}
+    {% if detail.status in ('active', 'disabled') and current_user.can('user.reset_password') %}
+    {% if reset_mode == 'mail' %}
+    <form method="post" action="/admin/users/{{ detail.id }}/reset-link">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">发送重置链接到对方邮箱</button></form>
+    {% elif reset_mode == 'show' %}
+    <form method="post" action="/admin/users/{{ detail.id }}/reset-link">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">生成重置链接</button></form>
+    {% else %}
+    <p class="form-hint">未配置发信，不能发送重置链接，请联系站长。</p>
+    {% endif %}
+    {% endif %}
+    {% if current_user.can('user.force_logout') %}
+    <form method="post" action="/admin/users/{{ detail.id }}/force-logout">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">{{ icon('log-out') }} 强制下线</button></form>
+    {% endif %}
+  </div>
+
+  {% if current_user.can('user.change_role') and assignable_roles %}
+  <form class="admin-sensitive" method="post" action="/admin/users/{{ detail.id }}/role">
+    {{ csrf_field() }}
+    <h3 class="admin-sensitive-title">修改角色</h3>
+    <div class="admin-reauth">
+      <label class="pk-label" for="role-select">新角色</label>
+      <select class="pk-select" id="role-select" name="role">
+        {% for value in assignable_roles %}<option value="{{ value }}">{{ admin.ROLE_LABELS[value] }}</option>{% endfor %}
+      </select>
+    </div>
+    {{ admin.reauth_fields('role') }}
+    <p class="form-hint">改角色后对方需要重新登录。协管及以上必须开启二步验证才能使用看板。</p>
+    <button type="submit" class="pk-btn" data-variant="outline">修改角色</button>
+  </form>
+  {% endif %}
+
+  {% if current_user.can('user.delete') %}
+  <form class="admin-sensitive admin-danger" method="post" action="/admin/users/{{ detail.id }}/delete">
+    {{ csrf_field() }}
+    <h3 class="admin-sensitive-title">删除账号</h3>
+    <p class="form-hint">删除后该账号的事务、消息、画像、设置全部删除，不能恢复；审计记录保留。</p>
+    {{ admin.reauth_fields('delete') }}
+    <button type="submit" class="pk-btn" data-variant="destructive">删除账号</button>
+  </form>
+  {% endif %}
+</section>
+{% endif %}
+
+{% if can_transfer %}
+<section class="admin-card">
+  <form class="admin-sensitive admin-danger" method="post" action="/admin/owner/transfer">
+    {{ csrf_field() }}
+    <input type="hidden" name="target_user_id" value="{{ detail.id }}">
+    <h3 class="admin-sensitive-title">转让所有者</h3>
+    <p class="form-hint">{{ detail.username }} 将成为唯一的所有者，你会降为管理员；双方都需要重新登录。</p>
+    <p class="form-hint">环境变量里的个人配置（收件地址、Bark、模型 Key、日历订阅 token）与 QQ 接入留在原部署者的账号，不会转给新所有者。</p>
+    {{ admin.reauth_fields('transfer') }}
+    <button type="submit" class="pk-btn" data-variant="destructive">转让所有者</button>
+  </form>
+</section>
+{% endif %}
+
+{% if current_user.can('audit.view') %}
+<section class="admin-card">
+  <header class="admin-card-head"><h2 class="admin-card-title">最近的相关记录</h2><a class="link" href="/admin/audit?target={{ detail.username }}">全部</a></header>
+  <div class="table-wrap">
+    <table class="pk-table admin-table">
+      <thead><tr><th>时间</th><th>动作</th><th>操作者</th><th>来源</th></tr></thead>
+      <tbody>
+      {% for log in history %}
+        <tr>
+          <td class="numeric">{{ log.gmt_create | display_time }}</td>
+          <td>{{ admin.ACTION_LABELS.get(log.action, log.action) }}</td>
+          <td class="mono">{{ log.actor_name or '—' }}</td>
+          <td class="mono muted">{{ log.client_ip or '—' }}</td>
+        </tr>
+      {% else %}
+        <tr><td colspan="4">{{ empty_state('还没有记录') }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endif %}
+{% endblock %}

@@ -9,14 +9,14 @@ import httpx
 import pytest
 from sqlalchemy import select
 
-from note_cue.api import dashboard_routes
+from note_cue.api import settings_routes
 from note_cue.api.app import create_app
 from note_cue.api.security import CooldownLimiter
 from note_cue.app_context import build_context
 from note_cue.clock import from_local, now_millis, to_local
 from note_cue.consts.group_consts import GroupTier
 from note_cue.consts.item_consts import FeedbackVerdict, ItemStatus, UpsertChange, Urgency
-from note_cue.consts.setting_consts import SettingKey
+from note_cue.consts.setting_consts import UserSettingKey
 from note_cue.consts.time_consts import MILLIS_PER_DAY, MILLIS_PER_HOUR
 from note_cue.consts.web_consts import (
     ACTIVITY_BAR_LEVELS,
@@ -29,15 +29,16 @@ from note_cue.consts.web_consts import (
     UiLayout,
 )
 from note_cue.dao.database import create_engine, create_session_factory
-from note_cue.model.orm import AppSetting, Base, Feedback, GroupInfo, NoticeItem, RawMessage
+from note_cue.model.orm import Feedback, GroupInfo, NoticeItem, RawMessage, UserSetting
 from note_cue.service.agenda import local_midnight
 from note_cue.service.dashboard_service import DashboardService
 from note_cue.service.item_service import ItemService
-from note_cue.service.settings_service import UiPreferences
+from note_cue.service.user_settings_service import UiPreferences
 from note_cue.tools import seed_demo
 from tests.fakes import ScriptedCompleter
-from tests.test_item_service import _candidate, _outcome, _seed_raw, _when
-from tests.test_web import _csrf, _login, _settings
+from tests.test_item_service import _candidate, _outcome, _when
+from tests.test_list_feedback_review import seed_owner_raw
+from tests.test_web import _csrf, _login, _settings, make_owner
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 TZ = ZoneInfo("Asia/Shanghai")
@@ -68,12 +69,12 @@ def _local_day_start(offset_days: int, now: int, tz) -> int:
 
 
 @pytest.fixture
-async def board(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+async def board(tmp_path: Path, database_url: str, session_factory, monkeypatch: pytest.MonkeyPatch):
     for name in ("test_mail_limiter", "test_bark_limiter", "test_llm_limiter"):
-        monkeypatch.setattr(dashboard_routes, name, CooldownLimiter(60))
-    context = build_context(_settings(tmp_path), completer=ScriptedCompleter(["{}"]), notifiers=[])
-    async with context.engine.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
+        monkeypatch.setattr(settings_routes, name, CooldownLimiter(60))
+    settings = _settings(tmp_path, database_url=database_url)
+    owner_id = (await make_owner(session_factory, settings)).id
+    context = build_context(settings, completer=ScriptedCompleter(["{}"]), notifiers=[], operator_id=owner_id)
     now = now_millis()
     tz = context.settings.tz
     specs = {
@@ -94,7 +95,17 @@ async def board(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
             (NOTICE_GROUP, "虚构通知群", "", GroupTier.NOTICE_ONLY),
             (MUTED_GROUP, "虚构闲聊群", "", GroupTier.IGNORE),
         ):
-            session.add(GroupInfo(group_id=group_id, name=name, note=note, tier=tier, gmt_create=now, gmt_modified=now))
+            session.add(
+                GroupInfo(
+                    user_id=owner_id,
+                    group_id=group_id,
+                    name=name,
+                    note=note,
+                    tier=tier,
+                    gmt_create=now,
+                    gmt_modified=now,
+                )
+            )
         # 群消息：班级群今天 3 条、昨天 2 条；通知群 6 天前 1 条；闲聊群 10 天前 5 条（在统计窗口外）
         message_times = [(CLASS_GROUP, now)] * 3
         message_times += [(CLASS_GROUP, _local_day_start(0, now, tz) - MILLIS_PER_HOUR)] * 2
@@ -103,6 +114,7 @@ async def board(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         for index, (group_id, sent_at) in enumerate(message_times):
             session.add(
                 RawMessage(
+                    user_id=owner_id,
                     group_id=group_id,
                     message_id=str(index),
                     sender_id=SENDER,
@@ -116,6 +128,7 @@ async def board(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
             )
         for index, (title, (status, urgency, start_at, deadline_at)) in enumerate(specs.items()):
             item = NoticeItem(
+                user_id=owner_id,
                 title=title,
                 category="meeting",
                 urgency=urgency,
@@ -132,6 +145,7 @@ async def board(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
             ids[title] = item.id
         session.add(
             Feedback(
+                user_id=owner_id,
                 item_id=ids[Titles.EXPIRED_HANDLED],
                 verdict=FeedbackVerdict.RELEVANT,
                 source_text="",
@@ -141,14 +155,16 @@ async def board(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         )
         await session.commit()
     transport = httpx.ASGITransport(app=create_app(context))
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
-        await _login(client)
-        yield client, context, ids
-    await context.close()
+    try:
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            await _login(client)
+            yield client, context, ids
+    finally:
+        await context.close()
 
 
 async def _set_layout(context, layout: UiLayout, home: HomePage = HomePage.TODAY) -> None:
-    await context.app_settings.update_ui_preferences(UiPreferences(layout, home, False))
+    await context.user_settings.update_ui_preferences(context.operator_id, UiPreferences(layout, home, False))
 
 
 def _assert_titles(page: str, present: tuple[str, ...], absent: tuple[str, ...], where: object) -> None:
@@ -192,7 +208,7 @@ async def test_list_pages_in_both_layouts(board, layout: UiLayout) -> None:
         # 标题里的标签被转义
         assert "<script>x</script>" not in response.text
     assert "&lt;script&gt;x&lt;/script&gt;" in (await client.get("/today")).text
-    inbox = context.dashboard.agenda(await context.dashboard.snapshot(), ListScope.INBOX)
+    inbox = context.dashboard.agenda(await context.dashboard.snapshot(context.operator_id), ListScope.INBOX)
     assert Titles.CONFIRMED not in {view.item.title for view in inbox.views}
     filtered = (await client.get("/items?status=ignored")).text
     _assert_titles(filtered, (Titles.IGNORED,), (Titles.EXPIRED_HANDLED, Titles.OVERDUE), "/items?status=ignored")
@@ -213,15 +229,16 @@ async def test_inbox_urgency_filter(board) -> None:
 async def test_overdue_section_and_ignore(board) -> None:
     client, context, ids = board
     dashboard = context.dashboard
-    sections = dashboard.agenda(await dashboard.snapshot(), ListScope.TODAY).sections
+    owner_id = context.operator_id
+    sections = dashboard.agenda(await dashboard.snapshot(owner_id), ListScope.TODAY).sections
     overdue = next(section for section in sections if section.bucket == AgendaBucket.OVERDUE)
     # 只有「expired、没有反馈、在 7 天内」的那条
     assert [view.item.id for view in overdue.views] == [ids[Titles.OVERDUE]]
     assert all(view.is_overdue and view.item.status == ItemStatus.EXPIRED for view in overdue.views)
-    detail = await dashboard.item_detail(ids[Titles.OVERDUE])
+    detail = await dashboard.item_detail(owner_id, ids[Titles.OVERDUE])
     assert detail.view.is_overdue and detail.view.bucket == AgendaBucket.OVERDUE
     for title in (Titles.EXPIRED_HANDLED, Titles.EXPIRED_OLD):
-        assert not (await dashboard.item_detail(ids[title])).view.is_overdue, title
+        assert not (await dashboard.item_detail(owner_id, ids[title])).view.is_overdue, title
 
     token = await _csrf(client, "/settings")
     response = await client.post(
@@ -319,27 +336,31 @@ async def test_appearance_preferences(board) -> None:
     form = {"csrf_token": token, "layout": "triage", "default_home": "inbox", "calendar_show_ignored": "on"}
     response = await client.post("/settings/appearance", data=form)
     assert response.headers["location"] == "/settings?tab=appearance&notice=saved"
-    assert await context.app_settings.get_ui_preferences() == UiPreferences(UiLayout.TRIAGE, HomePage.INBOX, True)
+    preferences = await context.user_settings.get_ui_preferences(context.operator_id)
+    assert preferences == UiPreferences(UiLayout.TRIAGE, HomePage.INBOX, True)
     assert (await client.get("/")).headers["location"] == "/inbox"
     assert 'data-layout="triage"' in (await client.get("/today")).text
     # 不勾选即关闭
     await client.post("/settings/appearance", data={**form, "calendar_show_ignored": ""})
-    assert not (await context.app_settings.get_ui_preferences()).is_calendar_showing_ignored
+    assert not (await context.user_settings.get_ui_preferences(context.operator_id)).is_calendar_showing_ignored
 
     for bad in ({"layout": "grid"}, {"default_home": "/evil"}, {"default_home": "items"}):
         assert (await client.post("/settings/appearance", data={**form, **bad})).status_code == 422, bad
     assert (await client.post("/settings/appearance", data={**form, "csrf_token": "x"})).status_code == 403
-    assert await context.app_settings.get_ui_preferences() == UiPreferences(UiLayout.TRIAGE, HomePage.INBOX, False)
+    preferences = await context.user_settings.get_ui_preferences(context.operator_id)
+    assert preferences == UiPreferences(UiLayout.TRIAGE, HomePage.INBOX, False)
 
 
 async def test_invalid_stored_preferences_fall_back(board) -> None:
     client, context, _ = board
     now = now_millis()
     async with context.session_factory() as session:
-        for key in (SettingKey.UI_LAYOUT, SettingKey.UI_DEFAULT_HOME):
-            session.add(AppSetting(key=key, value="bogus", gmt_create=now, gmt_modified=now))
+        for key in (UserSettingKey.UI_LAYOUT, UserSettingKey.UI_DEFAULT_HOME):
+            session.add(
+                UserSetting(user_id=context.operator_id, key=key, value="bogus", gmt_create=now, gmt_modified=now)
+            )
         await session.commit()
-    assert await context.app_settings.get_ui_preferences() == UiPreferences()
+    assert await context.user_settings.get_ui_preferences(context.operator_id) == UiPreferences()
     assert (await client.get("/")).headers["location"] == "/today"
     for path in (*LIST_PATHS, "/settings?tab=appearance"):
         response = await client.get(path)
@@ -348,7 +369,7 @@ async def test_invalid_stored_preferences_fall_back(board) -> None:
 
 async def test_group_activity_stats(board) -> None:
     client, context, ids = board
-    rows = {row.group.group_id: row for row in await context.dashboard.list_groups()}
+    rows = {row.group.group_id: row for row in await context.dashboard.list_groups(context.operator_id)}
     class_row, notice_row, muted_row = rows[CLASS_GROUP], rows[NOTICE_GROUP], rows[MUTED_GROUP]
     assert class_row.daily_counts == (0, 0, 0, 0, 0, 2, 3) and class_row.message_total == 5
     assert notice_row.daily_counts == (1, 0, 0, 0, 0, 0, 0) and notice_row.message_total == 1
@@ -365,20 +386,23 @@ async def test_group_activity_stats(board) -> None:
 
 
 async def test_reschedule_records_previous_time(session_factory) -> None:
-    await _seed_raw(session_factory, 3)
+    owner_id = await seed_owner_raw(session_factory, 3)
     service = ItemService(session_factory, TZ)
     created = await service.upsert(
-        _candidate("A", raw_ids=[1]), _outcome(title="班会：寒假实践分组", start_time=_when(5 * MILLIS_PER_DAY))
+        owner_id,
+        _candidate("A", raw_ids=[1]),
+        _outcome(title="班会：寒假实践分组", start_time=_when(5 * MILLIS_PER_DAY)),
     )
     async with session_factory() as session:
         original = (await session.get(NoticeItem, created.item_id)).start_at
     assert original is not None
     # 只补充地点：不算改期，不写原定时间
-    await service.upsert(_candidate("B", raw_ids=[2]), _outcome(title="班会：寒假实践分组", location="A301"))
+    await service.upsert(owner_id, _candidate("B", raw_ids=[2]), _outcome(title="班会：寒假实践分组", location="A301"))
     async with session_factory() as session:
         item = await session.get(NoticeItem, created.item_id)
     assert item.previous_start_at is None and item.reschedule_count == 0
     moved = await service.upsert(
+        owner_id,
         _candidate("C", raw_ids=[3]),
         _outcome(title="班会改期", category="schedule_change", start_time=_when(6 * MILLIS_PER_DAY)),
     )
@@ -402,7 +426,10 @@ async def test_seed_demo_covers_every_bucket_and_refuses_twice(tmp_path: Path, m
             items = list(await session.scalars(select(NoticeItem)))
             group_count = len(list(await session.scalars(select(GroupInfo.group_id))))
         dashboard = DashboardService(session_factory, tz)
-        sections = dashboard.agenda(await dashboard.snapshot(), ListScope.TODAY).sections
+        # 演示数据全部归同一个用户（演示库里的 owner）
+        user_ids = {item.user_id for item in items}
+        assert len(user_ids) == 1
+        sections = dashboard.agenda(await dashboard.snapshot(user_ids.pop()), ListScope.TODAY).sections
     finally:
         await engine.dispose()
     assert group_count == len(seed_demo.DEMO_GROUPS)

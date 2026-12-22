@@ -1,4 +1,8 @@
-"""模型判断与字段抽取：构造 prompt、调用 DeepSeek、解析与校验 JSON、记录用量、费用熔断。"""
+"""模型判断与字段抽取：构造 prompt、调用 DeepSeek、解析与校验 JSON、记录用量、费用熔断。
+
+按用户：模型客户端由 ``CompleterFactory.for_user`` 给出，画像用到时从 ``ProfileService`` 取，
+few-shot 只用该用户自己的反馈，用量与每日费用熔断按用户统计。
+"""
 
 import json
 import logging
@@ -26,10 +30,17 @@ from note_cue.consts.llm_consts import (
 from note_cue.consts.time_consts import LLM_DATETIME_FORMAT
 from note_cue.dao import feedback_dao, llm_usage_dao
 from note_cue.dao.database import SessionFactory
-from note_cue.manager.llm_client import JsonCompleter, LlmCompletion, LlmError, LlmNotConfiguredError
+from note_cue.manager.llm_client import (
+    CompleterFactory,
+    LlmCompletion,
+    LlmEgressDeniedError,
+    LlmError,
+    LlmNotConfiguredError,
+)
 from note_cue.model.orm import Feedback, LlmUsage
 from note_cue.model.schemas import Candidate, LlmJudgement, ProfileConfig, RelatedItem
 from note_cue.service.aggregate_service import render_discussion
+from note_cue.service.profile_service import ProfileService
 from note_cue.service.sanitizer import mask_text
 
 logger = logging.getLogger(__name__)
@@ -38,10 +49,12 @@ FAILURE_BUDGET_EXCEEDED = "今日模型费用已达上限，未调用模型"
 FAILURE_INVALID_OUTPUT = "模型多次返回空白或无效 JSON"
 FAILURE_REQUEST = "模型调用失败"
 FAILURE_NOT_CONFIGURED = "未配置模型 API Key，未调用模型"
+FAILURE_EGRESS_DENIED = "模型接口地址或出口代理不可用，未调用模型"
 PING_SYSTEM_PROMPT = '你在做连通性测试。只返回一个 JSON 对象，例如 {"ok": true}。'
 PING_USER_PROMPT = "ping，请返回 json"
 
-BudgetProvider = Callable[[], Awaitable[Decimal]]
+BudgetProvider = Callable[[int], Awaitable[Decimal]]
+"""``user_id -> 该用户的每日费用上限（美元）``，通常是 ``UserSettingsService.get_daily_budget``。"""
 
 
 class LlmCheckResult(StrEnum):
@@ -204,96 +217,100 @@ def parse_judgement(content: str) -> LlmJudgement | None:
 
 
 class ClassifyService:
-    """模型判断服务。"""
+    """模型判断服务（单例，公开方法第一个参数是 ``user_id``）。"""
 
     def __init__(
         self,
         session_factory: SessionFactory,
-        completer: JsonCompleter,
-        profile: ProfileConfig,
-        daily_budget_usd: Decimal,
+        completers: CompleterFactory,
+        profiles: ProfileService,
         tz: ZoneInfo,
-        budget_provider: BudgetProvider | None = None,
+        budget_provider: BudgetProvider,
     ) -> None:
         """
         Args:
             session_factory: 数据库会话工厂（读取反馈、记录用量）。
-            completer: 模型客户端。
-            profile: 个人画像。
-            daily_budget_usd: 每日费用上限，达到后不再调用模型。
+            completers: 按用户给出模型客户端。
+            profiles: 画像服务，判断时现取该用户的画像。
             tz: 本地时区。
-            budget_provider: 返回当前费用上限；提供时优先于 ``daily_budget_usd``，用于看板上的修改即时生效。
+            budget_provider: ``user_id -> 每日费用上限``，看板上的修改即时生效。
         """
         self._session_factory = session_factory
-        self._completer = completer
-        self._profile = profile
-        self._daily_budget_usd = daily_budget_usd
+        self._completers = completers
+        self._profiles = profiles
         self._budget_provider = budget_provider
         self._tz = tz
 
-    async def _budget_micro_usd(self) -> int:
-        budget = await self._budget_provider() if self._budget_provider else self._daily_budget_usd
-        return int(budget * MICRO_USD_PER_USD)
+    async def _budget_micro_usd(self, user_id: int) -> int:
+        return int(await self._budget_provider(user_id) * MICRO_USD_PER_USD)
 
-    async def classify(self, candidate: Candidate) -> ClassifyOutcome:
-        """判断一个候选。不抛出模型相关异常，失败时返回带原因的降级结果。
+    async def classify(self, user_id: int, candidate: Candidate) -> ClassifyOutcome:
+        """以该用户的画像、反馈与模型配置判断一个候选。不抛出模型相关异常，失败时返回带原因的降级结果。
 
         模型返回空白或非法 JSON 时当场重试，最多 ``MAX_CLASSIFY_ATTEMPTS`` 次；
         请求失败（SDK 自己的重试也用完了）立即返回 ``is_transient=True`` 的结果，由调用方决定稍后重试还是降级。
+        该用户当日费用达到上限、没配模型 key、地址或代理不被允许时不调用模型，只影响该用户。
 
         Raises:
-            DAOError: 读取反馈或记录用量失败。
+            DAOError: 读取反馈、画像或记录用量失败。
         """
         now = now_millis()
         today = day_key(now, self._tz)
         async with self._session_factory() as session:
-            spent = (await llm_usage_dao.summarize_day(session, today)).cost_micro_usd
-            feedbacks = await feedback_dao.list_recent(session, FEW_SHOT_LIMIT)
-        if spent >= await self._budget_micro_usd():
-            logger.warning("llm daily budget reached, spent_micro_usd=%d", spent)
+            spent = (await llm_usage_dao.summarize_day(session, user_id, today)).cost_micro_usd
+            feedbacks = await feedback_dao.list_recent(session, user_id, FEW_SHOT_LIMIT)
+        if spent >= await self._budget_micro_usd(user_id):
+            logger.warning("llm daily budget reached, user_id=%s, spent_micro_usd=%d", user_id, spent)
             return ClassifyOutcome(None, FAILURE_BUDGET_EXCEEDED)
 
-        system_prompt = build_system_prompt(self._profile, feedbacks)
+        profile = await self._profiles.get_profile(user_id)
+        system_prompt = build_system_prompt(profile, feedbacks)
         user_prompt = build_user_prompt(candidate, now, self._tz)
+        completer = self._completers.for_user(user_id)
         for attempt in range(1, MAX_CLASSIFY_ATTEMPTS + 1):
             try:
-                completion = await self._completer.complete_json(system_prompt, user_prompt)
+                completion = await completer.complete_json(system_prompt, user_prompt)
             except LlmNotConfiguredError:
-                logger.warning("llm api key is not configured, item saved without judgement")
+                logger.warning("llm api key is not configured, user_id=%s, item saved without judgement", user_id)
                 return ClassifyOutcome(None, FAILURE_NOT_CONFIGURED)
+            except LlmEgressDeniedError as e:
+                logger.warning("llm egress denied, user_id=%s: %s", user_id, e)
+                return ClassifyOutcome(None, FAILURE_EGRESS_DENIED)
             except LlmError as e:
-                logger.warning("llm call failed, will retry in a later round: %s", e)
+                logger.warning("llm call failed, user_id=%s, will retry in a later round: %s", user_id, e)
                 return ClassifyOutcome(None, FAILURE_REQUEST, is_transient=True)
             judgement = parse_judgement(completion.content)
-            await self._record_usage(completion, today, is_success=judgement is not None)
+            await self._record_usage(user_id, completion, today, is_success=judgement is not None)
             if judgement is not None:
                 return ClassifyOutcome(judgement)
             logger.warning("llm returned invalid json, attempt=%d/%d", attempt, MAX_CLASSIFY_ATTEMPTS)
         return ClassifyOutcome(None, FAILURE_INVALID_OUTPUT)
 
-    async def check_connection(self) -> LlmCheckResult:
-        """用一个极短的请求测试模型是否可用，并记录用量。不抛出模型相关异常。
+    async def check_connection(self, user_id: int) -> LlmCheckResult:
+        """用一个极短的请求测试该用户的模型是否可用，并记录用量。不抛出模型相关异常。
 
         Raises:
             DAOError: 记录用量失败。
         """
         try:
-            completion = await self._completer.complete_json(PING_SYSTEM_PROMPT, PING_USER_PROMPT)
+            completion = await self._completers.for_user(user_id).complete_json(PING_SYSTEM_PROMPT, PING_USER_PROMPT)
         except LlmNotConfiguredError:
             return LlmCheckResult.NOT_CONFIGURED
         except LlmError as e:
-            logger.warning("llm connection check failed: %s", e)
+            # 地址或代理不被允许（LlmEgressDeniedError）也归为失败，设置页按「测试失败」提示
+            logger.warning("llm connection check failed, user_id=%s: %s", user_id, e)
             return LlmCheckResult.FAILED
         try:
             json.loads(completion.content)
             is_valid = True
         except json.JSONDecodeError:
             is_valid = False
-        await self._record_usage(completion, day_key(now_millis(), self._tz), is_success=is_valid)
+        await self._record_usage(user_id, completion, day_key(now_millis(), self._tz), is_success=is_valid)
         return LlmCheckResult.OK if is_valid else LlmCheckResult.FAILED
 
-    async def _record_usage(self, completion: LlmCompletion, today: str, is_success: bool) -> None:
+    async def _record_usage(self, user_id: int, completion: LlmCompletion, today: str, is_success: bool) -> None:
         usage = LlmUsage(
+            user_id=user_id,
             day=today,
             model=completion.model,
             cache_hit_tokens=completion.cache_hit_tokens,

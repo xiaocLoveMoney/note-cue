@@ -17,10 +17,11 @@ from note_cue.consts.calendar_view_consts import MAX_CALENDAR_YEAR, MIN_CALENDAR
 from note_cue.consts.item_consts import CALENDAR_CONFIDENCE_THRESHOLD, FeedbackVerdict, ItemStatus, Urgency
 from note_cue.consts.time_consts import MILLIS_PER_DAY, MILLIS_PER_HOUR
 from note_cue.consts.web_consts import HomePage, UiLayout
-from note_cue.model.orm import Base, GroupInfo, NoticeItem
+from note_cue.model.orm import GroupInfo, NoticeItem
 from note_cue.service.agenda import week_of
-from note_cue.service.settings_service import UiPreferences
+from note_cue.service.user_settings_service import UiPreferences
 from tests.fakes import ScriptedCompleter
+from tests.test_web import _login, ensure_owner
 
 SECRET_BYTES = 24
 GROUP_ID = 900000001
@@ -87,7 +88,7 @@ def _seed(now: int) -> list[NoticeItem]:
     ]
 
 
-async def _client(tmp_path: Path, *, with_feed: bool):
+async def _client(tmp_path: Path, database_url: str, session_factory, *, with_feed: bool):
     credentials = {
         "dashboard_password": secrets.token_urlsafe(SECRET_BYTES),
         "session_secret": secrets.token_urlsafe(SECRET_BYTES),
@@ -96,19 +97,26 @@ async def _client(tmp_path: Path, *, with_feed: bool):
         credentials["calendar_token"] = secrets.token_urlsafe(SECRET_BYTES)
     settings = Settings(
         _env_file=None,
-        database_url=f"sqlite+aiosqlite:///{tmp_path / 'polish.db'}",
+        database_url=database_url,
         profile_path=tmp_path / "missing-profile.yaml",
         groups_path=tmp_path / "missing-groups.yaml",
         **credentials,
     )
-    context = build_context(settings, completer=ScriptedCompleter(["{}"]), notifiers=[])
-    async with context.engine.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
+    owner_id = await ensure_owner(session_factory, settings)
+    context = build_context(settings, completer=ScriptedCompleter(["{}"]), notifiers=[], operator_id=owner_id)
     now = now_millis()
     items = _seed(now)
+    for item in items:
+        item.user_id = owner_id
     async with context.session_factory() as session:
         group = GroupInfo(
-            group_id=GROUP_ID, name="虚构群", note="班级群", tier="full", gmt_create=now, gmt_modified=now
+            user_id=owner_id,
+            group_id=GROUP_ID,
+            name="虚构群",
+            note="班级群",
+            tier="full",
+            gmt_create=now,
+            gmt_modified=now,
         )
         session.add_all([group, *items])
         await session.commit()
@@ -117,29 +125,31 @@ async def _client(tmp_path: Path, *, with_feed: bool):
 
 
 @pytest.fixture
-async def polish(tmp_path: Path):
-    context, settings, ids, login_word = await _client(tmp_path, with_feed=True)
+async def polish(tmp_path: Path, database_url: str, session_factory):
+    context, settings, ids, _ = await _client(tmp_path, database_url, session_factory, with_feed=True)
     transport = httpx.ASGITransport(app=create_app(context))
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
-        token = CSRF_PATTERN.search((await client.get("/login")).text).group(1)
-        assert (await client.post("/login", data={"csrf_token": token, "password": login_word})).status_code == 303
-        yield client, context, settings, ids
-    await context.close()
+    try:
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            await _login(client)
+            yield client, context, settings, ids
+    finally:
+        await context.close()
 
 
 @pytest.fixture
-async def no_feed(tmp_path: Path):
-    context, _, ids, login_word = await _client(tmp_path, with_feed=False)
+async def no_feed(tmp_path: Path, database_url: str, session_factory):
+    context, _, ids, _ = await _client(tmp_path, database_url, session_factory, with_feed=False)
     transport = httpx.ASGITransport(app=create_app(context))
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
-        token = CSRF_PATTERN.search((await client.get("/login")).text).group(1)
-        assert (await client.post("/login", data={"csrf_token": token, "password": login_word})).status_code == 303
-        yield client, ids
-    await context.close()
+    try:
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            await _login(client)
+            yield client, ids
+    finally:
+        await context.close()
 
 
 async def _use_layout(context, layout: UiLayout) -> None:
-    await context.app_settings.update_ui_preferences(UiPreferences(layout, HomePage.TODAY))
+    await context.user_settings.update_ui_preferences(context.operator_id, UiPreferences(layout, HomePage.TODAY))
 
 
 def _month_key(day: date) -> str:

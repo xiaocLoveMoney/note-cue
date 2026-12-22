@@ -1,0 +1,49 @@
+{# 管理后台 · 系统公告。变量：listing (AdminPage[Announcement])、notice、draft、max_length、max_active（同时显示的上限）、section、sections。
+   公告是纯文本，自动转义输出。 #}
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% from "_macros.html" import csrf_field, pager, empty_state with context %}
+{% import "admin/_admin.html" as admin with context %}
+{% block title %}公告 · 管理 · note-cue{% endblock %}
+{% block styles %}<link rel="stylesheet" href="/static/css/admin.css">{% endblock %}
+{% block content %}
+{{ admin.header('管理', '生效中的公告显示在每个人每个页面的顶部；同时生效的超过 ' ~ max_active ~ ' 条时只显示最新的 ' ~ max_active ~ ' 条。') }}
+{{ admin.notice_bar(notice) }}
+
+<section class="admin-card">
+  <header class="admin-card-head"><h2 class="admin-card-title">发布公告</h2></header>
+  <form method="post" action="/admin/announcements" class="admin-stack">
+    {{ csrf_field() }}
+    <label class="pk-label" for="announcement-body">正文（纯文本）</label>
+    <textarea class="pk-textarea" id="announcement-body" name="body" maxlength="{{ max_length }}" rows="3" required>{{ draft }}</textarea>
+    <div class="admin-actions"><button type="submit" class="pk-btn">{{ icon('megaphone') }} 发布</button></div>
+  </form>
+</section>
+
+<section class="admin-card">
+  <header class="admin-card-head"><h2 class="admin-card-title">全部公告</h2></header>
+  <div class="table-wrap">
+    <table class="pk-table admin-table">
+      <thead><tr><th>正文</th><th>状态</th><th>发布时间</th><th></th></tr></thead>
+      <tbody>
+      {% for row in listing.rows %}
+        <tr>
+          <td class="admin-announcement-body">{{ row.body }}</td>
+          <td>{% if row.is_active %}<span class="pk-badge" data-variant="success">生效中</span>{% else %}<span class="pk-badge" data-variant="outline">已停用</span>{% endif %}</td>
+          <td class="numeric">{{ row.gmt_create | display_time }}</td>
+          <td>
+            <div class="admin-row-actions">
+              <form method="post" action="/admin/announcements/{{ row.id }}/toggle">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline" data-size="sm">{{ '停用' if row.is_active else '启用' }}</button></form>
+              <form method="post" action="/admin/announcements/{{ row.id }}/delete">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="ghost" data-size="sm">删除</button></form>
+            </div>
+          </td>
+        </tr>
+      {% else %}
+        <tr><td colspan="4">{{ empty_state('还没有公告') }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {{ pager(listing) }}
+</section>
+{% endblock %}

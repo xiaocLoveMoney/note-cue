@@ -8,18 +8,24 @@ import pytest
 from note_cue.clock import now_millis
 from note_cue.consts.item_consts import Urgency
 from note_cue.consts.notify_consts import NotifyKind
+from note_cue.manager.mailer import SmtpConfig
 from note_cue.manager.notifier import EmailNotifier, NotifyMessage
 from note_cue.model.orm import NoticeItem, RawMessage
 from note_cue.service.mail_template_service import (
     MailTemplateError,
     MailTemplateService,
     default_template,
+    is_default_template,
     item_view,
+    normalize_template,
     render_template,
     sample_context,
 )
 
 TZ = ZoneInfo("Asia/Shanghai")
+TEMPLATE_USER_ID = 1
+"""模板测试不落库，用户 id 只是传给模板提供者的参数。"""
+SMTP_PORT = 465
 GROUP_ID = 900000002
 INITIATOR = 20002
 MEMBER = 30003
@@ -76,18 +82,18 @@ def test_bad_or_unsafe_templates_are_rejected(source: str) -> None:
 
 
 async def test_broken_custom_template_falls_back_to_default() -> None:
-    async def broken() -> str:
+    async def broken(_user_id: int) -> str:
         return "{{ items[0].title.__class__.__mro__ }}"
 
-    html = await MailTemplateService(broken).render(sample_context(TZ))
+    html = await MailTemplateService(broken).render(TEMPLATE_USER_ID, sample_context(TZ))
     assert "商校访谈分组" in html and "note-cue" in html
 
 
 async def test_custom_template_is_used() -> None:
-    async def custom() -> str:
+    async def custom(_user_id: int) -> str:
         return "<p>{{ heading }}：{% for item in items %}{{ item.title }}{% endfor %}</p>"
 
-    html = await MailTemplateService(custom).render(sample_context(TZ))
+    html = await MailTemplateService(custom).render(TEMPLATE_USER_ID, sample_context(TZ))
     # 没引用 env_banner 的自定义模板，前面会自动补上环境色条
     assert html.startswith("<table") and "DEV · 开发环境" in html
     assert html.endswith("<p>新通知：商校访谈分组</p>")
@@ -95,9 +101,16 @@ async def test_custom_template_is_used() -> None:
 
 def test_email_has_text_and_html_parts() -> None:
     message = NotifyMessage(
-        title="t", body="b", kind=NotifyKind.IMMEDIATE, mail_body="类型: 新通知", mail_html="<p>新通知</p>"
+        title="t",
+        body="b",
+        kind=NotifyKind.IMMEDIATE,
+        user_id=TEMPLATE_USER_ID,
+        mail_body="类型: 新通知",
+        mail_html="<p>新通知</p>",
     )
-    mail = EmailNotifier._build(message, "from@example.com", "to@example.com")
+    mail = EmailNotifier._build(
+        message, SmtpConfig("smtp.example.com", SMTP_PORT, "from@example.com", ""), "to@example.com"
+    )
     parsed = message_from_bytes(mail.as_bytes(), policy=policy.default)
     assert parsed.get_content_type() == "multipart/alternative"
     assert parsed.get_body(("plain",)).get_content().strip() == "类型: 新通知"
@@ -112,10 +125,10 @@ async def test_runtime_error_in_custom_template_falls_back(source: str) -> None:
     with pytest.raises(MailTemplateError):
         render_template(source, context)
 
-    async def custom() -> str:
+    async def custom(_user_id: int) -> str:
         return source
 
-    assert "商校访谈分组" in await MailTemplateService(custom).render(context)
+    assert "商校访谈分组" in await MailTemplateService(custom).render(TEMPLATE_USER_ID, context)
 
 
 def test_nickname_is_masked_in_mail() -> None:
@@ -123,3 +136,13 @@ def test_nickname_is_masked_in_mail() -> None:
     sources[1].sender_name = "李四 13800138000"
     view = item_view(_item(), NotifyKind.IMMEDIATE, "新通知", sources, {}, TZ)
     assert "13800138000" not in view["sources"][1]["speaker"]
+
+
+def test_default_template_submitted_by_browser_is_not_custom() -> None:
+    """浏览器提交文本框会把换行改成 CRLF、可能带首尾空白：原样提交默认模板仍算默认，保存时存空串。"""
+    browser_copy = "\n" + default_template().replace("\n", "\r\n") + "  "
+    assert is_default_template(browser_copy)
+    assert normalize_template(browser_copy, TZ) == ""
+    edited = default_template().replace("</body>", "<p>x</p></body>")
+    assert not is_default_template(edited)
+    assert normalize_template(edited, TZ) == edited

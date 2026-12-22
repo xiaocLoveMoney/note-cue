@@ -3,6 +3,9 @@
 import re
 from enum import StrEnum
 
+# 口令长度上限的定义在 auth_consts，这里转出，保持原有的导入路径可用
+from note_cue.consts.auth_consts import MAX_PASSWORD_LENGTH as MAX_PASSWORD_LENGTH
+
 
 class ItemSortField(StrEnum):
     """事务列表允许的排序字段（白名单）。"""
@@ -34,6 +37,18 @@ class NavKey(StrEnum):
     GROUPS = "groups"
     SETTINGS = "settings"
     QQ = "qq"
+    ACCOUNT = "account"
+    ADMIN = "admin"
+
+
+class AdminSection(StrEnum):
+    """管理后台的分区，用于管理页内的二级导航高亮。"""
+
+    USERS = "users"
+    INVITES = "invites"
+    AUDIT = "audit"
+    SYSTEM = "system"
+    ANNOUNCEMENTS = "announcements"
 
 
 class UiLayout(StrEnum):
@@ -117,6 +132,9 @@ class SettingsTab(StrEnum):
     LLM = "llm"
     MAIL = "mail"
     BARK = "bark"
+    PROFILE = "profile"
+    CALENDAR = "calendar"
+    NETWORK = "network"
 
 
 class SettingsNotice(StrEnum):
@@ -125,6 +143,7 @@ class SettingsNotice(StrEnum):
     SAVED = "saved"
     INVALID = "invalid"
     COOLDOWN = "cooldown"
+    MAIL_TEST_RATE_LIMITED = "mail_test_rate_limited"
     MAIL_TEST_SENT = "mail_test_sent"
     MAIL_TEST_SKIPPED = "mail_test_skipped"
     MAIL_TEST_FAILED = "mail_test_failed"
@@ -136,6 +155,12 @@ class SettingsNotice(StrEnum):
     LLM_TEST_FAILED = "llm_test_failed"
     TEMPLATE_INVALID = "template_invalid"
     TEMPLATE_RESET = "template_reset"
+    EGRESS_DENIED = "egress_denied"
+    """服务地址或代理地址指向内网 / 不允许的协议与端口。"""
+    PROXY_CLEARED = "proxy_cleared"
+    PROXY_TEST_OK = "proxy_test_ok"
+    PROXY_TEST_FAILED = "proxy_test_failed"
+    CALENDAR_RESET = "calendar_reset"
 
 
 class QqNotice(StrEnum):
@@ -155,7 +180,6 @@ class QqNotice(StrEnum):
 DEFAULT_PAGE_SIZE = 20
 MAX_PAGE_SIZE = 100
 MAX_PAGE_NUMBER = 10_000
-MAX_PASSWORD_LENGTH = 256
 MAX_CSRF_FIELD_LENGTH = 256
 """CSRF 表单字段的长度上限；token 由 ``CSRF_TOKEN_BYTES`` 字节编码而来，远短于此，超长直接拒绝。"""
 MAX_FEEDBACK_FIELD_LENGTH = 256
@@ -230,18 +254,36 @@ ISO_DATE_LENGTH = len("2026-12-31")
 
 SESSION_COOKIE_NAME = "note_cue_session"
 SESSION_MAX_AGE_SECONDS = 7 * 24 * 3600
-SESSION_USER_KEY = "logged_in"
+SESSION_USER_ID_KEY = "user_id"
+"""会话里记录的登录用户 id；升级前签发、只有 ``logged_in`` 标记的旧 Cookie 一律按未登录处理。"""
+SESSION_PENDING_TOTP_KEY = "pending_totp_user_id"
+"""口令已过、等待 TOTP 验证码的用户 id。"""
+SESSION_PENDING_TOTP_AT_KEY = "pending_totp_at"
+"""写入待验证标记的时刻（毫秒），超过 ``PENDING_TOTP_TTL_SECONDS`` 作废。"""
 SESSION_CSRF_KEY = "csrf_token"
 CSRF_FORM_FIELD = "csrf_token"
 CSRF_TOKEN_BYTES = 32
 
 LOGIN_MAX_FAILURES = 5
+"""同一来源 IP、或同一账号在同一来源 IP 上连续失败多少次后锁定。"""
+LOGIN_ACCOUNT_GLOBAL_MAX_FAILURES = 50
+"""同一账号不分来源连续失败多少次后锁定：远高于单来源阈值，别人从一个来源反复猜错锁不住你。"""
+LOGIN_ACCOUNT_KEY_USER = "user:{user_id}"
+LOGIN_ACCOUNT_KEY_UNKNOWN = "name:{identifier}"
+"""账号计数键：查得到账号时用用户 id（用户名与邮箱共用一份计数），查不到时用登录标识。"""
+LOGIN_ACCOUNT_IP_KEY = "{account}|{ip}"
 LOGIN_LOCK_SECONDS = 300
 LOGIN_TRACKED_CLIENTS_LIMIT = 1024
 """登录失败计数表的容量上限，防止伪造大量来源撑爆内存。"""
 
 TEST_ACTION_COOLDOWN_SECONDS = 60
 """测试邮件、测试推送、测试模型连接各自两次之间的最小间隔，防止被当作发信 / 计费接口滥用。"""
+EXPORT_COOLDOWN_SECONDS = 60
+"""账号数据导出两次之间的最小间隔（按用户）。"""
+MAIL_TEST_ACCOUNT_MAX_PER_HOUR = 5
+"""设置页发信测试每个账号每小时的上限（另有上面的冷却）：多个账号叠加也不能把站点邮箱刷进黑名单。"""
+MAIL_TEST_IP_MAX_PER_HOUR = 10
+"""设置页发信测试每个来源 IP 每小时的上限。"""
 CHECKBOX_ON = "on"
 """浏览器提交已勾选复选框时的默认值。"""
 
@@ -291,7 +333,23 @@ STATIC_CACHE_CONTROL = "public, max-age=600"
 """静态资源缓存 10 分钟，过期后靠 ETag 条件请求重验证；文件名不带哈希，所以不能设太长。"""
 GZIP_MINIMUM_BYTES = 500
 """小于这个大小的响应不压缩。"""
+SESSION_ACCOUNT_KEY = "account_key"
+"""会话里记录登录时的 ``app_user.account_key``；与库里不一致（id 被删号后的新账号复用）即视为失效。"""
 SESSION_VERSION_KEY = "session_version"
-"""会话里记录登录时的会话版本号；与库里的当前值不一致（登出过）即视为失效。"""
+"""会话里记录登录时的 ``app_user.session_version``；与库里的当前值不一致（登出、改口令、被禁用过）即视为失效。"""
 CALENDAR_MAX_FAILURES = 10
 """同一来源猜错日历 token 的次数上限，达到后锁定 ``LOGIN_LOCK_SECONDS``。"""
+
+# ---------- 多用户化第一期 ----------
+LOGIN_PATH = "/login"
+LOGOUT_PATH = "/logout"
+ACCOUNT_PASSWORD_PATH = "/account/password"
+ACCOUNT_TOTP_PATH = "/account/totp"
+STATIC_PATH_PREFIX = "/static/"
+MUST_CHANGE_PASSWORD_ALLOWED_PATHS = frozenset({ACCOUNT_PASSWORD_PATH, LOGOUT_PATH})
+"""``must_change_password`` 为真时还能访问的路径（静态资源不经过登录校验）。"""
+TOTP_REQUIRED_ALLOWED_PATHS = frozenset({ACCOUNT_TOTP_PATH, ACCOUNT_PASSWORD_PATH, LOGOUT_PATH})
+"""staff 及以上没开 TOTP 时还能访问的路径。"""
+ALLOWED_PATH_PREFIX_SEPARATOR = "/"
+"""放行路径的子路径（如 ``/account/totp/enable``）同样放行。"""
+UNKNOWN_CLIENT_IP = "unknown"

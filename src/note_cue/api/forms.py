@@ -21,7 +21,7 @@ from note_cue.consts.setting_consts import (
 )
 from note_cue.consts.web_consts import DATETIME_INPUT_FORMAT
 from note_cue.service.feedback_service import ItemCorrection
-from note_cue.service.settings_service import (
+from note_cue.service.user_settings_service import (
     BarkSettingsUpdate,
     LlmSettingsUpdate,
     SecretUpdate,

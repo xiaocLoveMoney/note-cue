@@ -3,6 +3,7 @@
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 from pydantic import Field, SecretStr, field_validator
@@ -29,6 +30,10 @@ DEFAULT_AGGREGATE_WINDOW_SECONDS = 90
 MAX_AGGREGATE_WINDOW_SECONDS = 3600
 MAX_HOUR_OF_DAY = 23
 MAX_PORT = 65535
+PUBLIC_BASE_URL_ENV_VAR = "PUBLIC_BASE_URL"
+PUBLIC_BASE_URL_SCHEMES = frozenset({"http", "https"})
+MAX_PUBLIC_BASE_URL_LENGTH = 512
+URL_PATH_SEPARATOR = "/"
 
 
 class Settings(BaseSettings):
@@ -50,6 +55,12 @@ class Settings(BaseSettings):
         bark_* / smtp_* / qq_push_*: 推送渠道；未配置的渠道自动禁用，QQ 私聊默认关闭。
         mail_to: 初始收件地址；在看板设置页保存过之后以数据库里的值为准。
         dashboard_password / session_secret / calendar_token: 看板口令、会话签名密钥、日历订阅 token。
+            多用户后 ``dashboard_password`` 只用于首次启动时生成 owner 的口令哈希，``calendar_token`` 只用于
+            保留 owner 现有的订阅地址；两者都由 ``BootstrapService`` 在 owner 尚未设置时导入一次。
+        owner_username / owner_email: owner 账号的用户名与邮箱；迁移插入的是占位值，启动时用它们覆盖，
+            空串表示保留占位值。
+        public_base_url: 看板对外的根地址（如 ``https://note.example.com``），用于拼邮件里的绝对链接；
+            不能取请求的 Host 头（伪造 Host 会把重置令牌引到别人的域名）。空串表示不发带链接的邮件。
     """
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
@@ -91,6 +102,9 @@ class Settings(BaseSettings):
     dashboard_password: SecretStr = SecretStr("")
     session_secret: SecretStr = SecretStr("")
     calendar_token: SecretStr = SecretStr("")
+    owner_username: str = ""
+    owner_email: str = ""
+    public_base_url: str = ""
 
     @field_validator("app_env", mode="before")
     @classmethod
@@ -104,6 +118,31 @@ class Settings(BaseSettings):
         if value not in allowed:
             raise ValueError(f"{APP_ENV_VAR} 只能是 {' / '.join(allowed)}，当前值：{value!r}")
         return value
+
+    @field_validator("public_base_url", mode="after")
+    @classmethod
+    def _check_public_base_url(cls, value: str) -> str:
+        """校验并规范化对外根地址：只能是 http / https，必须有主机，不许带账号口令、查询串与片段，去掉末尾斜杠。
+
+        Raises:
+            ValueError: 地址不合规，错误信息说明应有的写法。
+        """
+        text = value.strip()
+        if not text:
+            return ""
+        hint = f"{PUBLIC_BASE_URL_ENV_VAR} 需形如 https://note.example.com（http/https、带主机、不带查询串）"
+        if len(text) > MAX_PUBLIC_BASE_URL_LENGTH:
+            raise ValueError(hint)
+        try:
+            parts = urlsplit(text)
+            _ = parts.port  # 端口非数字或越界时在这里抛 ValueError
+        except ValueError as e:
+            raise ValueError(hint) from e
+        has_userinfo = parts.username is not None or parts.password is not None
+        is_invalid = parts.scheme.lower() not in PUBLIC_BASE_URL_SCHEMES or not parts.hostname
+        if is_invalid or has_userinfo or parts.query or parts.fragment or text.endswith("?") or text.endswith("#"):
+            raise ValueError(hint)
+        return text.rstrip(URL_PATH_SEPARATOR)
 
     @property
     def tz(self) -> ZoneInfo:

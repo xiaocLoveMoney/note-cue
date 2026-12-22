@@ -50,6 +50,9 @@ KIND_COLORS = {
 }
 SAMPLE_START_OFFSET_MILLIS = 2 * 24 * 3600 * 1000
 SAMPLE_GROUP = "软件工程 3 班"
+CRLF = "\r\n"
+"""浏览器提交多行文本框时的换行；与默认模板比较前统一成 ``LF``。"""
+LF = "\n"
 
 MAX_RENDERED_LENGTH = 2_000_000
 """渲染结果的字符数上限。默认模板下几十条事务的汇总邮件也只有几百 KB。"""
@@ -286,7 +289,7 @@ async def normalize_template_async(source: str, tz: ZoneInfo) -> str:
         MailTemplateError: 模板无法渲染。
     """
     await render_template_async(source, sample_context(tz))
-    return "" if source.strip() == default_template().strip() else source
+    return "" if is_default_template(source) else source
 
 
 def normalize_template(source: str, tz: ZoneInfo) -> str:
@@ -296,7 +299,20 @@ def normalize_template(source: str, tz: ZoneInfo) -> str:
         MailTemplateError: 模板无法渲染。
     """
     render_template(source, sample_context(tz))
-    return "" if source.strip() == default_template().strip() else source
+    return "" if is_default_template(source) else source
+
+
+def is_default_template(source: str) -> bool:
+    """模板内容是否与默认模板相同。
+
+    浏览器提交文本框时把换行改成 ``CRLF``，首尾空白也可能不同，所以先统一换行、去掉首尾空白再比较；
+    否则原样提交默认模板也会被存成「自定义」，以后默认模板更新时这个用户就跟不上了。
+    """
+    return _canonical(source) == _canonical(default_template())
+
+
+def _canonical(source: str) -> str:
+    return source.replace(CRLF, LF).strip()
 
 
 class Speaker(NamedTuple):
@@ -435,29 +451,30 @@ def sample_context(tz: ZoneInfo, env: AppEnv = DEFAULT_APP_ENV) -> dict[str, Any
     return mail_context(heading, [item], env)
 
 
-TemplateProvider = Callable[[], Awaitable[str]]
+TemplateProvider = Callable[[int], Awaitable[str]]
+"""``user_id -> 该用户在看板上保存的模板源码``，通常是 ``UserSettingsService.get_mail_template``。"""
 
 
 class MailTemplateService:
-    """渲染 HTML 邮件：优先用看板上保存的模板，出错时退回默认模板，保证邮件总能发出。"""
+    """渲染 HTML 邮件：优先用该用户在看板上保存的模板，出错时退回默认模板，保证邮件总能发出。"""
 
     def __init__(self, custom_template: TemplateProvider | None = None) -> None:
         """
         Args:
-            custom_template: 返回看板上保存的模板源码，空串表示使用默认模板；None 表示总用默认模板。
+            custom_template: ``user_id -> 模板源码``，空串表示使用默认模板；None 表示总用默认模板。
         """
         self._custom_template = custom_template
 
-    async def render(self, context: Mapping[str, Any]) -> str:
-        """渲染邮件 HTML；自定义模板出错、超长或超时都退回默认模板。没有引用色条的模板会自动补上环境色条。
+    async def render(self, user_id: int, context: Mapping[str, Any]) -> str:
+        """用该用户的模板渲染邮件 HTML；自定义模板出错、超长或超时都退回默认模板。没有引用色条的模板会自动补上环境色条。
 
         Raises:
             MailTemplateError: 默认模板也渲染失败（不应发生）。
         """
-        source = await self._custom_template() if self._custom_template else ""
+        source = await self._custom_template(user_id) if self._custom_template else ""
         if source.strip():
             try:
                 return await render_mail_async(source, context)
             except MailTemplateError as exc:
-                logger.warning("custom mail template failed, fallback to default: %s", exc)
+                logger.warning("custom mail template failed, user_id=%s, fallback to default: %s", user_id, exc)
         return await render_mail_async(default_template(), context)

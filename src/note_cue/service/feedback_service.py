@@ -58,8 +58,10 @@ class FeedbackService:
         self._session_factory = session_factory
         self._tz = tz
 
-    async def submit(self, item_id: int, verdict: FeedbackVerdict, correction: ItemCorrection | None = None) -> bool:
-        """提交反馈：相关 → 已确认（已过期的保持已过期，只记为相关）；无关 → 已忽略
+    async def submit(
+        self, user_id: int, item_id: int, verdict: FeedbackVerdict, correction: ItemCorrection | None = None
+    ) -> bool:
+        """该用户对自己的事务提交反馈：相关 → 已确认（已过期的保持已过期，只记为相关）；无关 → 已忽略
         （之后相同文本的转发不再推送）；纠正 → 改字段并确认。
 
         状态写入用带条件的 UPDATE，与反馈记录在同一事务里提交，并发提交时最终状态与最后一条反馈一致。
@@ -69,7 +71,7 @@ class FeedbackService:
             是否记了这条反馈；False 表示状态没有变化，未记录。
 
         Raises:
-            ItemNotFoundError: 事务不存在。
+            ItemNotFoundError: 事务不存在或不属于该用户（两者不区分，都不写任何东西）。
             ValueError: verdict 为纠正但未提供 correction，或 verdict 不受支持。
             DAOError: 数据库读写失败。
         """
@@ -77,15 +79,22 @@ class FeedbackService:
             raise ValueError("correction is required for corrected verdict")
         now = now_millis()
         async with self._session_factory() as session:
-            # 先写后读：UPDATE 拿到写锁后再读事务，样例里的内容就是这次写入后的状态
-            is_updated = await self._apply(session, item_id, verdict, correction, now)
-            item = await item_dao.get_item(session, item_id)
+            # 先锁住这条事务再做带条件的 UPDATE：PostgreSQL 上并发的反馈依次执行，「状态没变」的判断能看到
+            # 前一条已提交的反馈（见 item_dao.lock_item）
+            if not await item_dao.lock_item(session, user_id, item_id):
+                raise ItemNotFoundError(f"item not found: {item_id}")
+            is_updated = await self._apply(session, user_id, item_id, verdict, correction, now)
+            # 先写后读：样例里的内容就是这次写入后的状态
+            item = await item_dao.get_item(session, user_id, item_id)
             if item is None:
                 raise ItemNotFoundError(f"item not found: {item_id}")
             if not is_updated:
-                logger.info("feedback skipped, state unchanged, item_id=%d, verdict=%s", item_id, verdict)
+                logger.info(
+                    "feedback skipped, state unchanged, user_id=%d, item_id=%d, verdict=%s", user_id, item_id, verdict
+                )
                 return False
             feedback = Feedback(
+                user_id=user_id,
                 item_id=item.id,
                 verdict=verdict,
                 source_text=item.source_text,
@@ -94,12 +103,13 @@ class FeedbackService:
             )
             await feedback_dao.insert_feedback(session, feedback)
             await session.commit()
-        logger.info("feedback submitted, item_id=%d, verdict=%s", item_id, verdict)
+        logger.info("feedback submitted, user_id=%d, item_id=%d, verdict=%s", user_id, item_id, verdict)
         return True
 
     @staticmethod
     async def _apply(
         session: AsyncSession,
+        user_id: int,
         item_id: int,
         verdict: FeedbackVerdict,
         correction: ItemCorrection | None,
@@ -107,12 +117,13 @@ class FeedbackService:
     ) -> bool:
         match verdict:
             case FeedbackVerdict.IRRELEVANT:
-                return await item_dao.mark_relevance(session, item_id, is_relevant=False, now=now)
+                return await item_dao.mark_relevance(session, user_id, item_id, is_relevant=False, now=now)
             case FeedbackVerdict.RELEVANT:
-                return await item_dao.mark_relevance(session, item_id, is_relevant=True, now=now)
+                return await item_dao.mark_relevance(session, user_id, item_id, is_relevant=True, now=now)
             case FeedbackVerdict.CORRECTED if correction is not None:
                 return await item_dao.apply_correction(
                     session,
+                    user_id,
                     item_id,
                     title=correction.title,
                     start_at=correction.start_at,

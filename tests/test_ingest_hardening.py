@@ -34,6 +34,8 @@ from note_cue.service.record_store import RecordStore
 from note_cue.service.sync_service import SyncService
 from tests.conftest import CLASS_GROUP, NOTICE_GROUP, SELF_ID
 from tests.fakes import ScriptedCompleter
+from tests.pipeline_support import make_ingest
+from tests.test_item_service import _owner_id
 from tests.test_web import _settings as _web_settings
 
 SENDER_QQ = 812345678
@@ -47,6 +49,15 @@ STALE_GAP_SECONDS = HOURS_PER_TWO_DAYS * SECONDS_PER_HOUR
 LOCK_PROBE_TIMEOUT_SECONDS = 0.1
 FIRST_SEQ = 1001
 FORWARD_TEXT = "年级大会"
+REJECT_INSERT_TRIGGERS: dict[str, tuple[str, ...]] = {
+    "sqlite": ("CREATE TRIGGER reject_raw BEFORE INSERT ON raw_message BEGIN SELECT RAISE(ABORT, 'rejected'); END",),
+    "postgresql": (
+        "CREATE OR REPLACE FUNCTION reject_raw() RETURNS trigger LANGUAGE plpgsql "
+        "AS $$ BEGIN RAISE EXCEPTION 'rejected'; END $$",
+        "CREATE TRIGGER reject_raw BEFORE INSERT ON raw_message FOR EACH ROW EXECUTE FUNCTION reject_raw()",
+    ),
+}
+"""让 raw_message 的插入一律失败的触发器（按方言写；PostgreSQL 的触发器随表一起被夹具删掉）。"""
 
 
 def _message(seq: int, sent_seconds: int, body: str, group_id: int = CLASS_GROUP, **extra: Any) -> dict[str, Any]:
@@ -112,9 +123,9 @@ class FakeOneBot:
 
 
 async def _ingest(session_factory, profile, groups_config, self_id: int | None = SELF_ID) -> IngestService:
-    service = IngestService(session_factory, profile, groups_config)
+    """为 owner 构造接入服务（库里没有 owner 时先建一个）。"""
+    service = await make_ingest(session_factory, await _owner_id(session_factory), profile, groups_config)
     service.self_id = self_id
-    await service.apply_config_rules()
     return service
 
 
@@ -124,8 +135,13 @@ async def _rows(session_factory) -> list[RawMessage]:
 
 
 async def _set_cursor(session_factory, group_id: int, seq: int) -> None:
+    user_id = await _owner_id(session_factory)
     async with session_factory() as session:
-        session.add(SyncCursor(group_id=group_id, last_message_seq=seq, last_notice_at=0, gmt_modified=now_millis()))
+        session.add(
+            SyncCursor(
+                user_id=user_id, group_id=group_id, last_message_seq=seq, last_notice_at=0, gmt_modified=now_millis()
+            )
+        )
         await session.commit()
 
 
@@ -148,7 +164,7 @@ async def test_backfill_pages_back_until_cursor(session_factory, profile, groups
     assert "message_seq" not in calls[0] and calls[0]["count"] == HISTORY_FETCH_COUNT
     assert all("message_seq" in params for params in calls[1:])
     async with session_factory() as session:
-        cursor = await session.get(SyncCursor, CLASS_GROUP)
+        cursor = await session.get(SyncCursor, (await _owner_id(session_factory), CLASS_GROUP))
     assert cursor.last_message_seq == history[-1]["message_seq"]
 
 
@@ -203,7 +219,7 @@ async def test_live_event_advances_cursor(session_factory, profile, groups_confi
     message = _history(1)[0]
     await ingest.ingest_event(message)
     async with session_factory() as session:
-        cursor = await session.get(SyncCursor, CLASS_GROUP)
+        cursor = await session.get(SyncCursor, (await _owner_id(session_factory), CLASS_GROUP))
     assert cursor is not None and cursor.last_message_seq == message["message_seq"]
 
 
@@ -279,11 +295,11 @@ async def test_failed_live_store_is_retried(session_factory, profile, groups_con
     original = raw_message_dao.insert_ignore_duplicate
     failures = {"left": 1}
 
-    async def flaky_insert(session, values):
+    async def flaky_insert(session, user_id, values):
         if failures["left"]:
             failures["left"] -= 1
             raise DAOError("insert_ignore_duplicate failed")
-        return await original(session, values)
+        return await original(session, user_id, values)
 
     monkeypatch.setattr(raw_message_dao, "insert_ignore_duplicate", flaky_insert)
     message = _history(1)[0]
@@ -301,7 +317,7 @@ async def test_retry_queue_is_bounded(session_factory, profile, groups_config, m
     monkeypatch.setattr(ingest_module, "INGEST_RETRY_QUEUE_SIZE", limit)
     monkeypatch.setattr(ingest_module, "INGEST_RETRY_DELAY_SECONDS", 3600.0)
 
-    async def broken_insert(_session, _values):
+    async def broken_insert(_session, _user_id, _values):
         raise DAOError("insert_ignore_duplicate failed")
 
     monkeypatch.setattr(raw_message_dao, "insert_ignore_duplicate", broken_insert)
@@ -317,9 +333,8 @@ async def test_retry_queue_is_bounded(session_factory, profile, groups_config, m
 
 async def test_write_failure_hides_parameters(session_factory, profile, groups_config, caplog) -> None:
     async with session_factory() as session:
-        await session.execute(
-            text("CREATE TRIGGER reject_raw BEFORE INSERT ON raw_message BEGIN SELECT RAISE(ABORT, 'rejected'); END")
-        )
+        for statement in REJECT_INSERT_TRIGGERS[session.bind.dialect.name]:
+            await session.execute(text(statement))
         await session.commit()
     ingest = await _ingest(session_factory, profile, groups_config)
     message = _message(FIRST_SEQ, now_millis() // MILLIS_PER_SECOND, SECRET_TEXT)
@@ -334,10 +349,11 @@ async def test_write_failure_hides_parameters(session_factory, profile, groups_c
         parsed=message_parser.parse_segments(message["message"], SELF_ID),
         is_announcement=False,
         tier=groups_config.groups[0].tier,
+        alert_keywords=(),
     )
     async with session_factory() as session:
         with pytest.raises(DAOError) as exc_info:
-            await raw_message_dao.insert_ignore_duplicate(session, values)
+            await raw_message_dao.insert_ignore_duplicate(session, ingest.user_id, values)
     error_text = "".join(traceback.format_exception(exc_info.value))
 
     with caplog.at_level(logging.DEBUG):
@@ -464,15 +480,17 @@ async def _context_with_pending_retry(tmp_path: Path, monkeypatch, fail_times: i
     context = build_context(_web_settings(tmp_path), completer=ScriptedCompleter([]), notifiers=[])
     async with context.engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
+    # 测试应用没有传 owner_id，接入服务未绑定用户；这里补一个 owner 再绑定
+    context.ingest.user_id = await _owner_id(context.session_factory)
     context.ingest.self_id = SELF_ID
     original = raw_message_dao.insert_ignore_duplicate
     failures = {"left": fail_times}
 
-    async def flaky_insert(session, values):
+    async def flaky_insert(session, user_id, values):
         if failures["left"]:
             failures["left"] -= 1
             raise DAOError("insert_ignore_duplicate failed")
-        return await original(session, values)
+        return await original(session, user_id, values)
 
     monkeypatch.setattr(raw_message_dao, "insert_ignore_duplicate", flaky_insert)
     assert await context.ingest.ingest_event(_history(1)[0]) is None

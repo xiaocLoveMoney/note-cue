@@ -1,5 +1,4 @@
 import json
-from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from note_cue.clock import day_key, now_millis
@@ -13,7 +12,8 @@ from note_cue.service.classify_service import (
     ClassifyService,
     estimate_cost_micro_usd,
 )
-from tests.fakes import DEFAULT_JUDGEMENT, LlmError, ScriptedCompleter, completion
+from tests.fakes import DEFAULT_JUDGEMENT, LlmError, ScriptedCompleter, TestUser, completion
+from tests.pipeline_support import make_classify, save_profile
 
 TZ = ZoneInfo("Asia/Shanghai")
 VALID = json.dumps(DEFAULT_JUDGEMENT, ensure_ascii=False)
@@ -34,13 +34,15 @@ def _candidate(text="周三下午2点开班会，联系13812345678") -> Candidat
     )
 
 
-def _service(session_factory, profile, completer, budget="1") -> ClassifyService:
-    return ClassifyService(session_factory, completer, profile, Decimal(budget), TZ)
+async def _service(session_factory, owner: TestUser, profile, completer, budget="1") -> ClassifyService:
+    await save_profile(session_factory, owner.id, profile)
+    return make_classify(session_factory, completer, budget, TZ)
 
 
-async def test_blank_then_valid_retries(session_factory, profile) -> None:
+async def test_blank_then_valid_retries(session_factory, owner_user, profile) -> None:
     completer = ScriptedCompleter(["   ", "{not json", VALID])
-    outcome = await _service(session_factory, profile, completer).classify(_candidate())
+    service = await _service(session_factory, owner_user, profile, completer)
+    outcome = await service.classify(owner_user.id, _candidate())
     assert outcome.judgement is not None and outcome.judgement.title == "班会"
     assert len(completer.calls) == 3
     system_prompt, user_prompt = completer.calls[0]
@@ -49,33 +51,36 @@ async def test_blank_then_valid_retries(session_factory, profile) -> None:
     assert "13812345678" not in user_prompt and "1**********" in user_prompt
 
 
-async def test_invalid_output_degrades(session_factory, profile) -> None:
+async def test_invalid_output_degrades(session_factory, owner_user, profile) -> None:
     bad = json.dumps({**DEFAULT_JUDGEMENT, "confidence": 3})
-    outcome = await _service(session_factory, profile, ScriptedCompleter([bad])).classify(_candidate())
+    service = await _service(session_factory, owner_user, profile, ScriptedCompleter([bad]))
+    outcome = await service.classify(owner_user.id, _candidate())
     assert outcome.judgement is None and outcome.failure_reason == FAILURE_INVALID_OUTPUT
 
 
-async def test_request_error_degrades(session_factory, profile) -> None:
+async def test_request_error_degrades(session_factory, owner_user, profile) -> None:
     completer = ScriptedCompleter([LlmError("down")])
-    outcome = await _service(session_factory, profile, completer).classify(_candidate())
+    service = await _service(session_factory, owner_user, profile, completer)
+    outcome = await service.classify(owner_user.id, _candidate())
     assert outcome.failure_reason == FAILURE_REQUEST
 
 
-async def test_budget_circuit_breaker(session_factory, profile) -> None:
+async def test_budget_circuit_breaker(session_factory, owner_user, profile) -> None:
     completer = ScriptedCompleter([VALID])
-    service = _service(session_factory, profile, completer, budget="0.0001")
-    assert (await service.classify(_candidate())).judgement is not None
+    service = await _service(session_factory, owner_user, profile, completer, budget="0.0001")
+    assert (await service.classify(owner_user.id, _candidate())).judgement is not None
     async with session_factory() as session:
-        summary = await llm_usage_dao.summarize_day(session, day_key(now_millis(), TZ))
+        summary = await llm_usage_dao.summarize_day(session, owner_user.id, day_key(now_millis(), TZ))
     assert summary.calls == 1 and summary.cost_micro_usd > 0
-    outcome = await service.classify(_candidate())
+    outcome = await service.classify(owner_user.id, _candidate())
     assert outcome.failure_reason == FAILURE_BUDGET_EXCEEDED and len(completer.calls) == 1
 
 
-async def test_feedback_becomes_few_shot(session_factory, profile) -> None:
+async def test_feedback_becomes_few_shot(session_factory, owner_user, profile) -> None:
     async with session_factory() as session:
         now = now_millis()
         item = NoticeItem(
+            user_id=owner_user.id,
             title="招新",
             category="other",
             urgency="board_only",
@@ -88,6 +93,7 @@ async def test_feedback_becomes_few_shot(session_factory, profile) -> None:
         await session.flush()
         session.add(
             Feedback(
+                user_id=owner_user.id,
                 item_id=item.id,
                 verdict="irrelevant",
                 source_text="篮球社招新",
@@ -97,7 +103,8 @@ async def test_feedback_becomes_few_shot(session_factory, profile) -> None:
         )
         await session.commit()
     completer = ScriptedCompleter([VALID])
-    await _service(session_factory, profile, completer).classify(_candidate())
+    service = await _service(session_factory, owner_user, profile, completer)
+    await service.classify(owner_user.id, _candidate())
     assert "篮球社招新" in completer.calls[0][0]
 
 

@@ -6,14 +6,11 @@ import secrets
 import pytest
 from pydantic import ValidationError
 
-from note_cue.clock import now_millis
 from note_cue.config import Settings
 from note_cue.consts.app_consts import APP_ENV_LABEL, APP_ENV_NAME, ENV_BANNER_COLORS, AppEnv
-from note_cue.consts.item_consts import Urgency
 from note_cue.consts.notify_consts import MAIL_KIND_LABEL, MAX_MAIL_SUBJECT_LENGTH, NotifyChannel, NotifyKind
-from note_cue.consts.time_consts import MILLIS_PER_HOUR
+from note_cue.manager.mailer import SmtpConfig
 from note_cue.manager.notifier import EmailNotifier, NotifyMessage
-from note_cue.model.orm import NoticeItem
 from note_cue.service.mail_template_service import (
     MailTemplateService,
     default_template,
@@ -23,6 +20,7 @@ from note_cue.service.mail_template_service import (
 )
 from note_cue.service.notify_service import TITLE_PREFIX, NotifyService, mail_subject
 from tests.test_notify_service import TZ, RecordingNotifier
+from tests.test_notify_service import _item as _stored_item
 
 ITEM_KINDS = (NotifyKind.IMMEDIATE, NotifyKind.RESCHEDULED, NotifyKind.REMINDER)
 LEGACY_TEMPLATE = "<p>{{ heading }}：{% for item in items %}{{ item.title }}{% endfor %}</p>"
@@ -33,6 +31,9 @@ HEX_COLOR_LENGTH = 6
 AA_CONTRAST = 4.5
 SENDER = "bot@example.com"
 RECIPIENT = "reader@example.com"
+TEMPLATE_USER_ID = 1
+"""模板渲染测试不落库，用户 id 只是传给模板提供者的参数。"""
+SMTP_PORT = 465
 
 
 def _subject_prefix(env: AppEnv, kind: NotifyKind) -> str:
@@ -69,22 +70,7 @@ def _luminance(color: str) -> float:
 
 
 async def _item(session_factory, title: str = "班会") -> int:
-    now = now_millis()
-    async with session_factory() as session:
-        item = NoticeItem(
-            title=title,
-            category="meeting",
-            urgency=Urgency.IMMEDIATE,
-            fingerprint=secrets.token_hex(4),
-            group_id=1,
-            start_at=now + 2 * MILLIS_PER_HOUR,
-            location="A301",
-            gmt_create=now,
-            gmt_modified=now,
-        )
-        session.add(item)
-        await session.commit()
-        return item.id
+    return await _stored_item(session_factory, title=title, fingerprint=secrets.token_hex(4))
 
 
 def test_app_env_defaults_to_dev(monkeypatch) -> None:
@@ -122,20 +108,24 @@ def test_long_title_truncation_keeps_env_marker(env: AppEnv) -> None:
         title="短标题",
         body="短正文",
         kind=NotifyKind.IMMEDIATE,
+        user_id=TEMPLATE_USER_ID,
         mail_subject=mail_subject(NotifyKind.IMMEDIATE, "很长的标题" * 100, env),
     )
-    subject = EmailNotifier._build(message, SENDER, RECIPIENT)["Subject"]
+    config = SmtpConfig("smtp.example.com", SMTP_PORT, SENDER, "")
+    subject = EmailNotifier._build(message, config, RECIPIENT)["Subject"]
     assert len(subject) <= MAX_MAIL_SUBJECT_LENGTH
     assert subject.startswith(_subject_prefix(env, NotifyKind.IMMEDIATE))
 
 
 @pytest.mark.parametrize("env", list(AppEnv))
 @pytest.mark.parametrize("kind", ITEM_KINDS)
-async def test_item_mail_marks_env_but_bark_does_not(session_factory, env: AppEnv, kind: NotifyKind) -> None:
+async def test_item_mail_marks_env_but_bark_does_not(
+    session_factory, owner_user, env: AppEnv, kind: NotifyKind
+) -> None:
     item_id = await _item(session_factory)
     bark, mail = RecordingNotifier(), RecordingNotifier(channel=NotifyChannel.EMAIL)
     service = NotifyService(session_factory, [bark, mail], TZ, env=env)
-    assert await service.notify_item(item_id, kind) == 2
+    assert await service.notify_item(owner_user.id, item_id, kind) == 2
     sent = mail.messages[0]
     assert sent.mail_subject == f"{_subject_prefix(env, kind)}班会"
     _assert_text_body(sent.mail_body, env)
@@ -146,12 +136,12 @@ async def test_item_mail_marks_env_but_bark_does_not(session_factory, env: AppEn
 
 
 @pytest.mark.parametrize("env", list(AppEnv))
-async def test_digest_mail_marks_env(session_factory, env: AppEnv) -> None:
+async def test_digest_mail_marks_env(session_factory, owner_user, env: AppEnv) -> None:
     await _item(session_factory, "班会")
     await _item(session_factory, "讲座")
     bark, mail = RecordingNotifier(), RecordingNotifier(channel=NotifyChannel.EMAIL)
     service = NotifyService(session_factory, [bark, mail], TZ, env=env)
-    assert await service.send_digest() == 2
+    assert await service.send_digest(owner_user.id) == 2
     sent = mail.messages[0]
     env_label = APP_ENV_LABEL[env]
     assert sent.mail_subject == f"{_subject_prefix(env, NotifyKind.DIGEST)}2 条"
@@ -163,11 +153,11 @@ async def test_digest_mail_marks_env(session_factory, env: AppEnv) -> None:
 
 
 @pytest.mark.parametrize("env", list(AppEnv))
-async def test_test_mail_marks_env(session_factory, env: AppEnv) -> None:
+async def test_test_mail_marks_env(session_factory, owner_user, env: AppEnv) -> None:
     bark, mail = RecordingNotifier(), RecordingNotifier(channel=NotifyChannel.EMAIL)
     service = NotifyService(session_factory, [bark, mail], TZ, env=env)
-    assert await service.send_test(NotifyChannel.EMAIL) is True
-    assert await service.send_test(NotifyChannel.BARK) is True
+    assert await service.send_test(owner_user.id, NotifyChannel.EMAIL) is True
+    assert await service.send_test(owner_user.id, NotifyChannel.BARK) is True
     sent = mail.messages[0]
     assert sent.mail_subject == f"{_subject_prefix(env, NotifyKind.TEST)}测试邮件"
     _assert_text_body(sent.mail_body, env)
@@ -176,11 +166,11 @@ async def test_test_mail_marks_env(session_factory, env: AppEnv) -> None:
 
 
 @pytest.mark.parametrize("env", list(AppEnv))
-async def test_preview_context_exposes_env_label(session_factory, env: AppEnv) -> None:
+async def test_preview_context_exposes_env_label(session_factory, owner_user, env: AppEnv) -> None:
     service = NotifyService(session_factory, [], TZ, env=env)
-    assert (await service.preview_context())["env_label"] == APP_ENV_LABEL[env]
+    assert (await service.preview_context(owner_user.id))["env_label"] == APP_ENV_LABEL[env]
     await _item(session_factory)
-    assert (await service.preview_context())["env_label"] == APP_ENV_LABEL[env]
+    assert (await service.preview_context(owner_user.id))["env_label"] == APP_ENV_LABEL[env]
 
 
 def test_sample_context_env_label() -> None:
@@ -189,18 +179,20 @@ def test_sample_context_env_label() -> None:
 
 
 async def test_legacy_custom_template_still_renders() -> None:
-    async def legacy() -> str:
+    async def legacy(_user_id: int) -> str:
         return LEGACY_TEMPLATE
 
-    html = await MailTemplateService(legacy).render(sample_context(TZ, AppEnv.PROD))
+    html = await MailTemplateService(legacy).render(TEMPLATE_USER_ID, sample_context(TZ, AppEnv.PROD))
     assert html.endswith("<p>新通知：商校访谈分组</p>")
 
 
 async def test_custom_template_can_use_env_label() -> None:
-    async def custom() -> str:
+    async def custom(_user_id: int) -> str:
         return "<b>{{ env_label }}</b>"
 
-    assert (await MailTemplateService(custom).render(sample_context(TZ, AppEnv.PROD))).endswith("<b>PROD</b>")
+    assert (await MailTemplateService(custom).render(TEMPLATE_USER_ID, sample_context(TZ, AppEnv.PROD))).endswith(
+        "<b>PROD</b>"
+    )
 
 
 def test_default_template_renders_without_env_variables() -> None:
@@ -221,7 +213,7 @@ def test_banner_colors_differ_and_meet_wcag_aa() -> None:
 
 @pytest.mark.parametrize("env", list(AppEnv))
 async def test_default_template_starts_with_banner_once(env: AppEnv) -> None:
-    html = await MailTemplateService().render(sample_context(TZ, env))
+    html = await MailTemplateService().render(TEMPLATE_USER_ID, sample_context(TZ, env))
     assert _banner_at_top(html) == _banner_text(env)
     assert html.count(_banner_text(env)) == 1
     background, _ = ENV_BANNER_COLORS[env]
@@ -230,24 +222,24 @@ async def test_default_template_starts_with_banner_once(env: AppEnv) -> None:
 
 @pytest.mark.parametrize("env", list(AppEnv))
 async def test_legacy_custom_template_gets_banner_injected(env: AppEnv) -> None:
-    async def fragment() -> str:
+    async def fragment(_user_id: int) -> str:
         return LEGACY_TEMPLATE
 
-    async def page() -> str:
+    async def page(_user_id: int) -> str:
         return LEGACY_PAGE
 
-    html = await MailTemplateService(fragment).render(sample_context(TZ, env))
+    html = await MailTemplateService(fragment).render(TEMPLATE_USER_ID, sample_context(TZ, env))
     assert _banner_at_top(html) == _banner_text(env) and html.endswith("<p>新通知：商校访谈分组</p>")
-    html = await MailTemplateService(page).render(sample_context(TZ, env))
+    html = await MailTemplateService(page).render(TEMPLATE_USER_ID, sample_context(TZ, env))
     assert html.startswith('<html><body style="margin:0">') and _banner_at_top(html) == _banner_text(env)
     assert html.count(_banner_text(env)) == 1
 
 
 async def test_template_using_env_banner_is_not_injected_twice() -> None:
-    async def custom() -> str:
+    async def custom(_user_id: int) -> str:
         return "<div>{{ env_banner }}</div><p>{{ heading }}</p>"
 
-    html = await MailTemplateService(custom).render(sample_context(TZ, AppEnv.PROD))
+    html = await MailTemplateService(custom).render(TEMPLATE_USER_ID, sample_context(TZ, AppEnv.PROD))
     assert html.count(_banner_text(AppEnv.PROD)) == 1 and html.startswith("<div><table")
 
 

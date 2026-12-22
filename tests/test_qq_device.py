@@ -41,7 +41,7 @@ from note_cue.service.qq_password_login_service import (
 )
 from tests.test_notify_service import RecordingNotifier
 from tests.test_qq_login import AUTH_TOKEN, QRCODE, UIN, FakeLlbot, _client, _settings_service
-from tests.test_web import _csrf, _login, _settings
+from tests.test_web import _csrf, _login, _settings, ensure_owner
 
 PLUGIN_ID = "a1b2c3d4"
 NT_PACKAGE = "@luckylillia-dev/plugin-nt-protocol"
@@ -394,18 +394,22 @@ async def test_nearly_expired_qrcode_is_not_shown(session_factory) -> None:
 @pytest.fixture
 async def device_web(tmp_path: Path):
     fake = DeviceLlbot()
+    settings = _settings(tmp_path)
     context = build_context(
-        _settings(tmp_path),
+        settings,
         notifiers=[RecordingNotifier()],
         llbot_http_client=httpx.AsyncClient(transport=httpx.MockTransport(fake)),
     )
     async with context.engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
+    await ensure_owner(context.session_factory, settings)
     transport = httpx.ASGITransport(app=create_app(context))
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
-        await _login(client)
-        yield client, fake
-    await context.close()
+    try:
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            await _login(client)
+            yield client, fake
+    finally:
+        await context.close()
 
 
 async def test_page_shows_current_type_options_and_reasons(device_web) -> None:

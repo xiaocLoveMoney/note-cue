@@ -569,11 +569,18 @@ class CalendarViewService:
         self._tz = tz
 
     async def page(
-        self, view: CalendarView, anchor: date | None, *, is_showing_ignored: bool, snapshot: BoardSnapshot
+        self,
+        user_id: int,
+        view: CalendarView,
+        anchor: date | None,
+        *,
+        is_showing_ignored: bool,
+        snapshot: BoardSnapshot,
     ) -> CalendarPage:
-        """载入 ``anchor`` 所在那一周的事务、待确认面板与未来四周热力条。
+        """载入该用户 ``anchor`` 所在那一周的事务、待确认面板与未来四周热力条。
 
         Args:
+            user_id: 当前用户；``snapshot`` 必须是同一用户的快照。
             view: 周视图或日程视图。
             anchor: 这一周里的任意一天；None 表示今天。调用方保证在 ``is_day_in_range`` 范围内。
             is_showing_ignored: 是否也显示已忽略的事务。
@@ -595,12 +602,14 @@ class CalendarViewService:
         heat_end = from_local(local_midnight(heat_end_day, tz), tz)
         statuses = (*ACTIVE_STATUSES, ItemStatus.IGNORED) if is_showing_ignored else ACTIVE_STATUSES
         async with self._session_factory() as session:
-            items = await item_dao.list_timed_between(session, range_start, range_end, statuses, MAX_CALENDAR_ITEMS)
-            heat_items = await item_dao.list_timed_between(
-                session, heat_start, heat_end, ACTIVE_STATUSES, MAX_CALENDAR_ITEMS
+            items = await item_dao.list_timed_between(
+                session, user_id, range_start, range_end, statuses, MAX_CALENDAR_ITEMS
             )
-            labels = await group_dao.get_group_labels(session)
-            pending_total = await item_dao.count_active(session, statuses=(ItemStatus.PENDING,))
+            heat_items = await item_dao.list_timed_between(
+                session, user_id, heat_start, heat_end, ACTIVE_STATUSES, MAX_CALENDAR_ITEMS
+            )
+            labels = await group_dao.get_group_labels(session, user_id)
+            pending_total = await item_dao.count_active(session, user_id, statuses=(ItemStatus.PENDING,))
         week_views = [build_view(item, now, tz, labels) for item in items]
         active = [entry for entry in snapshot.views if not entry.is_overdue]
         # 快照截断时按时间早的在前保留，最远的未来事务可能被截掉；热力条覆盖的四周事务单独查过，

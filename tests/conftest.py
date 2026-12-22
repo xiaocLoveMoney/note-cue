@@ -1,20 +1,37 @@
-"""测试公共夹具：临时 SQLite 数据库、合成样例、配置。"""
+"""测试公共夹具：测试数据库（默认临时 SQLite，可用 ``TEST_DATABASE_URL`` 换成 PostgreSQL）、合成样例、配置、
+多用户账号与已登录的看板客户端。
+"""
 
 import errno
 import json
 import os
 import socket
+from collections.abc import AsyncIterator, Awaitable, Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
+from sqlalchemy import make_url
 
+from note_cue.api.app import create_app
+from note_cue.app_context import AppContext, build_context
+from note_cue.consts.auth_consts import Role, UserStatus
 from note_cue.consts.group_consts import GroupTier
-from note_cue.dao.database import create_engine, create_session_factory
+from note_cue.dao.database import SessionFactory, create_engine, create_session_factory
 from note_cue.manager import llbot_client
 from note_cue.model.orm import Base
 from note_cue.model.schemas import GroupRule, GroupsConfig, ProfileConfig
+from tests.fakes import (
+    TEST_DATABASE_URL_ENV,
+    ScriptedCompleter,
+    TestUser,
+    create_user,
+    make_settings,
+    test_database_url,
+)
+from tests.fakes import login_as as login_as_user
 
 FIXTURE_DIR = Path(__file__).parent / "fixtures"
 SELF_ID = 800000001
@@ -23,13 +40,81 @@ NOTICE_GROUP = 900000002
 IGNORED_GROUP = 900000003
 
 
+TEST_BASE_URL = "http://testserver"
+
+
 @pytest.fixture
-async def session_factory(tmp_path: Path):
-    engine = create_engine(f"sqlite+aiosqlite:///{tmp_path / 'test.db'}")
+def database_url(tmp_path: Path) -> str:
+    """本测试用的数据库地址：默认临时 SQLite；设了 ``TEST_DATABASE_URL`` 时用它（每个测试前清空重建）。"""
+    return test_database_url(tmp_path)
+
+
+@pytest.fixture
+async def session_factory(database_url: str) -> AsyncIterator[SessionFactory]:
+    """建好全部表的会话工厂。用外部数据库时先删表再建，保证每个测试从空库开始。"""
+    engine = create_engine(database_url)
     async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.drop_all)
         await connection.run_sync(Base.metadata.create_all)
     yield create_session_factory(engine)
     await engine.dispose()
+
+
+MakeUser = Callable[..., Awaitable[TestUser]]
+
+
+@pytest.fixture
+def make_user(session_factory: SessionFactory) -> MakeUser:
+    """建账号的工厂：``await make_user(role=Role.STAFF, status=UserStatus.PENDING, totp=False, ...)``。
+
+    参数见 ``tests.fakes.create_user``；口令、TOTP 密钥运行时随机生成，明文在返回的 ``TestUser`` 上。
+    """
+
+    async def _make(**kwargs: Any) -> TestUser:
+        return await create_user(session_factory, **kwargs)
+
+    return _make
+
+
+@pytest.fixture
+async def owner_user(make_user: MakeUser) -> TestUser:
+    """owner 账号：active、已开 TOTP、不要求改口令。"""
+    return await make_user(role=Role.OWNER, status=UserStatus.ACTIVE, username="owner_test")
+
+
+@pytest.fixture
+def login_as() -> Callable[[httpx.AsyncClient, TestUser], Awaitable[str]]:
+    """``csrf = await login_as(client, user)``：直接种该用户的会话 Cookie，返回会话里的 CSRF token。"""
+    return login_as_user
+
+
+@dataclass(slots=True)
+class WebEnv:
+    """``web`` 夹具的产物。``client`` 已以 owner 登录，``csrf`` 是该会话的 CSRF token。"""
+
+    client: httpx.AsyncClient
+    context: AppContext
+    owner: TestUser
+    csrf: str
+
+
+@pytest.fixture
+async def web(
+    tmp_path: Path, database_url: str, session_factory: SessionFactory, owner_user: TestUser
+) -> AsyncIterator[WebEnv]:
+    """建好应用（假模型客户端、无推送渠道、LLBot 连不上）与已登录 owner 的客户端。
+
+    想换配置的测试自己用 ``make_settings`` + ``build_context`` + ``login_as`` 组装，写法同这里。
+    """
+    settings = make_settings(tmp_path, database_url=database_url)
+    context = build_context(settings, completer=ScriptedCompleter(["{}"]), notifiers=[], operator_id=owner_user.id)
+    transport = httpx.ASGITransport(app=create_app(context))
+    try:
+        async with httpx.AsyncClient(transport=transport, base_url=TEST_BASE_URL) as client:
+            csrf = await login_as_user(client, owner_user)
+            yield WebEnv(client, context, owner_user, csrf)
+    finally:
+        await context.close()
 
 
 @pytest.fixture
@@ -87,8 +172,10 @@ class NetworkGuard:
     本机上真实在跑的 LLBot（3080）、OneBot（3001）等因此也连不到。
     """
 
-    def __init__(self) -> None:
+    def __init__(self, allowed: frozenset[tuple[str, int]] = frozenset()) -> None:
         self.bound_ports: set[int] = set()
+        self.allowed = allowed
+        """额外放行的 (host, port)：``TEST_DATABASE_URL`` 指向的外部测试库。"""
         self.blocked: list[tuple[str, int]] = []
 
     def check(self, address: object) -> bool:
@@ -99,13 +186,31 @@ class NetworkGuard:
         host, port = str(address[0]), int(address[1])
         if host in LOOPBACK_HOSTS and port in self.bound_ports:
             return True
+        if (host, port) in self.allowed:
+            return True
         self.blocked.append((host, port))
         return False
 
 
+DEFAULT_POSTGRES_PORT = 5432
+
+
+def _test_database_addresses() -> frozenset[tuple[str, int]]:
+    """``TEST_DATABASE_URL`` 指向的数据库地址（主机名与它解析出的全部 IP），没设时为空。"""
+    raw = os.environ.get(TEST_DATABASE_URL_ENV)
+    if not raw:
+        return frozenset()
+    url = make_url(raw)
+    if not url.host:
+        return frozenset()
+    port = url.port or DEFAULT_POSTGRES_PORT
+    infos = socket.getaddrinfo(url.host, port, proto=socket.IPPROTO_TCP)
+    return frozenset({(url.host, port)} | {(str(info[4][0]), port) for info in infos})
+
+
 @pytest.fixture(autouse=True)
 def network_guard(monkeypatch: pytest.MonkeyPatch) -> NetworkGuard:
-    guard = NetworkGuard()
+    guard = NetworkGuard(_test_database_addresses())
     original_bind = socket.socket.bind
     original_connect = socket.socket.connect
     original_connect_ex = socket.socket.connect_ex

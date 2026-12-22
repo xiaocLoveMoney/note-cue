@@ -1,0 +1,41 @@
+/* 认证与账号页样式：登录、注册、找回、重置、TOTP 验证（未登录外壳居中的卡片），以及账号页的少量补充。
+   只引用 ProtoKit 与 css/app-tokens.css 的变量；账号页的标签行与设置行沿用 css/settings.css。 */
+
+/* ---------------- 未登录的卡片 ---------------- */
+.auth-card {
+  display: grid; gap: var(--space-section); padding: var(--space-card);
+  border: 1px solid var(--border); border-radius: var(--radius-xl); background: var(--card); box-shadow: var(--shadow-sm);
+}
+.auth-brand { display: flex; align-items: center; gap: var(--space-3); font-size: var(--text-lg); font-weight: var(--font-weight-bold); }
+.auth-heading { display: grid; gap: var(--space-1); }
+.auth-title { font-size: var(--text-2xl); font-weight: var(--font-weight-bold); letter-spacing: var(--tracking-tight); }
+.auth-submit { width: 100%; }
+.auth-hint { color: var(--muted-foreground); font-size: var(--text-sm); line-height: 1.6; }
+.auth-links {
+  display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--space-2);
+  color: var(--muted-foreground); font-size: var(--text-sm);
+}
+.auth-links a { color: var(--primary); text-underline-offset: 3px; }
+.auth-links a:hover { text-decoration: underline; }
+
+/* ---------------- 账号页 ---------------- */
+.account-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.account-danger { border-color: color-mix(in oklab, var(--destructive) 35%, var(--border)); }
+.totp-seed {
+  display: block; padding: var(--space-2) var(--space-3); border-radius: var(--radius-md);
+  background: var(--muted); font-family: var(--font-mono, ui-monospace, monospace); font-size: var(--text-sm);
+  letter-spacing: 0.08em; overflow-wrap: anywhere;
+}
+.totp-uri { color: var(--primary); font-size: var(--text-sm); overflow-wrap: anywhere; }
+.recovery-codes {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2);
+  margin: 0; padding: 0; list-style: none;
+}
+.recovery-codes li {
+  padding: var(--space-1-5) var(--space-2); border: 1px dashed var(--border); border-radius: var(--radius-md);
+  font-family: var(--font-mono, ui-monospace, monospace); font-size: var(--text-sm); overflow-wrap: anywhere;
+}
+
+@media (max-width: 768px) {
+  .recovery-codes { grid-template-columns: minmax(0, 1fr); }
+}

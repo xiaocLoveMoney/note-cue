@@ -1,4 +1,8 @@
-"""安全 / 平台加固：密钥随地址失效、会话吊销、请求体上限、日历 token、错误页、响应头、压缩、缓存、查询收敛。"""
+"""安全 / 平台加固：密钥随地址失效、会话吊销、请求体上限、日历 token、错误页、响应头、压缩、缓存、查询收敛。
+
+多用户后设置按用户保存：这里以 owner 的身份读写（环境变量里的模型、Bark 只作 owner 的初始值；
+``SMTP_*`` 只作系统 SMTP 的初始值，个人 SMTP 从空开始）。
+"""
 
 import json
 import secrets
@@ -12,7 +16,7 @@ import itsdangerous
 import pytest
 from sqlalchemy import event
 
-from note_cue.api import calendar_routes, dashboard_routes
+from note_cue.api import calendar_routes, settings_routes
 from note_cue.api.app import create_app
 from note_cue.api.security import CooldownLimiter, LoginRateLimiter
 from note_cue.app_context import MissingConfigError, build_context
@@ -25,7 +29,6 @@ from note_cue.consts.web_consts import (
     SESSION_COOKIE_NAME,
 )
 from note_cue.dao.errors import DAOError
-from note_cue.model.orm import Base
 from note_cue.service.mail_template_service import (
     MailTemplateError,
     MailTemplateService,
@@ -34,7 +37,7 @@ from note_cue.service.mail_template_service import (
     render_template_async,
     sample_context,
 )
-from note_cue.service.settings_service import (
+from note_cue.service.user_settings_service import (
     BarkSettingsUpdate,
     LlmSettingsUpdate,
     SecretReentryRequiredError,
@@ -43,7 +46,7 @@ from note_cue.service.settings_service import (
 )
 from tests.fakes import ScriptedCompleter
 from tests.test_notify_service import RecordingNotifier
-from tests.test_web import CALENDAR_TOKEN, SECRET_BYTES, SESSION_SECRET, _csrf, _login, _settings
+from tests.test_web import CALENDAR_TOKEN, SECRET_BYTES, SESSION_SECRET, _csrf, _login, _settings, ensure_owner
 
 ENV_LLM_CREDENTIAL = secrets.token_urlsafe(SECRET_BYTES)
 ENV_BARK_CREDENTIAL = secrets.token_urlsafe(SECRET_BYTES)
@@ -76,27 +79,37 @@ HUGE_OUTPUT_TEMPLATE = "{% for a in range(100000) %}{% for b in range(1000) %}xx
 RENDER_BUDGET_SECONDS = 5
 TOO_MANY_REQUESTS = 429
 GZIP = "gzip"
+OWNERLESS_USER_ID = 1
+"""只测模板渲染、不读库时传给 ``MailTemplateService.render`` 的用户 id（提供者不看它）。"""
 
 
 @pytest.fixture
-async def board(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    """已登录的看板客户端；环境变量里预置了三个渠道的地址和密钥。未处理异常不抛给测试，返回 500 页面。"""
+async def board(tmp_path: Path, database_url: str, session_factory, monkeypatch: pytest.MonkeyPatch):
+    """以 owner 登录的看板客户端；环境变量里预置了三个渠道的地址和密钥。未处理异常不抛给测试，返回 500 页面。"""
     for name in ("test_mail_limiter", "test_bark_limiter", "test_llm_limiter"):
-        monkeypatch.setattr(dashboard_routes, name, CooldownLimiter(60))
-    monkeypatch.setattr(dashboard_routes, "login_limiter", LoginRateLimiter())
+        monkeypatch.setattr(settings_routes, name, CooldownLimiter(60))
     monkeypatch.setattr(calendar_routes, "calendar_limiter", LoginRateLimiter(max_failures=CALENDAR_MAX_FAILURES))
+    settings = _settings(tmp_path, database_url=database_url, **ENV_OVERRIDES)
+    owner_id = await ensure_owner(session_factory, settings)
     context = build_context(
-        _settings(tmp_path, **ENV_OVERRIDES),
+        settings,
         completer=ScriptedCompleter(["{}"]),
         notifiers=[RecordingNotifier(channel=NotifyChannel.EMAIL)],
+        operator_id=owner_id,
     )
-    async with context.engine.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
     transport = httpx.ASGITransport(app=create_app(context), raise_app_exceptions=False)
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
-        await _login(client)
-        yield client, context
-    await context.close()
+    try:
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            await _login(client)
+            yield client, context
+    finally:
+        await context.close()
+
+
+async def _save_personal_smtp(context) -> None:
+    """给 owner 存一份个人 SMTP（环境变量里的 ``SMTP_*`` 只是系统 SMTP，个人 SMTP 从空开始）。"""
+    update = SmtpSettingsUpdate(ENV_SMTP_HOST, ENV_SMTP_PORT, SmtpSecurity.SSL, SMTP_USER, SecretUpdate(ENV_SMTP_AUTH))
+    await context.user_settings.update_smtp_settings(context.operator_id, update)
 
 
 # ---------- S-1：只改地址不能带走已保存的密钥 ----------
@@ -104,31 +117,33 @@ async def board(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
 async def test_llm_url_change_requires_secret(board) -> None:
     _, context = board
-    service = context.app_settings
+    service, owner_id = context.user_settings, context.operator_id
     with pytest.raises(SecretReentryRequiredError):
-        await service.update_llm_settings(LlmSettingsUpdate(OTHER_URL, "m", Decimal("1"), SecretUpdate()))
-    assert (await service.get_llm_config()).base_url == ENV_LLM_URL
+        await service.update_llm_settings(owner_id, LlmSettingsUpdate(OTHER_URL, "m", Decimal("1"), SecretUpdate()))
+    assert (await service.get_llm_config(owner_id)).base_url == ENV_LLM_URL
 
-    # 同源换路径不算换地址；回环地址配新密钥可以保存（自部署场景）
-    await service.update_llm_settings(LlmSettingsUpdate(SAME_ORIGIN_OTHER_PATH, "m", Decimal("1"), SecretUpdate()))
-    await service.update_llm_settings(LlmSettingsUpdate(OTHER_URL, "m", Decimal("1"), SecretUpdate(FRESH_VALUE)))
-    config = await service.get_llm_config()
+    # 同源换路径不算换地址；回环地址配新密钥可以保存（owner 自部署场景）
+    same_origin = LlmSettingsUpdate(SAME_ORIGIN_OTHER_PATH, "m", Decimal("1"), SecretUpdate())
+    await service.update_llm_settings(owner_id, same_origin)
+    fresh = LlmSettingsUpdate(OTHER_URL, "m", Decimal("1"), SecretUpdate(FRESH_VALUE))
+    await service.update_llm_settings(owner_id, fresh)
+    config = await service.get_llm_config(owner_id)
     assert (config.base_url, config.api_key) == (OTHER_URL, FRESH_VALUE)
     # 清除密钥的同时换地址也可以
     await service.update_llm_settings(
-        LlmSettingsUpdate(ENV_LLM_URL, "m", Decimal("1"), SecretUpdate(should_clear=True))
+        owner_id, LlmSettingsUpdate(ENV_LLM_URL, "m", Decimal("1"), SecretUpdate(should_clear=True))
     )
-    assert (await service.get_llm_config()).api_key == ""
+    assert (await service.get_llm_config(owner_id)).api_key == ""
 
 
 async def test_bark_server_change_requires_key(board) -> None:
     _, context = board
-    service = context.app_settings
+    service, owner_id = context.user_settings, context.operator_id
     with pytest.raises(SecretReentryRequiredError):
-        await service.update_bark_settings(BarkSettingsUpdate(OTHER_URL, SecretUpdate()))
-    assert (await service.get_bark_config()).server == ENV_BARK_URL
-    await service.update_bark_settings(BarkSettingsUpdate(OTHER_URL, SecretUpdate(FRESH_VALUE)))
-    assert (await service.get_bark_config()).device_key == FRESH_VALUE
+        await service.update_bark_settings(owner_id, BarkSettingsUpdate(OTHER_URL, SecretUpdate()))
+    assert (await service.get_bark_config(owner_id)).server == ENV_BARK_URL
+    await service.update_bark_settings(owner_id, BarkSettingsUpdate(OTHER_URL, SecretUpdate(FRESH_VALUE)))
+    assert (await service.get_bark_config(owner_id)).device_key == FRESH_VALUE
 
 
 @pytest.mark.parametrize(
@@ -141,23 +156,30 @@ async def test_bark_server_change_requires_key(board) -> None:
 )
 async def test_smtp_endpoint_change_requires_password(board, host: str, port: int, security: SmtpSecurity) -> None:
     _, context = board
-    service = context.app_settings
+    service, owner_id = context.user_settings, context.operator_id
+    await _save_personal_smtp(context)
     with pytest.raises(SecretReentryRequiredError):
-        await service.update_smtp_settings(SmtpSettingsUpdate(host, port, security, SMTP_USER, SecretUpdate()))
-    assert (await service.get_smtp_config()).host == ENV_SMTP_HOST
-    await service.update_smtp_settings(SmtpSettingsUpdate(host, port, security, SMTP_USER, SecretUpdate(FRESH_VALUE)))
-    assert (await service.get_smtp_config()).password == FRESH_VALUE
+        await service.update_smtp_settings(
+            owner_id, SmtpSettingsUpdate(host, port, security, SMTP_USER, SecretUpdate())
+        )
+    assert (await service.get_smtp_config(owner_id)).host == ENV_SMTP_HOST
+    await service.update_smtp_settings(
+        owner_id, SmtpSettingsUpdate(host, port, security, SMTP_USER, SecretUpdate(FRESH_VALUE))
+    )
+    assert (await service.get_smtp_config(owner_id)).password == FRESH_VALUE
 
 
 async def test_smtp_user_change_keeps_password(board) -> None:
     _, context = board
+    await _save_personal_smtp(context)
     update = SmtpSettingsUpdate(ENV_SMTP_HOST, ENV_SMTP_PORT, SmtpSecurity.SSL, "other@example.com", SecretUpdate())
-    await context.app_settings.update_smtp_settings(update)
-    assert (await context.app_settings.get_smtp_config()).password == ENV_SMTP_AUTH
+    await context.user_settings.update_smtp_settings(context.operator_id, update)
+    assert (await context.user_settings.get_smtp_config(context.operator_id)).password == ENV_SMTP_AUTH
 
 
 async def test_settings_page_asks_to_reenter_secret(board) -> None:
     client, context = board
+    await _save_personal_smtp(context)
     token = await _csrf(client, "/settings?tab=llm")
     response = await client.post(
         "/settings/llm",
@@ -172,7 +194,7 @@ async def test_settings_page_asks_to_reenter_secret(board) -> None:
         data={"csrf_token": token, "smtp_host": "127.0.0.1", "smtp_port": "465", "smtp_security": "ssl"},
     )
     assert smtp.status_code == 400 and REENTER_TEXT in smtp.text
-    assert (await context.app_settings.get_llm_config()).base_url == ENV_LLM_URL
+    assert (await context.user_settings.get_llm_config(context.operator_id)).base_url == ENV_LLM_URL
 
 
 # ---------- S-2：登出后旧 Cookie 失效 ----------
@@ -267,7 +289,7 @@ async def test_calendar_feed_locks_after_failures(board) -> None:
 async def test_unhandled_error_renders_friendly_page(board, monkeypatch: pytest.MonkeyPatch, caplog) -> None:
     client, context = board
 
-    async def broken() -> None:
+    async def broken(*_args: object) -> None:
         raise DAOError(f"boom {CALENDAR_TOKEN}")
 
     monkeypatch.setattr(context.dashboard, "list_groups", broken)
@@ -294,8 +316,9 @@ async def test_html_is_not_cached_and_has_permissions_policy(board) -> None:
     assert static.headers["Cache-Control"] != "no-store"
 
 
-async def test_hsts_only_when_https_only(tmp_path: Path) -> None:
-    context = build_context(_settings(tmp_path, web_https_only=True), completer=ScriptedCompleter([]), notifiers=[])
+async def test_hsts_only_when_https_only(tmp_path: Path, database_url: str, session_factory) -> None:
+    settings = _settings(tmp_path, database_url=database_url, web_https_only=True)
+    context = build_context(settings, completer=ScriptedCompleter([]), notifiers=[])
     transport = httpx.ASGITransport(app=create_app(context))
     async with httpx.AsyncClient(transport=transport, base_url="https://testserver") as client:
         response = await client.get("/login")
@@ -329,10 +352,11 @@ async def test_static_assets_are_cacheable_and_revalidate(board) -> None:
 
 
 def _record_setting_queries(context) -> list[str]:
+    """记录读个人设置表的语句（看板页面读的都是当前用户的个人设置）。"""
     statements: list[str] = []
 
     def on_execute(_conn, _cursor, statement, _params, _context, _many) -> None:
-        if "app_setting" in statement:
+        if "FROM user_setting" in statement:
             statements.append(statement)
 
     event.listen(context.engine.sync_engine, "before_cursor_execute", on_execute)
@@ -366,10 +390,10 @@ async def test_slow_template_times_out_and_falls_back(tmp_path: Path) -> None:
     with pytest.raises(MailTemplateError):
         await render_template_async(SLOW_TEMPLATE, {})
 
-    async def provider() -> str:
+    async def provider(_user_id: int) -> str:
         return SLOW_TEMPLATE
 
     context = sample_context(_settings(tmp_path).tz)
-    html = await MailTemplateService(provider).render(context)
+    html = await MailTemplateService(provider).render(OWNERLESS_USER_ID, context)
     assert html == render_template(default_template(), context)
     assert time.monotonic() - started < 2 * RENDER_BUDGET_SECONDS

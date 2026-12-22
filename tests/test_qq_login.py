@@ -17,7 +17,7 @@ from note_cue.api.app import create_app
 from note_cue.app_context import AppContext, build_context
 from note_cue.config import Settings
 from note_cue.consts.llbot_consts import QqLoginStage, WebuiPasswordSource
-from note_cue.consts.setting_consts import SettingKey
+from note_cue.consts.setting_consts import SystemSettingKey
 from note_cue.consts.time_consts import MILLIS_PER_MINUTE
 from note_cue.manager.llbot_client import (
     LlbotClient,
@@ -29,9 +29,9 @@ from note_cue.manager.llbot_client import (
 from note_cue.manager.secret_box import SecretBox
 from note_cue.model.orm import AppSetting, Base
 from note_cue.service.qq_login_service import QqLoginService
-from note_cue.service.settings_service import SettingsService
+from note_cue.service.system_settings_service import SystemSettingsService
 from tests.test_notify_service import RecordingNotifier
-from tests.test_web import _csrf, _login, _settings
+from tests.test_web import _csrf, _login, _settings, ensure_owner
 
 UIN = "1234567890"
 OTHER_UIN = "987654321"
@@ -180,14 +180,15 @@ def _down(_request: httpx.Request) -> httpx.Response:
     raise httpx.ConnectError("down")
 
 
-def _settings_service(session_factory, material: str = BOX_MATERIAL) -> SettingsService:
+def _settings_service(session_factory, material: str = BOX_MATERIAL) -> SystemSettingsService:
+    """LLBot 管理口令存在系统设置里（全站共用），客户端用它做口令仓库。"""
     env = Settings(_env_file=None, **{SECRET_FIELD: material})
-    return SettingsService(session_factory, env, SecretBox(material))
+    return SystemSettingsService(session_factory, env, SecretBox(material))
 
 
 def _client(
     fake: FakeLlbot,
-    settings: SettingsService,
+    settings: SystemSettingsService,
     source_file: Path = MISSING_FILE,
     transport: httpx.MockTransport | None = None,
 ) -> LlbotClient:
@@ -198,7 +199,9 @@ def _client(
 
 async def _stored_cipher(session_factory) -> str | None:
     async with session_factory() as session:
-        return await session.scalar(select(AppSetting.value).where(AppSetting.key == SettingKey.LLBOT_WEBUI_PASSWORD))
+        return await session.scalar(
+            select(AppSetting.value).where(AppSetting.key == SystemSettingKey.LLBOT_WEBUI_PASSWORD_ENC)
+        )
 
 
 def _write(path: Path, text: str) -> Path:
@@ -293,7 +296,7 @@ async def test_rejected_password_is_not_retried_by_new_processes(session_factory
     # 库里存的是 HMAC 指纹，不是发给 LLBot 的 SHA-256 摘要
     async with session_factory() as session:
         stored = await session.scalar(
-            select(AppSetting.value).where(AppSetting.key == SettingKey.LLBOT_REJECTED_STORED_FINGERPRINT)
+            select(AppSetting.value).where(AppSetting.key == SystemSettingKey.LLBOT_REJECTED_STORED_FINGERPRINT)
         )
     assert stored and stored != hashlib.sha256(OTHER_PLAIN.encode()).hexdigest()
 
@@ -514,11 +517,14 @@ async def _open_web(
     )
     async with context.engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
+    await ensure_owner(context.session_factory, settings)
     transport = httpx.ASGITransport(app=create_app(context))
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
-        await _login(client)
-        yield QqWeb(client, fake, context)
-    await context.close()
+    try:
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            await _login(client)
+            yield QqWeb(client, fake, context)
+    finally:
+        await context.close()
 
 
 @pytest.fixture
@@ -611,7 +617,7 @@ async def test_password_card_sources_and_clear(tmp_path: Path, source_file: Path
 
         response = await client.post("/qq/password/clear", data={"csrf_token": token})
         assert response.headers["location"] == "/qq?notice=password_cleared"
-        assert (await web.context.app_settings.load_llbot_password()).value == ""
+        assert (await web.context.system_settings.load_llbot_password()).value == ""
         page = (await client.get("/qq?step=connect")).text
         assert "自动读取文件" in page and "已被 LLBot 拒绝" not in page
 

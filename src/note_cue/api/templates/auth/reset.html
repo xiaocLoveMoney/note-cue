@@ -1,0 +1,30 @@
+{# 重置口令（自助找回邮件或管理员生成的链接）。变量：token（隐藏字段回传）、error。 #}
+{% extends "base.html" %}
+{% block title %}设置新口令 · note-cue{% endblock %}
+{% block styles %}<link rel="stylesheet" href="/static/css/auth.css">{% endblock %}
+{% block content %}
+<form method="post" action="/reset-password" class="auth-card">
+  <div class="auth-brand"><span class="brand-mark">N</span><span class="brand-name">note-cue</span></div>
+  <div class="auth-heading">
+    <h1 class="auth-title">设置新口令</h1>
+    <p class="auth-hint">设置后，这个账号在其他设备上的登录会全部失效。</p>
+  </div>
+  <input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
+  <input type="hidden" name="token" value="{{ token }}">
+  {% if error %}
+  <div class="pk-alert" data-variant="destructive" role="alert">
+    <div class="pk-alert-title">{{ error }}</div>
+  </div>
+  {% endif %}
+  <div class="form-field">
+    <label class="pk-label" for="password">新口令</label>
+    <input class="pk-input" id="password" type="password" name="password" required autofocus maxlength="{{ form_limits.password }}" autocomplete="new-password" aria-describedby="password-hint">
+    <span class="form-hint" id="password-hint">至少 10 位。</span>
+  </div>
+  <div class="form-field">
+    <label class="pk-label" for="password_confirm">再输一次</label>
+    <input class="pk-input" id="password_confirm" type="password" name="password_confirm" required maxlength="{{ form_limits.password }}" autocomplete="new-password">
+  </div>
+  <button type="submit" class="pk-btn auth-submit">保存新口令</button>
+</form>
+{% endblock %}
