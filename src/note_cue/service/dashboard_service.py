@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from note_cue.clock import day_key, from_local, now_millis, to_local
-from note_cue.consts.group_consts import GroupTier
+from note_cue.consts.group_consts import DEFAULT_GROUP_SORT, MAX_BULK_GROUPS, GroupSortField, GroupTier
 from note_cue.consts.item_consts import ACTIVE_STATUSES, ItemStatus, Urgency
 from note_cue.consts.time_consts import MILLIS_PER_DAY
 from note_cue.consts.web_consts import (
@@ -37,7 +37,7 @@ from note_cue.service.agenda import (
     group_into_sections,
     local_midnight,
 )
-from note_cue.service.errors import InvalidInputError, ItemNotFoundError
+from note_cue.service.errors import GroupNotFoundError, InvalidInputError, ItemNotFoundError, TooManyGroupsError
 
 ARCHIVED_STATUSES = (ItemStatus.IGNORED, ItemStatus.EXPIRED)
 """「已归档」页包含的状态。"""
@@ -157,6 +157,62 @@ class GroupView:
     """与 ``daily_counts`` 对应的柱高档位，0 到 ``ACTIVITY_BAR_LEVELS``，全页统一按最忙的一天归一。"""
     message_total: int
     item_count: int
+
+
+def group_display_name(group: GroupInfo) -> str:
+    """群的显示名：自己写的备注优先，其次群名；都没有时为空串。"""
+    return group.note or group.name
+
+
+@dataclass(frozen=True, slots=True)
+class GroupFilter:
+    """群分级页的筛选与排序条件。Web 层已按长度与白名单校验过。"""
+
+    query: str = ""
+    """搜索词，按显示名与群名做不区分大小写的子串匹配；空串不过滤。"""
+    tier: GroupTier | None = None
+    sort: GroupSortField = DEFAULT_GROUP_SORT
+
+    @property
+    def is_filtering(self) -> bool:
+        """是否带了会缩小集合的条件（排序不算）。"""
+        return bool(self.query) or self.tier is not None
+
+    def matches(self, group: GroupInfo) -> bool:
+        """群是否落在筛选条件内。只看库里的字段，不依赖消息统计，按条件批量时可以单独重算。"""
+        if self.tier is not None and group.tier != self.tier:
+            return False
+        if not self.query:
+            return True
+        needle = self.query.casefold()
+        return needle in group.note.casefold() or needle in group.name.casefold()
+
+
+GROUP_SORT_KEYS: dict[GroupSortField, Callable[[GroupView], tuple[object, ...]]] = {
+    GroupSortField.ACTIVITY: lambda view: (-view.message_total, view.group.group_id),
+    # 没有名字的群排最后，免得一串「未命名群」挤在最前面
+    GroupSortField.NAME: lambda view: (
+        not group_display_name(view.group),
+        group_display_name(view.group).casefold(),
+        view.group.group_id,
+    ),
+}
+
+
+@dataclass(frozen=True, slots=True)
+class GroupListing:
+    """群分级页的数据：全部群（顶部统计用）与筛选、排序后的群。"""
+
+    all_rows: list[GroupView]
+    rows: list[GroupView]
+
+
+@dataclass(frozen=True, slots=True)
+class BulkTierResult:
+    """批量设置分级的结果。"""
+
+    updated: int
+    """实际更新的群数。"""
 
 
 INBOX_SORT_KEYS: dict[InboxSortField, Callable[[ItemView], tuple[bool, int, int]]] = {
@@ -425,6 +481,51 @@ class DashboardService:
             )
             for group in groups
         ]
+
+    async def list_group_page(self, user_id: int, group_filter: GroupFilter) -> GroupListing:
+        """群分级页：该用户的全部群（柱高按全部群里最忙的一天归一，筛选不改变柱高）与筛选、排序后的群。"""
+        all_rows = await self.list_groups(user_id)
+        matched = (row for row in all_rows if group_filter.matches(row.group))
+        rows = sorted(matched, key=GROUP_SORT_KEYS[group_filter.sort])
+        return GroupListing(all_rows=all_rows, rows=rows)
+
+    async def bulk_update_group_tiers(self, user_id: int, group_ids: Sequence[int], tier: GroupTier) -> BulkTierResult:
+        """把该用户勾选的一批群设为同一分级，一个事务内完成。只要有一个群号不属于该用户，整批都不执行。
+
+        Raises:
+            TooManyGroupsError: 去重后群数超过 ``MAX_BULK_GROUPS``。
+            GroupNotFoundError: 有群不存在或不属于该用户（两者不区分）。
+        """
+        unique_ids = set(group_ids)
+        if len(unique_ids) > MAX_BULK_GROUPS:
+            raise TooManyGroupsError(f"too many groups: {len(unique_ids)}")
+        async with self._session_factory() as session:
+            existing = await group_dao.list_existing_ids(session, user_id, unique_ids)
+            if existing != unique_ids:
+                raise GroupNotFoundError(f"groups not found: {len(unique_ids - existing)}")
+            updated = await group_dao.update_tiers(session, user_id, existing, tier, now_millis())
+            await session.commit()
+        return BulkTierResult(updated=updated)
+
+    async def bulk_update_filtered_tiers(
+        self, user_id: int, group_filter: GroupFilter, tier: GroupTier
+    ) -> BulkTierResult:
+        """把该用户符合筛选条件的全部群设为同一分级。
+
+        集合在同一个事务里按条件重新算出，而不是用页面上看到的那份：页面打开后群列表或分级可能已经变了，
+        按旧列表改会误伤。
+
+        Raises:
+            TooManyGroupsError: 符合条件的群数超过 ``MAX_BULK_GROUPS``。
+        """
+        async with self._session_factory() as session:
+            groups = await group_dao.list_groups(session, user_id)
+            matched = {group.group_id for group in groups if group_filter.matches(group)}
+            if len(matched) > MAX_BULK_GROUPS:
+                raise TooManyGroupsError(f"too many groups: {len(matched)}")
+            updated = await group_dao.update_tiers(session, user_id, matched, tier, now_millis())
+            await session.commit()
+        return BulkTierResult(updated=updated)
 
     async def update_group_tier(self, user_id: int, group_id: int, tier: GroupTier) -> None:
         """修改该用户某个群的分级。

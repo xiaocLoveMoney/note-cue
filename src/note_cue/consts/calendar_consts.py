@@ -10,6 +10,8 @@ EVENT_DURATION_MINUTES = 60
 DEADLINE_DURATION_MINUTES = 30
 DEADLINE_SUMMARY_PREFIX = "[截止] "
 ICS_MEDIA_TYPE = "text/calendar; charset=utf-8"
+CALENDAR_FEED_PATH = "/calendar/{token}.ics"
+"""ICS 订阅的路由模板；设置页拼订阅链接也用它。"""
 
 
 class CalendarSyncState(StrEnum):

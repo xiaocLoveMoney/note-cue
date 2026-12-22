@@ -80,6 +80,8 @@ jobs:
           ssh deploy-target true
 
       - name: Upload source
+        # 显式指定 bash 才带 pipefail：git archive 失败时这一步直接失败，不靠远端 tar 读到残缺输入来兜底
+        shell: bash
         run: |
           git archive --format=tar.gz HEAD \
             Dockerfile .dockerignore requirements.lock pyproject.toml alembic.ini \

@@ -1,9 +1,11 @@
 {# 聚焦板式的一行事务，列表页与搜索页共用。导入要带上下文（里面用到 request 生成 CSRF token）：
    {% from "lists/_focus_row.html" import focus_row with context %}
    参数：view (ItemView)；return_to (ReturnTo 的值)；show_check 是否显示左侧勾选框；show_status 是否显示状态徽章；
-   origin（ReturnTo 的值，缺省同 return_to）：标题链接带上 ?from=，详情页的返回链接回到这里。 #}
+   origin（ReturnTo 的值，缺省同 return_to）：标题链接带上 ?from=，详情页的返回链接回到这里；
+   bulk（item_routes.BulkPageState）：给出时行首加批量勾选框（列表页有，搜索页没有）。 #}
 {% from "_macros.html" import csrf_field, category_pill, time_chip, reschedule_pill, return_fields with context %}
 {% from "_icons.html" import icon, badge %}
+{% from "lists/_bulk.html" import bulk_check with context %}
 
 {# 文字按钮式的反馈表单（行尾悬停出现的「确认」「忽略」）。 #}
 {% macro row_action(item, verdict, return_to, text) -%}
@@ -15,10 +17,11 @@
 </form>
 {%- endmacro %}
 
-{% macro focus_row(view, return_to, show_check=true, show_status=false, origin=none) -%}
+{% macro focus_row(view, return_to, show_check=true, show_status=false, origin=none, bulk=none) -%}
 {% set item = view.item %}
 {% set is_confirmed = item.status == 'confirmed' or view.is_confirmed_expired %}
-<li class="agenda-row{% if not show_check %} agenda-row-plain{% endif %}" data-status="{{ item.status }}"{% if view.is_overdue %} data-overdue{% endif %}>
+<li class="agenda-row{% if not show_check %} agenda-row-plain{% endif %}{% if bulk %} agenda-row-bulk{% endif %}" data-status="{{ item.status }}"{% if view.is_overdue %} data-overdue{% endif %}{% if bulk %} data-bulk-row{% endif %}>
+  {% if bulk %}<div class="row-select">{{ bulk_check(view, bulk) }}</div>{% endif %}
   {% if show_check %}
   <div class="row-check">
     {% if is_confirmed %}

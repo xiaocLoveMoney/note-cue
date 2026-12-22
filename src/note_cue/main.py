@@ -35,7 +35,17 @@ async def _serve_web(context: AppContext) -> None:
         await asyncio.Event().wait()
         return
     settings = context.settings
-    config = uvicorn.Config(app, host=settings.web_host, port=settings.web_port, log_level="info", access_log=False)
+    # 显式关掉 proxy_headers：uvicorn 默认开启，会按 forwarded_allow_ips（默认 127.0.0.1，可被环境变量
+    # FORWARDED_ALLOW_IPS 改写）用 X-Forwarded-For 的值改写 request.client。X-Forwarded-For 可被客户端预先伪造，
+    # 而且这样会与 api/client_ip.py 的受信代理判断互相打架；真实客户端 IP 统一由 CLIENT_IP_HEADER 决定。
+    config = uvicorn.Config(
+        app,
+        host=settings.web_host,
+        port=settings.web_port,
+        log_level="info",
+        access_log=False,
+        proxy_headers=False,
+    )
     logger.info("dashboard listening on http://%s:%d", settings.web_host, settings.web_port)
     await uvicorn.Server(config).serve()
 

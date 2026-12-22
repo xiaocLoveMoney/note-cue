@@ -15,10 +15,11 @@ from typing import Annotated, Protocol
 
 from fastapi import Depends, Request
 
+from note_cue.api.client_ip import client_ip as client_ip
+from note_cue.api.client_ip import client_key as client_key
 from note_cue.api.deps import get_context
 from note_cue.consts.auth_consts import (
     MANAGEMENT_ROLES,
-    MAX_CLIENT_IP_LENGTH,
     RATE_LIMIT_TRACKED_KEYS_LIMIT,
     RATE_LIMIT_WINDOW_SECONDS,
     Permission,
@@ -40,7 +41,6 @@ from note_cue.consts.web_consts import (
     SESSION_USER_ID_KEY,
     SESSION_VERSION_KEY,
     TOTP_REQUIRED_ALLOWED_PATHS,
-    UNKNOWN_CLIENT_IP,
 )
 from note_cue.dao import user_dao
 
@@ -147,12 +147,6 @@ def verify_csrf(request: Request, submitted: str) -> None:
     expected = request.session.get(SESSION_CSRF_KEY, "")
     if not submitted or not secret_equals(submitted, expected):
         raise CsrfError("invalid csrf token")
-
-
-def client_ip(request: Request) -> str:
-    """客户端来源 IP。全项目取来源地址都走这里（第三期在这里接可信代理）。"""
-    host = request.client.host if request.client is not None else ""
-    return (host or UNKNOWN_CLIENT_IP)[:MAX_CLIENT_IP_LENGTH]
 
 
 async def current_user(request: Request) -> CurrentUser | None:

@@ -451,7 +451,9 @@ def _source_text(candidate: Candidate, tz: ZoneInfo) -> str:
     """事务原文：候选消息，附群内讨论（反馈纠错时作为 few-shot 原文，需要看到讨论才能理解结论）。"""
     if not candidate.discussion:
         return candidate.text
-    return f"{candidate.text}{DISCUSSION_SEPARATOR}{render_discussion(candidate.discussion, tz)}"
+    return (
+        f"{candidate.text}{DISCUSSION_SEPARATOR}{render_discussion(candidate.discussion, candidate.first_sent_at, tz)}"
+    )
 
 
 def judgement_category(outcome: ClassifyOutcome) -> ItemCategory | None:

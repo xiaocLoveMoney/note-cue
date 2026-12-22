@@ -25,7 +25,7 @@ from note_cue.api.security import (
     CurrentUserDep,
     LoginRateLimiter,
     WindowRateLimiter,
-    client_ip,
+    client_key,
     current_user,
     require_login,
     start_session,
@@ -203,7 +203,7 @@ async def login(request: Request, csrf: CsrfField, identifier: IdentifierField, 
     所以别人从自己的来源反复猜错，只锁住他那个来源，账号本人照常能登录。
     """
     verify_csrf(request, csrf)
-    ip = client_ip(request)
+    ip = client_key(request)
     auth = get_context(request).auth
     account_key = await auth.login_lock_key(identifier)
     account_ip_key = LOGIN_ACCOUNT_IP_KEY.format(account=account_key, ip=ip)
@@ -246,7 +246,7 @@ async def login_totp(request: Request, csrf: CsrfField, code: CodeField) -> Resp
     user_id = _pending_totp_user(request)
     if user_id is None:
         return redirect(LOGIN_PATH)
-    ip = client_ip(request)
+    ip = client_key(request)
     if is_totp_locked(ip, user_id):
         values = {"error": LOGIN_LOCKED_MESSAGE}
         return await render_page(request, "auth/totp.html", values, HTTP_TOO_MANY_REQUESTS)
@@ -308,7 +308,7 @@ async def register(
         values = {"error": message, "form": echo, "is_registration_open": is_open}
         return await render_page(request, "auth/register.html", values, status_code)
 
-    if not register_ip_limiter.try_acquire(client_ip(request)):
+    if not register_ip_limiter.try_acquire(client_key(request)):
         return await failed(REGISTER_LIMITED_MESSAGE, HTTP_TOO_MANY_REQUESTS)
     problem = validate_registration(form, confirm)
     if problem:
@@ -358,7 +358,7 @@ async def forgot(
     verify_csrf(request, csrf)
     auth = get_context(request).auth
     is_available = await auth.is_mail_available()
-    if not forgot_ip_limiter.try_acquire(client_ip(request)):
+    if not forgot_ip_limiter.try_acquire(client_key(request)):
         values = {"is_available": is_available, "error": FORGOT_LIMITED_MESSAGE}
         return await render_page(request, "auth/forgot.html", values, HTTP_TOO_MANY_REQUESTS)
     # 按账号的上限用满时同样显示「已发送」，不泄露账号是否存在

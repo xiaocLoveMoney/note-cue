@@ -26,8 +26,9 @@ from note_cue.consts.message_consts import PrefilterResult
 from note_cue.consts.notify_consts import NotifyChannel, NotifyKind, NotifyResult
 from note_cue.consts.setting_consts import UserSettingKey
 from note_cue.consts.time_consts import MILLIS_PER_SECOND
-from note_cue.consts.web_consts import CalendarView, SettingsTab, UiLayout
+from note_cue.consts.web_consts import CalendarView, ListScope, SettingsTab, UiLayout
 from note_cue.dao import (
+    bulk_dao,
     feedback_dao,
     group_dao,
     item_dao,
@@ -43,6 +44,8 @@ from note_cue.manager.password_hasher import token_digest
 from note_cue.model.orm import (
     AppUser,
     AuthToken,
+    BulkBatch,
+    BulkBatchItem,
     Feedback,
     GroupInfo,
     ItemSource,
@@ -93,6 +96,17 @@ ID_ROUTES: frozenset[RouteKey] = frozenset(
     }
 )
 """地址里带用户数据 id 或 token 的路由：拿别人的 id 必须 404。"""
+
+BULK_ROUTES: frozenset[RouteKey] = frozenset(
+    {
+        ("POST", "/items/bulk"),
+        ("POST", "/items/bulk/undo"),
+        ("POST", "/groups/bulk"),
+        ("POST", "/groups/bulk/preview"),
+        ("POST", "/groups/bulk/filtered"),
+    }
+)
+"""批量处理：id 在表单里，或由服务端按筛选算出。点名别人的 id 整批 404，按筛选算只算自己的。"""
 
 READ_ROUTES: frozenset[RouteKey] = frozenset(
     {
@@ -203,6 +217,8 @@ class Tenant:
     group_id: int
     pending_item_id: int = 0
     archived_item_id: int = 0
+    batch_id: int = 0
+    """一次还能撤销的批量操作（作用在 ``archived_item_id`` 上）。"""
     start_at: int = 0
     calendar_token: str = field(default="", repr=False)
     pending_title: str = ""
@@ -306,8 +322,20 @@ async def seed_tenant(session_factory: SessionFactory, user: TestUser, group_id:
         await user_setting_dao.upsert_value(session, user.id, UserSettingKey.MAIL_TO, mail_to, now)
         await profile_dao.upsert_profile(session, user.id, ProfileConfig(interests=[interest]), now)
         await user_dao.set_calendar_token_hash(session, user.id, token_digest(tenant.calendar_token), now)
+        entry = BulkBatchItem(
+            item_id=archived.id,
+            previous_status=ItemStatus.PENDING,
+            previous_is_relevant=True,
+            applied_status=ItemStatus.IGNORED,
+            applied_is_relevant=True,
+            applied_modified=now,
+        )
+        batch = BulkBatch(
+            user_id=user.id, verdict=FeedbackVerdict.IRRELEVANT, changed_count=1, gmt_create=now, gmt_modified=now
+        )
+        await bulk_dao.insert_batch(session, batch, [entry])
         await session.commit()
-        tenant.pending_item_id, tenant.archived_item_id = pending.id, archived.id
+        tenant.pending_item_id, tenant.archived_item_id, tenant.batch_id = pending.id, archived.id, batch.id
     return tenant
 
 
@@ -342,6 +370,7 @@ TENANT_TABLES = (
     UserSetting,
     UserProfile,
     AuthToken,
+    BulkBatch,
 )
 """带 ``user_id`` 列的业务表与个人表。"""
 
@@ -358,6 +387,10 @@ async def snapshot(session_factory: SessionFactory, user_id: int) -> dict[str, l
             select(ItemSource.__table__).join(NoticeItem).where(NoticeItem.user_id == user_id)
         )
         tables["item_source"] = sorted(repr(sorted(dict(row).items())) for row in sources.mappings().all())
+        entries = await session.execute(
+            select(BulkBatchItem.__table__).join(NoticeItem).where(NoticeItem.user_id == user_id)
+        )
+        tables["bulk_batch_item"] = sorted(repr(sorted(dict(row).items())) for row in entries.mappings().all())
         account = await session.execute(select(AppUser.__table__).where(AppUser.id == user_id))
         tables["app_user"] = [repr(sorted(dict(row).items())) for row in account.mappings().all()]
     return tables
@@ -422,6 +455,7 @@ async def test_route_table_is_fully_classified(env: IsolationEnv) -> None:
     routes = list_route_keys(env.alice_client._transport.app)  # noqa: SLF001 - 取被测应用
     classified = (
         ID_ROUTES
+        | BULK_ROUTES
         | READ_ROUTES
         | {DELETE_ROUTE}
         | set(WRITE_FORMS)
@@ -469,6 +503,36 @@ async def test_other_tenant_group_tier_is_404_and_unchanged(env: IsolationEnv) -
     assert await snapshot(env.context.session_factory, env.bob.user.id) == before
     form = {"csrf_token": env.alice_csrf, "tier": GroupTier.IGNORE.value}
     assert (await env.alice_client.post(f"/groups/{env.alice.group_id}/tier", data=form)).status_code == HTTP_SEE_OTHER
+
+
+async def test_bulk_routes_reject_or_skip_other_tenant(env: IsolationEnv) -> None:
+    before = await snapshot(env.context.session_factory, env.bob.user.id)
+    alice_before = await snapshot(env.context.session_factory, env.alice.user.id)
+    client, alice, bob = env.alice_client, env.alice, env.bob
+    base = {"csrf_token": env.alice_csrf}
+    items = {**base, "verdict": FeedbackVerdict.IRRELEVANT.value, "scope": ListScope.ITEMS.value}
+    named = [
+        ("/items/bulk", {**items, "item_ids": [str(alice.pending_item_id), str(bob.pending_item_id)]}),
+        ("/items/bulk/undo", {**items, "batch_id": str(bob.batch_id)}),
+        ("/groups/bulk", {**base, "group_ids": [str(alice.group_id), str(bob.group_id)], "target_tier": "ignore"}),
+    ]
+    for path, form in named:
+        response = await client.post(path, data=form)
+        assert response.status_code == HTTP_NOT_FOUND, path
+        assert_no_leak(response.text, bob, path)
+    # 点名的里混有别人的 id：整批不执行，自己的那条也不变
+    assert await snapshot(env.context.session_factory, alice.user.id) == alice_before
+    preview = await client.post("/groups/bulk/preview", data={**base, "target_tier": "ignore"})
+    assert preview.status_code == HTTP_OK and any(text in preview.text for text in alice.markers)
+    assert_no_leak(preview.text, bob, "按筛选批量的确认页")
+    for path, form in (
+        ("/groups/bulk/filtered", {**base, "target_tier": "ignore"}),
+        ("/items/bulk", {**items, "select_all": "true"}),
+        ("/items/bulk/undo", {**items, "batch_id": str(alice.batch_id)}),
+    ):
+        assert (await client.post(path, data=form)).status_code == HTTP_SEE_OTHER, path
+    assert await snapshot(env.context.session_factory, alice.user.id) != alice_before
+    assert await snapshot(env.context.session_factory, bob.user.id) == before
 
 
 async def test_calendar_feed_only_exports_token_owner(env: IsolationEnv) -> None:

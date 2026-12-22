@@ -25,6 +25,7 @@ from note_cue.service.admin_stats_service import AdminStatsService
 from note_cue.service.announcement_service import AnnouncementService
 from note_cue.service.audit_service import AuditService
 from note_cue.service.auth_service import AuthService
+from note_cue.service.bulk_service import BulkService
 from note_cue.service.calendar_service import CalendarService
 from note_cue.service.calendar_view_service import CalendarViewService
 from note_cue.service.classify_service import ClassifyService
@@ -89,6 +90,7 @@ class AppContext:
     calendar: CalendarService
     calendar_view: CalendarViewService
     feedback: FeedbackService
+    bulk: BulkService
     dashboard: DashboardService
     pipeline: Pipeline
     qq_login: QqLoginService
@@ -219,6 +221,7 @@ def build_context(
         calendar=CalendarService(session_factory, tz),
         calendar_view=CalendarViewService(session_factory, tz),
         feedback=FeedbackService(session_factory, tz),
+        bulk=BulkService(session_factory, tz),
         dashboard=DashboardService(session_factory, tz),
         pipeline=pipeline,
         qq_login=QqLoginService(llbot),

@@ -31,7 +31,7 @@ from note_cue.api.security import (
     CurrentUser,
     CurrentUserDep,
     WindowRateLimiter,
-    client_ip,
+    client_key,
     require_login,
     verify_csrf,
 )
@@ -342,7 +342,7 @@ async def send_test_mail(request: Request, user: CurrentUserDep, csrf: CsrfField
     verify_csrf(request, csrf)
     if not test_mail_limiter.try_acquire(_user_key(user)):
         return _settings_redirect(SettingsNotice.COOLDOWN, SettingsTab.MAIL)
-    is_ip_allowed = test_mail_ip_limiter.try_acquire(client_ip(request))
+    is_ip_allowed = test_mail_ip_limiter.try_acquire(client_key(request))
     if not is_ip_allowed or not test_mail_account_limiter.try_acquire(_user_key(user)):
         return _settings_redirect(SettingsNotice.MAIL_TEST_RATE_LIMITED, SettingsTab.MAIL)
     context = get_context(request)

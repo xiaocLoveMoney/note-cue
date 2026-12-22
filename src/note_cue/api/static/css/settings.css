@@ -140,6 +140,10 @@
 .layout-thumb[data-layout-thumb="triage"] > i { gap: 7px; }
 .layout-thumb[data-layout-thumb="triage"] .thumb-list b { width: 85%; }
 
+/* ---------------- 安全：订阅链接 ---------------- */
+.calendar-url { width: 100%; font-size: var(--text-sm); text-overflow: ellipsis; }
+.calendar-url:focus { text-overflow: clip; }
+
 @media (max-width: 768px) {
   .setting-row { grid-template-columns: minmax(0, 1fr); }
   .setting-label { padding-top: 0; }

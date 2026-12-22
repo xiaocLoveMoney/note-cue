@@ -38,6 +38,7 @@ from note_cue.consts.auth_consts import (
     STATUS_LENGTH,
     TOKEN_HASH_LENGTH,
 )
+from note_cue.consts.bulk_consts import FeedbackSource
 from note_cue.consts.group_consts import DEFAULT_GROUP_TIER
 from note_cue.consts.item_consts import FINGERPRINT_LENGTH, ItemStatus
 from note_cue.consts.setting_consts import SETTING_KEY_LENGTH
@@ -377,7 +378,49 @@ class Feedback(Base):
     verdict: Mapped[str] = mapped_column(String(SHORT_STRING_LENGTH))
     source_text: Mapped[str] = mapped_column(Text)
     expected: Mapped[dict[str, Any]] = mapped_column(JSON)
+    source: Mapped[str] = mapped_column(
+        String(SHORT_STRING_LENGTH), default=FeedbackSource.SINGLE, server_default=FeedbackSource.SINGLE.value
+    )
+    """反馈来源（``FeedbackSource``）；few-shot 只取单条人工反馈，批量操作产生的不进 prompt。"""
     gmt_create: Mapped[int] = mapped_column(BigInteger)
+
+
+class BulkBatch(Base):
+    """一次批量操作，用于在限时内撤销。"""
+
+    __tablename__ = "bulk_batch"
+    __table_args__ = (Index("idx_bulk_batch_create", "user_id", "gmt_create"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = _owner_column("bulk_batch")
+    verdict: Mapped[str] = mapped_column(String(SHORT_STRING_LENGTH))
+    changed_count: Mapped[int] = mapped_column(Integer, default=0)
+    """实际改变了状态的事务数（已是目标状态的不算）。"""
+    remaining_count: Mapped[int] = mapped_column(Integer, default=0)
+    """「选择全部符合条件的」超过单次上限时，这一批之外还剩多少条没处理。"""
+    undone_at: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    """撤销时刻；None 表示没有撤销过。"""
+    restored_count: Mapped[int] = mapped_column(Integer, default=0)
+    """撤销时实际恢复的事务数（之后又被改过的不恢复）。"""
+    gmt_create: Mapped[int] = mapped_column(BigInteger)
+    gmt_modified: Mapped[int] = mapped_column(BigInteger)
+
+
+class BulkBatchItem(Base):
+    """批量操作里的一条事务：操作前的状态、操作后的状态与修改时间，撤销时据此判断之后有没有再被改过。"""
+
+    __tablename__ = "bulk_batch_item"
+
+    batch_id: Mapped[int] = mapped_column(ForeignKey("bulk_batch.id", ondelete="CASCADE"), primary_key=True)
+    item_id: Mapped[int] = mapped_column(ForeignKey("notice_item.id", ondelete="CASCADE"), primary_key=True)
+    previous_status: Mapped[str] = mapped_column(String(SHORT_STRING_LENGTH))
+    previous_is_relevant: Mapped[bool] = mapped_column(Boolean)
+    applied_status: Mapped[str] = mapped_column(String(SHORT_STRING_LENGTH))
+    applied_is_relevant: Mapped[bool] = mapped_column(Boolean)
+    applied_modified: Mapped[int] = mapped_column(BigInteger)
+    """操作写入的 ``gmt_modified``；撤销时事务的状态与修改时间都还是这一组值，才说明之后没人动过。"""
+    feedback_id: Mapped[int | None] = mapped_column(ForeignKey("feedback.id", ondelete="SET NULL"), nullable=True)
+    """这次操作记下的反馈；撤销时一并删掉，事务回到操作前的样子。"""
 
 
 class LlmUsage(Base):

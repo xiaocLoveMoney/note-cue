@@ -72,6 +72,7 @@ STATIC_ASSETS = (
     "css/settings.css",
     "css/groups.css",
     "js/triage.js",
+    "js/groups.js",
     "app.js",
     "theme-init.js",
     "protokit/tokens.css",

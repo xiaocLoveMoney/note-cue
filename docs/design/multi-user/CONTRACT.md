@@ -13,7 +13,7 @@
 5. **管理端只出元数据**：`/admin/*` 的任何页面和接口不得输出别人的事务、群消息、画像、设置值、密钥。可输出的字段见「管理端可见字段」。
 6. **口令与令牌**：口令用 argon2id 哈希；邀请码、邮箱验证令牌、重置令牌、日历 token 只存 SHA-256 摘要，明文只在生成时显示一次；比较一律常量时间（`secret_equals`）。任何明文口令、令牌、密钥不进日志、不进审计 `detail`、不回显。
 7. **按用户加密**：个人密钥（模型 key、Bark key、个人 SMTP 口令、TOTP 密钥）用 `SecretBox.for_user(user_id)` 加解密，不直接用全局的 `SecretBox`。
-8. **来源地址**：取客户端 IP 一律用 `api/security.py` 的 `client_ip(request)`，不直接读 `request.client.host`（第三期要在这里接可信代理）。
+8. **来源地址**：实现只有 `api/client_ip.py` 一处（`api/security.py` 重导出）：审计与日志用 `client_ip(request)`，所有按来源的频控用 `client_key(request)`（IPv6 归并到 /64），不直接读 `request.client.host`。只有对端在 `TRUSTED_PROXY_CIDRS` 内才读 `CLIENT_IP_HEADER`；uvicorn 的 `proxy_headers` 关闭。
 9. **频控**：登录、注册、找回口令、重发验证邮件、TOTP 校验、发信测试都要有频控；按来源 IP 和按账号各算一份。登录的按账号锁定按「账号 + 来源 IP」计，另有一个高得多的不分来源阈值（别人从自己的来源猜错锁不住账号本人）。设置页发信测试除了冷却，另有按用户、按 IP 的每小时上限；账号数据导出按用户冷却。
 10. **防账号枚举**：登录失败统一提示「账号或口令错误」；找回口令无论账号是否存在都显示同一句话；只有口令正确之后才提示「待审核 / 已禁用」。
 11. **环境变量里的个人配置只对初始 owner 生效**：`DEEPSEEK_*`、`BARK_*`、`MAIL_TO`、`LLM_DAILY_BUDGET_USD`、`QQ_PUSH_*`、`CALENDAR_TOKEN`，以及第一期的 QQ 接入，只归「初始 owner」（部署者本人：首次启动时的 owner，id 记在 `app_setting.initial_owner_id`，之后不变），按用户 id 判断，不按当前角色判断，转让 owner 不会带走它们；该账号被删除后这些默认值不再给任何人，QQ 采集进入未绑定状态。其他用户一律从空开始。环境变量 `SMTP_*` 作为**系统** SMTP 的初始值。
@@ -135,7 +135,7 @@ def outranks(actor: Role, target: Role) -> bool       # 严格高于
 
 ### 迁移与初始化
 
-一个 Alembic 迁移（接在当前 head `361ed094ab61` 之后，可升可降，SQLite 下改主键和约束用 `op.batch_alter_table`）：
+一个 Alembic 迁移（`c5e8a1d4f7b2`；合入 main 后接在 `e6b1c4d8f203` 之后，单用户版口令哈希与日历 token 的转移规则见 `I-merge-main-report.md`，可升可降，SQLite 下改主键和约束用 `op.batch_alter_table`）：
 
 1. 建新表。
 2. 插入 owner 占位行：`username="owner"`、`email="owner@localhost.invalid"`、`password_hash=""`、`role=owner`、`status=active`、`must_change_password=True`。
@@ -393,7 +393,8 @@ async def require_login(request) -> CurrentUser            # 含两道门（路�
 CurrentUserDep = Annotated[CurrentUser, Depends(require_login)]
 def require_permission(permission: Permission) -> 依赖     # Depends(require_permission(Permission.X))，返回 CurrentUser
 def start_session(request, user: AppUser) -> None          # 取 user.id 与 user.session_version（传 ORM 行，不是 CurrentUser）
-def client_ip(request) -> str                              # request.client.host，没有时 UNKNOWN_CLIENT_IP；可信代理由 uvicorn 处理
+def client_ip(request) -> str                              # 来源 IP（审计、日志）；实现在 api/client_ip.py
+def client_key(request) -> str                             # 频控用的来源标识，IPv6 归并到 /64
 def secret_equals(provided: str, expected: str) -> bool
 def csrf_token(request) -> str;  def verify_csrf(request, submitted: str) -> None
 class LoginRateLimiter(max_failures=LOGIN_MAX_FAILURES, lock_seconds=LOGIN_LOCK_SECONDS, capacity=...)
@@ -556,3 +557,12 @@ A 与 M 之间的接口，双方都按这里写：
 - 重置页 `/reset-password?token=`（A）同时接受 `AuthTokenPurpose.PASSWORD_RESET` 与 `ADMIN_RESET` 两种令牌。两种用完后都把该用户的 `session_version` 加一、作废他其余未用的重置令牌、写审计 `password.reset`（`detail` 里记用途）；都不设置 `must_change_password`，并把它清为假。
 - 重置链接（2026-12-21 安全审阅后改，见「角色与权限」的说明）：`UserAdminService.create_reset_link(actor, target_user_id, request=None) -> ResetLinkResult`。配了系统发信（`AuthService.is_mail_available()`）时建 `ADMIN_RESET` 令牌，经 `AuthService.send_admin_reset_mail(user_id, plain)` 只发到目标的注册邮箱，返回 `ResetLinkDelivery.MAILED`，页面只提示已发送；发送失败返回 `MAIL_FAILED` 并作废这枚令牌。没配时只有 `user.reset_link_view`（owner）能生成，返回 `SHOWN` 与明文，页面显示一次；其他角色抛 `ResetMailUnavailableError`，页面提示「未配置发信，请联系站长」。显示的链接前缀取 `settings.public_base_url`，为空时只显示以 `/reset-password?token=` 开头的相对地址并提示自行补上域名。两种情况都写审计 `user.reset_link`。
 - `config.Settings.public_base_url: str = ""`（环境变量 `PUBLIC_BASE_URL`，如 `https://note.example.com`，末尾不带斜杠；F 添加并校验为 http / https 地址）。邮件里的链接一律用它拼，**不得用请求的 Host 头**（否则伪造 Host 可以把重置令牌引到别人的域名）。为空时按「没配系统 SMTP」降级：不发带链接的邮件，找回页提示联系管理员。
+
+### 11. 合入 main 后的新增（I，2026-12-22）
+
+- 表：`bulk_batch`（`user_id` FK CASCADE，索引 `(user_id, gmt_create)`）、`bulk_batch_item`（经批次校验归属）；`feedback.source`（`FeedbackSource.SINGLE` / `BULK`）。
+- `BulkService(session_factory, tz)`（`AppContext.bulk`）：`apply_to_ids(user_id, verdict, item_ids)`、`apply_to_matching(user_id, verdict, criteria)`、`undo(user_id, batch_id)`、`batch_summary(user_id, batch_id)`。勾选里有别人的或不存在的事务时抛 `ItemNotFoundError`、不写入；撤销别人的或不存在的批次抛 `BulkBatchNotFoundError`。
+- `DashboardService`：`list_group_page(user_id, group_filter)`、`bulk_update_group_tiers(user_id, group_ids, tier)`（有别人的群抛 `GroupNotFoundError`）、`bulk_update_filtered_tiers(user_id, group_filter, tier)`。
+- DAO：`bulk_dao` 全部带 `user_id`；`feedback_dao.list_recent` 只取单条反馈（few-shot 用），导出用 `list_for_export`；`item_dao` 新增 `lock_states` `list_fresh_items` `list_active_ids` `list_recent_expired_unhandled_ids` `list_filtered_ids` `restore_if_unchanged`；`group_dao` 新增 `list_existing_ids` `update_tiers`。
+- 路由：`POST /items/bulk`、`POST /items/bulk/undo`、`POST /groups/bulk`、`POST /groups/bulk/preview`、`POST /groups/bulk/filtered`。
+- `PasswordHasher` 能校验单用户版的 scrypt 哈希（`manager/legacy_scrypt.py`），`needs_rehash` 对它返回真。

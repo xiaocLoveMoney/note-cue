@@ -169,7 +169,7 @@ docker compose --profile llbot --profile pg up -d
 
 ### 4.2 说明
 
-- **来源地址**：Caddy 会给后端带上 `X-Forwarded-For`（客户端真实地址）和 `X-Forwarded-Proto`；客户端自己伪造的这些头会被 Caddy 丢弃。note-cue 只采信来自 Caddy 固定地址（`172.30.250.2`，在单独的 `edge` 网络上）的这些头，经环境变量 `FORWARDED_ALLOW_IPS` 配置。若 `172.30.250.0/28` 与服务器上已有网络冲突，在 `deploy/compose.public.yaml` 里把网段、Caddy 地址、`FORWARDED_ALLOW_IPS` 三处一起改。
+- **来源地址**：Caddy 用 `X-Real-IP` 把客户端真实地址传给后端，客户端自己伪造的同名头会被覆写。note-cue 只在对端是 Caddy 固定地址（`172.30.250.2`，在单独的 `edge` 网络上）时读这个头，由环境变量 `CLIENT_IP_HEADER` 和 `TRUSTED_PROXY_CIDRS` 配置；它们会覆盖 `deploy/compose.deploy.yaml` 里 EdgeOne 用的那一组，所以同一套部署只能走一种公网入口。若 `172.30.250.0/28` 与服务器上已有网络冲突，在 `deploy/compose.public.yaml` 里把网段、Caddy 地址、`TRUSTED_PROXY_CIDRS` 三处一起改。
 - **证书数据**：在 `data/caddy/`，含 TLS 私钥，按敏感数据处理（第 6 节）；丢了会自动重新申请，但频繁重签可能被限流。
 - **改 `deploy/Caddyfile` 后**重启 Caddy 容器生效。
 - Caddy 不记访问日志：日历订阅地址里带 token，访问日志会把它写到磁盘上。
