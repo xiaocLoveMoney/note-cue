@@ -340,10 +340,13 @@ async def test_register_validates_input(auth_env: AuthEnv, session_factory: Sess
     form["password_confirm"] = new_plain()
     mismatch = await post_register(auth_env.client, form)
     assert mismatch.status_code == 400
+    # 说明写在出错的那一栏旁边；口令之外已填的都留着，不用重新找邀请码
+    assert 'id="password_confirm-error"' in mismatch.text and f'value="{invite}"' in mismatch.text
+    assert form["password"] not in mismatch.text and form["password_confirm"] not in mismatch.text
     form = registration_form(invite, new_plain())
     form["username"] = "坏名字"
     bad_name = await post_register(auth_env.client, form)
-    assert bad_name.status_code == 400
+    assert bad_name.status_code == 400 and 'id="username-error"' in bad_name.text
     async with session_factory() as session:
         assert await session.scalar(select(InviteCode.used_count)) == 0
 

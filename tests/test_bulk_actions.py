@@ -174,7 +174,7 @@ async def test_archive_restore_reuses_confirm(web) -> None:
     client, context = web
     (ignored,) = await _add(context, _item("已忽略", now_millis(), status=ItemStatus.IGNORED, is_relevant=False))
     page = (await client.get("/archive")).text
-    assert "恢复（确认相关）" in page
+    assert re.search(r'data-bulk-verdict="relevant">恢复<', page)
     response = await _bulk(client, "relevant", "archive", [ignored])
     assert response.headers["location"].startswith("/archive?bulk=")
     assert (await _states(context, [ignored]))[ignored] == ItemStatus.CONFIRMED

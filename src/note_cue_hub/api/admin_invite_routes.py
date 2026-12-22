@@ -21,8 +21,9 @@ from note_cue.consts.web_consts import MAX_PAGE_NUMBER
 from note_cue.service.errors import InvalidInputError
 from note_cue.service.invite_service import CreatedInvite, InviteLimitError
 from note_cue.service.user_admin_service import AdminForbiddenError, AdminTargetNotFoundError
-from note_cue_hub.api.admin_user_routes import MAX_RECORD_ID, not_found_page
+from note_cue_hub.api.admin_user_routes import MAX_RECORD_ID
 from note_cue_hub.api.deps import get_context
+from note_cue_hub.api.pages import not_found_page
 from note_cue_hub.consts.web_consts import ADMIN_INVITES_PATH, HubNavKey
 
 router = APIRouter()
@@ -49,6 +50,7 @@ async def _render_invites(
     *,
     notice: InviteNotice | None = None,
     created: CreatedInvite | None = None,
+    typed: dict[str, int | str] | None = None,
     status_code: int = HTTP_OK,
 ) -> HTMLResponse:
     values = {
@@ -56,6 +58,7 @@ async def _render_invites(
         "listing": await get_context(request).invites.list_page(user, page, ADMIN_PAGE_SIZE),
         "notice": notice,
         "created": created,
+        "typed": typed,
         "limits": {"max_uses": MAX_INVITE_USES, "max_days": MAX_INVITE_DAYS},
         "defaults": {"uses": DEFAULT_INVITE_USES, "days": DEFAULT_INVITE_DAYS},
     }
@@ -84,15 +87,18 @@ async def create_invite(
 ) -> HTMLResponse:
     """生成邀请码；明文直接显示在这次响应里，只显示一次。"""
     verify_csrf(request, csrf)
+    typed = {"max_uses": max_uses, "valid_days": valid_days, "note": note}
     try:
         created = await get_context(request).invites.create(
             user, max_uses=max_uses, valid_days=valid_days, note=note, request=request
         )
     except InvalidInputError:
-        return await _render_invites(request, user, 1, notice=InviteNotice.INVALID, status_code=HTTP_BAD_REQUEST)
+        return await _render_invites(
+            request, user, 1, notice=InviteNotice.INVALID, typed=typed, status_code=HTTP_BAD_REQUEST
+        )
     except InviteLimitError:
         return await _render_invites(
-            request, user, 1, notice=InviteNotice.INVITE_LIMIT, status_code=HTTP_TOO_MANY_REQUESTS
+            request, user, 1, notice=InviteNotice.INVITE_LIMIT, typed=typed, status_code=HTTP_TOO_MANY_REQUESTS
         )
     except AdminForbiddenError as e:
         raise PermissionDeniedError(str(e)) from e

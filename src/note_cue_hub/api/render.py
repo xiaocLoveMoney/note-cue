@@ -137,6 +137,11 @@ class HubStaticFiles(CachedStaticFiles):
         return full_path, stat_result
 
 
+def list_page_url(request: Request, **changes: object) -> str:
+    """分页链接：同 ``page_url``，但不带 ``notice``，翻页后不再重复显示上一次操作的提示。"""
+    return page_url(request, notice=None, **changes)
+
+
 def visible_nav(entries: tuple[NavEntry, ...], user: CurrentUser) -> list[NavEntry]:
     """该用户能看到的入口。"""
     return [entry for entry in entries if entry.permission is None or has_hub_permission(user.role, entry.permission)]
@@ -168,7 +173,7 @@ def build_templates(context: HubContext) -> Jinja2Templates:
         """完整本地时间，如 ``2026-12-18 14:00``；None 或时间异常显示占位符。"""
         return format_local(millis, tz, DATETIME_DISPLAY_FORMAT, EMPTY_DISPLAY)
 
-    templates.env.globals["page_url"] = page_url
+    templates.env.globals["page_url"] = list_page_url
     templates.env.globals["form_limits"] = ACCOUNT_FORM_LIMITS
     templates.env.filters["display_time"] = display_time
     templates.env.filters["moment"] = display_time

@@ -11,6 +11,8 @@ ConditionPathExists=!/opt/note-cue/.deploy-journal
 
 [Service]
 Type=oneshot
+# oneshot 默认没有时限，卡住之后定时器不会再触发。正常最多：查询两次各 30 秒，三个槽位重启各 90 秒
+TimeoutStartSec=10min
 # 以 root 运行，只在系统目录里找命令
 Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 # -B：不在部署目录里留下 __pycache__，更新后不会读到旧版本的缓存

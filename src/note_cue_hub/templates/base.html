@@ -20,16 +20,20 @@
   <link rel="stylesheet" href="/static/css/app-tokens.css">
   <link rel="stylesheet" href="/static/css/shell.css">
   <link rel="stylesheet" href="/static/css/components.css">
+  <link rel="stylesheet" href="/static/css/hub.css">
   {% block styles %}{% endblock %}
   <script src="/static/app.js" defer></script>
+  <script src="/static/js/hub.js" defer></script>
   {% block scripts %}{% endblock %}
 </head>
 <body>
+  {% if is_logged_in %}<a class="skip-link" href="#main">跳到正文</a>{% endif %}
   <div class="top-progress" aria-hidden="true"><div class="top-progress-bar"></div></div>
   <div class="shell{% if not is_logged_in %} shell-bare{% endif %}">
     {% if is_logged_in %}
     <aside class="sidebar">
       <a class="brand" href="/"><span class="brand-mark">N</span><span class="brand-name">管理后台</span></a>
+      <button type="button" class="pk-btn hub-menu-toggle" id="hub-menu-toggle" data-variant="outline" data-size="sm" aria-expanded="false" hidden>菜单</button>
       <nav class="nav" aria-label="主导航">
         {{ nav_links(main_nav) }}
       </nav>
@@ -56,7 +60,7 @@
       </div>
     </aside>
     {% endif %}
-    <main class="content{% block content_class %}{% endblock %}" id="main">
+    <main class="content{% block content_class %}{% endblock %}" id="main" tabindex="-1">
       {% block content %}{% endblock %}
     </main>
   </div>

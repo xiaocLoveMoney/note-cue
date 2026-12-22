@@ -468,7 +468,53 @@ async def test_system_page_never_echoes_auth_code(web) -> None:
 async def test_system_from_name_rejects_control_chars(web) -> None:
     data = {"csrf_token": web.csrf, "smtp_port": "465", "smtp_security": "ssl", "mail_from_name": "a\x07b"}
     response = await web.client.post("/admin/system/smtp", data=data)
-    assert response.headers["location"].endswith("notice=invalid")
+    assert response.status_code == HTTP_BAD_REQUEST and 'id="mail_from_name-error"' in response.text
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"smtp_host": "http://smtp.example.com"},
+        {"smtp_port": "0"},
+        {"smtp_port": "abc"},
+        {"smtp_security": "none"},
+        {"smtp_user": "a b"},
+        {"smtp_password": "a\nb"},
+        {"mail_from_name": "a\r\nBcc: x"},
+        {"smtp_host": "bad host", "smtp_port": "0", "mail_from_name": "a\x07b"},
+    ],
+)
+async def test_invalid_system_smtp_keeps_what_was_typed(web, changes: dict[str, str]) -> None:
+    before = await web.context.system_settings.overview()
+    auth_code = secrets.token_urlsafe(MARKER_BYTES)
+    typed = {
+        "smtp_host": "typed.example.com",
+        "smtp_port": "2525",
+        "smtp_security": "starttls",
+        "smtp_user": "typed@example.com",
+        "smtp_password": auth_code,
+        "mail_from_name": "刚填的名字",
+    }
+    response = await web.client.post("/admin/system/smtp", data={"csrf_token": web.csrf, **typed, **changes})
+    assert response.status_code == HTTP_BAD_REQUEST and "没有保存" in response.text
+    errors = set(re.findall(r'<p class="field-error" id="(\w+)-error"', response.text))
+    assert errors == set(changes)
+    for name in typed.keys() - changes.keys() - {"smtp_password", "smtp_security"}:
+        assert typed[name] in response.text, name
+    assert auth_code not in response.text
+    assert await web.context.system_settings.overview() == before
+
+
+async def test_changed_smtp_host_asks_for_the_code_again(web) -> None:
+    form = {"csrf_token": web.csrf, "smtp_port": "465", "smtp_security": "ssl", "smtp_user": "a@example.com"}
+    auth_code = secrets.token_urlsafe(MARKER_BYTES)
+    first = {**form, "smtp_host": "smtp.example.com", "smtp_password": auth_code}
+    saved = await web.client.post("/admin/system/smtp", data=first)
+    assert saved.headers["location"].endswith("notice=saved")
+    moved = await web.client.post("/admin/system/smtp", data={**form, "smtp_host": "other.example.com"})
+    assert moved.status_code == HTTP_BAD_REQUEST
+    assert 'id="smtp_password-error"' in moved.text and 'value="other.example.com"' in moved.text
+    assert auth_code not in moved.text
 
 
 async def test_smtp_test_without_config_and_rate_limit(web) -> None:

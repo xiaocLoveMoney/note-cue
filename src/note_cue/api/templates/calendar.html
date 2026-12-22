@@ -2,17 +2,17 @@
    页面不允许内联样式：块的位置全部是 calendar.css 里预定义的 class（slot-start-N / slot-span-N / lane-C-L），
    由 calendar_view_service 算好。点击块用 <details> 展开卡片，不需要 JS。 #}
 {% extends "base.html" %}
-{% from "_macros.html" import category_pill, time_chip, reschedule_pill, reschedule_compare, csrf_field, empty_state with context %}
+{% from "_macros.html" import live_item_attrs, category_pill, time_chip, reschedule_pill, reschedule_compare, csrf_field, empty_state with context %}
 {% from "_icons.html" import icon, badge %}
-{% from "_qq_board.html" import qq_filter, qq_fields, qq_sources with context %}
+{% from "_qq_board.html" import qq_tabs, qq_fields, qq_sources with context %}
 {% block title %}日历 · note-cue{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/calendar.css">{% endblock %}
 {% block scripts %}<script src="/static/js/calendar.js" defer></script>{% endblock %}
 {% block content_class %} content-fill{% endblock %}
 
 {# 日历页自己的反馈按钮：同 _macros.feedback_button，另带 return_view / return_date，提交后回到当前视图的同一周。 #}
-{% macro calendar_feedback(item_id, verdict, text, variant='') -%}
-<form method="post" action="/items/{{ item_id }}/feedback" class="inline-form">
+{% macro calendar_feedback(item, verdict, text, variant='') -%}
+<form method="post" action="/items/{{ item.id }}/feedback" class="inline-form" {{ live_item_attrs(item, verdict) }}>
   {{ csrf_field() }}
   <input type="hidden" name="verdict" value="{{ verdict }}">
   <input type="hidden" name="return_to" value="calendar">
@@ -42,8 +42,8 @@
   <p class="event-card-line">{{ icon('users') }}<span>来源：{{ view.group_label }}</span>{{ qq_sources(view.qq_seqs) }}</p>
   {% if item.summary %}<p class="event-card-summary">{{ item.summary }}</p>{% endif %}
   <div class="event-card-actions">
-    {% if item.status != 'confirmed' %}{{ calendar_feedback(item.id, 'relevant', '确认') }}{% endif %}
-    {% if item.status != 'ignored' %}{{ calendar_feedback(item.id, 'irrelevant', '忽略', 'outline') }}{% endif %}
+    {% if item.status != 'confirmed' %}{{ calendar_feedback(item, 'relevant', '确认') }}{% endif %}
+    {% if item.status != 'ignored' %}{{ calendar_feedback(item, 'irrelevant', '忽略', 'outline') }}{% endif %}
     <a class="pk-btn" data-variant="outline" data-size="sm" href="{{ qq_board.url('/items/' ~ item.id ~ '?from=calendar') }}">详情</a>
   </div>
 </div>
@@ -79,15 +79,15 @@ data-category="{{ entry.view.item.category }}"{% if entry.is_ignored %} data-ign
       <a class="pk-tabs-trigger" href="{{ page_url(request, view=option.value) }}" {% if option == cal.view %}aria-selected="true" aria-current="page"{% endif %}>{{ '周' if option == 'week' else '日程' }}</a>
       {% endfor %}
     </nav>
-    {{ qq_filter() }}
     <ul class="cal-legend" aria-label="分类图例">
       {% for category in cal.legend %}<li><i class="dot" data-category="{{ category }}"></i>{{ category | label }}</li>{% endfor %}
     </ul>
+    {{ qq_tabs() }}
   </header>
 
   <section class="cal-main" aria-label="{{ cal.range_text }}">
   {% if cal.view == 'week' %}
-    <div class="cal-scroll" id="cal-scroll">
+    <div class="cal-scroll" id="cal-scroll" data-live="grid">
       <div class="cal-row cal-head">
         <span class="cal-corner"></span>
         {% for day in cal.week %}
@@ -159,7 +159,7 @@ data-category="{{ entry.view.item.category }}"{% if entry.is_ignored %} data-ign
       </div>
     </div>
   {% else %}
-    <div class="cal-scroll cal-agenda">
+    <div class="cal-scroll cal-agenda" data-live="agenda">
       {% for day in cal.week %}
       {% if day.entries %}
       <section class="agenda-day" {% if day.is_today %}data-today{% endif %}>
@@ -167,15 +167,15 @@ data-category="{{ entry.view.item.category }}"{% if entry.is_ignored %} data-ign
         <ul class="agenda-list">
           {% for entry in day.entries %}
           {% set item = entry.view.item %}
-          <li class="agenda-entry" data-category="{{ item.category }}"{% if entry.is_ignored %} data-ignored{% endif %}>
+          <li class="agenda-entry" data-item="{{ item.id }}" data-vanish="irrelevant" data-category="{{ item.category }}"{% if entry.is_ignored %} data-ignored{% endif %}>
             <span class="agenda-time numeric">{% if entry.is_deadline %}{{ icon('flag') }}{% endif %}{{ entry.time_text }}</span>
             <span class="agenda-body">
               <a class="agenda-title" href="{{ qq_board.url('/items/' ~ item.id ~ '?from=calendar') }}">{{ item.title }}</a>
               <span class="agenda-meta">{{ category_pill(item.category) }}{% if item.location %}<span class="muted">{{ item.location }}</span>{% endif %}<span class="muted">{{ entry.view.group_label }}</span>{{ qq_sources(entry.view.qq_seqs) }}{{ reschedule_pill(item) }}{% if item.status != 'pending' %}{{ badge(item.status) }}{% endif %}</span>
             </span>
             <span class="agenda-actions">
-              {% if item.status != 'confirmed' %}{{ calendar_feedback(item.id, 'relevant', '确认', 'ghost') }}{% endif %}
-              {% if item.status != 'ignored' %}{{ calendar_feedback(item.id, 'irrelevant', '忽略', 'ghost') }}{% endif %}
+              {% if item.status != 'confirmed' %}{{ calendar_feedback(item, 'relevant', '确认', 'ghost') }}{% endif %}
+              {% if item.status != 'ignored' %}{{ calendar_feedback(item, 'irrelevant', '忽略', 'ghost') }}{% endif %}
             </span>
           </li>
           {% endfor %}
@@ -189,27 +189,27 @@ data-category="{{ entry.view.item.category }}"{% if entry.is_ignored %} data-ign
   {% endif %}
   </section>
 
-  <aside class="cal-pending" aria-labelledby="pending-title">
-    <h2 class="cal-pending-title" id="pending-title">未安排 · 待确认 <span class="cal-count numeric">{{ cal.pending_total }}</span></h2>
+  <aside class="cal-pending" aria-labelledby="pending-title" data-live="pending">
+    <h2 class="cal-pending-title" id="pending-title">待确认 <span class="cal-count numeric">{{ cal.pending_total }}</span></h2>
     {% if cal.is_pending_truncated %}<p class="pending-note muted">只列出最紧迫的 {{ cal.pending | length }} 件，<a class="link" href="{{ qq_board.url('/inbox') }}">在收件箱查看全部</a></p>{% endif %}
     <ul class="pending-list">
       {% for view in cal.pending %}
       {% set item = view.item %}
-      <li class="pending-card" data-category="{{ item.category }}"{% if view.anchor_at is none %} data-undated{% endif %}{% if view.tone == 'danger' %} data-overdue{% endif %}>
+      <li class="pending-card" data-item="{{ item.id }}" data-status="pending" data-vanish="relevant irrelevant" data-category="{{ item.category }}"{% if view.anchor_at is none %} data-undated{% endif %}{% if view.tone == 'danger' %} data-overdue{% endif %}>
         <a class="pending-title" href="{{ qq_board.url('/items/' ~ item.id ~ '?from=calendar') }}">{{ item.title }}</a>
         <p class="pending-meta">{{ icon('calendar') }}<span class="numeric">{{ view.time_text }}</span>{% if item.location %}<span>· {{ item.location }}</span>{% endif %}{% if view.tone == 'danger' %}<span class="pending-overdue" data-tone="danger">· {{ view.relative_text }}</span>{% endif %}</p>
         <div class="pending-actions">
-          {{ calendar_feedback(item.id, 'relevant', '确认') }}
-          {{ calendar_feedback(item.id, 'irrelevant', '忽略', 'outline') }}
+          {{ calendar_feedback(item, 'relevant', '确认') }}
+          {{ calendar_feedback(item, 'irrelevant', '忽略', 'outline') }}
         </div>
       </li>
       {% else %}
-      <li>{{ empty_state('没有待确认的事务。') }}</li>
+      <li>{{ empty_state('没有等你确认的事务。') }}</li>
       {% endfor %}
     </ul>
   </aside>
 
-  <section class="cal-heat" aria-labelledby="heat-title">
+  <section class="cal-heat" aria-labelledby="heat-title" data-live="heat">
     <h2 class="cal-heat-title" id="heat-title">未来四周</h2>
     <div class="heat-weeks">
       {% for week in cal.heatmap %}

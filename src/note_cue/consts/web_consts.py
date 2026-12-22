@@ -125,7 +125,7 @@ class ReturnTo(StrEnum):
     ARCHIVE = "archive"
     CALENDAR = "calendar"
     SEARCH = "search"
-    """只用作详情页的来源（返回链接回到搜索页）；列表行的反馈仍回到全部事务。"""
+    """搜索结果页；带回搜索词（``q``）与页码。"""
 
 
 class SettingsTab(StrEnum):
@@ -144,7 +144,6 @@ class SettingsNotice(StrEnum):
     """设置页操作后的提示（经查询参数传递，取值走白名单）。"""
 
     SAVED = "saved"
-    INVALID = "invalid"
     COOLDOWN = "cooldown"
     MAIL_TEST_RATE_LIMITED = "mail_test_rate_limited"
     MAIL_TEST_SENT = "mail_test_sent"
@@ -214,6 +213,7 @@ RETURN_QUERY_KEYS: dict[ReturnTo, tuple[str, ...]] = {
     ReturnTo.ITEMS: ("status", "sort", "page"),
     ReturnTo.ARCHIVE: ("page",),
     ReturnTo.INBOX: ("urgency", "sort"),
+    ReturnTo.SEARCH: ("q", "page"),
 }
 """反馈后回到列表页时可以带回去的查询参数（白名单）。表单字段名为 ``return_`` 加参数名，服务端校验后重新拼接。"""
 RETURN_ITEM_TARGETS: frozenset[ReturnTo] = frozenset({ReturnTo.TODAY, ReturnTo.INBOX, ReturnTo.ITEMS, ReturnTo.ARCHIVE})
@@ -330,7 +330,8 @@ PERMISSIONS_POLICY = (
 )
 """看板用不到这些浏览器能力，一律关闭。"""
 CACHE_CONTROL_HEADER = "Cache-Control"
-HTML_CACHE_CONTROL = "no-store"
+NO_STORE = "no-store"
+HTML_CACHE_CONTROL = NO_STORE
 """HTML 页面含登录后的数据，不让浏览器或中间缓存保存。"""
 HTML_MEDIA_TYPE = "text/html"
 HSTS_HEADER = "Strict-Transport-Security"

@@ -6,6 +6,7 @@
 
 import re
 import secrets
+from html import escape
 from pathlib import Path
 
 import httpx
@@ -48,6 +49,7 @@ from note_cue.service.user_settings_service import UiPreferences
 from tests.fakes import ScriptedCompleter, TestUser, create_user, login_as
 from tests.fakes_llbot import bind_legacy_slot, runtime_of
 from tests.test_notify_service import RecordingNotifier
+from tests.validation_support import assert_friendly_http_errors, page_without_csrf
 
 SECRET_BYTES = 24
 """测试用随机口令 / token 的字节数；运行时生成，仓库里不出现像凭据的字面量。"""
@@ -278,6 +280,10 @@ async def test_correction_validation_and_paging_limits(web) -> None:
         f"/items/{item_id}/feedback", data={"verdict": "corrected", "csrf_token": token, "title": "", "start_time": "x"}
     )
     assert bad.status_code == 400
+    blank = await client.post(
+        f"/items/{item_id}/feedback", data={"verdict": "corrected", "csrf_token": token, "title": "   "}
+    )
+    assert blank.status_code == 400 and "标题没有保存" in blank.text
     good = await client.post(
         f"/items/{item_id}/feedback",
         data={
@@ -408,7 +414,10 @@ async def test_mail_settings_validation_and_save(web) -> None:
     token = await _csrf(client, "/settings?tab=mail")
     for bad in ("not-an-email", "a@example.com\nBcc: b@example.com", "a b@example.com", "<x>@example.com"):
         response = await client.post("/settings/mail", data={"csrf_token": token, "mail_to": bad, "enabled": "on"})
-        assert response.headers["location"] == "/settings?tab=mail&notice=invalid", bad
+        # 就地报错：写在收件邮箱旁边，已填的内容（转义后）与开关留着
+        assert response.status_code == 400 and 'id="mail_to-error"' in response.text, bad
+        assert escape(bad) in response.text and "<x>@example.com" not in response.text
+        assert re.search(r'name="enabled" checked', response.text)
     assert await context.user_settings.current_recipient(context.operator_id) == "env@example.com"
     too_long = "a" * 250 + "@example.com"
     assert (await client.post("/settings/mail", data={"csrf_token": token, "mail_to": too_long})).status_code == 422
@@ -584,6 +593,18 @@ async def test_other_user_sees_only_own_board(web, make_user) -> None:
     await _login(client)
     assert OWNER_TITLE_ESCAPED in (await client.get("/items")).text
     assert (await client.get(f"/items/{item_id}")).status_code == 200
+
+
+async def test_missing_pages_are_friendly(web, make_user) -> None:
+    client, context, _ = web
+    await assert_friendly_http_errors(client, "/logout")
+    await login_as(client, await make_user(role=Role.USER))
+    await assert_friendly_http_errors(client, "/logout")
+    # 位置上是别人的槽位，与根本没有这个位置一样
+    await bind_legacy_slot(context, context.operator_id)
+    foreign = page_without_csrf(await client.get("/qq?slot=1"))
+    assert foreign == page_without_csrf(await client.get("/qq?slot=2"))
+    assert foreign[0] == 404 and "页面不存在" in foreign[1]
 
 
 async def test_calendar_feed_is_per_user(web, make_user) -> None:

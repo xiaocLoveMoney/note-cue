@@ -123,6 +123,7 @@ LOCK_WAIT_SECONDS = 20
 请求文件还在，systemd 的路径单元会马上再次触发，几次之后就因触发过于频繁被停用。"""
 LOCK_POLL_SECONDS = 0.5
 
+NANOS_PER_MILLI = 1_000_000
 MILLIS_PER_SECOND = 1000
 MILLIS_PER_MINUTE = 60_000
 MILLIS_PER_HOUR = 3_600_000
@@ -160,8 +161,6 @@ DEPLOY_LOG_KEEP = 20
 # ---------- 发布页与管理后台 ----------
 DEFAULT_RELEASE_BASE_URL = "https://github.com/xiaocLoveMoney/note-cue/releases"
 DEFAULT_IMAGE_PREFIX = "ghcr.io/xiaoclovemoney"
-MANIFEST_FILE_NAME = "manifest.json"
-SIGNATURE_FILE_NAME = "manifest.json.sig"
 HUB_PROTOCOL = 1
 HUB_REGISTER_PATH = "/api/node/register"
 HUB_HEARTBEAT_PATH = "/api/node/heartbeat"
@@ -178,11 +177,12 @@ SYSTEMCTL_PATH = "/usr/bin/systemctl"
 SAFE_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 TIMER_UNIT = "note-cue-node.timer"
 WATCHDOG_TIMER_UNIT = "note-cue-slot-watchdog.timer"
-REQUEST_PATH_UNIT = "note-cue-node.path"
 
 COMMAND_TIMEOUT_SECONDS = 60
 MAX_COMMAND_OUTPUT_BYTES = 64 * 1024
 RESTART_TIMEOUT_SECONDS = 300
+SELF_TEST_OPTION = "--self-test"
+"""只检查程序本身能否运行；发布工具与替换自己之前都用它。"""
 SELF_TEST_TIMEOUT_SECONDS = 30
 DEPLOY_TIMEOUT_SECONDS = 2 * 3600
 DEPLOY_STOP_GRACE_SECONDS = 15 * 60

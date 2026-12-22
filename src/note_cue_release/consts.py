@@ -8,6 +8,8 @@ IMAGE_NAMES = ("note-cue", "llbot-slot", "proxy-slot", "caddy", "postgres")
 ARCHITECTURES = ("amd64", "arm64")
 BUNDLE_FILE_NAME = "bundle.tar.gz"
 INSTALL_SCRIPT_FILE_NAME = "install.sh"
+MANIFEST_FILE_NAME = "manifest.json"
+SIGNATURE_FILE_NAME = "manifest.json.sig"
 FILE_NAMES = (BUNDLE_FILE_NAME, INSTALL_SCRIPT_FILE_NAME)
 
 MAX_MANIFEST_BYTES = 65536

@@ -10,13 +10,15 @@
 {% set counts = nav_counts if nav_counts is defined else none %}
 {# 直接渲染的错误页没有 qq_board；有两个以上 QQ 时才加载切换器，导航带上当前选择 #}
 {% set has_qq_board = qq_board is defined %}
-{% set has_qq_switcher = has_qq_board and qq_board.is_visible %}
+{% set has_many_qq = has_qq_board and qq_board.is_visible %}
+{# 列表页上方已有一排 QQ 标签，侧栏就不再放切换器 #}
+{% set has_qq_switcher = has_many_qq and not has_qq_tabs %}
 {% macro board_link(key, path, icon_name, text, count=none) -%}
 {{ nav_link(key, qq_board.url(path) if has_qq_board else path, icon_name, text, count) }}
 {%- endmacro %}
 {% set DENSITY_CHOICES = [('compact', '紧', '紧凑'), ('comfortable', '中', '适中'), ('spacious', '宽', '宽敞')] %}
 {% macro nav_link(key, href, icon_name, text, count=none) -%}
-<a class="nav-item" href="{{ href }}" {% if nav == key %}aria-current="page"{% endif %}>{{ icon(icon_name) }}<span class="nav-text">{{ text }}</span>{% if count %}<span class="nav-count numeric">{{ count }}</span>{% endif %}</a>
+<a class="nav-item" href="{{ href }}" {% if nav == key %}aria-current="page"{% endif %}>{{ icon(icon_name) }}<span class="nav-text">{{ text }}</span>{% if count %}<span {% if key == 'inbox' %}data-inbox-count {% endif %}class="nav-count numeric">{{ count }}</span>{% endif %}</a>
 {%- endmacro %}
 <!DOCTYPE html>
 <html lang="zh-CN" data-accent="blue" data-layout="{{ layout }}" data-density="comfortable">
@@ -30,17 +32,20 @@
   <link rel="stylesheet" href="/static/css/app-tokens.css">
   <link rel="stylesheet" href="/static/css/shell.css">
   <link rel="stylesheet" href="/static/css/components.css">
-  {% if has_qq_switcher %}<link rel="stylesheet" href="/static/css/qq-board.css">{% endif %}
+  <link rel="stylesheet" href="/static/css/front.css">
+  {% if has_many_qq %}<link rel="stylesheet" href="/static/css/qq-board.css">{% endif %}
   {% block styles %}{% endblock %}
   <script src="/static/app.js" defer></script>
-  {% if has_qq_switcher %}<script src="/static/js/qq-menu.js" defer></script>{% endif %}
+  <script src="/static/js/front.js" defer></script>
   {% block scripts %}{% endblock %}
+  {% if is_logged_in %}<script src="/static/js/live.js" defer></script>{% endif %}
 </head>
 <body>
+  {% if is_logged_in %}<a class="skip-link" href="#main">跳到正文</a>{% endif %}
   <div class="top-progress" aria-hidden="true"><div class="top-progress-bar"></div></div>
   <div class="shell{% if not is_logged_in %} shell-bare{% endif %}">
     {% if is_logged_in %}
-    <aside class="sidebar">
+    <aside class="sidebar sidebar-front">
       <a class="brand" href="/"><span class="brand-mark">N</span><span class="brand-name">note-cue</span></a>
       {% if has_qq_switcher %}{{ qq_switcher() }}{% endif %}
       <form class="sidebar-search" method="get" action="/search" role="search">
@@ -50,7 +55,7 @@
         <kbd class="kbd" aria-hidden="true">⌘K</kbd>
         {% if has_qq_board %}{{ qq_fields() }}{% endif %}
       </form>
-      <nav class="nav" aria-label="事务">
+      <nav class="nav nav-primary" aria-label="事务" data-live="nav">
         {{ board_link('today', '/today', 'sun', '今天', counts.today if counts else none) }}
         {{ board_link('inbox', '/inbox', 'inbox', '收件箱', counts.inbox if counts else none) }}
         {{ board_link('calendar', '/calendar', 'calendar', '日历') }}
@@ -58,7 +63,7 @@
         {{ board_link('archive', '/archive', 'archive', '已归档') }}
       </nav>
       <hr class="pk-separator">
-      <nav class="nav" aria-label="配置">
+      <nav class="nav nav-secondary" aria-label="配置">
         {{ board_link('groups', '/groups', 'users', '群分级') }}
         {{ nav_link('qq', '/qq', 'qr', 'QQ 接入') }}
         {{ nav_link('settings', '/settings', 'settings', '设置') }}
@@ -87,7 +92,7 @@
       </div>
     </aside>
     {% endif %}
-    <main class="content{% block content_class %}{% endblock %}" id="main">
+    <main class="content{% block content_class %}{% endblock %}" id="main" tabindex="-1">
       {%- if banners %}
       <div class="announcement-bar" role="region" aria-label="站内公告">
         {% for notice in banners %}<div class="pk-alert announcement">{{ icon('megaphone') }}<div class="pk-alert-description">{{ notice.body }}</div></div>{% endfor %}
@@ -96,5 +101,13 @@
       {% block content %}{% endblock %}
     </main>
   </div>
+  {% if is_logged_in %}
+  {# 操作后的底部提示（js/live.js 填字）：一直在页面里，读屏才会念出后来填进去的内容 #}
+  <div class="snackbar" data-snackbar hidden>
+    <span role="status" data-snackbar-text></span>
+    <button type="button" class="snackbar-undo" data-snackbar-undo hidden>撤销</button>
+    <button type="button" class="icon-btn toast-close" data-snackbar-close aria-label="关闭提示">{{ icon('x') }}</button>
+  </div>
+  {% endif %}
 </body>
 </html>

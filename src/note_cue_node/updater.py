@@ -20,7 +20,6 @@ from typing import NoReturn
 from note_cue_node.config import NodeConfig
 from note_cue_node.consts import (
     BYTES_PER_GB,
-    MANIFEST_FILE_NAME,
     MAX_ALLOWED_SIGNERS_BYTES,
     MAX_PROGRAM_BYTES,
     MIN_FREE_DISK_GB,
@@ -29,8 +28,8 @@ from note_cue_node.consts import (
     PROGRAM_NAME,
     PUBLIC_DIR_MODE,
     PUBLIC_FILE_MODE,
+    SELF_TEST_OPTION,
     SELF_TEST_TIMEOUT_SECONDS,
-    SIGNATURE_FILE_NAME,
     Operation,
     PendingStep,
     RunningStep,
@@ -54,14 +53,15 @@ from note_cue_release.consts import (
     ARCHITECTURES,
     BUNDLE_FILE_NAME,
     IMAGE_NAMES,
+    MANIFEST_FILE_NAME,
     MAX_MANIFEST_BYTES,
     MAX_SIGNATURE_BYTES,
+    SIGNATURE_FILE_NAME,
 )
 from note_cue_release.errors import BundleError, FetchError, ManifestError, ReleaseError, SignatureError
 from note_cue_release.manifest import ReleaseManifest, image_reference
 from note_cue_release.signature import verify_signature
 
-SELF_TEST_OPTION = "--self-test"
 ALLOWED_SIGNERS_MEMBER = "allowed_signers"
 _DISK_FULL_ERRORS = frozenset({errno.ENOSPC, errno.EDQUOT})
 
@@ -151,9 +151,7 @@ class Updater:
             _logger.error("更新 %s 没有开始：%s（%s）", target.version, error, error.code.value)
             self._clean_partial_files()
             return self._finish(UpdateResult.FAILED, error.code.value)
-        outcome = self._run_deploy_script(
-            script_commit=commit, arguments=(commit,), manifest_commit=commit, step_commit=commit
-        )
+        outcome = self._run_deploy_script(script_commit=commit, arguments=(commit,), target_commit=commit)
         return self._settle(outcome, was_interrupted=False)
 
     def _prepare(self, target: ReleaseTarget) -> str:
@@ -248,10 +246,7 @@ class Updater:
             Operation.ROLLBACK, PendingStep.DEPLOY, previous.version, previous.sequence, previous.commit
         )
         outcome = self._run_deploy_script(
-            script_commit=current.commit,
-            arguments=("--rollback",),
-            manifest_commit=previous.commit,
-            step_commit=previous.commit,
+            script_commit=current.commit, arguments=("--rollback",), target_commit=previous.commit
         )
         return self._settle(outcome, was_interrupted=False)
 
@@ -289,25 +284,29 @@ class Updater:
         if self._state.pending is not None:
             raise RecoveryError("上次中断的操作还没有恢复")
 
+    def _require_pending(self) -> PendingOperation:
+        pending = self._state.pending
+        if pending is None:
+            raise RecoveryError("没有进行中的操作")
+        return pending
+
     def _save_pending(self, pending: PendingOperation) -> None:
         self._state.pending = pending
         self._context.save_state(self._state)
 
     def _run_deploy_script(
-        self, *, script_commit: str, arguments: tuple[str, ...], manifest_commit: str, step_commit: str
+        self, *, script_commit: str, arguments: tuple[str, ...], target_commit: str
     ) -> DeployOutcome | None:
-        """落盘「部署阶段」，再运行部署脚本。"""
-        pending = self._state.pending
-        if pending is None:
-            raise RecoveryError("没有进行中的操作")
+        """落盘「部署阶段」，再运行部署脚本。脚本取自 ``script_commit``，清单属于 ``target_commit``。"""
+        pending = self._require_pending()
         deployment = self._context.deployment
         # 先删旧结果再落盘：反过来的话，两步之间被杀会把旧结果当成这一次的
         deployment.clear_outcome()
-        self._save_pending(replace(pending, step=PendingStep.DEPLOY, commit=step_commit))
+        self._save_pending(replace(pending, step=PendingStep.DEPLOY, commit=target_commit))
         return deployment.run_script(
             script_commit,
             arguments,
-            manifest_commit=manifest_commit,
+            manifest_commit=target_commit,
             image_prefix=self._config.image_prefix,
             lock_descriptor=self._lock_descriptor,
             on_step=lambda step: self._context.publish_status(self._state, step),
@@ -328,19 +327,14 @@ class Updater:
 
     def _run_recovery_script(self) -> DeployOutcome:
         """让部署脚本判断现场：确认目标版本，或退回原来的版本。"""
-        pending = self._state.pending
-        if pending is None:
-            raise RecoveryError("没有进行中的操作")
+        pending = self._require_pending()
         current = self._state.current
         # 更新时脚本来自新版本；回滚时来自正在运行的版本
         script_commit = pending.commit
         if pending.operation is Operation.ROLLBACK and current is not None:
             script_commit = current.commit
         outcome = self._run_deploy_script(
-            script_commit=script_commit,
-            arguments=("--recover", pending.commit),
-            manifest_commit=pending.commit,
-            step_commit=pending.commit,
+            script_commit=script_commit, arguments=("--recover", pending.commit), target_commit=pending.commit
         )
         if outcome is None:
             raise RecoveryError(_RECOVERY_FAILED_MESSAGE)
@@ -351,22 +345,17 @@ class Updater:
 
     def _keep_pending(self, error_code: str) -> NoReturn:
         """旧版本也没能恢复：上报这个结果，但保留现场，下次运行继续恢复，恢复之前不接受别的改动。"""
-        pending = self._state.pending
-        if pending is None:
-            raise RecoveryError("没有进行中的操作")
+        pending = self._require_pending()
         if pending.operation is Operation.UPDATE:
             self._state.blocked_sequence = pending.sequence
         self._add_record(pending, UpdateResult.FAILED, error_code)
-        self._context.save_state(self._state)
-        self._context.publish_status(self._state)
+        self._context.save_and_publish(self._state)
         raise RecoveryError(_RECOVERY_FAILED_MESSAGE)
 
     def _complete(self) -> UpdateRecord:
         """目标版本已上线：更新版本与序号，再替换更新程序。"""
         state = self._state
-        pending = state.pending
-        if pending is None:
-            raise RecoveryError("没有进行中的操作")
+        pending = self._require_pending()
         is_update = pending.operation is Operation.UPDATE
         state.previous = state.current if is_update else None
         state.current = InstalledRelease(pending.version, pending.sequence, pending.commit)
@@ -385,15 +374,12 @@ class Updater:
     def _finish(self, result: UpdateResult, error_code: str) -> UpdateRecord:
         """记下结果，清掉进行中的步骤。"""
         state = self._state
-        pending = state.pending
-        if pending is None:
-            raise RecoveryError("没有进行中的操作")
+        pending = self._require_pending()
         if pending.operation is Operation.UPDATE and result is UpdateResult.ROLLED_BACK:
             state.blocked_sequence = pending.sequence
         record = self._add_record(pending, result, error_code)
         state.pending = None
-        self._context.save_state(state)
-        self._context.publish_status(state)
+        self._context.save_and_publish(state)
         return record
 
     def _add_record(self, pending: PendingOperation, result: UpdateResult, error_code: str) -> UpdateRecord:
@@ -418,8 +404,7 @@ class Updater:
         except (OSError, ValueError, ReleaseError) as error:
             _logger.error("没有采用新版本带的验签公钥：%s", error)
         self._state.pending = None
-        self._context.save_state(self._state)
-        self._context.publish_status(self._state)
+        self._context.save_and_publish(self._state)
 
     def _replace_program(self, source: Path) -> None:
         program = self._context.paths.program

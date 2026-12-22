@@ -11,7 +11,6 @@ from note_cue_node.consts import (
     DEFAULT_DEPLOY_DIR,
     DEPLOY_DIR_VARIABLE,
     LOG_DIR,
-    MANIFEST_FILE_NAME,
     MAX_CONFIG_BYTES,
     MAX_URL_LENGTH,
     PRIVATE_DIR_MODE,
@@ -22,6 +21,7 @@ from note_cue_node.consts import (
 from note_cue_node.errors import ConfigError
 from note_cue_node.files import dump_json, parse_object, read_limited, require_text, write_atomic
 from note_cue_node.patterns import IMAGE_PREFIX_PATTERN, TOKEN_PATTERN
+from note_cue_release.consts import MANIFEST_FILE_NAME
 
 _CONFIG_KEYS = ("hub_url", "node_token", "image_prefix", "release_base_url")
 

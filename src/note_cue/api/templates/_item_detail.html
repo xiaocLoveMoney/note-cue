@@ -126,17 +126,18 @@
 {% set feedback_html %}
 <section class="detail-feedback">
   <div class="detail-feedback-head">
-    <h2 class="detail-section-title">这条和你相关吗？</h2>
-    <p class="form-hint">你的判断会作为样例，帮助以后更准确地筛选。</p>
+    <h2 class="detail-section-title">这件事和你有关吗？</h2>
+    <p class="form-hint">点「确认」会留在日程里，点「忽略」会收进已归档。你的选择也会帮助以后判断得更准。</p>
   </div>
   <div class="form-actions detail-actions">
     {# 已确认的不再显示「确认」、已忽略的不再显示「忽略」；没有对应按钮时热键也不存在，分诊板式回车不会提交 #}
-    {% if not detail.is_confirmed %}{{ feedback_button(item.id, 'relevant', return_to, '相关，确认', '', 'default', '⏎', return_item) }}{% endif %}
-    {% if not detail.is_ignored %}{{ feedback_button(item.id, 'irrelevant', return_to, '无关，忽略', 'outline', 'default', 'E', return_item) }}{% endif %}
+    {% if not detail.is_confirmed %}{{ feedback_button(item.id, 'relevant', return_to, '恢复' if detail.is_ignored else '确认', '', 'default', '⏎', return_item, item) }}{% endif %}
+    {% if not detail.is_ignored %}{{ feedback_button(item.id, 'irrelevant', return_to, '忽略', 'outline', 'default', 'E', return_item, item) }}{% endif %}
   </div>
   <details class="detail-correct" data-hotkey="C">
-    <summary><span>纠正字段</span>{{ icon('chevron-right', 'detail-correct-chevron') }}</summary>
-    <form method="post" action="/items/{{ item.id }}/feedback" class="form-grid">
+    <summary><span>改时间、标题等</span>{{ icon('chevron-right', 'detail-correct-chevron') }}</summary>
+    <form method="post" action="/items/{{ item.id }}/feedback" class="form-grid" data-live-form="save" data-saved-text="已保存修改，并标为已确认">
+      <p class="form-error" role="alert" data-form-error hidden></p>
       {{ csrf_field() }}
       <input type="hidden" name="verdict" value="corrected">
       {{ return_fields(return_to, return_item) }}
@@ -145,7 +146,7 @@
       <div class="form-field"><label class="pk-label" for="deadline">截止</label><input class="pk-input" id="deadline" type="datetime-local" name="deadline" value="{{ item.deadline_at | input_time }}"></div>
       <div class="form-field"><label class="pk-label" for="location">地点</label><input class="pk-input" id="location" name="location" value="{{ item.location or '' }}" maxlength="{{ form_limits.location }}"></div>
       <div class="form-field"><label class="pk-label" for="action_required">需要做</label><input class="pk-input" id="action_required" name="action_required" value="{{ item.action_required or '' }}" maxlength="{{ form_limits.action }}"></div>
-      <div><button type="submit" class="pk-btn" data-variant="secondary">保存纠正</button></div>
+      <div><button type="submit" class="pk-btn" data-variant="secondary">保存修改</button></div>
     </form>
   </details>
 </section>

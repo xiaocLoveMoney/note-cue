@@ -5,7 +5,7 @@
 {% from "_macros.html" import csrf_field with context %}
 {% block title %}QQ 接入 · note-cue{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/settings.css"><link rel="stylesheet" href="/static/css/qq-wizard.css">{% endblock %}
-{% block scripts %}<script src="/static/js/qq-slot.js" defer></script>{% endblock %}
+{% block scripts %}<script src="/static/js/poll.js" defer></script><script src="/static/js/qq-slot.js" defer></script>{% endblock %}
 {% set kind = panel.value %}
 {% block content %}
 <header class="page-header">
@@ -39,7 +39,7 @@
     {% else %}
     <p>现在没有空闲槽位。轮到你时会自动开通，不用一直开着本页。</p>
     {% endif %}
-    <form method="post" action="/qq/slot/cancel" class="form-actions">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">取消排队</button></form>
+    <form method="post" action="/qq/slot/cancel" data-confirm-title="取消排队？" data-confirm-text="再想接入时要从队尾重新排。" data-confirm-action="取消排队" class="form-actions">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">取消排队</button></form>
 
     {% elif kind == 'preparing' %}
     <h2 class="qq-step-title" id="qq-slot-title">正在准备你的 QQ 槽位</h2>
@@ -62,8 +62,8 @@
     <form method="post" action="/qq/slot/resume{{ slot_suffix }}" class="form-actions">{{ csrf_field() }}<button type="submit" class="pk-btn">恢复</button></form>
 
     {% elif kind == 'egress_fault' %}
-    <h2 class="qq-step-title" id="qq-slot-title">出口边车异常，等待运维处理</h2>
-    <p>你的 QQ 槽位暂时不能联网，这期间收不到群消息。恢复后本页会自动刷新；如果一直这样，请联系管理员。</p>
+    <h2 class="qq-step-title" id="qq-slot-title">QQ 的网络出口出了问题</h2>
+    <p>QQ 暂时不能联网，这期间收不到群消息。系统会自动重试，恢复后本页会自动刷新；如果一直这样，请联系管理员。</p>
 
     {% elif kind == 'llbot_not_ready' %}
     <h2 class="qq-step-title" id="qq-slot-title">LLBot 还没有准备好</h2>

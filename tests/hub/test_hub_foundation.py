@@ -30,6 +30,7 @@ from note_cue_hub.consts.node_consts import NODE_PUBLIC_ID_LENGTH, UPDATE_ERROR_
 from note_cue_hub.consts.web_consts import HUB_SESSION_COOKIE_NAME, SHARED_STATIC_FILES, SHARED_TEMPLATES
 from note_cue_hub.dao import node_dao
 from tests.hub.conftest import HubWebEnv, MakeHubUser, MakeNode, hub_login, make_hub_settings
+from tests.validation_support import MISSING_PATH, assert_friendly_http_errors
 
 ROOT = Path(__file__).parent.parent.parent
 START_TIMEOUT_SECONDS = 60
@@ -174,6 +175,14 @@ async def test_pages_have_no_front_wording(hub_web: HubWebEnv) -> None:
         assert page.status_code == 200, page.url
         visible_text = RANDOM_TOKEN_PATTERN.sub("", page.text)
         assert [word for word in FRONT_WORDS if word in visible_text] == [], page.url
+
+
+async def test_missing_pages_are_friendly(hub_web: HubWebEnv) -> None:
+    for client in (hub_web.open_client(), hub_web.client):
+        await assert_friendly_http_errors(client, "/logout")
+        for path in (MISSING_PATH, "/logout"):
+            visible_text = RANDOM_TOKEN_PATTERN.sub("", (await client.get(path)).text)
+            assert [word for word in FRONT_WORDS if word in visible_text] == [], path
 
 
 async def test_security_headers_and_cookie_name(hub_web: HubWebEnv) -> None:

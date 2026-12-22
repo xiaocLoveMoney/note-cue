@@ -35,7 +35,7 @@ from note_cue_node.consts import (
     UpdateErrorCode,
     UpdateResult,
 )
-from note_cue_node.files import parse_object, read_limited, require_enum, require_int
+from note_cue_node.files import parse_object, read_limited, require_bool, require_enum, require_int
 from note_cue_node.state import NO_ERROR
 
 DEPLOY_SCRIPT = Path("deploy/deploy.sh")
@@ -47,6 +47,9 @@ APP_SERVICE = "app"
 _DEPLOY_LOG_PREFIX = "deploy-"
 _DEPLOY_LOG_TIME_FORMAT = "%Y%m%dT%H%M%SZ"
 _NODE_STATUS_COMMAND = ("python", "-m", "note_cue.tools.node_status")
+_WITH_HEALTH_OPTION = "--with-health"
+_SLOT_COUNT_KEYS = ("slots_total", "slots_used")
+_HEALTH_KEY = "is_healthy"
 _HEALTH_CODE = """\
 import json, urllib.request
 with urllib.request.urlopen("http://127.0.0.1:8000/healthz", timeout=5) as response:
@@ -71,6 +74,14 @@ class SlotCounts:
 
     total: int | None = None
     used: int | None = None
+
+
+@dataclass(frozen=True)
+class AppStatus:
+    """上报用的前台状态。"""
+
+    is_healthy: bool
+    slots: SlotCounts
 
 
 def base_environment(paths: NodePaths) -> dict[str, str]:
@@ -183,17 +194,32 @@ class Deployment:
     def slot_counts(self) -> SlotCounts:
         """查询槽位数；事务前台没在运行或回答不合法时，两项都是空值。"""
         output = self._compose("exec", "-T", APP_SERVICE, *_NODE_STATUS_COMMAND)
-        if output is None:
-            return SlotCounts()
         try:
-            fields: Mapping[str, Any] = parse_object(output, ("slots_total", "slots_used"))
-            return SlotCounts(
-                total=require_int(fields["slots_total"], MAX_REPORTED_SLOTS),
-                used=require_int(fields["slots_used"], MAX_REPORTED_SLOTS),
-            )
+            return SlotCounts() if output is None else _parse_slot_counts(parse_object(output, _SLOT_COUNT_KEYS))
         except ValueError as error:
             _logger.warning("槽位数的格式不对：%s", error)
             return SlotCounts()
+
+    def app_status(self) -> AppStatus:
+        """网站是否正常与槽位数，通常只在容器里运行一条命令。
+
+        更新过程中前台可能还是旧版本，它不认识 ``--with-health``，只回答槽位数；读不到库时它什么也不回答。
+        这两种情况都另外检查一次网站，不能当成网站不正常。
+        """
+        output = self._compose("exec", "-T", APP_SERVICE, *_NODE_STATUS_COMMAND, _WITH_HEALTH_OPTION)
+        if output is None:
+            return AppStatus(self.is_healthy(), SlotCounts())
+        try:
+            fields = parse_object(output, (*_SLOT_COUNT_KEYS, _HEALTH_KEY))
+            return AppStatus(require_bool(fields[_HEALTH_KEY]), _parse_slot_counts(fields))
+        except ValueError:
+            _logger.info("前台没有回答网站是否正常，另外检查")
+        try:
+            slots = _parse_slot_counts(parse_object(output, _SLOT_COUNT_KEYS))
+        except ValueError as error:
+            _logger.warning("槽位数的格式不对：%s", error)
+            slots = SlotCounts()
+        return AppStatus(self.is_healthy(), slots)
 
     def restart_app(self) -> bool:
         """重启事务前台，返回命令是否成功。"""
@@ -241,6 +267,11 @@ class Deployment:
         path = self._paths.log_dir / f"{_DEPLOY_LOG_PREFIX}{stamp}.log"
         os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, PRIVATE_FILE_MODE))
         return path
+
+
+def _parse_slot_counts(fields: Mapping[str, Any]) -> SlotCounts:
+    total, used = (require_int(fields[key], MAX_REPORTED_SLOTS) for key in _SLOT_COUNT_KEYS)
+    return SlotCounts(total=total, used=used)
 
 
 def run_command(command: Sequence[str], environment: Mapping[str, str], timeout: int) -> bytes | None:

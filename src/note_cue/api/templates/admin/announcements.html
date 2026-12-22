@@ -34,7 +34,7 @@
           <td>
             <div class="admin-row-actions">
               <form method="post" action="/admin/announcements/{{ row.id }}/toggle">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline" data-size="sm">{{ '停用' if row.is_active else '启用' }}</button></form>
-              <form method="post" action="/admin/announcements/{{ row.id }}/delete">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="ghost" data-size="sm">删除</button></form>
+              <form method="post" action="/admin/announcements/{{ row.id }}/delete" data-confirm-title="删除这条公告？" data-confirm-text="删掉后找不回来。只是暂时不想显示的话，点「停用」就行。" data-confirm-action="删除">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="ghost" data-size="sm">删除</button></form>
             </div>
           </td>
         </tr>

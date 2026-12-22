@@ -1,7 +1,7 @@
 {# 聚焦板式右栏。变量：rail (RailView)、stats (DashboardStats)、scope（ListScope，链接到详情页时作为来源）。
    月历用 ?month=YYYY-MM 翻月：链接由 page_url 生成，保留当前页面的其他查询参数；日期链到日历页那一天。 #}
 {% from "_icons.html" import icon %}
-<aside class="rail" aria-label="概览">
+<aside class="rail" aria-label="概览" data-live="rail">
   <section class="rail-card rail-next" aria-labelledby="rail-next-title">
     <h2 class="rail-title" id="rail-next-title">下一件事</h2>
     {% if rail.next_view %}

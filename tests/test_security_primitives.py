@@ -9,7 +9,7 @@ from typing import Annotated
 
 import httpx
 import pytest
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, Request
 from pydantic import ValidationError
 
 from note_cue.api.app import create_app
@@ -18,8 +18,10 @@ from note_cue.api.security import (
     CurrentUser,
     CurrentUserDep,
     LoginRateLimiter,
+    ReauthLockedError,
     WindowRateLimiter,
     require_permission,
+    run_with_reauth,
     secret_equals,
 )
 from note_cue.app_context import AppContext, build_context
@@ -31,8 +33,15 @@ from note_cue.dao import user_dao
 from note_cue.dao.database import SessionFactory
 from note_cue.manager.password_hasher import PasswordHasher, new_token, token_digest
 from note_cue.manager.secret_box import SecretBox, SecretDecryptError
+from note_cue.service.user_admin_service import ReauthFailedError
 from tests.conftest import TEST_BASE_URL, MakeUser
 from tests.fakes import FAST_ARGON2, SESSION_SECRET, TEST_SECRET_BYTES, ScriptedCompleter, login_as, make_settings
+from tests.validation_support import (
+    PROBE_API_PATH,
+    assert_api_error_has_no_input,
+    assert_long_password_is_not_echoed,
+    probe_api,
+)
 
 HTTP_OK = 200
 HTTP_SEE_OTHER = 303
@@ -199,6 +208,7 @@ def _add_probe_routes(app: FastAPI) -> None:
     app.add_api_route(PROBE_PATH, me)
     app.add_api_route(PROBE_TOTP_SUBPATH, me)
     app.add_api_route(PROBE_ADMIN_PATH, admin)
+    app.add_api_route(PROBE_API_PATH, probe_api)
 
 
 @pytest.fixture
@@ -214,6 +224,11 @@ async def probe(
             yield ProbeEnv(client, context, session_factory)
     finally:
         await context.close()
+
+
+async def test_validation_errors_do_not_echo_the_input(probe: ProbeEnv) -> None:
+    await assert_long_password_is_not_echoed(probe.client)
+    await assert_api_error_has_no_input(probe.client)
 
 
 async def test_anonymous_is_sent_to_login(probe: ProbeEnv) -> None:
@@ -331,3 +346,82 @@ async def test_login_rate_limiter_checks_one_attempt_at_a_time() -> None:
     await asyncio.gather(*(guess(client) for client in ["a", "b"] * MAX_HITS * 2))
     assert (guesses.count("a"), guesses.count("b")) == (MAX_HITS, MAX_HITS)
     assert len(limiter._locks) == 0, "没人用的锁要回收"
+
+
+# ---------- 二次验证的守卫 ----------
+
+
+GUARD_USER = CurrentUser(FIRST_USER_ID, "someone", "", Role.OWNER, is_totp_enabled=False, must_change_password=False)
+
+
+def _guard_request() -> Request:
+    return Request({"type": "http", "client": ("192.0.2.1", 1), "headers": []})
+
+
+async def _reject() -> None:
+    raise ReauthFailedError("password")
+
+
+async def _approve() -> str:
+    return "done"
+
+
+@pytest.fixture
+def plain_client_ip(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("note_cue.api.security.client_ip", lambda _request: "192.0.2.1")
+
+
+@pytest.mark.usefixtures("plain_client_ip")
+async def test_reauth_guard_locks_and_resets() -> None:
+    limiter = LoginRateLimiter(max_failures=MAX_HITS)
+    request = _guard_request()
+    with pytest.raises(ReauthFailedError):
+        await run_with_reauth(limiter, request, GUARD_USER, _reject)
+    assert await run_with_reauth(limiter, request, GUARD_USER, _approve) == "done"
+    # 成功后从头计数
+    for _ in range(MAX_HITS):
+        with pytest.raises(ReauthFailedError):
+            await run_with_reauth(limiter, request, GUARD_USER, _reject)
+    calls: list[str] = []
+
+    async def record() -> None:
+        calls.append("ran")
+
+    with pytest.raises(ReauthLockedError):
+        await run_with_reauth(limiter, request, GUARD_USER, record)
+    assert calls == []
+
+
+@pytest.mark.usefixtures("plain_client_ip")
+async def test_reauth_guard_resets_only_on_success() -> None:
+    limiter = LoginRateLimiter(max_failures=MAX_HITS)
+    request = _guard_request()
+    key = str(GUARD_USER.id)
+
+    async def crash() -> None:
+        raise LookupError("not found")
+
+    limiter.record_failure(key)
+    assert await run_with_reauth(limiter, request, GUARD_USER, _approve, is_success=lambda _: False) == "done"
+    with pytest.raises(LookupError):
+        await run_with_reauth(limiter, request, GUARD_USER, crash)
+    limiter.record_failure(key)
+    assert limiter.is_locked(key)
+
+
+@pytest.mark.usefixtures("plain_client_ip")
+async def test_reauth_guard_is_serial() -> None:
+    """同时提交很多次，也只能猜到上限那么多次。"""
+    limiter = LoginRateLimiter(max_failures=MAX_HITS)
+    request = _guard_request()
+    attempts: list[int] = []
+
+    async def slow_reject() -> None:
+        attempts.append(1)
+        await asyncio.sleep(0)
+        raise ReauthFailedError("password")
+
+    guesses = (run_with_reauth(limiter, request, GUARD_USER, slow_reject) for _ in range(MAX_HITS * 3))
+    results = await asyncio.gather(*guesses, return_exceptions=True)
+    assert len(attempts) == MAX_HITS
+    assert sum(isinstance(item, ReauthLockedError) for item in results) == MAX_HITS * 2

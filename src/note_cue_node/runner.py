@@ -120,8 +120,7 @@ class Runner:
 
     def _build_report(self) -> Mapping[str, Any]:
         state = self._state
-        is_installed = state.current is not None
-        slots = self._context.deployment.slot_counts() if is_installed else None
+        status = self._context.deployment.app_status() if state.current is not None else None
         last = state.last_update
         return {
             "protocol": HUB_PROTOCOL,
@@ -130,9 +129,9 @@ class Runner:
             "sequence": state.current_sequence,
             "highest_sequence": state.highest_sequence,
             "update_policy": state.update_policy,
-            "is_healthy": is_installed and self._context.deployment.is_healthy(),
-            "slots_total": slots.total if slots is not None else None,
-            "slots_used": slots.used if slots is not None else None,
+            "is_healthy": status is not None and status.is_healthy,
+            "slots_total": status.slots.total if status is not None else None,
+            "slots_used": status.slots.used if status is not None else None,
             "last_update": None
             if last is None
             else {
@@ -250,8 +249,7 @@ class Runner:
         return ReleaseTarget(available.version, available.sequence)
 
     def _save(self) -> None:
-        self._context.save_state(self._state)
-        self._context.publish_status(self._state)
+        self._context.save_and_publish(self._state)
 
 
 def _to_available(manifest: ReleaseManifest, current_sequence: int) -> AvailableRelease:

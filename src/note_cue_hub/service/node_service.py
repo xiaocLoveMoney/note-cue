@@ -27,10 +27,11 @@ from note_cue_hub.service.node_enroll_service import NodeEnrollService
 from note_cue_hub.service.node_errors import NodeNotFoundError
 from note_cue_hub.service.release_service import ReleaseService
 from note_cue_hub.service.wizard import WizardState, wizard_step
+from note_cue_release.consts import INSTALL_SCRIPT_FILE_NAME
+from note_cue_release.source import version_url
 
 logger = logging.getLogger(__name__)
 
-INSTALL_SCRIPT_NAME = "install.sh"
 LOCAL_SCRIPT_NAME = "note-cue-install.sh"
 RELEASES_SUFFIX = "releases"
 _PUBLIC_ID_PATTERN = re.compile(NODE_PUBLIC_ID_REGEX)
@@ -93,7 +94,7 @@ def install_command(release: Release, release_base_url: str, hub_url: str) -> st
         release_base_url: 发布页地址。
         hub_url: 管理后台对外的地址。
     """
-    script_url = f"{release_base_url}/download/{release.version}/{INSTALL_SCRIPT_NAME}"
+    script_url = f"{version_url(release_base_url, release.version)}/{INSTALL_SCRIPT_FILE_NAME}"
     checksum = f"{release.install_sha256}  {LOCAL_SCRIPT_NAME}"
     return (
         f"curl -fsSL {shlex.quote(script_url)} -o {LOCAL_SCRIPT_NAME}"
@@ -259,10 +260,12 @@ class NodeService:
         await self._verify_owner(actor.id, public_id, reauth)
         async with self._session_factory() as session:
             await self._lock_user(session, actor.id)
-            if not await node_dao.delete_for_user(session, actor.id, public_id):
+            node = await node_dao.delete_for_user(session, actor.id, public_id)
+            if node is None:
                 raise NodeNotFoundError("node not found")
             await self._record(session, HubAuditAction.NODE_DELETE, actor, public_id, request)
             await session.commit()
+        self._releases.remember_deleted(node)
         logger.info("node deleted by its owner, node=%s", public_id)
 
     async def _verify_owner(self, user_id: int, public_id: str, reauth: Reauth) -> None:

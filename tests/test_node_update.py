@@ -7,7 +7,9 @@ import os
 import re
 import secrets
 from collections.abc import AsyncIterator, Awaitable, Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
@@ -394,6 +396,7 @@ async def test_running_step_hides_the_approval(env: UpdateEnv, step: RunningStep
     env.write_status(running_step=step.value)
     page = await env.page()
     assert re.search(r"正在更新：[^<\s]", page) and "短暂打不开" in page and "同意更新" not in page
+    assert f'data-update-state="{step.value}"' in page and "/static/js/node-update.js" in page
     assert await env.post("/approve", sequence=str(OFFERED_SEQUENCE), **env.reauth()) == "update_running"
     assert env.take_request() is None
 
@@ -564,12 +567,37 @@ def test_node_status_prints_only_json(monkeypatch, capsys) -> None:
         return {"slots_total": 3, "slots_used": 1}
 
     monkeypatch.setattr(node_status, "count_slots", counts)
-    assert node_status.main() == 0
+    assert node_status.main([]) == 0
+    # 旧的更新程序遇到多出来的字段会丢掉整份回答，所以不加参数时格式不能变
     assert json.loads(capsys.readouterr().out) == {"slots_total": 3, "slots_used": 1}
+    for is_healthy in (True, False):
+        monkeypatch.setattr(node_status, "is_site_healthy", lambda value=is_healthy: value)
+        assert node_status.main(["--with-health"]) == 0
+        assert json.loads(capsys.readouterr().out) == {"slots_total": 3, "slots_used": 1, "is_healthy": is_healthy}
+
+
+@pytest.mark.parametrize(
+    ("status", "body", "expected"),
+    [(200, b'{"status": "ok"}', True), (200, b"[]", False), (200, b"oops", False), (503, b'{"status": "ok"}', False)],
+)
+def test_node_status_asks_the_site(status: int, body: bytes, expected: bool) -> None:
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            self.send_response(status)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_: object) -> None:
+            """不往终端打印。"""
+
+    with HTTPServer(("127.0.0.1", 0), Handler) as server, ThreadPoolExecutor(max_workers=1) as pool:
+        pool.submit(server.handle_request)
+        assert node_status.is_site_healthy(f"http://127.0.0.1:{server.server_port}/healthz") is expected
+    assert not node_status.is_site_healthy(f"http://127.0.0.1:{server.server_port}/healthz")
 
 
 def test_node_status_failure_is_quiet(monkeypatch, capsys, caplog, tmp_path) -> None:
     location = tmp_path / "missing" / "note.db"
     monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{location}")
-    assert node_status.main() == node_status.EXIT_FAILED
+    assert node_status.main([]) == node_status.EXIT_FAILED
     assert capsys.readouterr().out == "" and str(location) not in caplog.text

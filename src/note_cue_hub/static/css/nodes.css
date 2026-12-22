@@ -81,9 +81,15 @@
 
 /* ---------------- 等待 ---------------- */
 .node-waiting { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); }
+/* 圆点和文字始终在同一行，放不下时只把等待时间换到下一行 */
+.node-pulse + span { flex: 1 1 12rem; min-width: 0; }
 .node-waiting [data-waited] { margin-left: auto; font-size: var(--text-sm); }
-.node-pulse { width: 0.625rem; height: 0.625rem; border-radius: var(--radius-full); background: var(--primary); animation: node-pulse 1.4s ease-in-out infinite; }
+.node-pulse { flex: none; width: 0.625rem; height: 0.625rem; border-radius: var(--radius-full); background: var(--primary); animation: node-pulse 1.4s ease-in-out infinite; }
 @keyframes node-pulse { 50% { opacity: 0.25; } }
+
+/* ---------------- 上一步与退出 ---------------- */
+.node-wizard-nav { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-6); font-size: var(--text-sm); }
+.node-wizard-nav .back-link { min-height: 2rem; }
 
 /* ---------------- 卡住了？ ---------------- */
 .node-help { font-size: var(--text-sm); line-height: 1.7; }
@@ -100,6 +106,8 @@
 .node-row-text { display: grid; flex: 1 1 14rem; min-width: 0; font-size: var(--text-sm); overflow-wrap: anywhere; }
 .node-row-name { font-size: var(--text-base); font-weight: var(--font-weight-semibold); }
 .node-row-name:hover { color: var(--primary); }
+.node-row:hover { border-color: color-mix(in oklab, var(--primary) 40%, var(--border)); }
+.node-row:focus-within { border-color: var(--ring); }
 
 @media (max-width: 720px) {
   .node-step:not([data-position="current"]) .node-step-label { visibility: hidden; }

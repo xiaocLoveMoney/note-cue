@@ -13,7 +13,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, BackgroundTasks, Depends, Form, Request
 from fastapi.responses import Response, StreamingResponse
 
-from note_cue.api.auth_routes import is_totp_locked, record_totp_failure
+from note_cue.api.auth_routes import error_field_of, is_totp_locked, record_totp_failure
 from note_cue.api.security import (
     CooldownLimiter,
     CurrentUser,
@@ -74,6 +74,10 @@ JSON_MEMBER_SEPARATOR = ","
 EXPORT_DISPOSITION_TEMPLATE = 'attachment; filename="note-cue-export-{username}.json"'
 """导出文件的 Content-Disposition；用户名只含 ``[a-z0-9_]``，可以直接放进响应头。"""
 CONTENT_DISPOSITION_HEADER = "Content-Disposition"
+EMAIL_FIELD_NAME = "email"
+CURRENT_FIELD_NAME = "current_password"
+CODE_FIELD_NAME = "code"
+"""账号页输入框的名字：错误说明写在对应的输入框旁边。"""
 WRONG_CURRENT_MESSAGE = "当前口令不正确"
 LOCKED_MESSAGE = "失败次数过多，请稍后再试"
 TOTP_INVALID_MESSAGE = "验证码错误或已经用过"
@@ -180,20 +184,22 @@ async def _render_account(
     return await render_page(request, "account.html", values, status_code)
 
 
-async def _credential_error(request: Request, user: CurrentUser, tab: AccountTab) -> Response | None:
+async def _credential_error(
+    request: Request, user: CurrentUser, tab: AccountTab, drafts: dict[str, str] | None = None
+) -> Response | None:
     """当前口令错误次数过多时返回 429 页面；否则 None。"""
     if credential_limiter.is_locked(_credential_key(user)):
-        return await _render_account(
-            request, user, tab, extra={"error": LOCKED_MESSAGE}, status_code=HTTP_TOO_MANY_REQUESTS
-        )
+        extra = {"error": LOCKED_MESSAGE, "drafts": drafts}
+        return await _render_account(request, user, tab, extra=extra, status_code=HTTP_TOO_MANY_REQUESTS)
     return None
 
 
-async def _wrong_credential(request: Request, user: CurrentUser, tab: AccountTab) -> Response:
+async def _wrong_credential(
+    request: Request, user: CurrentUser, tab: AccountTab, drafts: dict[str, str] | None = None
+) -> Response:
     credential_limiter.record_failure(_credential_key(user))
-    return await _render_account(
-        request, user, tab, extra={"error": WRONG_CURRENT_MESSAGE}, status_code=HTTP_UNAUTHORIZED
-    )
+    extra = {"error": WRONG_CURRENT_MESSAGE, "error_field": CURRENT_FIELD_NAME, "drafts": drafts}
+    return await _render_account(request, user, tab, extra=extra, status_code=HTTP_UNAUTHORIZED)
 
 
 # ---------- 页面 ----------
@@ -236,10 +242,12 @@ async def update_profile(
     verify_csrf(request, csrf)
     tab = AccountTab.PROFILE
     normalized = email.strip().lower()
+    drafts = {"email": email, "nickname": nickname}
     problem = email_problem(normalized)
     if problem:
-        return await _render_account(request, user, tab, extra={"error": problem}, status_code=HTTP_BAD_REQUEST)
-    locked = await _credential_error(request, user, tab)
+        extra = {"error": problem, "error_field": EMAIL_FIELD_NAME, "drafts": drafts}
+        return await _render_account(request, user, tab, extra=extra, status_code=HTTP_BAD_REQUEST)
+    locked = await _credential_error(request, user, tab, drafts)
     if locked is not None:
         return locked
     auth = get_account_context(request).auth
@@ -247,9 +255,9 @@ async def update_profile(
         user, nickname=nickname.strip(), email=normalized, current=current, request=request
     )
     if result == ProfileResult.WRONG_CREDENTIAL:
-        return await _wrong_credential(request, user, tab)
+        return await _wrong_credential(request, user, tab, drafts)
     if result == ProfileResult.EMAIL_TAKEN:
-        extra = {"error": EMAIL_TAKEN_MESSAGE}
+        extra = {"error": EMAIL_TAKEN_MESSAGE, "error_field": EMAIL_FIELD_NAME, "drafts": drafts}
         return await _render_account(request, user, tab, extra=extra, status_code=HTTP_BAD_REQUEST)
     if mail is not None:
         background.add_task(auth.deliver, mail)
@@ -293,7 +301,8 @@ async def change_password(
     tab = AccountTab.PASSWORD_TAB
     problem = new_plain_problem(new_plain, confirm)
     if problem:
-        return await _render_account(request, user, tab, extra={"error": problem}, status_code=HTTP_BAD_REQUEST)
+        extra = {"error": problem, "error_field": error_field_of(problem)}
+        return await _render_account(request, user, tab, extra=extra, status_code=HTTP_BAD_REQUEST)
     locked = await _credential_error(request, user, tab)
     if locked is not None:
         return locked
@@ -337,7 +346,7 @@ async def enable_totp(request: Request, csrf: CsrfField, user: CurrentUserDep, c
         return await _render_account(request, user, tab, extra=extra, status_code=HTTP_CONFLICT)
     if codes is None:
         record_totp_failure(ip, user.id)
-        extra = {"error": TOTP_INVALID_MESSAGE}
+        extra = {"error": TOTP_INVALID_MESSAGE, "error_field": CODE_FIELD_NAME}
         return await _render_account(request, user, tab, extra=extra, status_code=HTTP_UNAUTHORIZED)
     # 开启后其他会话已吊销：当前请求换一个新会话继续登录
     await _restart_session(request, user.id)
@@ -428,7 +437,7 @@ async def delete_account(
         return await _wrong_credential(request, user, tab)
     if result == DeleteResult.TOTP_INVALID:
         record_totp_failure(ip, user.id)
-        extra = {"error": TOTP_INVALID_MESSAGE}
+        extra = {"error": TOTP_INVALID_MESSAGE, "error_field": CODE_FIELD_NAME}
         return await _render_account(request, user, tab, extra=extra, status_code=HTTP_UNAUTHORIZED)
     if result == DeleteResult.OWNER_FORBIDDEN:
         extra = {"error": OWNER_DELETE_MESSAGE}

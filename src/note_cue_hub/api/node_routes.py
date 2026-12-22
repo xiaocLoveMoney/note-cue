@@ -5,29 +5,31 @@
 """
 
 import logging
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Callable
 from enum import StrEnum
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Form, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
-from note_cue.api.security import CurrentUser, CurrentUserDep, client_ip, verify_csrf
+from note_cue.api.security import CurrentUser, CurrentUserDep, ReauthLockedError, run_with_reauth, verify_csrf
 from note_cue.api.web_common import (
     HTTP_BAD_REQUEST,
     HTTP_CONFLICT,
     HTTP_NOT_FOUND,
     HTTP_TOO_MANY_REQUESTS,
     CsrfField,
+    ReauthPasswordField,
+    TotpField,
     redirect,
     render_page,
 )
 from note_cue.clock import now_millis
-from note_cue.consts.auth_consts import MAX_PASSWORD_LENGTH, MAX_TOTP_CODE_LENGTH
-from note_cue.consts.web_consts import CACHE_CONTROL_HEADER
+from note_cue.consts.web_consts import CACHE_CONTROL_HEADER, NO_STORE
 from note_cue.service.user_admin_service import Reauth, ReauthFailedError
-from note_cue_hub.api import admin_user_routes
+from note_cue_hub.api import admin_reauth
 from note_cue_hub.api.deps import get_context
+from note_cue_hub.api.pages import NODE_NOT_FOUND_MESSAGE, not_found_page
 from note_cue_hub.consts.node_consts import (
     INSTALL_TOKEN_TTL_MINUTES,
     MAX_NODE_NAME_INPUT_LENGTH,
@@ -46,7 +48,8 @@ from note_cue_hub.service.node_service import (
     NodeNameLengthError,
     ReleaseUnavailableError,
 )
-from note_cue_hub.service.wizard import WizardState, WizardStep, node_status, resolve_step
+from note_cue_hub.service.node_state import node_status
+from note_cue_hub.service.wizard import WizardState, WizardStep, resolve_step
 
 logger = logging.getLogger(__name__)
 
@@ -54,8 +57,6 @@ router = APIRouter()
 
 NEW_NODE_PATH = NODES_PATH + "/new"
 NODE_PATH = NODES_PATH + "/{public_id}"
-NODE_NOT_FOUND_MESSAGE = "服务器不存在"
-NO_STORE = "no-store"
 STEP_TEMPLATES: dict[WizardStep, str] = {
     WizardStep.NAME: "nodes/step_name.html",
     WizardStep.COMMAND: "nodes/step_command.html",
@@ -65,16 +66,12 @@ STEP_TEMPLATES: dict[WizardStep, str] = {
 }
 
 NameField = Annotated[str, Form(max_length=MAX_NODE_NAME_INPUT_LENGTH)]
-ReauthPasswordField = Annotated[str, Form(alias="current_password", max_length=MAX_PASSWORD_LENGTH)]
-TotpField = Annotated[str, Form(max_length=MAX_TOTP_CODE_LENGTH)]
 
 
 class NodeNotice(StrEnum):
     """操作后的提示（经查询参数传递，取值走白名单）；文案在 ``nodes/_nodes.html``。"""
 
     RENAMED = "renamed"
-    NAME_LENGTH = "name_length"
-    NAME_CHARACTER = "name_character"
     REVOKED = "revoked"
     DELETED = "deleted"
     REAUTH_FAILED = "reauth_failed"
@@ -82,7 +79,7 @@ class NodeNotice(StrEnum):
 
 
 class SetupError(StrEnum):
-    """向导前两屏没有做成的原因；文案在 ``nodes/_nodes.html``。"""
+    """向导前两屏与改名没有做成的原因；文案在 ``nodes/_nodes.html``。"""
 
     NAME_LENGTH = "name_length"
     NAME_CHARACTER = "name_character"
@@ -96,7 +93,7 @@ NoticeParam = Annotated[NodeNotice | None, Query()]
 
 
 async def _not_found(request: Request) -> HTMLResponse:
-    return await render_page(request, "error.html", {"message": NODE_NOT_FOUND_MESSAGE}, HTTP_NOT_FOUND)
+    return await not_found_page(request, NODE_NOT_FOUND_MESSAGE)
 
 
 def _node_url(public_id: str) -> str:
@@ -198,21 +195,28 @@ async def create_node(request: Request, user: CurrentUserDep, csrf: CsrfField, n
     return await _render_step(request, WizardStep.NAME, status_code, error=error, name=name)
 
 
-@router.get(NODE_PATH, response_class=HTMLResponse)
-async def node_page(request: Request, user: CurrentUserDep, public_id: str, notice: NoticeParam = None) -> HTMLResponse:
-    """服务器详情：最近一次消息、版本、是否正常、上次更新结果，以及各项操作。"""
+async def _render_node(
+    request: Request, user: CurrentUser, public_id: str, status_code: int = 200, **values: Any
+) -> HTMLResponse:
+    """渲染服务器详情页；不存在或是别人的返回 404。``values`` 放提示与出错表单的内容。"""
     try:
         node = await get_context(request).nodes.get_node(user.id, public_id)
     except NodeNotFoundError:
         return await _not_found(request)
-    values = {
+    context = {
         "nav": HubNavKey.NODES.value,
         "node": node,
         "status": node_status(node, now_millis()),
-        "notice": notice,
         "max_name_length": MAX_NODE_NAME_LENGTH,
+        **values,
     }
-    return await render_page(request, "nodes/detail.html", values)
+    return await render_page(request, "nodes/detail.html", context, status_code)
+
+
+@router.get(NODE_PATH, response_class=HTMLResponse)
+async def node_page(request: Request, user: CurrentUserDep, public_id: str, notice: NoticeParam = None) -> HTMLResponse:
+    """服务器详情：最近一次消息、版本、是否正常、上次更新结果，以及各项操作。"""
+    return await _render_node(request, user, public_id, notice=notice)
 
 
 @router.get(NODE_PATH + "/setup", response_class=HTMLResponse)
@@ -270,40 +274,38 @@ async def issue_command(request: Request, user: CurrentUserDep, public_id: str, 
 async def rename_node(
     request: Request, user: CurrentUserDep, public_id: str, csrf: CsrfField, name: NameField = ""
 ) -> Response:
-    """改名。"""
+    """改名；名字不合要求时留在详情页，保留填过的内容。"""
     verify_csrf(request, csrf)
-    notice = NodeNotice.RENAMED
     try:
         await get_context(request).nodes.rename(user, public_id, name, request)
     except NodeNotFoundError:
         return await _not_found(request)
     except NodeNameLengthError:
-        notice = NodeNotice.NAME_LENGTH
+        error = SetupError.NAME_LENGTH
     except NodeNameCharacterError:
-        notice = NodeNotice.NAME_CHARACTER
-    return redirect(f"{_node_url(public_id)}?notice={notice.value}")
+        error = SetupError.NAME_CHARACTER
+    else:
+        return redirect(f"{_node_url(public_id)}?notice={NodeNotice.RENAMED.value}")
+    return await _render_node(request, user, public_id, HTTP_BAD_REQUEST, rename_error=error, typed_name=name)
 
 
 async def _run_sensitive(
-    request: Request, user: CurrentUser, public_id: str, action: Awaitable[None], done_url: str
+    request: Request, user: CurrentUser, public_id: str, action: Callable[[], Awaitable[None]], done_url: str
 ) -> Response:
-    """执行要求二次验证的动作。失败计数与用户管理共用一份，换个页面猜口令不会多出次数。"""
+    """执行要求二次验证的动作。失败计数与管理端共用一份，换个页面猜口令不会多出次数。"""
     try:
-        await action
+        await run_with_reauth(admin_reauth.reauth_limiter, request, user, action)
     except NodeNotFoundError:
         return await _not_found(request)
     except ReauthFailedError:
-        admin_user_routes.reauth_limiter.record_failure(str(user.id))
-        logger.warning("node reauth failed: user=%s ip=%s", user.id, client_ip(request))
         return redirect(f"{_node_url(public_id)}?notice={NodeNotice.REAUTH_FAILED.value}")
-    admin_user_routes.reauth_limiter.reset(str(user.id))
+    except ReauthLockedError:
+        return await _locked(request, user, public_id)
     return redirect(done_url)
 
 
-async def _refuse_if_locked(request: Request, user: CurrentUser, public_id: str) -> Response | None:
-    """验证失败次数过多时拒绝；先确认服务器是自己的，免得锁定期间的响应能区分别人的与自己的。"""
-    if not admin_user_routes.reauth_limiter.is_locked(str(user.id)):
-        return None
+async def _locked(request: Request, user: CurrentUser, public_id: str) -> Response:
+    """锁定期间的响应：先确认服务器是自己的，否则能区分别人的服务器与不存在的服务器。"""
     try:
         await get_context(request).nodes.get_node(user.id, public_id)
     except NodeNotFoundError:
@@ -322,14 +324,12 @@ async def revoke_node(
 ) -> Response:
     """断开服务器（二次验证）：立即不再接受它的消息，服务器上的程序继续运行。"""
     verify_csrf(request, csrf)
-    async with admin_user_routes.reauth_limiter.exclusive(str(user.id)):
-        refused = await _refuse_if_locked(request, user, public_id)
-        if refused is not None:
-            return refused
-        reauth = Reauth(reauth_code, totp_code.strip())
-        action = get_context(request).nodes.revoke(user, public_id, reauth, request)
-        done_url = f"{_node_url(public_id)}?notice={NodeNotice.REVOKED.value}"
-        return await _run_sensitive(request, user, public_id, action, done_url)
+    service = get_context(request).nodes
+    reauth = Reauth(reauth_code, totp_code.strip())
+    done_url = f"{_node_url(public_id)}?notice={NodeNotice.REVOKED.value}"
+    return await _run_sensitive(
+        request, user, public_id, lambda: service.revoke(user, public_id, reauth, request), done_url
+    )
 
 
 @router.post(NODE_PATH + "/delete")
@@ -343,10 +343,9 @@ async def delete_node(
 ) -> Response:
     """从列表里删除服务器（二次验证）。"""
     verify_csrf(request, csrf)
-    async with admin_user_routes.reauth_limiter.exclusive(str(user.id)):
-        refused = await _refuse_if_locked(request, user, public_id)
-        if refused is not None:
-            return refused
-        reauth = Reauth(reauth_code, totp_code.strip())
-        action = get_context(request).nodes.delete(user, public_id, reauth, request)
-        return await _run_sensitive(request, user, public_id, action, f"{NODES_PATH}?notice={NodeNotice.DELETED.value}")
+    service = get_context(request).nodes
+    reauth = Reauth(reauth_code, totp_code.strip())
+    done_url = f"{NODES_PATH}?notice={NodeNotice.DELETED.value}"
+    return await _run_sensitive(
+        request, user, public_id, lambda: service.delete(user, public_id, reauth, request), done_url
+    )

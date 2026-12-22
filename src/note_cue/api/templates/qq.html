@@ -4,7 +4,7 @@
 {% from "_icons.html" import icon %}
 {% block title %}QQ 接入 · note-cue{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/settings.css"><link rel="stylesheet" href="/static/css/qq-device.css"><link rel="stylesheet" href="/static/css/qq-wizard.css">{% endblock %}
-{% block scripts %}<script src="/static/js/qq-device.js" defer></script>{% endblock %}
+{% block scripts %}<script src="/static/js/poll.js" defer></script><script src="/static/js/qq-device.js" defer></script>{% endblock %}
 {% set STEP_TITLES = {
   'connect': '连接 LLBot',
   'token': '填写 Auth Token',
@@ -303,7 +303,7 @@
             <div class="qq-manage-item">
               <h3 class="qq-manage-title">退出登录</h3>
               <p class="settings-prose">退出后 note-cue 收不到群消息，直到重新登录。想换号或换设备类型时先退出。</p>
-              <form method="post" action="/qq/logout{{ slot_suffix }}">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">{{ icon('log-out') }} 退出并换号</button></form>
+              <form method="post" action="/qq/logout{{ slot_suffix }}" data-confirm-title="退出这个 QQ？" data-confirm-text="退出后收不到新的群消息，直到重新登录。已经整理好的事务都还在。" data-confirm-action="退出登录">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">{{ icon('log-out') }} 退出并换号</button></form>
             </div>
             <div class="qq-manage-item" id="auth-token">
               <h3 class="qq-manage-title">更换 Auth Token <span class="pk-badge" data-variant="{{ 'success' if view.token_validation == 'valid' else 'secondary' }}">{{ token_validation_label or '有效' }}</span></h3>

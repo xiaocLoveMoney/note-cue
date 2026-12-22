@@ -24,6 +24,7 @@ protected_state() {
 
 clean() {
   local kind ids
+  local -a options
   for kind in container volume network image; do
     case "$kind" in
       container) ids="$(docker ps --all --quiet --filter "label=$LABEL")" ;;
@@ -31,7 +32,10 @@ clean() {
       network) ids="$(docker network ls --quiet --filter "label=$LABEL")" ;;
       image) ids="$(docker image ls --quiet --filter "label=$LABEL" | sort -u)" ;;
     esac
-    if [[ -n "$ids" ]]; then xargs docker "$kind" rm --force >/dev/null <<<"$ids"; fi
+    options=(--force)
+    # 镜像自己声明的匿名卷（如镜像仓库的数据目录）没有标签，只能随容器一起删。
+    if [[ "$kind" == container ]]; then options+=(--volumes); fi
+    if [[ -n "$ids" ]]; then xargs docker "$kind" rm "${options[@]}" >/dev/null <<<"$ids"; fi
   done
   if [[ -L "$WORK_LINK" ]]; then
     rm -rf "$(readlink "$WORK_LINK")"

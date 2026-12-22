@@ -5,7 +5,7 @@
 """
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Annotated
 
 import httpx
@@ -15,10 +15,13 @@ from pydantic import ValidationError
 
 from note_cue.api.deps import get_context
 from note_cue.api.forms import (
+    KEY_FORMAT_MESSAGE,
+    SMTP_FIELD_MESSAGES,
     BarkSettingsForm,
     LlmSettingsForm,
     MailSettingsForm,
     SmtpSettingsForm,
+    invalid_fields,
 )
 from note_cue.api.render import (
     HTTP_BAD_REQUEST,
@@ -38,6 +41,7 @@ from note_cue.api.security import (
 from note_cue.consts.egress_consts import PROXY_PROBE_URL, ProxyScheme
 from note_cue.consts.notify_consts import NotifyChannel, SmtpSecurity
 from note_cue.consts.setting_consts import (
+    MAX_DAILY_BUDGET_USD,
     MAX_EMAIL_LENGTH,
     MAX_HOSTNAME_LENGTH,
     MAX_MAIL_TEMPLATE_LENGTH,
@@ -49,11 +53,13 @@ from note_cue.consts.setting_consts import (
     MAX_URL_LENGTH,
 )
 from note_cue.consts.web_consts import (
+    CACHE_CONTROL_HEADER,
     CHECKBOX_ON,
     CSP_HEADER,
     MAIL_PREVIEW_CSP,
     MAIL_TEST_ACCOUNT_MAX_PER_HOUR,
     MAIL_TEST_IP_MAX_PER_HOUR,
+    NO_STORE,
     TEST_ACTION_COOLDOWN_SECONDS,
     HomePage,
     NavKey,
@@ -99,6 +105,28 @@ HTTP_OK = 200
 HTTP_PROXY_PREFIX = f"{ProxyScheme.HTTP.value}://"
 REENTER_TITLE = "地址变了，请重新填写密钥"
 REENTER_DETAIL = "服务地址换了，已保存的密钥不会发往新地址。请在密钥栏重新填写后再保存；这次没有保存任何改动。"
+REENTER_FIELD_MESSAGE = "地址变了，请重新填写"
+INVALID_TITLE = "有内容填得不对，没有保存"
+INVALID_DETAIL = "请改好下面标红的地方再保存。其他内容还在；密钥出于安全不会留在页面上，填过的话要重新填一次。"
+FIX_FIELD_DETAIL = "请改好下面标红的地方再保存。"
+URL_INVALID_MESSAGE = "请填写以 http:// 或 https:// 开头的完整地址"
+FIELD_MESSAGES: dict[SettingsTab, dict[str, tuple[str, str]]] = {
+    SettingsTab.LLM: {
+        "base_url": ("base_url", URL_INVALID_MESSAGE),
+        "model": ("model", "只能用字母、数字和 . _ : -，例如 deepseek-chat"),
+        "daily_budget_usd": ("daily_budget_usd", f"请填 0 到 {MAX_DAILY_BUDGET_USD} 之间的数字"),
+        "api_key": ("api_key", KEY_FORMAT_MESSAGE),
+    },
+    SettingsTab.MAIL: {
+        "mail_to": ("mail_to", "邮箱格式不对，应该像 name@example.com"),
+        **SMTP_FIELD_MESSAGES,
+    },
+    SettingsTab.BARK: {
+        "server": ("bark_server", URL_INVALID_MESSAGE),
+        "device_key": ("bark_key", KEY_FORMAT_MESSAGE),
+    },
+}
+"""校验不通过的表单字段 →（页面上的输入框名, 写在那一栏旁边的说明）。"""
 EGRESS_DENIED_TITLE = "地址不被允许，没有保存"
 PROXY_INVALID_TITLE = "代理地址无效，没有保存"
 PROFILE_INVALID_TITLE = "画像超出上限，没有保存"
@@ -108,20 +136,20 @@ PROFILE_INVALID_DETAIL = (
 CALENDAR_FEED_PATH = "calendar/{token}.ics"
 URL_PATH_SEPARATOR = "/"
 """订阅地址相对站点根的路径（ICS 路由见 ``calendar_routes``）。"""
-CACHE_CONTROL_HEADER = "Cache-Control"
-NO_STORE = "no-store"
-"""含一次性明文的响应不让浏览器与中间代理缓存。"""
 
 
 @dataclass(frozen=True, slots=True)
 class FormError:
-    """保存失败时页面顶部的错误提示（不回显用户填写的密钥与代理地址）。"""
+    """保存失败时的提示：``fields`` 写在对应的输入框旁（输入框名 → 说明），标题与详情在页面顶部。
+
+    不回显用户填写的密钥与代理地址。
+    """
 
     title: str
     detail: str
+    fields: dict[str, str] = field(default_factory=dict)
 
 
-REENTER_ERROR = FormError(REENTER_TITLE, REENTER_DETAIL)
 PROFILE_INVALID_ERROR = FormError(PROFILE_INVALID_TITLE, PROFILE_INVALID_DETAIL)
 
 
@@ -133,9 +161,20 @@ def _user_key(user: CurrentUser) -> str:
     return str(user.id)
 
 
-def _egress_error(exc: EgressDeniedError) -> FormError:
+def _egress_error(exc: EgressDeniedError, input_name: str = "") -> FormError:
     # 提示文案按原因给出，不含解析结果
-    return FormError(EGRESS_DENIED_TITLE, str(exc))
+    if not input_name:
+        return FormError(EGRESS_DENIED_TITLE, str(exc))
+    return FormError(EGRESS_DENIED_TITLE, FIX_FIELD_DETAIL, {input_name: str(exc)})
+
+
+def _reenter_error(input_name: str) -> FormError:
+    return FormError(REENTER_TITLE, REENTER_DETAIL, {input_name: REENTER_FIELD_MESSAGE})
+
+
+def _invalid_error(tab: SettingsTab, exc: ValidationError) -> FormError:
+    """把校验结果翻成写在各栏旁边的说明；只取字段名，不带提交的原值。"""
+    return FormError(INVALID_TITLE, INVALID_DETAIL, invalid_fields(exc, FIELD_MESSAGES[tab]))
 
 
 @protected.get("/settings", response_class=HTMLResponse)
@@ -158,6 +197,7 @@ async def _render_settings(
     template_error: str = "",
     *,
     error: FormError | None = None,
+    drafts: dict[str, str] | None = None,
     profile_draft: dict[str, str] | None = None,
     calendar_url: str = "",
     status_code: int = HTTP_OK,
@@ -171,6 +211,7 @@ async def _render_settings(
         template_draft: 保存失败时留在编辑框里的模板草稿。
         template_error: 模板错误说明。
         error: 保存失败的提示。
+        drafts: 保存失败时留在各输入框里的内容（输入框名 → 原文），不含密钥与代理地址。
         profile_draft: 画像保存失败时留在编辑框里的草稿。
         calendar_url: 刚重置的订阅地址明文（只在重置那次响应里给）。
         status_code: HTTP 状态码。
@@ -181,6 +222,7 @@ async def _render_settings(
         "overview": overview,
         "notice": notice,
         "error": error,
+        "drafts": drafts or {},
         "tab": tab,
         "tabs": list(SettingsTab),
         "limits": {
@@ -226,8 +268,10 @@ async def _render_settings(
     return response
 
 
-async def _error_page(request: Request, user: CurrentUser, tab: SettingsTab, error: FormError) -> HTMLResponse:
-    return await _render_settings(request, user, tab, None, error=error, status_code=HTTP_BAD_REQUEST)
+async def _error_page(
+    request: Request, user: CurrentUser, tab: SettingsTab, error: FormError, drafts: dict[str, str] | None = None
+) -> HTMLResponse:
+    return await _render_settings(request, user, tab, None, error=error, drafts=drafts, status_code=HTTP_BAD_REQUEST)
 
 
 CheckboxField = Annotated[str, Form(max_length=CHECKBOX_LENGTH)]
@@ -264,6 +308,8 @@ async def update_llm_settings(
 ) -> Response:
     """保存模型设置。API Key 留空保持不变，勾选清除则删除看板上保存的 Key。"""
     verify_csrf(request, csrf)
+    tab = SettingsTab.LLM
+    drafts = {"base_url": base_url, "model": model, "daily_budget_usd": daily_budget_usd}
     try:
         form = LlmSettingsForm(
             base_url=base_url,
@@ -272,15 +318,15 @@ async def update_llm_settings(
             api_key=api_key,
             should_clear_api_key=clear_api_key == CHECKBOX_ON,
         )
-    except ValidationError:
-        return _settings_redirect(SettingsNotice.INVALID, SettingsTab.LLM)
+    except ValidationError as exc:
+        return await _error_page(request, user, tab, _invalid_error(tab, exc), drafts)
     try:
         await get_context(request).user_settings.update_llm_settings(user.id, form.to_update())
     except EgressDeniedError as exc:
-        return await _error_page(request, user, SettingsTab.LLM, _egress_error(exc))
+        return await _error_page(request, user, tab, _egress_error(exc, "base_url"), drafts)
     except SecretReentryRequiredError:
-        return await _error_page(request, user, SettingsTab.LLM, REENTER_ERROR)
-    return _settings_redirect(SettingsNotice.SAVED, SettingsTab.LLM)
+        return await _error_page(request, user, tab, _reenter_error("api_key"), drafts)
+    return _settings_redirect(SettingsNotice.SAVED, tab)
 
 
 @protected.post("/settings/llm/test")
@@ -300,13 +346,15 @@ async def update_mail_settings(
     csrf: CsrfField,
     mail_to: Annotated[str, Form(max_length=MAX_EMAIL_LENGTH)] = "",
     enabled: CheckboxField = "",
-) -> RedirectResponse:
+) -> Response:
     """保存邮件收件地址与开关。"""
     verify_csrf(request, csrf)
     try:
         form = MailSettingsForm(mail_to=mail_to, is_enabled=enabled == CHECKBOX_ON)
-    except ValidationError:
-        return _settings_redirect(SettingsNotice.INVALID, SettingsTab.MAIL)
+    except ValidationError as exc:
+        drafts = {"mail_to": mail_to, "enabled": enabled}
+        error = _invalid_error(SettingsTab.MAIL, exc)
+        return await _error_page(request, user, SettingsTab.MAIL, error, drafts)
     await get_context(request).user_settings.update_mail_settings(user.id, form.mail_to, form.is_enabled)
     return _settings_redirect(SettingsNotice.SAVED, SettingsTab.MAIL)
 
@@ -325,6 +373,13 @@ async def update_smtp_settings(
 ) -> Response:
     """保存个人 SMTP（主机留空表示改用系统发件服务器）。授权码留空保持不变。"""
     verify_csrf(request, csrf)
+    tab = SettingsTab.MAIL
+    drafts = {
+        "smtp_host": smtp_host,
+        "smtp_port": smtp_port,
+        "smtp_security": smtp_security,
+        "smtp_user": smtp_user,
+    }
     try:
         form = SmtpSettingsForm(
             host=smtp_host,
@@ -334,15 +389,15 @@ async def update_smtp_settings(
             password=smtp_password,
             should_clear_password=clear_smtp_password == CHECKBOX_ON,
         )
-    except ValidationError:
-        return _settings_redirect(SettingsNotice.INVALID, SettingsTab.MAIL)
+    except ValidationError as exc:
+        return await _error_page(request, user, tab, _invalid_error(tab, exc), drafts)
     try:
         await get_context(request).user_settings.update_smtp_settings(user.id, form.to_update())
     except EgressDeniedError as exc:
-        return await _error_page(request, user, SettingsTab.MAIL, _egress_error(exc))
+        return await _error_page(request, user, tab, _egress_error(exc, "smtp_host"), drafts)
     except SecretReentryRequiredError:
-        return await _error_page(request, user, SettingsTab.MAIL, REENTER_ERROR)
-    return _settings_redirect(SettingsNotice.SAVED, SettingsTab.MAIL)
+        return await _error_page(request, user, tab, _reenter_error("smtp_password"), drafts)
+    return _settings_redirect(SettingsNotice.SAVED, tab)
 
 
 @protected.post("/settings/mail/test")
@@ -424,19 +479,21 @@ async def update_bark_settings(
 ) -> Response:
     """保存 Bark 设置。设备 key 留空保持不变。"""
     verify_csrf(request, csrf)
+    tab = SettingsTab.BARK
+    drafts = {"bark_server": bark_server}
     try:
         form = BarkSettingsForm(
             server=bark_server, device_key=bark_key, should_clear_device_key=clear_bark_key == CHECKBOX_ON
         )
-    except ValidationError:
-        return _settings_redirect(SettingsNotice.INVALID, SettingsTab.BARK)
+    except ValidationError as exc:
+        return await _error_page(request, user, tab, _invalid_error(tab, exc), drafts)
     try:
         await get_context(request).user_settings.update_bark_settings(user.id, form.to_update())
     except EgressDeniedError as exc:
-        return await _error_page(request, user, SettingsTab.BARK, _egress_error(exc))
+        return await _error_page(request, user, tab, _egress_error(exc, "bark_server"), drafts)
     except SecretReentryRequiredError:
-        return await _error_page(request, user, SettingsTab.BARK, REENTER_ERROR)
-    return _settings_redirect(SettingsNotice.SAVED, SettingsTab.BARK)
+        return await _error_page(request, user, tab, _reenter_error("bark_key"), drafts)
+    return _settings_redirect(SettingsNotice.SAVED, tab)
 
 
 @protected.post("/settings/bark/test")
@@ -517,9 +574,10 @@ async def update_proxy(
     try:
         await context.user_settings.update_proxy(user.id, proxy_url)
     except (InvalidProxyError, SidecarConfigError) as exc:
-        return await _error_page(request, user, SettingsTab.NETWORK, FormError(PROXY_INVALID_TITLE, str(exc)))
+        error = FormError(PROXY_INVALID_TITLE, FIX_FIELD_DETAIL, {"proxy_url": str(exc)})
+        return await _error_page(request, user, SettingsTab.NETWORK, error)
     except EgressDeniedError as exc:
-        return await _error_page(request, user, SettingsTab.NETWORK, _egress_error(exc))
+        return await _error_page(request, user, SettingsTab.NETWORK, _egress_error(exc, "proxy_url"))
     return _settings_redirect(SettingsNotice.SAVED, SettingsTab.NETWORK)
 
 

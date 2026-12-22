@@ -14,7 +14,7 @@
 - `IngestService.ingest_event` 丢弃所有非群消息。`OneBotClient` 逐条 `await` 事件回调，所以回调里不能久等。
 - `ItemService.upsert` 在一个会话里查重、写入、排队推送并提交。`Pipeline` 每个用户一把 `asyncio.Lock`、候选逐个写入，所以**单进程内**没有 PR 那种「两条转发并发都推送」的问题；数据库层没有保证。
 - `quota_dao.lock_user(session, user_id)` 用不改值的 UPDATE 占住账号行，SQLite 与 PostgreSQL 都有效，本期直接复用。
-- 第二、三期已提交，迁移 head 是 `f4d2b8a7c130`（`qq_slot_resumed_at`）。
+- 第二、三期已提交，迁移 head 是 `c1f6a9e3d724`（`item_source_message_index`）。
 - `origin/main` 的 PR #7–#13 已在分支 `xiaocLoveMoney/multi-user-merge-main` 合入，会并回工作区（`I-merge-main-report.md`）。与本期有关的：
   - `BulkService` 批量确认、忽略与限时撤销；撤销靠 `status`、`is_relevant`、`gmt_modified` 三项都没变来判断。
   - `item_routes.py` 已有返回列表页的公共函数 `_list_return_query`、`_list_redirect`。

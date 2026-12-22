@@ -225,7 +225,8 @@ bash <部署目录>/releases/<哈希>/deploy/deploy.sh --node --recover <提交�
 
 ```
 compose.sh restart app
-compose.sh exec -T app python -m note_cue.tools.node_status
+compose.sh exec -T app python -m note_cue.tools.node_status                  # 槽位数
+compose.sh exec -T app python -m note_cue.tools.node_status --with-health    # 上报时用，多一项 is_healthy
 compose.sh up -d --no-build --no-deps app      # 改过 .env 之后
 ```
 

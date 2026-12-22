@@ -1,0 +1,32 @@
+{# 管理后台各页共用的小部件。导入时带上下文：{% import "_ui.html" as hub with context %} #}
+
+{# 相对时间：脚本把它换成「3 小时前」，悬停看完整时间；没有脚本时就是完整时间。空值显示占位符。 #}
+{% macro when(millis) -%}
+{% set text = millis | display_time %}
+{% if millis %}<time class="numeric" data-millis="{{ millis }}" title="{{ text }}">{{ text }}</time>{% else %}{{ text }}{% endif %}
+{%- endmacro %}
+
+{# 详情页用：相对时间后面直接写出完整时间，手机上没有悬停。 #}
+{% macro when_full(millis) -%}
+{{ when(millis) }}{% if millis %} <span class="muted numeric">{{ millis | display_time }}</span>{% endif %}
+{%- endmacro %}
+
+{# 某一栏的错误，写在那一栏下面。errors 是（字段名 → 说明）；没有错误时什么都不输出。 #}
+{% macro field_error(errors, name) -%}
+{% if errors and errors[name] %}<p class="field-error" id="{{ name }}-error" role="alert">{{ errors[name] }}</p>{% endif %}
+{%- endmacro %}
+
+{# 放在对应输入框上的属性：标红、读屏时念出错误，并把光标放过去。 #}
+{% macro field_attrs(errors, name) -%}
+{% if errors and errors[name] %}aria-invalid="true" aria-describedby="{{ name }}-error" autofocus{% endif %}
+{%- endmacro %}
+
+{# 要先确认的表单上的属性。text 写清楚后果，action 是确认按钮上的字。 #}
+{% macro confirm(title, text, action) -%}
+data-confirm-title="{{ title }}" data-confirm-text="{{ text }}" data-confirm-action="{{ action }}"
+{%- endmacro %}
+
+{# 复制按钮：复制 id 对应的内容。要脚本才能用，没有脚本时不显示。 #}
+{% macro copy_button(id, title, text='复制') -%}
+<button type="button" class="pk-btn" data-variant="outline" data-size="sm" data-copy="{{ id }}" aria-label="{{ text }}{{ title }}" hidden>{{ text }}</button>
+{%- endmacro %}

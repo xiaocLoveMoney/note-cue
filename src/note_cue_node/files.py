@@ -114,6 +114,13 @@ def require_int(value: Any, maximum: int) -> int:
     return value
 
 
+def require_bool(value: Any) -> bool:
+    """核对是布尔值；不符时抛 ``ValueError``。"""
+    if not isinstance(value, bool):
+        raise ValueError("取值必须是 true 或 false")
+    return value
+
+
 def require_text(value: Any, pattern: re.Pattern[str]) -> str:
     """核对是整段匹配 ``pattern`` 的文字；不符时抛 ``ValueError``。"""
     if not isinstance(value, str) or pattern.fullmatch(value) is None:

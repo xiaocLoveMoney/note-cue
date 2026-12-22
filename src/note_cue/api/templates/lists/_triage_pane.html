@@ -1,7 +1,7 @@
 {# 分诊板式右栏：展开选中事务的详情。变量：detail (ItemDetail 或 None)、scope (ListScope)。
    这里只管容器、内边距和滚动；内容是详情页共用的 _item_detail.html，反馈后回到当前列表页（return_to=scope）。 #}
 {% from "_icons.html" import icon %}
-<aside class="triage-pane" aria-label="事务详情" data-triage-pane>
+<aside class="triage-pane" aria-label="事务详情" data-triage-pane data-live="pane"{% if detail %} data-item="{{ detail.item.id }}"{% endif %}>
   {% if detail %}
   {% set return_to = scope %}
   <div class="triage-pane-body">

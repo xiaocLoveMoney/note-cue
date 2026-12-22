@@ -1,8 +1,9 @@
-{# 一台服务器。变量：node (Node)、status (NodeStatus)、notice、max_name_length。 #}
+{# 一台服务器。变量：node (Node)、status (NodeStatus)、notice、max_name_length、rename_error (SetupError)、typed_name。 #}
 {% extends "base.html" %}
 {% from "_icons.html" import icon %}
 {% from "_macros.html" import csrf_field with context %}
 {% import "nodes/_nodes.html" as ui with context %}
+{% import "_ui.html" as hub with context %}
 {% import "admin/_admin.html" as admin with context %}
 {% block title %}{{ node.name }} · 我的服务器 · note-cue 管理后台{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/admin.css"><link rel="stylesheet" href="/static/css/nodes.css">{% endblock %}
@@ -20,7 +21,7 @@
   </div>
 </header>
 <p><a class="back-link" href="/nodes">{{ icon('arrow-left') }} 返回我的服务器</a></p>
-{{ ui.notice_bar(notice) }}
+{% if notice %}<div data-notice>{{ ui.notice_bar(notice) }}</div>{% endif %}
 
 {% if status == 'not_ready' %}
 <section class="node-card">
@@ -45,7 +46,7 @@
 <section class="node-card">
   <header class="node-card-head"><h2 class="node-card-title">运行情况</h2>{{ ui.status_badge(status) }}</header>
   <dl class="field-list">
-    <dt>最近消息</dt><dd class="numeric">{{ node.last_seen_at | display_time }}</dd>
+    <dt>最近消息</dt><dd>{{ hub.when_full(node.last_seen_at) }}</dd>
     <dt>版本</dt><dd class="numeric">{{ node.version or '—' }}</dd>
     {% if node.version %}
     <dt>更新方式</dt><dd>{{ '自动更新' if node.update_policy == 'auto' else '手动更新，由你同意后才装' }}<span class="muted">（在你自己的 note-cue 里改）</span></dd>
@@ -57,7 +58,7 @@
       {% elif node.last_update_result == 'rolled_back' %}没有成功，已经自动恢复到原来的版本。{{ ui.update_error(node.last_update_error) }}
       {% elif node.last_update_result == 'failed' %}没有成功。{{ ui.update_error(node.last_update_error) }}
       {% else %}还没有更新过{% endif %}
-      {% if node.last_update_result and node.last_update_at %}<span class="muted numeric">{{ node.last_update_at | display_time }}</span>{% endif %}
+      {% if node.last_update_result and node.last_update_at %}<span class="muted">{{ hub.when(node.last_update_at) }}</span>{% endif %}
     </dd>
   </dl>
 </section>
@@ -66,9 +67,10 @@
   <h2 class="node-card-title">改名字</h2>
   <form method="post" action="/nodes/{{ node.public_id }}/rename" class="node-inline-form">
     {{ csrf_field() }}
-    <input class="pk-input" name="name" value="{{ node.name }}" maxlength="{{ max_name_length }}" aria-label="名字" required autocomplete="off">
+    <input class="pk-input" name="name" value="{{ typed_name if rename_error else node.name }}" maxlength="{{ max_name_length }}" aria-label="名字" required autocomplete="off" {% if rename_error %}aria-invalid="true" aria-describedby="rename-error" autofocus{% endif %}>
     <button type="submit" class="pk-btn" data-variant="outline">保存</button>
   </form>
+  {% if rename_error %}<p class="field-error" id="rename-error" role="alert" data-page-url="/nodes/{{ node.public_id }}">名字没有修改。{{ ui.SETUP_ERRORS[rename_error] }}</p>{% endif %}
 </section>
 
 {% if node.version or status == 'revoked' %}
@@ -80,24 +82,24 @@
 {% endif %}
 
 {% if status != 'revoked' and node.registered_at %}
-<details class="node-card node-danger">
+<details class="node-card node-danger" name="danger">
   <summary class="node-card-title">断开这台服务器</summary>
   <p>断开后这里不再接收它的消息，也不再推荐新版本。服务器上的 note-cue 照常运行，以后可以重新接入。</p>
   <form method="post" action="/nodes/{{ node.public_id }}/revoke" class="node-form">
     {{ csrf_field() }}
     {{ admin.reauth_fields('revoke') }}
-    <button type="submit" class="pk-btn" data-variant="destructive">断开</button>
+    <button type="submit" class="pk-btn" data-variant="destructive">断开「{{ node.name }}」</button>
   </form>
 </details>
 {% endif %}
 
-<details class="node-card node-danger">
+<details class="node-card node-danger" name="danger">
   <summary class="node-card-title">从列表里删除</summary>
   <p>这台服务器会从本站消失，不能撤销。服务器上的 note-cue 和里面的数据不会被删，照常运行。</p>
   <form method="post" action="/nodes/{{ node.public_id }}/delete" class="node-form">
     {{ csrf_field() }}
     {{ admin.reauth_fields('delete') }}
-    <button type="submit" class="pk-btn" data-variant="destructive">删除</button>
+    <button type="submit" class="pk-btn" data-variant="destructive">删除「{{ node.name }}」</button>
   </form>
 </details>
 {% endblock %}

@@ -148,7 +148,7 @@ def test_unavailable_signature_tool_is_a_refusal(machine: Machine, monkeypatch: 
     def fail(*_: Any) -> None:
         raise SignatureToolError("没有 ssh-keygen")
 
-    monkeypatch.setattr("note_cue_node.context.load_verified_manifest", fail)
+    monkeypatch.setattr("note_cue_release.source.load_verified_manifest", fail)
     before = machine.snapshot()
     assert install(machine, 6).error_code == "internal"
     assert machine.snapshot() == before

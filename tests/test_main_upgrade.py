@@ -40,7 +40,8 @@ HEAD_REVISION = "head"
 SLOT_REVISION = "e7b3c9d2a615"
 RESUMED_REVISION = "f4d2b8a7c130"
 MULTI_QQ_REVISION = "a3c7e5d91b48"
-LATEST_REVISION = "b8d2f4a6c917"
+OWNERSHIP_REVISION = "b8d2f4a6c917"
+LATEST_REVISION = "c1f6a9e3d724"
 HASH_ROW_KEY = "dashboard_password_hash"
 CALENDAR_ROW_KEY = "calendar_token"
 ARGON2_PREFIX = "$argon2id$"
@@ -103,7 +104,8 @@ async def _owner(engine: AsyncEngine) -> tuple:
 def test_single_alembic_head() -> None:
     script = ScriptDirectory.from_config(_config("sqlite+aiosqlite://"))
     assert script.get_heads() == [LATEST_REVISION]
-    assert script.get_revision(LATEST_REVISION).down_revision == MULTI_QQ_REVISION
+    assert script.get_revision(LATEST_REVISION).down_revision == OWNERSHIP_REVISION
+    assert script.get_revision(OWNERSHIP_REVISION).down_revision == MULTI_QQ_REVISION
     assert script.get_revision(MULTI_QQ_REVISION).down_revision == RESUMED_REVISION
     assert script.get_revision(RESUMED_REVISION).down_revision == SLOT_REVISION
     assert script.get_revision(SLOT_REVISION).down_revision == MULTI_USER_REVISION

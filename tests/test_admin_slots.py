@@ -631,7 +631,15 @@ async def test_invalid_slot_policy_saves_nothing(env, idle, reclaim) -> None:
     form = {"slot_idle_days": str(idle), "slot_reclaim_days": str(reclaim)}
     if was_open is False:
         form["registration_open"] = "on"
-    assert notice_of(await env.post(env.owner, "/admin/system", **form)) == "invalid"
+    response = await env.post(env.owner, "/admin/system", **form)
+    assert response.status_code == HTTP_BAD_REQUEST and "没有保存" in response.text
+    is_reclaim_wrong = reclaim > MAX_SLOT_DAYS
+    assert ('id="slot_reclaim_days-error"' in response.text) == is_reclaim_wrong
+    assert ('id="slot_idle_days-error"' in response.text) != is_reclaim_wrong
+    # 填过的内容与开关都留着
+    assert re.search(rf'name="slot_idle_days"[^>]* value="{re.escape(str(idle))}"', response.text)
+    has_open_checked = re.search(r'name="registration_open" checked', response.text) is not None
+    assert has_open_checked == ("registration_open" in form)
     assert await env.context.system_settings.get_slot_policy() == before
     assert (await env.context.system_settings.overview()).is_registration_open == was_open
     assert await env.audit(AuditAction.SYSTEM_SETTINGS_UPDATE) == []
@@ -688,7 +696,9 @@ async def test_hosted_switch_needs_system_settings(env, make_user) -> None:
 async def test_invalid_policy_leaves_hosted_switch_alone(env) -> None:
     await env.context.system_settings.set_hosted_slots_enabled(False)
     form = {"hosted_slots_enabled": "on", "slot_idle_days": "abc", "slot_reclaim_days": "0"}
-    assert notice_of(await env.post(env.owner, "/admin/system", **form)) == "invalid"
+    response = await env.post(env.owner, "/admin/system", **form)
+    assert response.status_code == HTTP_BAD_REQUEST
+    assert re.search(r'name="hosted_slots_enabled" checked', response.text)
     assert not await env.context.system_settings.is_hosted_slots_enabled() and await hosted_logs(env) == []
 
 

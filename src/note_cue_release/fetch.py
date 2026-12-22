@@ -8,6 +8,7 @@ import socket
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 from functools import partial
 from http.client import HTTPException, HTTPResponse, HTTPSConnection
 from typing import Any, Protocol
@@ -22,6 +23,9 @@ _REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 _CHUNK_BYTES = 64 * 1024
 # identity：不接受压缩传输，大小上限才等于实际收到的字节数
 _REQUEST_HEADERS = {"User-Agent": "note-cue", "Accept-Encoding": "identity"}
+
+_request_expired = partial(TimeoutError, "请求超过了总时限")
+_download_expired = partial(FetchError, f"下载超过 {DOWNLOAD_TIMEOUT_SECONDS} 秒")
 
 
 class Opener(Protocol):
@@ -109,10 +113,11 @@ def create_opener() -> urllib.request.OpenerDirector:
     return urllib.request.build_opener(NoRedirectHandler, _DeadlineHandler)
 
 
-def _seconds_until(deadline: float) -> float:
+def _seconds_until(deadline: float, create_error: Callable[[], Exception] = _request_expired) -> float:
+    """离截止时间还有多少秒；已经过了就抛 ``create_error`` 建的异常。"""
     remaining = deadline - time.monotonic()
     if remaining <= 0:
-        raise TimeoutError("请求超过了总时限")
+        raise create_error()
     return remaining
 
 
@@ -164,7 +169,7 @@ def _request(opener: Opener, url: str, max_bytes: int, deadline: float) -> tuple
     """请求一次：成功时返回内容，遇到跳转时返回空值与目标地址。"""
     try:
         request = urllib.request.Request(url, headers=_REQUEST_HEADERS)  # noqa: S310 -- 已核对只走 HTTPS
-        with opener.open(request, timeout=_remaining_seconds(deadline)) as response:
+        with opener.open(request, timeout=_seconds_until(deadline, _download_expired)) as response:
             if response.status != _HTTP_OK:
                 raise FetchError(f"下载失败：HTTP {response.status}")
             return _read_body(response, max_bytes, deadline), ""
@@ -186,15 +191,8 @@ def _read_body(response: Any, max_bytes: int, deadline: float) -> bytes:
         body += chunk
         if len(body) > max_bytes:
             raise FetchError(f"文件超过 {max_bytes} 字节")
-        _remaining_seconds(deadline)
+        _seconds_until(deadline, _download_expired)
     # 连接提前断开时 read 只是返回空，不会报错
     if declared is not None and declared != str(len(body)):
         raise FetchError("文件没有传完")
     return bytes(body)
-
-
-def _remaining_seconds(deadline: float) -> float:
-    remaining = deadline - time.monotonic()
-    if remaining <= 0:
-        raise FetchError(f"下载超过 {DOWNLOAD_TIMEOUT_SECONDS} 秒")
-    return remaining

@@ -1,17 +1,17 @@
-"""管理动作的公共处理：把业务异常翻译成结果，二次验证连续失败时按操作者锁定。
+"""管理动作的公共处理：把业务异常翻译成结果，二次验证连续失败时按操作者锁定。"""
 
-锁定计数与用户管理共用 ``admin_user_routes.reauth_limiter``：换一个页面不能多得几次猜口令的机会。
-"""
-
-import logging
 from collections.abc import Awaitable, Callable
 from enum import StrEnum
-from typing import Annotated
 
-from fastapi import Form, Request
+from fastapi import Request
 
-from note_cue.api.security import CurrentUser, PermissionDeniedError, client_ip
-from note_cue.consts.auth_consts import MAX_PASSWORD_LENGTH, MAX_TOTP_CODE_LENGTH
+from note_cue.api.security import (
+    CurrentUser,
+    LoginRateLimiter,
+    PermissionDeniedError,
+    ReauthLockedError,
+    run_with_reauth,
+)
 from note_cue.service.user_admin_service import (
     AdminForbiddenError,
     AdminStateConflictError,
@@ -19,12 +19,9 @@ from note_cue.service.user_admin_service import (
     Reauth,
     ReauthFailedError,
 )
-from note_cue_hub.api import admin_user_routes
 
-logger = logging.getLogger(__name__)
-
-ReauthPasswordField = Annotated[str, Form(alias="current_password", max_length=MAX_PASSWORD_LENGTH)]
-TotpField = Annotated[str, Form(max_length=MAX_TOTP_CODE_LENGTH)]
+reauth_limiter = LoginRateLimiter()
+"""二次验证失败的计数，按操作者 id；管理后台所有页面共用这一份，换一个页面不能多得几次猜口令的机会。"""
 
 
 class ActionResult(StrEnum):
@@ -73,18 +70,16 @@ async def run_sensitive_action(
     Raises:
         PermissionDeniedError: 没有权限，或等级不够。
     """
-    limiter = admin_user_routes.reauth_limiter
-    key = str(user.id)
-    async with limiter.exclusive(key):
-        if limiter.is_locked(key):
-            return ActionResult.REAUTH_LOCKED
-        reauth = Reauth(password, totp_code.strip())
-        try:
-            result = await run_action(lambda: action(reauth))
-        except ReauthFailedError:
-            limiter.record_failure(key)
-            logger.warning("admin reauth failed: actor=%s ip=%s", user.id, client_ip(request))
-            return ActionResult.REAUTH_FAILED
-        if result == ActionResult.DONE:
-            limiter.reset(key)
-        return result
+    reauth = Reauth(password, totp_code.strip())
+    try:
+        return await run_with_reauth(
+            reauth_limiter,
+            request,
+            user,
+            lambda: run_action(lambda: action(reauth)),
+            is_success=lambda result: result == ActionResult.DONE,
+        )
+    except ReauthLockedError:
+        return ActionResult.REAUTH_LOCKED
+    except ReauthFailedError:
+        return ActionResult.REAUTH_FAILED

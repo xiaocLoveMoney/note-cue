@@ -273,8 +273,8 @@ def test_failures_of_other_releases_do_not_count() -> None:
 
 def test_slot_limit_counts_only_other_auto_nodes_without_result() -> None:
     release = rolling()
-    busy = [memory_node(n, 1, **offered(SEQUENCE, NOW)) for n in range(1, ROLLOUT_CONCURRENCY + 1)]
-    node = memory_node(99, 1)
+    busy = [memory_node(n, 1, user_id=n, **offered(SEQUENCE, NOW)) for n in range(1, ROLLOUT_CONCURRENCY + 1)]
+    node = memory_node(99, 1, user_id=99)
     assert not has_free_slot(node, release, busy, NOW)
     assert has_free_slot(busy[0], release, busy, NOW)
     free = (
@@ -290,8 +290,39 @@ def test_slot_limit_counts_only_other_auto_nodes_without_result() -> None:
 
 
 def test_failure_older_than_the_offer_does_not_free_the_slot() -> None:
-    retrying = [failed(n, at=NOW - HOUR, **offered(SEQUENCE, NOW)) for n in range(1, ROLLOUT_CONCURRENCY + 1)]
-    assert not has_free_slot(memory_node(99, 1), rolling(), retrying, NOW)
+    retrying = [
+        failed(n, at=NOW - HOUR, user_id=n, **offered(SEQUENCE, NOW)) for n in range(1, ROLLOUT_CONCURRENCY + 1)
+    ]
+    assert not has_free_slot(memory_node(99, 1, user_id=99), rolling(), retrying, NOW)
+
+
+def test_one_user_takes_at_most_one_slot() -> None:
+    release = rolling()
+    waiting = memory_node(2, 1, user_id=OTHER_USER)
+    first = memory_node(1, 1, user_id=OTHER_USER, **offered(SEQUENCE, NOW))
+    assert not has_free_slot(waiting, release, [first], NOW)
+    # 别人不受影响；这一台有结果或超时之后才轮到下一台
+    assert has_free_slot(memory_node(3, 1, user_id=3), release, [first], NOW)
+    assert has_free_slot(waiting, release, [first], NOW + OFFER_TIMEOUT_MINUTES * MINUTE)
+    for done in (updated(1, user_id=OTHER_USER), failed(1, user_id=OTHER_USER)):
+        done.offered_sequence, done.offered_at = SEQUENCE, NOW
+        assert has_free_slot(waiting, release, [done], NOW)
+
+
+def test_slots_are_counted_by_user() -> None:
+    """同一个人名下即使有几台都在更新，也只算一个名额。"""
+    busy = [memory_node(n, 1, user_id=OTHER_USER, **offered(SEQUENCE, NOW)) for n in range(1, ROLLOUT_CONCURRENCY + 1)]
+    assert has_free_slot(memory_node(99, 1, user_id=99), rolling(), busy, NOW)
+
+
+def test_revoking_frees_the_slot_for_others_but_not_for_the_owner() -> None:
+    release = rolling()
+    revoked = memory_node(1, 1, user_id=OTHER_USER, token_hash=None, **offered(SEQUENCE, NOW))
+    others = [memory_node(n, 1, user_id=n, **offered(SEQUENCE, NOW)) for n in range(10, 9 + ROLLOUT_CONCURRENCY)]
+    assert has_free_slot(memory_node(99, 1, user_id=99), release, [revoked, *others], NOW)
+    waiting = memory_node(2, 1, user_id=OTHER_USER)
+    assert not has_free_slot(waiting, release, [revoked], NOW)
+    assert has_free_slot(waiting, release, [revoked], NOW + OFFER_TIMEOUT_MINUTES * MINUTE)
 
 
 def test_who_has_to_queue_for_a_slot() -> None:

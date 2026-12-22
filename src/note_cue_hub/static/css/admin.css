@@ -15,6 +15,8 @@
 .admin-table .admin-wrap { white-space: normal; overflow-wrap: anywhere; }
 /* 审计详情列给下限：否则窄屏时先被压到一字宽，行高撑满一屏，而不是让表格横向滚动。 */
 .admin-table .admin-detail { min-width: 12rem; }
+/* 时间是两三个字的相对时间，不要折行 */
+.admin-table time { white-space: nowrap; }
 .admin-back { display: inline-flex; align-items: center; gap: var(--space-1); }
 
 /* ---------------- 卡片 ---------------- */
@@ -54,7 +56,12 @@
   padding: var(--space-card); border: 1px solid var(--border); border-radius: var(--radius-lg);
 }
 .admin-danger { border-color: color-mix(in oklab, var(--destructive) 40%, var(--border)); }
-.admin-sensitive-title { font-size: var(--text-base); font-weight: var(--font-weight-semibold); }
+.admin-sensitive-title { font-size: var(--text-base); font-weight: var(--font-weight-semibold); cursor: pointer; }
+.admin-sensitive:not([open]) { display: block; padding: 0; }
+.admin-sensitive > summary { padding: var(--space-3) var(--space-card); }
+.admin-sensitive[open] { display: block; padding: 0; }
+.admin-sensitive > form { padding: 0 var(--space-card) var(--space-card); gap: var(--space-gap); }
+.admin-sensitive-submit { justify-self: start; }
 
 /* ---------------- 一次性明文（邀请码、重置链接） ---------------- */
 .admin-secret-value {
@@ -63,6 +70,7 @@
 }
 
 @media (max-width: 720px) {
-  .admin-meta, .admin-form-grid { grid-template-columns: minmax(0, 1fr); }
+  .admin-form-grid { grid-template-columns: minmax(0, 1fr); }
+  .admin-meta { grid-template-columns: 6.5rem minmax(0, 1fr); gap: var(--space-2) var(--space-gap); }
   .admin-table .admin-col-optional { display: none; }
 }

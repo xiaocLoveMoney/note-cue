@@ -9,7 +9,6 @@ import json
 import logging
 import os
 import secrets
-import stat
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any
@@ -47,11 +46,13 @@ from note_cue.consts.node_update_consts import (
 from note_cue.consts.time_consts import MILLIS_PER_MINUTE, MILLIS_PER_SECOND
 from note_cue.dao.database import SessionFactory
 from note_cue.manager.password_hasher import PasswordHasher
+from note_cue.manager.safe_file import read_regular_file
 from note_cue.model.account_orm import AppUser
 from note_cue.service.audit_service import AuditService
 from note_cue.service.errors import ServiceError
 from note_cue.service.totp_service import TotpService
 from note_cue.service.user_admin_service import AdminActor, Reauth, ReauthFailedError, load_actor, verify_reauth
+from note_cue.strict_json import reject_duplicate_keys
 
 logger = logging.getLogger(__name__)
 
@@ -159,13 +160,6 @@ class NodeUpdateView:
         return self.is_updater_running and self.status is not None and self.status.running_step != RunningStep.NONE
 
 
-def _reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-    result = dict(pairs)
-    if len(result) != len(pairs):
-        raise ValueError("duplicate key")
-    return result
-
-
 def parse_status(raw: bytes) -> NodeStatus:
     """严格解析状态文件：键必须齐全、没有多余或重复，类型与范围都要对。
 
@@ -175,7 +169,7 @@ def parse_status(raw: bytes) -> NodeStatus:
     if len(raw) > MAX_STATUS_BYTES:
         raise ValueError("status file too large")
     try:
-        json.loads(raw, object_pairs_hook=_reject_duplicate_keys)
+        json.loads(raw, object_pairs_hook=reject_duplicate_keys)
     except RecursionError as e:
         raise ValueError("status file nested too deeply") from e
     return NodeStatus.model_validate_json(raw)
@@ -184,11 +178,7 @@ def parse_status(raw: bytes) -> NodeStatus:
 def _load_status(path: Path) -> NodeStatus | None:
     """读状态文件；读不到或不合法时记一条日志并返回 None。"""
     try:
-        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-        with os.fdopen(descriptor, "rb") as file:
-            if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
-                raise ValueError("status is not a regular file")
-            return parse_status(file.read(MAX_STATUS_BYTES + 1))
+        return parse_status(read_regular_file(path, MAX_STATUS_BYTES))
     except FileNotFoundError:
         logger.info("node status file is missing")
     except (OSError, ValidationError) as e:

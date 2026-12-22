@@ -102,10 +102,12 @@ class NavCounts:
 
 @dataclass(frozen=True, slots=True)
 class QqItemCounts:
-    """各 QQ（账号内编号）名下的事务数，切换器用；没有的不在表里。同一条事务来自几个 QQ 就各算一次。"""
+    """各 QQ（账号内编号）名下的事务，切换器用。"""
 
     pending: Mapping[int, int]
-    total: Mapping[int, int]
+    """编号 → 待确认的事务数；没有的不在表里。同一条事务来自几个 QQ 就各算一次。"""
+    retired_with_items: Collection[int]
+    """已停用的 QQ 里，名下还有事务（不论状态）的编号。"""
 
 
 @dataclass(frozen=True, slots=True)
@@ -268,6 +270,16 @@ def _flat_page(scope: ListScope, views: list[ItemView], total: int, page: int, p
     return ListPage(scope, [AgendaSection(None, views)], total, page, page_count)
 
 
+def _narrow_snapshot(full: BoardSnapshot, statuses: Sequence[str], urgency: Urgency | None) -> BoardSnapshot:
+    """从没有截断的快照里筛出按条件载入时应有的那份：已逾期的总是保留，先后顺序不变。"""
+    views = [
+        view
+        for view in full.views
+        if (view.is_overdue or view.item.status in statuses) and (urgency is None or view.item.urgency == urgency)
+    ]
+    return replace(full, views=views, total=len(views))
+
+
 def _is_overdue(item: NoticeItem, *, has_feedback: bool, now: int) -> bool:
     """与 ``item_dao.list_recent_expired_unhandled`` 同口径：自动过期、从未反馈、开始或截止时间在回看窗口内。"""
     if item.status != ItemStatus.EXPIRED or has_feedback:
@@ -334,8 +346,11 @@ class DashboardService:
         pending = await item_dao.count_active(session, user_id, statuses=(ItemStatus.PENDING,), qq=qq)
         return NavCounts(today=due_today + overdue, inbox=pending + overdue)
 
-    async def count_items_by_qq(self, user_id: int) -> QqItemCounts:
-        """该用户各 QQ 名下的待确认数与事务总数。
+    async def count_items_by_qq(self, user_id: int, retired_seqs: Collection[int] = ()) -> QqItemCounts:
+        """该用户各 QQ 名下的待确认数，以及已停用的 QQ 里哪些还有事务。
+
+        Args:
+            retired_seqs: 已停用的 QQ 编号；没有时不查历史事务。
 
         Raises:
             DAOError: 查询失败。
@@ -343,7 +358,7 @@ class DashboardService:
         async with self._session_factory() as session:
             return QqItemCounts(
                 pending=await item_dao.count_by_qq(session, user_id, statuses=(ItemStatus.PENDING,)),
-                total=await item_dao.count_by_qq(session, user_id, statuses=tuple(ItemStatus)),
+                retired_with_items=await item_dao.list_qq_seqs_with_items(session, user_id, retired_seqs),
             )
 
     async def nav_counts(self, user_id: int, qq: QqFilter = ALL_QQ) -> NavCounts:
@@ -373,10 +388,16 @@ class DashboardService:
         overdue = await item_dao.list_recent_expired_unhandled(
             session, user_id, overdue_after, MAX_OVERDUE_ITEMS, urgency=urgency, qq=qq
         )
-        overdue_total = await item_dao.count_recent_expired_unhandled(
-            session, user_id, overdue_after, urgency=urgency, qq=qq
-        )
-        total = overdue_total + await item_dao.count_active(session, user_id, statuses=statuses, urgency=urgency, qq=qq)
+        # 没取满上限就是全部，不必再数一遍
+        overdue_total = len(overdue)
+        if overdue_total >= MAX_OVERDUE_ITEMS:
+            overdue_total = await item_dao.count_recent_expired_unhandled(
+                session, user_id, overdue_after, urgency=urgency, qq=qq
+            )
+        active_total = len(active)
+        if active_total >= MAX_AGENDA_ITEMS:
+            active_total = await item_dao.count_active(session, user_id, statuses=statuses, urgency=urgency, qq=qq)
+        total = overdue_total + active_total
         if counts is None:
             counts = await self._count_nav(session, user_id, now, qq, overdue_total if urgency is None else None)
         origins = await load_item_origins(session, user_id, [*active, *overdue], qq)
@@ -414,6 +435,11 @@ class DashboardService:
     ) -> tuple[BoardSnapshot, BoardSnapshot]:
         """按条件载入的快照，加上全部活跃事务的快照（聚焦板式右栏用），共用一次会话、群标签和导航计数。
 
+        全部活跃事务没有被截断时，按条件的那份直接从中筛出，不再查库。
+
+        Args:
+            statuses: 按条件的快照里活跃事务的状态，须是 ``ACTIVE_STATUSES`` 的子集。
+
         Raises:
             DAOError: 查询失败。
         """
@@ -421,6 +447,8 @@ class DashboardService:
         async with self._session_factory() as session:
             labels = await group_dao.get_group_labels(session, user_id)
             full = await self._load_snapshot(session, user_id, now, labels, ACTIVE_STATUSES, None, qq)
+            if not full.is_truncated:
+                return _narrow_snapshot(full, statuses, urgency), full
             filtered = await self._load_snapshot(session, user_id, now, labels, statuses, urgency, qq, full.counts)
         return filtered, full
 
@@ -537,8 +565,9 @@ class DashboardService:
                 raise ItemNotFoundError(f"item not found: {item_id}")
             feedbacks = await feedback_dao.list_for_item(session, user_id, item_id)
             notifications = await notification_dao.list_for_item(session, user_id, item_id)
-            group_names = await group_dao.get_group_names(session, user_id)
-            labels = await group_dao.get_group_labels(session, user_id)
+            groups = await group_dao.list_groups(session, user_id)
+            group_names = {group.group_id: group.name for group in groups}
+            labels = {group.group_id: label for group in groups if (label := group_display_name(group))}
             origins = await load_item_origins(session, user_id, [item], qq)
             message_ids = [source.raw_message_id for source in item.sources]
             message_qq_seqs = await raw_message_dao.map_sources(session, user_id, message_ids)

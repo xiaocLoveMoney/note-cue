@@ -4,15 +4,9 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Protocol
 
-from note_cue_hub.consts.release_consts import (
-    LATEST_DOWNLOAD_PATH,
-    MANIFEST_FILE_NAME,
-    MANIFEST_SIGNATURE_FILE_NAME,
-)
-from note_cue_release.consts import MAX_MANIFEST_BYTES, MAX_SIGNATURE_BYTES
 from note_cue_release.fetch import fetch_file
 from note_cue_release.manifest import ReleaseManifest
-from note_cue_release.signature import load_verified_manifest
+from note_cue_release.source import fetch_verified_manifest, latest_url
 
 ALLOWED_SIGNERS_PATH = Path("deploy/node/allowed_signers")
 """验签公钥，随镜像带；相对工作目录，与迁移配置 ``alembic_hub.ini`` 的找法一致。"""
@@ -59,12 +53,7 @@ class ReleaseSource:
             ReleaseError: 下载失败、签名不对、验签工具不可用或清单不合格式。
         """
         signers = self._read_signers()
-        raw = self._fetch(self._latest_url(MANIFEST_FILE_NAME), max_bytes=MAX_MANIFEST_BYTES)
-        signature = self._fetch(self._latest_url(MANIFEST_SIGNATURE_FILE_NAME), max_bytes=MAX_SIGNATURE_BYTES)
-        return load_verified_manifest(raw, signature, signers)
-
-    def _latest_url(self, name: str) -> str:
-        return f"{self._base_url}/{LATEST_DOWNLOAD_PATH}/{name}"
+        return fetch_verified_manifest(latest_url(self._base_url), signers, self._fetch)[0]
 
     def _read_signers(self) -> str:
         try:

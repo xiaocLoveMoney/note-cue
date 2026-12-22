@@ -5,7 +5,7 @@
 {% from "_macros.html" import csrf_field with context %}
 {% block title %}QQ 接入 · note-cue{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/settings.css"><link rel="stylesheet" href="/static/css/qq-device.css"><link rel="stylesheet" href="/static/css/qq-wizard.css">{% endblock %}
-{% block scripts %}<script src="/static/js/qq-slot.js" defer></script>{% endblock %}
+{% block scripts %}<script src="/static/js/poll.js" defer></script><script src="/static/js/qq-slot.js" defer></script>{% endblock %}
 {% set ROW_STATUSES = {
   'online': ('success', '在线', '正在接收群消息。'),
   'logged_in': ('secondary', '已登录', '等待 note-cue 连上 LLBot 接收消息。'),
@@ -51,7 +51,7 @@
       {% if row.ordinal == first_vacant %}
       <div class="qq-step-action">
         {% if slots_view.queue_position is not none %}
-        <form method="post" action="/qq/slot/cancel">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline" data-size="sm">取消排队</button></form>
+        <form method="post" action="/qq/slot/cancel" data-confirm-title="取消排队？" data-confirm-text="再想接入时要从队尾重新排。" data-confirm-action="取消排队">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline" data-size="sm">取消排队</button></form>
         {% elif slots_view.can_request %}
         <form method="post" action="/qq/slot/request">{{ csrf_field() }}<button type="submit" class="pk-btn" data-size="sm">接入一个 QQ</button></form>
         {% endif %}
@@ -104,7 +104,7 @@
     {% with is_replacing = token_source != 'unset' or is_any_online, needs_confirm = is_any_online %}{% include "_qq_token_form.html" %}{% endwith %}
     {% else %}
     <p class="settings-prose">已保存一份，接入 QQ 时自动使用。</p>
-    <form method="post" action="/qq/token/clear" class="form-actions">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline" data-size="sm">删除保存的 Token</button></form>
+    <form method="post" action="/qq/token/clear" data-confirm-title="删除保存的 Token？" data-confirm-text="现在登录着的 QQ 照常使用；以后要再接入 QQ，得重新填一次 Token。" data-confirm-action="删除" class="form-actions">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline" data-size="sm">删除保存的 Token</button></form>
     {% endif %}
   </section>
   {% endif %}

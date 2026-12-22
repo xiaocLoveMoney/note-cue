@@ -91,6 +91,17 @@ REGISTER_RESULT_MESSAGES: dict[RegisterResult, str] = {
 FORGOT_DONE_MESSAGE = "如果这个账号存在且绑定了邮箱，我们已经发出一封重置口令的邮件，请在一小时内查收。"
 FORGOT_LIMITED_MESSAGE = "提交太频繁，请一小时后再试"
 RESET_INVALID_MESSAGE = "链接无效或已过期，请重新申请找回口令"
+ERROR_FIELD_KEYWORDS: tuple[tuple[str, str], ...] = (
+    ("邀请码", "invite_code"),
+    ("开通码", "setup_code"),
+    ("用户名只能", "username"),
+    ("邮箱格式", "email"),
+    ("昵称", "nickname"),
+    ("不一致", "password_confirm"),
+    ("口令至少", "password"),
+    ("口令最长", "password"),
+)
+"""校验说明里的字眼 → 该写在哪个输入框旁边。Service 只返回说明文字，不知道页面上的输入框名。"""
 FORGOT_PAGE_PATH = "/forgot-password"
 """找回口令页；重置链接无效时提示页上给出它的链接。"""
 
@@ -110,6 +121,11 @@ class NoticeKind(StrEnum):
     SUCCESS = "success"
     WARNING = "warning"
     DESTRUCTIVE = "destructive"
+
+
+def error_field_of(message: str) -> str | None:
+    """这句说明属于哪个输入框；认不出来返回 None，页面就把它放在表单顶部。"""
+    return next((name for keyword, name in ERROR_FIELD_KEYWORDS if keyword in message), None)
 
 
 router = APIRouter()
@@ -314,11 +330,16 @@ async def register(
         nickname=nickname.strip(),
         plain=plain,
     )
-    echo = {"username": form.username, "email": form.email, "nickname": form.nickname}
+    echo = {"invite_code": form.invite_code, "username": form.username, "email": form.email, "nickname": form.nickname}
 
     async def failed(message: str, status_code: int) -> HTMLResponse:
         is_open = await auth.is_registration_open()
-        values = {"error": message, "form": echo, "is_registration_open": is_open}
+        values = {
+            "error": message,
+            "error_field": error_field_of(message),
+            "form": echo,
+            "is_registration_open": is_open,
+        }
         return await render_page(request, "auth/register.html", values, status_code)
 
     if not register_ip_limiter.try_acquire(client_key(request)):
@@ -372,7 +393,7 @@ async def forgot(
     auth = get_account_context(request).auth
     is_available = await auth.is_mail_available()
     if not forgot_ip_limiter.try_acquire(client_key(request)):
-        values = {"is_available": is_available, "error": FORGOT_LIMITED_MESSAGE}
+        values = {"is_available": is_available, "error": FORGOT_LIMITED_MESSAGE, "identifier": identifier}
         return await render_page(request, "auth/forgot.html", values, HTTP_TOO_MANY_REQUESTS)
     # 按账号的上限用满时同样显示「已发送」，不泄露账号是否存在
     if is_available and forgot_account_limiter.try_acquire(_account_key(identifier)):
@@ -407,7 +428,8 @@ async def reset(
     verify_csrf(request, csrf)
     problem = new_plain_problem(plain, confirm)
     if problem:
-        return await render_page(request, "auth/reset.html", {"token": token, "error": problem}, HTTP_BAD_REQUEST)
+        values = {"token": token, "error": problem, "error_field": error_field_of(problem)}
+        return await render_page(request, "auth/reset.html", values, HTTP_BAD_REQUEST)
     if not await get_account_context(request).auth.reset_password(token, plain, request):
         return await _render_notice(
             request,

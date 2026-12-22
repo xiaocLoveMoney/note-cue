@@ -1,8 +1,10 @@
-{# 邀请码。变量：listing (AdminPage[InviteRow])、notice、created (CreatedInvite | None，明文只这一次)、limits、defaults。 #}
+{# 邀请码。变量：listing (AdminPage[InviteRow])、notice、created (CreatedInvite | None，明文只这一次)、limits、defaults、
+   typed（没有生成成功时刚填的内容）。 #}
 {% extends "base.html" %}
 {% from "_icons.html" import icon %}
 {% from "_macros.html" import csrf_field, pager, empty_state with context %}
 {% import "admin/_admin.html" as admin with context %}
+{% import "_ui.html" as hub with context %}
 {% block title %}邀请码 · note-cue 管理后台{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/admin.css">{% endblock %}
 {% block content %}
@@ -15,7 +17,7 @@
   <div class="pk-alert-title">邀请码已生成，只显示这一次</div>
   <div class="pk-alert-description">
     <p>离开这个页面后就再也看不到它了。请现在复制，私下发给对方。</p>
-    <p class="admin-secret-value mono" data-testid="invite-code">{{ created.code }}</p>
+    <div class="hub-secret" data-page-url="/admin/invites"><p class="admin-secret-value mono" id="invite-code" data-testid="invite-code">{{ created.code }}</p>{{ hub.copy_button('invite-code', '邀请码') }}</div>
     <p class="muted">可用 {{ created.row.max_uses }} 次，{{ created.row.expires_at | display_time }} 前有效{% if created.row.note %}；备注：{{ created.row.note }}{% endif %}。</p>
   </div>
 </div>
@@ -23,43 +25,43 @@
 
 <section class="admin-card">
   <header class="admin-card-head"><h2 class="admin-card-title">生成邀请码</h2></header>
-  <form class="admin-filters" method="post" action="/admin/invites">
+  <form class="admin-filters" method="post" action="/admin/invites" data-busy-text="正在生成…" {% if typed %}data-page-url="/admin/invites"{% endif %}>
     {{ csrf_field() }}
     <div class="admin-filter">
       <label class="pk-label" for="invite-uses">可用次数</label>
-      <input class="pk-input numeric" id="invite-uses" type="number" name="max_uses" min="1" max="{{ limits.max_uses }}" value="{{ defaults.uses }}" required>
+      <input class="pk-input numeric" id="invite-uses" type="number" name="max_uses" min="1" max="{{ limits.max_uses }}" value="{{ typed.max_uses if typed else defaults.uses }}" required>
     </div>
     <div class="admin-filter">
       <label class="pk-label" for="invite-days">有效天数</label>
-      <input class="pk-input numeric" id="invite-days" type="number" name="valid_days" min="1" max="{{ limits.max_days }}" value="{{ defaults.days }}" required>
+      <input class="pk-input numeric" id="invite-days" type="number" name="valid_days" min="1" max="{{ limits.max_days }}" value="{{ typed.valid_days if typed else defaults.days }}" required>
     </div>
     <div class="admin-filter admin-filter-grow">
       <label class="pk-label" for="invite-note">备注</label>
-      <input class="pk-input" id="invite-note" name="note" maxlength="{{ form_limits.invite_note }}" placeholder="给谁的，方便日后辨认">
+      <input class="pk-input" id="invite-note" name="note" value="{{ typed.note if typed }}" maxlength="{{ form_limits.invite_note }}" placeholder="给谁的，方便日后辨认">
     </div>
     <button type="submit" class="pk-btn">{{ icon('send') }} 生成</button>
   </form>
 </section>
 
 <section class="admin-card">
-  <header class="admin-card-head"><h2 class="admin-card-title">已生成的邀请码</h2><p class="muted">协管只能看到自己生成的。</p></header>
+  <header class="admin-card-head"><h2 class="admin-card-title">已生成的邀请码</h2>{% if current_user.role == 'staff' %}<p class="muted">这里只列出你自己生成的。</p>{% endif %}</header>
   <div class="table-wrap">
     <table class="pk-table admin-table">
-      <thead><tr><th>编号</th><th>备注</th><th>使用</th><th>状态</th><th>有效期至</th><th class="admin-col-optional">生成人</th><th class="admin-col-optional">生成时间</th><th><span class="visually-hidden">操作</span></th></tr></thead>
+      <thead><tr><th class="admin-col-optional">编号</th><th>备注</th><th>使用</th><th>状态</th><th>到期</th><th class="admin-col-optional">生成人</th><th class="admin-col-optional">生成时间</th><th><span class="visually-hidden">操作</span></th></tr></thead>
       <tbody>
       {% for row in listing.rows %}
         <tr>
-          <td class="mono">#{{ row.id }}</td>
+          <td class="mono admin-col-optional">#{{ row.id }}</td>
           <td class="admin-wrap">{{ row.note or '—' }}</td>
           <td class="numeric">{{ row.used_count }} / {{ row.max_uses }}</td>
           <td>{{ admin.pair_badge(admin.INVITE_STATES[row.state]) }}</td>
-          <td class="numeric">{{ row.expires_at | display_time }}</td>
+          <td>{{ hub.when(row.expires_at) }}</td>
           <td class="mono admin-col-optional">{{ row.creator_name or '—' }}</td>
-          <td class="numeric admin-col-optional">{{ row.gmt_create | display_time }}</td>
-          <td>{% if row.state == 'active' %}<form method="post" action="/admin/invites/{{ row.id }}/revoke">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline" data-size="sm">吊销</button></form>{% endif %}</td>
+          <td class="admin-col-optional">{{ hub.when(row.gmt_create) }}</td>
+          <td>{% if row.state == 'active' %}<form method="post" action="/admin/invites/{{ row.id }}/revoke" {{ hub.confirm('吊销邀请码 #%d%s？' % (row.id, '（%s）' % row.note if row.note else ''), '还没用它注册的人就不能再用了，不能恢复。已经用它注册的账号不受影响。', '吊销') }}>{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline" data-size="sm">吊销</button></form>{% endif %}</td>
         </tr>
       {% else %}
-        <tr><td colspan="8">{{ empty_state('还没有邀请码') }}</td></tr>
+        <tr><td colspan="8">{{ empty_state('还没有邀请码。在上面生成一个，发给想加入的人。') }}</td></tr>
       {% endfor %}
       </tbody>
     </table>

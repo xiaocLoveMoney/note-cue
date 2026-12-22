@@ -1,6 +1,5 @@
 """「系统更新」页 ``/admin/update``：只在节点模式挂载，只有 owner 能用，其余一律 404。只管本机。"""
 
-import logging
 from collections.abc import Awaitable, Callable
 from enum import StrEnum
 from typing import Annotated, Any
@@ -15,12 +14,14 @@ from note_cue.api.render import CsrfField, redirect, render_page
 from note_cue.api.security import (
     CurrentUser,
     LoginRequiredError,
+    ReauthLockedError,
     WindowRateLimiter,
-    client_ip,
     current_user,
     require_login,
+    run_with_reauth,
     verify_csrf,
 )
+from note_cue.api.web_common import ReauthPasswordField, TotpField
 from note_cue.consts.auth_consts import Permission
 from note_cue.consts.node_update_consts import MAX_SEQUENCE, UPDATE_REQUEST_MAX_PER_HOUR, UpdatePolicy
 from note_cue.consts.web_consts import AdminSection, NavKey
@@ -31,8 +32,6 @@ from note_cue.service.node_update_service import (
     UpdateRunningError,
 )
 from note_cue.service.user_admin_service import AdminForbiddenError, Reauth, ReauthFailedError
-
-logger = logging.getLogger(__name__)
 
 UPDATE_PATH = "/admin/update"
 
@@ -90,19 +89,19 @@ async def _submit(
     """执行一个动作并跳回页面；要二次验证的，连续失败按操作者锁定，与其他管理动作共用计数。"""
     if not has_reauth:
         return _back(await _run_action(user, action, success))
-    key = str(user.id)
-    reauth_limiter = admin_routes.reauth_limiter
-    async with reauth_limiter.exclusive(key):
-        if reauth_limiter.is_locked(key):
-            return _back(UpdateNotice.REAUTH_LOCKED)
-        try:
-            notice = await _run_action(user, action, success)
-        except ReauthFailedError:
-            reauth_limiter.record_failure(key)
-            logger.warning("update reauth failed: actor=%s ip=%s", user.id, client_ip(request))
-            return _back(UpdateNotice.REAUTH_FAILED)
-        if notice == success:
-            reauth_limiter.reset(key)
+    try:
+        notice = await run_with_reauth(
+            admin_routes.reauth_limiter,
+            request,
+            user,
+            lambda: _run_action(user, action, success),
+            # 超过每小时次数时没走到验证那一步，不能清零
+            is_success=lambda result: result == success,
+        )
+    except ReauthLockedError:
+        notice = UpdateNotice.REAUTH_LOCKED
+    except ReauthFailedError:
+        notice = UpdateNotice.REAUTH_FAILED
     return _back(notice)
 
 
@@ -160,8 +159,8 @@ async def approve_update(
     user: UpdateUser,
     csrf: CsrfField,
     sequence: Annotated[int, Form(ge=1, le=MAX_SEQUENCE)],
-    reauth_code: admin_routes.ReauthPasswordField = "",
-    totp_code: admin_routes.TotpField = "",
+    reauth_code: ReauthPasswordField = "",
+    totp_code: TotpField = "",
 ) -> RedirectResponse:
     """同意安装页面上显示的那一版（二次验证）。"""
     verify_csrf(request, csrf)
@@ -178,8 +177,8 @@ async def change_policy(
     user: UpdateUser,
     csrf: CsrfField,
     policy: Annotated[UpdatePolicy, Form()],
-    reauth_code: admin_routes.ReauthPasswordField = "",
-    totp_code: admin_routes.TotpField = "",
+    reauth_code: ReauthPasswordField = "",
+    totp_code: TotpField = "",
 ) -> RedirectResponse:
     """切换更新方式；改成自动要二次验证。"""
     verify_csrf(request, csrf)

@@ -6,6 +6,7 @@ from typing import Any
 
 from sqlalchemy import and_, case, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import defer
 
 from note_cue.dao.errors import wrap_dao_errors
 from note_cue_hub.consts.node_consts import FAILURE_RESULTS, UpdatePolicy
@@ -62,6 +63,35 @@ async def list_by_states(session: AsyncSession, states: Collection[ReleaseState]
     statement = (
         select(Release)
         .where(Release.state.in_([state.value for state in states]))
+        .order_by(Release.sequence.desc())
+        .execution_options(populate_existing=True)
+    )
+    return list(await session.scalars(statement))
+
+
+@wrap_dao_errors
+async def list_candidates(
+    session: AsyncSession, states: Collection[ReleaseState], *, highest_sequence: int, current_sequence: int
+) -> list[Release]:
+    """处于这些状态、只看序号这台服务器装得上的版本，新的在前；总是读库里的最新内容。
+
+    每次上报都查一遍，所以条件写在语句里，已经最新的服务器一行都不读；条件与 ``recommend.is_eligible`` 相同。
+    不取更新说明，读它会报错。
+
+    Args:
+        session: 数据库会话。
+        states: 版本的状态。
+        highest_sequence: 服务器装过的最高序号。
+        current_sequence: 服务器现在的序号。
+    """
+    statement = (
+        select(Release)
+        .options(defer(Release.notes, raiseload=True))
+        .where(
+            Release.state.in_([state.value for state in states]),
+            Release.sequence > highest_sequence,
+            Release.min_sequence <= current_sequence,
+        )
         .order_by(Release.sequence.desc())
         .execution_options(populate_existing=True)
     )
@@ -154,12 +184,8 @@ async def list_rollout_nodes(session: AsyncSession, sequence: int) -> list[Node]
 
 @wrap_dao_errors
 async def list_offered_nodes(session: AsyncSession, sequence: int) -> list[Node]:
-    """最近一次推荐的就是这个版本、且还有令牌的服务器。"""
-    statement = (
-        select(Node)
-        .where(Node.token_hash.is_not(None), Node.offered_sequence == sequence)
-        .execution_options(populate_existing=True)
-    )
+    """最近一次推荐的就是这个版本的服务器，含已断开的。"""
+    statement = select(Node).where(Node.offered_sequence == sequence).execution_options(populate_existing=True)
     return list(await session.scalars(statement))
 
 

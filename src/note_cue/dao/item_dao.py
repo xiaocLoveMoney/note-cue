@@ -831,18 +831,43 @@ async def map_item_groups(
     return result
 
 
+def _has_source_from_outer_qq() -> ColumnElement[bool]:
+    """外层的事务有来自外层那个 QQ（``UserQq``）的来源。
+
+    从事务出发找来源，而不是把 QQ、消息、事务连接起来：SQLite 没有统计信息时，后一种写法会把该 QQ 的全部消息与
+    全部事务逐对组合，耗时随「消息数 × 事务数」增长。
+    """
+    return (
+        select(ItemSource.item_id)
+        .join(RawMessageQq, RawMessageQq.raw_message_id == ItemSource.raw_message_id)
+        .where(ItemSource.item_id == NoticeItem.id, RawMessageQq.user_qq_id == UserQq.id)
+        .correlate(NoticeItem, UserQq)
+        .exists()
+    )
+
+
 @wrap_dao_errors
 async def count_by_qq(session: AsyncSession, user_id: int, *, statuses: Sequence[str]) -> dict[int, int]:
     """QQ 编号 → 来自它、处于这些状态的事务数，QQ 切换器用；一条都没有的 QQ 不在结果里。
 
     同一条事务来自几个 QQ 就在几处各算一次，加起来可以大于总数。
     """
-    statement = (
-        select(UserQq.seq, func.count(NoticeItem.id.distinct()))
-        .join(RawMessageQq, RawMessageQq.user_qq_id == UserQq.id)
-        .join(ItemSource, ItemSource.raw_message_id == RawMessageQq.raw_message_id)
-        .join(NoticeItem, NoticeItem.id == ItemSource.item_id)
-        .where(_owned(user_id), UserQq.user_id == user_id, NoticeItem.status.in_(statuses))
-        .group_by(UserQq.seq)
+    item_count = (
+        select(func.count())
+        .select_from(NoticeItem)
+        .where(_owned(user_id), NoticeItem.status.in_(statuses), _has_source_from_outer_qq())
+        .correlate(UserQq)
+        .scalar_subquery()
     )
-    return {seq: count for seq, count in await session.execute(statement)}
+    statement = select(UserQq.seq, item_count).where(UserQq.user_id == user_id)
+    return {seq: count for seq, count in await session.execute(statement) if count}
+
+
+@wrap_dao_errors
+async def list_qq_seqs_with_items(session: AsyncSession, user_id: int, seqs: Collection[int]) -> set[int]:
+    """这些 QQ（账号内编号）里，名下有该用户事务（不论状态）的那些。"""
+    if not seqs:
+        return set()
+    has_item = select(NoticeItem.id).where(_owned(user_id), _has_source_from_outer_qq()).correlate(UserQq).exists()
+    statement = select(UserQq.seq).where(UserQq.user_id == user_id, UserQq.seq.in_(sorted(set(seqs))), has_item)
+    return set(await session.scalars(statement))

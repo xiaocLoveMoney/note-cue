@@ -1,7 +1,7 @@
 """灰度与分批推荐的规则：纯函数，不读库。时间一律是毫秒时间戳，由调用方传入。
 
 只有更新方式为 ``auto`` 的服务器参与灰度与分批；``manual`` 的不占名额、不计进度，但上报的失败计入失败数。
-失败按用户去重：参与的人够多时，一个人的几台服务器不能让发布暂停；参与的人不足上限时，全部失败才暂停。
+名额按用户计：同一个人同一时刻最多占一个，不能靠多登记几台占满。失败也按用户去重：参与的人够多时，一个人的几台服务器不能让发布暂停；参与的人不足上限时，全部失败才暂停。
 
 ``last_update_at`` 是服务器自己的时钟。它只用来区分「这次推荐之后的结果」和更早的结果，
 偏差几分钟不影响判断；成功与否看序号，不看时间。
@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 from note_cue.consts.time_consts import MILLIS_PER_HOUR, MILLIS_PER_MINUTE
-from note_cue_hub.consts.node_consts import FAILURE_RESULTS, NODE_STALE_MINUTES, UpdatePolicy, UpdateResult
+from note_cue_hub.consts.node_consts import FAILURE_RESULTS, UpdatePolicy, UpdateResult
 from note_cue_hub.consts.release_consts import (
     OFFER_TIMEOUT_MINUTES,
     ROLLOUT_ABSENT_HOURS,
@@ -22,10 +22,10 @@ from note_cue_hub.consts.release_consts import (
     ReleaseState,
 )
 from note_cue_hub.model.orm import Node, Release
+from note_cue_hub.service.node_state import is_stale
 from note_cue_hub.service.recommend import is_eligible
 
 OFFER_TIMEOUT_MILLIS = OFFER_TIMEOUT_MINUTES * MILLIS_PER_MINUTE
-STALE_MILLIS = NODE_STALE_MINUTES * MILLIS_PER_MINUTE
 ABSENT_MILLIS = ROLLOUT_ABSENT_HOURS * MILLIS_PER_HOUR
 
 
@@ -105,20 +105,38 @@ def needs_slot(node: Node, release: Release) -> bool:
 
     这一轮已经推荐过的一直有效，不重复占；更新失败并已恢复的不会自动重试，只等主人点重试，也不占。
     """
-    return not (_has_standing_offer(node, release) or _is_rolled_back(node, release))
+    return not (_has_standing_offer(node, release) or _is_rolled_back(node, release.sequence))
 
 
 def has_free_slot(node: Node, release: Release, nodes: Sequence[Node], now: int) -> bool:
-    """除它自己以外，「已推荐、还没有结果」的自动更新服务器是否少于上限。
+    """现在能不能让它占一个名额：主人没有别的服务器在等结果，且占着名额的用户数少于上限。
+
+    主人断开或删除了还在等结果的服务器时，名额立即让给别人，但主人自己要等到那次推荐超时。
 
     Args:
         node: 要占名额的服务器。
         release: ``ROLLING`` 的版本。
-        nodes: 已推荐过这个版本的服务器，可以包含更多。
+        nodes: 已推荐过这个版本的服务器，含已断开的与刚删除的，可以包含更多。
         now: 当前时间。
     """
-    others = [other for other in nodes if other.id != node.id]
-    return sum(_is_in_flight(other, release, now) for other in others) < ROLLOUT_CONCURRENCY
+    # 刚删除的服务器的内部 id 可能已经给了新服务器，所以按公开标识比较
+    others = [other for other in nodes if other.public_id != node.public_id]
+    if any(other.user_id == node.user_id and is_awaiting_result(other, release.sequence, now) for other in others):
+        return False
+    return len({other.user_id for other in others if _is_in_flight(other, release, now)}) < ROLLOUT_CONCURRENCY
+
+
+def is_awaiting_result(node: Node, sequence: int, now: int) -> bool:
+    """自动更新、已推荐这个版本、没有结果，也没超时；不看令牌还在不在。
+
+    Args:
+        node: 服务器。
+        sequence: 版本的发布序号。
+        now: 当前时间。
+    """
+    if node.update_policy != UpdatePolicy.AUTO or node.offered_sequence != sequence or node.offered_at is None:
+        return False
+    return not _has_result(node, sequence) and now - node.offered_at < OFFER_TIMEOUT_MILLIS
 
 
 def _plan_canary(release: Release, nodes: Sequence[Node], policy: RolloutPolicy, now: int) -> RolloutPlan:
@@ -143,7 +161,7 @@ def _plan_canary(release: Release, nodes: Sequence[Node], policy: RolloutPolicy,
     observe_until = last_updated_at + policy.canary_hours * MILLIS_PER_HOUR
     if now < observe_until:
         return RolloutPlan(hold=CanaryHold.OBSERVING, observe_until=observe_until, **progress)
-    if not all(node.is_healthy and _is_seen_within(node, STALE_MILLIS, now) for node in canary):
+    if not all(node.is_healthy and not is_stale(node.last_seen_at, now) for node in canary):
         return RolloutPlan(hold=CanaryHold.UNHEALTHY, observe_until=observe_until, **progress)
     return RolloutPlan(ReleaseState.ROLLING, observe_until=observe_until, **progress)
 
@@ -156,7 +174,7 @@ def _plan_rolling(release: Release, nodes: Sequence[Node], now: int) -> RolloutP
         node
         for node in nodes
         if node.update_policy == UpdatePolicy.AUTO
-        and _is_seen_within(node, ABSENT_MILLIS, now)
+        and not _is_absent(node, now)
         and (node.highest_sequence >= release.sequence or is_eligible(node, release))
     ]
     settled = sum(_is_settled(node, release, now) for node in participants)
@@ -185,13 +203,13 @@ def _is_canary(node: Node, release: Release, policy: RolloutPolicy, now: int) ->
     is_owned = policy.initial_owner_id is not None and node.user_id == policy.initial_owner_id
     if not is_owned or node.update_policy != UpdatePolicy.AUTO:
         return False
-    return node.offered_sequence == release.sequence or _is_seen_within(node, STALE_MILLIS, now)
+    return node.offered_sequence == release.sequence or not is_stale(node.last_seen_at, now)
 
 
 def _is_canary_failure(node: Node, release: Release, started_at: int) -> bool:
     """灰度失败：这次灰度里上报了失败，或更新后已恢复成旧版本（含主人在本机回滚）。"""
     is_reverted = node.highest_sequence >= release.sequence > node.sequence
-    return is_reverted or _is_rolled_back(node, release) or _is_failure_since(node, release, started_at)
+    return is_reverted or _is_rolled_back(node, release.sequence) or _is_failure_since(node, release, started_at)
 
 
 def _updated_at(node: Node, release: Release, started_at: int, now: int) -> int:
@@ -201,8 +219,9 @@ def _updated_at(node: Node, release: Release, started_at: int, now: int) -> int:
     return min(max(node.last_update_at, started_at), now)
 
 
-def _is_seen_within(node: Node, span: int, now: int) -> bool:
-    return node.last_seen_at is not None and now - node.last_seen_at <= span
+def _is_absent(node: Node, now: int) -> bool:
+    """久到不用再等它的更新结果；比「很久没有消息」长得多。"""
+    return node.last_seen_at is None or now - node.last_seen_at > ABSENT_MILLIS
 
 
 def _is_failure_since(node: Node, release: Release, since: int) -> bool:
@@ -211,27 +230,23 @@ def _is_failure_since(node: Node, release: Release, since: int) -> bool:
     return is_failure and (node.last_update_at or 0) >= since
 
 
-def _is_rolled_back(node: Node, release: Release) -> bool:
-    return node.last_update_sequence == release.sequence and node.last_update_result == UpdateResult.ROLLED_BACK
+def _is_rolled_back(node: Node, sequence: int) -> bool:
+    return node.last_update_sequence == sequence and node.last_update_result == UpdateResult.ROLLED_BACK
 
 
-def _has_result(node: Node, release: Release) -> bool:
+def _has_result(node: Node, sequence: int) -> bool:
     """对这个版本有没有结果；重新推荐过的，只认这次推荐之后的。"""
-    if node.highest_sequence >= release.sequence or _is_rolled_back(node, release):
+    if node.highest_sequence >= sequence or _is_rolled_back(node, sequence):
         return True
-    if node.last_update_sequence != release.sequence or not node.last_update_result:
+    if node.last_update_sequence != sequence or not node.last_update_result:
         return False
-    offered_at = node.offered_at if node.offered_sequence == release.sequence else None
+    offered_at = node.offered_at if node.offered_sequence == sequence else None
     return offered_at is None or (node.last_update_at or 0) >= offered_at
 
 
 def _is_in_flight(node: Node, release: Release, now: int) -> bool:
-    """占着名额：自动更新、已推荐、没有结果，也没超时。"""
-    if node.token_hash is None or node.update_policy != UpdatePolicy.AUTO:
-        return False
-    if node.offered_sequence != release.sequence or node.offered_at is None or _has_result(node, release):
-        return False
-    return now - node.offered_at < OFFER_TIMEOUT_MILLIS
+    """占着名额：还有令牌，正在等它的结果。"""
+    return node.token_hash is not None and is_awaiting_result(node, release.sequence, now)
 
 
 def _has_standing_offer(node: Node, release: Release) -> bool:
@@ -243,6 +258,6 @@ def _has_standing_offer(node: Node, release: Release) -> bool:
 
 def _is_settled(node: Node, release: Release, now: int) -> bool:
     """不用再等它：有了结果，或这一轮推荐给它之后超时。"""
-    if _has_result(node, release):
+    if _has_result(node, release.sequence):
         return True
     return _has_standing_offer(node, release) and not _is_in_flight(node, release, now)

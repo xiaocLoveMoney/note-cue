@@ -5,7 +5,7 @@ from datetime import datetime
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from note_cue.clock import from_local
 from note_cue.consts.item_consts import MAX_ACTION_LENGTH, MAX_LOCATION_LENGTH, MAX_TITLE_LENGTH
@@ -60,6 +60,14 @@ class CorrectionForm(BaseModel):
     @classmethod
     def _strip(cls, value: str) -> str:
         return value.strip()
+
+    @field_validator("title")
+    @classmethod
+    def _check_title(cls, value: str) -> str:
+        # 长度下限在去空白之前检查，只有空格的标题会漏过去
+        if not value:
+            raise ValueError("blank title")
+        return value
 
     @field_validator("start_time", "deadline")
     @classmethod
@@ -130,6 +138,23 @@ class LlmSettingsForm(BaseModel):
             daily_budget_usd=self.daily_budget_usd,
             api_key=SecretUpdate(self.api_key, self.should_clear_api_key),
         )
+
+
+KEY_FORMAT_MESSAGE = "不能有空格、换行或中文，请重新复制一次"
+SMTP_FIELD_MESSAGES: dict[str, tuple[str, str]] = {
+    "host": ("smtp_host", "只填服务器名，不要带 http:// 或端口，例如 smtp.example.com"),
+    "port": ("smtp_port", "请填 1 到 65535 之间的数字，常用 465 或 587"),
+    "security": ("smtp_security", "请从列表里选一种"),
+    "user": ("smtp_user", "不能有空格或中文，一般就是发件邮箱"),
+    "password": ("smtp_password", KEY_FORMAT_MESSAGE),
+}
+"""``SmtpSettingsForm`` 校验不通过的字段 →（页面上的输入框名, 写在那一栏旁边的说明）；个人与系统 SMTP 共用。"""
+
+
+def invalid_fields(exc: ValidationError, messages: dict[str, tuple[str, str]]) -> dict[str, str]:
+    """把校验结果翻成（输入框名 → 说明）；只取字段名，不带提交的原值，里面可能有密钥。"""
+    names = [str(item["loc"][0]) for item in exc.errors(include_input=False, include_context=False) if item["loc"]]
+    return dict(messages[name] for name in names if name in messages)
 
 
 class SmtpSettingsForm(BaseModel):

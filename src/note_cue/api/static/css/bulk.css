@@ -1,25 +1,4 @@
-/* 列表页的批量处理部件（lists/_bulk.html）：结果提示、操作栏、行首复选框。聚焦与分诊两种板式共用。 */
-
-/* ---------------- 结果提示 ---------------- */
-.bulk-notice {
-  display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-gap);
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid color-mix(in oklab, var(--primary) 30%, var(--border)); border-radius: var(--radius-lg);
-  background: var(--primary-softer); color: var(--foreground); font-size: var(--text-sm);
-}
-.bulk-notice[data-tone="warning"] {
-  border-color: color-mix(in oklab, var(--warning) 45%, var(--border));
-  background: color-mix(in oklab, var(--warning) 12%, var(--background));
-}
-.bulk-notice p { margin: 0; }
-.bulk-undo-form { display: flex; }
-.bulk-undo {
-  padding: 0 var(--space-1); border: 0; background: transparent;
-  color: var(--primary); font: inherit; font-weight: var(--font-weight-semibold); cursor: pointer;
-  text-decoration: underline; text-underline-offset: 2px;
-}
-.bulk-undo:hover { color: color-mix(in oklab, var(--primary) 80%, var(--foreground)); }
-.bulk-undo:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: var(--radius-sm); }
+/* 列表页的批量处理部件（lists/_bulk.html）：操作栏、快捷键表、行首复选框。结果提示固定在页面底部，样式在 css/front.css。聚焦与分诊两种板式共用。 */
 
 /* ---------------- 操作栏 ---------------- */
 .bulk-bar {
@@ -56,21 +35,36 @@
   background: var(--muted); color: var(--foreground); text-align: center;
 }
 .bulk-banner a { color: var(--primary); font-weight: var(--font-weight-medium); }
-.bulk-keys { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); margin: 0; color: var(--muted-foreground); font-size: var(--text-xs); }
-.bulk-keys .kbd + .kbd { margin-left: -2px; }
-.bulk-keys .kbd:not(:first-child) { margin-left: var(--space-1-5); }
+.bulk-help { position: relative; margin-left: auto; }
+.bulk-help > summary { list-style: none; cursor: pointer; color: var(--muted-foreground); }
+.bulk-help > summary::-webkit-details-marker { display: none; }
+.bulk-keys {
+  position: absolute; z-index: 20; top: calc(100% + var(--space-1)); right: 0;
+  display: grid; gap: var(--space-2); width: max-content; max-width: 22rem; padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border); border-radius: var(--radius-md);
+  background: var(--popover); color: var(--popover-foreground); box-shadow: var(--shadow-md); font-size: var(--text-sm);
+}
+.bulk-keys > div { display: grid; grid-template-columns: 7.5rem minmax(0, 1fr); align-items: center; gap: var(--space-3); }
+.bulk-keys dt { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; color: var(--muted-foreground); font-size: var(--text-xs); }
+/* 触屏没有键盘可按 */
+@media (hover: none) { .bulk-help { display: none; } }
+
+/* 勾了东西时操作栏贴在顶部，滚到哪都够得着 */
+.bulk-slot:has(.bulk-bar[data-has-selection]) {
+  position: sticky; top: 0; z-index: 10; margin: 0 calc(var(--space-2) * -1); padding: var(--space-1) var(--space-2);
+  background: var(--background); border-bottom: 1px solid var(--border);
+}
 
 /* ---------------- 聚焦板式：行首复选框 ---------------- */
-.agenda-row-bulk { grid-template-columns: auto auto minmax(0, 1fr) auto; }
-.agenda-row-bulk.agenda-row-plain { grid-template-columns: auto minmax(0, 1fr) auto; }
-.row-select { display: flex; align-items: center; }
+.agenda-row-bulk { grid-template-columns: auto minmax(0, 1fr) auto; }
+/* 勾选框本身很小，把能点中的范围撑大 */
+.row-select { position: relative; z-index: 1; display: flex; align-items: center; }
+.row-select .bulk-check::before { content: ""; position: absolute; inset: -0.75rem -0.5rem; }
 /* 窄屏：胶囊与操作换到标题下面一行，否则标题只剩几个字宽。写在上面两条之后才盖得过 */
 @media (max-width: 640px) {
-  .agenda-row-bulk { grid-template-columns: auto auto minmax(0, 1fr); }
-  .agenda-row-bulk.agenda-row-plain { grid-template-columns: auto minmax(0, 1fr); }
+  .agenda-row-bulk { grid-template-columns: auto minmax(0, 1fr); }
 }
 .agenda-row:has(.bulk-check:checked) { background: var(--primary-softer); }
-.focus-main > .bulk-bar, .focus-main > .bulk-notice { margin-bottom: var(--space-1); }
 
 /* ---------------- 分诊板式：复选框压在行首的留白里 ---------------- */
 .triage-item { position: relative; }
@@ -79,8 +73,7 @@
 }
 .triage-item > .triage-row { padding-left: calc(var(--triage-gutter) + 1rem + var(--space-gap)); }
 .triage-item:has(.bulk-check:checked) > .triage-row { background: var(--primary-softer); }
-.triage-list > .bulk-bar { padding: var(--space-2) var(--triage-gutter); border-bottom: 1px solid var(--border); }
-.triage-list > .bulk-notice { margin: var(--space-2) var(--triage-gutter) 0; }
+.triage-list > .bulk-slot > .bulk-bar { padding: var(--space-2) var(--triage-gutter); border-bottom: 1px solid var(--border); }
 
 @media (prefers-reduced-motion: reduce) {
   .bulk-select-menu a { transition: none; }

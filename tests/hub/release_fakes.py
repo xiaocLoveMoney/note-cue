@@ -4,7 +4,7 @@ import secrets
 from typing import Any
 
 from note_cue.consts.time_consts import MILLIS_PER_HOUR, MILLIS_PER_MINUTE
-from note_cue_hub.consts.node_consts import UpdatePolicy, UpdateResult
+from note_cue_hub.consts.node_consts import NODE_PUBLIC_ID_LENGTH, UpdatePolicy, UpdateResult
 from note_cue_hub.consts.release_consts import SHA256_HEX_LENGTH, ReleaseState
 from note_cue_hub.model.orm import Node, Release
 
@@ -47,8 +47,8 @@ def node_values(sequence: int, *, auto: bool = True, **values: Any) -> dict[str,
 
 def memory_node(node_id: int, sequence: int, *, user_id: int = OWNER_ID, auto: bool = True, **values: Any) -> Node:
     """不进数据库的服务器。"""
-    token = secrets.token_hex()
-    return Node(id=node_id, user_id=user_id, **{"token_hash": token, **node_values(sequence, auto=auto, **values)})
+    defaults = {"public_id": f"{node_id:0{NODE_PUBLIC_ID_LENGTH}x}", "token_hash": secrets.token_hex()}
+    return Node(id=node_id, user_id=user_id, **{**defaults, **node_values(sequence, auto=auto, **values)})
 
 
 def reported(sequence: int, result: UpdateResult, at: int) -> dict[str, Any]:

@@ -31,6 +31,32 @@ class MissingConfigError(Exception):
     """缺少必需配置。"""
 
 
+def normalize_url(text: str, *, schemes: frozenset[str], max_length: int, hint: str) -> str:
+    """校验配置里的网址并去掉末尾斜杠：协议在允许的范围内、有主机，不带账号口令、查询串与片段。
+
+    Args:
+        text: 已去掉首尾空白的网址。
+        schemes: 允许的协议，小写。
+        max_length: 最大长度。
+        hint: 不合规时的错误信息，说明应有的写法。
+
+    Raises:
+        ValueError: 网址不合规。
+    """
+    if len(text) > max_length:
+        raise ValueError(hint)
+    try:
+        parts = urlsplit(text)
+        _ = parts.port  # 端口非数字或越界时在这里抛 ValueError
+    except ValueError as e:
+        raise ValueError(hint) from e
+    has_userinfo = parts.username is not None or parts.password is not None
+    has_extra = "?" in text or "#" in text
+    if parts.scheme not in schemes or not parts.hostname or has_userinfo or has_extra:
+        raise ValueError(hint)
+    return text.rstrip(URL_PATH_SEPARATOR)
+
+
 class WebSettings(BaseSettings):
     """Web 应用的公共配置。密钥类字段一律为 ``SecretStr``，打印配置对象时不会泄露。
 
@@ -84,18 +110,7 @@ class WebSettings(BaseSettings):
         if not text:
             return ""
         hint = f"{PUBLIC_BASE_URL_ENV_VAR} 需形如 https://note.example.com（http/https、带主机、不带查询串）"
-        if len(text) > MAX_PUBLIC_BASE_URL_LENGTH:
-            raise ValueError(hint)
-        try:
-            parts = urlsplit(text)
-            _ = parts.port  # 端口非数字或越界时在这里抛 ValueError
-        except ValueError as e:
-            raise ValueError(hint) from e
-        has_userinfo = parts.username is not None or parts.password is not None
-        is_invalid = parts.scheme.lower() not in PUBLIC_BASE_URL_SCHEMES or not parts.hostname
-        if is_invalid or has_userinfo or parts.query or parts.fragment or text.endswith("?") or text.endswith("#"):
-            raise ValueError(hint)
-        return text.rstrip(URL_PATH_SEPARATOR)
+        return normalize_url(text, schemes=PUBLIC_BASE_URL_SCHEMES, max_length=MAX_PUBLIC_BASE_URL_LENGTH, hint=hint)
 
     @field_validator("client_ip_header")
     @classmethod

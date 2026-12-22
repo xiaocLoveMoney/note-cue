@@ -83,10 +83,10 @@ class Pipeline:
         now = now_millis()
         async with self._session_factory() as session:
             messages = await raw_message_dao.list_pending(session, user_id, now, PIPELINE_BATCH_SIZE)
+            if not messages:
+                return stats
             groups = await group_dao.list_groups(session, user_id)
             reply_texts = await self._load_reply_texts(session, user_id, messages)
-        if not messages:
-            return stats
         notes = {group.group_id: group.note for group in groups}
         candidates = await self._ready_candidates(
             user_id, aggregate(messages, self._window_millis, notes, reply_texts), now
@@ -189,13 +189,13 @@ class Pipeline:
 
     @staticmethod
     async def _load_reply_texts(session: AsyncSession, user_id: int, messages: list[RawMessage]) -> dict[str, str]:
-        texts: dict[str, str] = {}
+        """被回复的消息 id → 正文，查不到的为空串；几个群回复了同一个 id 时，取这批消息里先出现的那个群的。"""
+        group_ids: dict[str, int] = {}
         for message in messages:
-            reply_id = message.reply_to_message_id
-            if reply_id and reply_id not in texts:
-                replied = await raw_message_dao.get_by_message_id(session, user_id, message.group_id, reply_id)
-                texts[reply_id] = replied.plain_text if replied else ""
-        return texts
+            if message.reply_to_message_id:
+                group_ids.setdefault(message.reply_to_message_id, message.group_id)
+        texts = await raw_message_dao.map_plain_texts(session, user_id, group_ids.values(), group_ids.keys())
+        return {reply_id: texts.get((group_id, reply_id), "") for reply_id, group_id in group_ids.items()}
 
     @staticmethod
     def _count(stats: PipelineStats, change: UpsertChange) -> None:

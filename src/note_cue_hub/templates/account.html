@@ -3,6 +3,7 @@
    totp_setup（{seed, uri}，未开 TOTP 时）、recovery_codes（刚开启时一次性展示）。 #}
 {% extends "base.html" %}
 {% from "_icons.html" import icon %}
+{% import "_ui.html" as hub with context %}
 {% from "_macros.html" import csrf_field with context %}
 {% block title %}账号 · note-cue 管理后台{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/settings.css"><link rel="stylesheet" href="/static/css/auth.css">{% endblock %}
@@ -17,11 +18,20 @@
   'already_verified': ('success', '邮箱已经验证过了', ''),
   'verify_limited': ('warning', '操作太频繁', '请一小时后再试。'),
 } %}
+{# 错误按里面提到的栏目放到对应输入框下面；对不上的（频控等）放在最上面。 #}
+{% set error_field = '' if not error
+  else 'current' if '当前口令不正确' in error
+  else 'email' if '邮箱' in error
+  else 'code' if '验证码' in error or '绑定信息' in error
+  else 'password_confirm' if '两次' in error
+  else 'password' if error.startswith('口令') and tab == 'password'
+  else '' %}
+{% set errors = {error_field: error} if error_field else {} %}
 {% block content %}
 <header class="page-header settings-header">
   <div class="page-heading">
     <h1 class="settings-title">账号</h1>
-    <p class="page-subtitle account-meta">{{ account.username }} · {{ account.role | label }}</p>
+    <p class="page-subtitle account-meta" {% if error %}data-page-url="{{ dict(tab_links)[tab] }}"{% endif %}>{{ account.username }} · {{ account.role | label }}</p>
   </div>
 </header>
 <nav class="settings-tabs" aria-label="账号分类">
@@ -32,15 +42,17 @@
   {{ icon('shield') }}
   <div class="pk-alert-title">请先修改口令</div>
   <div class="pk-alert-description">这是首次登录或口令被重置过，修改口令后才能使用其他功能。</div>
+  {% if tab != 'password' %}<a class="pk-btn hub-alert-action" data-size="sm" href="/account/password">去修改口令</a>{% endif %}
 </div>
 {% elif is_totp_required and not is_totp_enabled %}
 <div class="pk-alert" data-variant="warning" role="alert">
   {{ icon('shield') }}
   <div class="pk-alert-title">请先开启二步验证</div>
   <div class="pk-alert-description">管理角色必须开启二步验证，开启后才能使用其他功能。</div>
+  {% if tab != 'totp' %}<a class="pk-btn hub-alert-action" data-size="sm" href="/account/totp">下一步：开启二步验证</a>{% endif %}
 </div>
 {% endif %}
-{% if error %}
+{% if error and not error_field %}
 <div class="pk-alert" data-variant="destructive" role="alert">
   {{ icon('alert') }}
   <div class="pk-alert-title">{{ error }}</div>
@@ -60,7 +72,7 @@
     <h2 class="settings-group-title">资料</h2>
     <p class="settings-group-hint">用户名注册后不能修改。改邮箱需要输入当前口令，改后要重新验证。</p>
   </header>
-  <form method="post" action="/account/profile" class="settings-form" id="profile-form">
+  <form method="post" action="/account/profile" class="settings-form" id="profile-form" data-keep {% if error %}data-failed{% endif %}>
     {{ csrf_field() }}
     <div class="setting-row">
       <div class="setting-label"><span>用户名</span></div>
@@ -68,7 +80,7 @@
     </div>
     <div class="setting-row">
       <div class="setting-label"><label for="nickname">昵称</label></div>
-      <div class="setting-control"><input class="pk-input" id="nickname" name="nickname" value="{{ account.nickname }}" maxlength="{{ form_limits.nickname }}" autocomplete="nickname"></div>
+      <div class="setting-control"><input class="pk-input" id="nickname" name="nickname" value="{{ account.nickname }}" data-keep-value maxlength="{{ form_limits.nickname }}" autocomplete="nickname"></div>
     </div>
     <div class="setting-row">
       <div class="setting-label">
@@ -76,11 +88,11 @@
         <span class="pk-badge" data-variant="{{ 'success' if account.is_email_verified else 'warning' }}">{{ '已验证' if account.is_email_verified else '未验证' }}</span>
         {% if not account.is_email_verified and not is_mail_available %}<span class="form-hint">站点还没有配置发信服务，暂时发不了验证邮件；不影响登录和使用，配好后再来这里重发。</span>{% endif %}
       </div>
-      <div class="setting-control"><input class="pk-input" id="email" type="email" name="email" value="{{ account.email }}" required maxlength="{{ form_limits.email }}" autocomplete="email"></div>
+      <div class="setting-control"><input class="pk-input" id="email" type="email" name="email" value="{{ account.email }}" data-keep-value required maxlength="{{ form_limits.email }}" autocomplete="email" {{ hub.field_attrs(errors, 'email') }}>{{ hub.field_error(errors, 'email') }}</div>
     </div>
     <div class="setting-row">
       <div class="setting-label"><label for="profile_current">当前口令</label><span class="form-hint">只在修改邮箱时需要</span></div>
-      <div class="setting-control"><input class="pk-input" id="profile_current" type="password" name="current_password" maxlength="{{ form_limits.password }}" autocomplete="current-password"></div>
+      <div class="setting-control"><input class="pk-input" id="profile_current" type="password" name="current_password" maxlength="{{ form_limits.password }}" autocomplete="current-password" {{ hub.field_attrs(errors, 'current') }}>{{ hub.field_error(errors, 'current') }}</div>
     </div>
   </form>
   <div class="settings-actions">
@@ -102,15 +114,15 @@
     {{ csrf_field() }}
     <div class="setting-row">
       <div class="setting-label"><label for="current_password">当前口令</label></div>
-      <div class="setting-control"><input class="pk-input" id="current_password" type="password" name="current_password" required maxlength="{{ form_limits.password }}" autocomplete="current-password"></div>
+      <div class="setting-control"><input class="pk-input" id="current_password" type="password" name="current_password" required maxlength="{{ form_limits.password }}" autocomplete="current-password" {{ hub.field_attrs(errors, 'current') }}>{{ hub.field_error(errors, 'current') }}</div>
     </div>
     <div class="setting-row">
       <div class="setting-label"><label for="password">新口令</label><span class="form-hint">至少 10 位</span></div>
-      <div class="setting-control"><input class="pk-input" id="password" type="password" name="password" required maxlength="{{ form_limits.password }}" autocomplete="new-password"></div>
+      <div class="setting-control"><input class="pk-input" id="password" type="password" name="password" required maxlength="{{ form_limits.password }}" autocomplete="new-password" {{ hub.field_attrs(errors, 'password') }}>{{ hub.field_error(errors, 'password') }}</div>
     </div>
     <div class="setting-row">
       <div class="setting-label"><label for="password_confirm">再输一次</label></div>
-      <div class="setting-control"><input class="pk-input" id="password_confirm" type="password" name="password_confirm" required maxlength="{{ form_limits.password }}" autocomplete="new-password"></div>
+      <div class="setting-control"><input class="pk-input" id="password_confirm" type="password" name="password_confirm" required maxlength="{{ form_limits.password }}" autocomplete="new-password" {{ hub.field_attrs(errors, 'password_confirm') }}>{{ hub.field_error(errors, 'password_confirm') }}</div>
     </div>
   </form>
   <div class="settings-actions"><button type="submit" class="pk-btn" form="password-form">修改口令</button></div>
@@ -120,18 +132,22 @@
 {% if tab == 'totp' %}
 <section class="settings-group">
   <header class="settings-group-head">
-    <h2 class="settings-group-title">二步验证（TOTP）</h2>
+    <h2 class="settings-group-title">二步验证</h2>
     <p class="settings-group-hint">登录时除口令外，还要输入认证器 App（如 Google Authenticator、Microsoft Authenticator、1Password）上的 6 位验证码。</p>
   </header>
   {% if recovery_codes %}
   <div class="pk-alert" data-variant="success" role="status">
     {{ icon('check') }}
     <div class="pk-alert-title">二步验证已开启</div>
-    <div class="pk-alert-description">下面是 {{ recovery_codes | length }} 个恢复码，每个只能用一次，手机丢失时用它登录。现在就抄下或存进口令管理器——离开本页后不会再显示。</div>
+    <div class="pk-alert-description">下面是 {{ recovery_codes | length }} 个恢复码，每个只能用一次，手机丢失时用它登录。现在就抄下或存进口令管理器，离开本页后不会再显示。</div>
   </div>
-  <ul class="recovery-codes" aria-label="恢复码">
+  <ul class="recovery-codes" id="recovery-codes" aria-label="恢复码">
     {% for code in recovery_codes %}<li>{{ code }}</li>{% endfor %}
   </ul>
+  <div class="settings-actions" data-page-url="/account/totp">
+    <a class="pk-btn" href="/">我已经存好了，继续 {{ icon('arrow-right') }}</a>
+    {{ hub.copy_button('recovery-codes', '全部恢复码', '复制全部') }}
+  </div>
   {% elif is_totp_enabled %}
   <div class="setting-row">
     <div class="setting-label"><span>状态</span></div>
@@ -142,7 +158,8 @@
     <div class="setting-row">
       <div class="setting-label"><label for="totp_disable_current">当前口令</label></div>
       <div class="setting-control">
-        <input class="pk-input" id="totp_disable_current" type="password" name="current_password" required maxlength="{{ form_limits.password }}" autocomplete="current-password">
+        <input class="pk-input" id="totp_disable_current" type="password" name="current_password" required maxlength="{{ form_limits.password }}" autocomplete="current-password" {{ hub.field_attrs(errors, 'current') }}>
+        {{ hub.field_error(errors, 'current') }}
         {% if is_totp_required %}<p class="form-hint">管理角色关闭后需要立即重新绑定，可用于更换手机。</p>{% endif %}
       </div>
     </div>
@@ -155,13 +172,13 @@
       <div class="setting-label"><span>1. 添加到认证器</span></div>
       <div class="setting-control">
         <p class="form-hint">在认证器 App 里选择「手动输入密钥」，账号填 {{ account.username }}，密钥填下面这串；在手机上打开本页时也可以直接点链接添加。</p>
-        <code class="totp-seed">{{ totp_setup.seed }}</code>
-        <a class="totp-uri" href="{{ totp_setup.uri }}">在认证器中打开</a>
+        <div class="hub-secret"><span id="totp-seed"><code class="totp-seed">{{ totp_setup.seed }}</code></span>{{ hub.copy_button('totp-seed', '密钥') }}</div>
+        <a class="totp-uri" href="{{ totp_setup.uri }}">在认证器中打开（手机上用）</a>
       </div>
     </div>
     <div class="setting-row">
       <div class="setting-label"><label for="code">2. 输入验证码</label></div>
-      <div class="setting-control"><input class="pk-input numeric setting-narrow" id="code" name="code" required maxlength="{{ form_limits.totp_code }}" autocomplete="one-time-code" inputmode="numeric"></div>
+      <div class="setting-control"><input class="pk-input numeric setting-narrow" id="code" name="code" required maxlength="{{ form_limits.totp_code }}" autocomplete="one-time-code" inputmode="numeric" {{ hub.field_attrs(errors, 'code') }}>{{ hub.field_error(errors, 'code') }}<p class="form-hint">App 里显示的 6 位数字，每 30 秒换一次。</p></div>
     </div>
   </form>
   <div class="settings-actions"><button type="submit" class="pk-btn" form="totp-enable-form">{{ icon('shield') }} 开启二步验证</button></div>
@@ -175,7 +192,7 @@
     <h2 class="settings-group-title">导出数据</h2>
     <p class="settings-group-hint">下载一个 JSON 文件，包含你的账号资料与服务器清单；不含任何密钥。</p>
   </header>
-  <form method="post" action="/account/export" class="settings-actions">
+  <form method="post" action="/account/export" class="settings-actions" data-download data-busy-text="正在准备下载…">
     {{ csrf_field() }}
     <button type="submit" class="pk-btn" data-variant="outline">{{ icon('archive') }} 导出我的数据</button>
   </form>
@@ -188,20 +205,23 @@
   {% if current_user.is_owner %}
   <p class="settings-prose">所有者账号不能注销；如需交接，请先在「用户」里把所有者转让给他人。</p>
   {% else %}
+  <details class="disclosure" {% if error_field in ('current', 'code') %}open{% endif %}>
+  <summary>我要注销账号</summary>
   <form method="post" action="/account/delete" class="settings-form" id="delete-form">
     {{ csrf_field() }}
     <div class="setting-row">
       <div class="setting-label"><label for="delete_current">当前口令</label></div>
-      <div class="setting-control"><input class="pk-input" id="delete_current" type="password" name="current_password" required maxlength="{{ form_limits.password }}" autocomplete="current-password"></div>
+      <div class="setting-control"><input class="pk-input" id="delete_current" type="password" name="current_password" required maxlength="{{ form_limits.password }}" autocomplete="current-password" {{ hub.field_attrs(errors, 'current') }}>{{ hub.field_error(errors, 'current') }}</div>
     </div>
     {% if is_totp_enabled %}
     <div class="setting-row">
       <div class="setting-label"><label for="delete_code">验证码</label></div>
-      <div class="setting-control"><input class="pk-input numeric setting-narrow" id="delete_code" name="code" required maxlength="{{ form_limits.totp_code }}" autocomplete="one-time-code"></div>
+      <div class="setting-control"><input class="pk-input numeric setting-narrow" id="delete_code" name="code" required maxlength="{{ form_limits.totp_code }}" autocomplete="one-time-code" {{ hub.field_attrs(errors, 'code') }}>{{ hub.field_error(errors, 'code') }}</div>
     </div>
     {% endif %}
   </form>
   <div class="settings-actions"><button type="submit" class="pk-btn" data-variant="destructive" form="delete-form">永久注销账号</button></div>
+  </details>
   {% endif %}
 </section>
 {% endif %}

@@ -7,6 +7,7 @@
   gap: calc(var(--space-section) * 2); align-items: start; justify-content: center;
 }
 .focus-layout-single { grid-template-columns: minmax(0, 760px); }
+.focus-list { display: grid; gap: var(--space-section); min-width: 0; }
 .focus-main { display: grid; gap: var(--space-section); min-width: 0; align-content: start; }
 
 /* ---------------- 页头 ---------------- */
@@ -55,9 +56,9 @@
   border: 1.5px solid var(--border); border-radius: var(--radius-full);
 }
 
-/* 一行：勾选框 | 标题与说明 | 胶囊与操作 */
+/* 一行：勾选框 | 标题与说明 | 胶囊（悬停时换成操作按钮）。整行都能点开详情：标题链接的热区铺满整行，按钮浮在上面 */
 .agenda-row {
-  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--space-gap);
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--space-gap);
   position: relative; min-height: var(--row-min-height);
   margin: 0 calc(var(--space-2) * -1); padding: calc(var(--space-row) + var(--space-1)) var(--space-2);
   border-radius: var(--radius-lg); transition: background var(--duration-fast) ease;
@@ -70,55 +71,56 @@
 .agenda-row:hover::before, .agenda-row:hover + .agenda-row::before,
 .agenda-row:focus-within::before, .agenda-row:focus-within + .agenda-row::before { opacity: 0; }
 .agenda-row:hover, .agenda-row:focus-within { background: var(--primary-softer); }
-.agenda-row-plain { grid-template-columns: minmax(0, 1fr) auto; }
+/* 组里的行都收起来了，标题也不留 */
+.agenda-section:has(.agenda-row):not(:has(.agenda-row:not([hidden]))) { display: none; }
 
-.check-form { display: flex; }
-.check {
-  display: inline-grid; place-items: center; width: 1.375rem; height: 1.375rem; padding: 0;
-  border: 1.5px solid color-mix(in oklab, var(--muted-foreground) 55%, transparent); border-radius: var(--radius-full);
-  background: transparent; color: transparent; cursor: pointer; outline: none;
-  transition: border-color var(--duration-fast) ease, color var(--duration-fast) ease, background var(--duration-fast) ease;
+.row-confirmed {
+  display: inline-grid; place-items: center; flex-shrink: 0; width: 1.125rem; height: 1.125rem;
+  border-radius: var(--radius-full); background: var(--primary); color: var(--primary-foreground);
 }
-.check .icon { width: 0.875rem; height: 0.875rem; stroke-width: 3; }
-button.check:hover { border-color: var(--primary); color: var(--primary); }
-button.check:focus-visible { border-color: var(--ring); box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 50%, transparent); color: var(--primary); }
-.check[data-state="checked"] { border-color: var(--primary); background: var(--primary); color: var(--primary-foreground); cursor: default; }
+.row-confirmed .icon { width: 0.75rem; height: 0.75rem; stroke-width: 3; }
 
 .row-main { display: grid; gap: 2px; min-width: 0; }
+.row-heading { display: flex; align-items: baseline; gap: var(--space-2); min-width: 0; }
+.row-heading .row-confirmed { align-self: center; }
 .row-title {
   overflow: hidden; color: var(--foreground); font-size: var(--text-base); font-weight: var(--font-weight-semibold);
   text-decoration: none; text-overflow: ellipsis; white-space: nowrap; outline: none;
 }
+.row-title::after { content: ""; position: absolute; inset: 0; border-radius: var(--radius-lg); }
 .row-title:hover { color: var(--primary); }
-.row-title:focus-visible { border-radius: var(--radius-sm); box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 50%, transparent); }
+.row-title:focus-visible::after { box-shadow: inset 0 0 0 2px var(--ring); }
 .agenda-row[data-status="confirmed"] .row-title { color: var(--muted-foreground); }
 .agenda-row[data-status="confirmed"] .row-title:hover { color: var(--primary); }
 .row-meta { display: flex; flex-wrap: wrap; color: var(--muted-foreground); font-size: var(--text-sm); }
 .row-meta span + span::before { content: "·"; padding: 0 var(--space-1-5); }
 
-.row-side { display: flex; align-items: center; justify-content: flex-end; }
+/* 胶囊与按钮叠在同一格：悬停或键盘聚焦时按钮盖上去，行的宽度和别的文字都不动；触屏两样都显示 */
+.row-side { display: grid; align-items: center; justify-items: end; }
+.row-side > * { grid-area: 1 / 1; }
 .row-tags { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-2); }
-
-/* 行尾「确认 | 忽略」：悬停或键盘聚焦时展开；触屏一直显示。
-   收起时只把宽度压成 0（不用 display/visibility），按钮仍在 Tab 顺序里，聚焦即展开 */
-.row-actions {
-  display: flex; align-items: center; max-width: 0; overflow: hidden; opacity: 0;
-  transition: max-width var(--duration-base) ease, opacity var(--duration-fast) ease, margin var(--duration-base) ease;
+.row-actions { position: relative; z-index: 1; display: flex; align-items: center; }
+/* 悬停提示要能出来，所以胶囊也浮在整行热区上面 */
+.row-tags [title] { position: relative; z-index: 1; }
+@media (hover: hover) {
+  .row-actions { opacity: 0; pointer-events: none; }
+  .agenda-row:hover .row-actions, .agenda-row:focus-within .row-actions { opacity: 1; pointer-events: auto; }
+  .agenda-row:hover .row-tags:has(+ .row-actions form), .agenda-row:focus-within .row-tags:has(+ .row-actions form) { opacity: 0; pointer-events: none; }
 }
-.agenda-row:hover .row-actions, .agenda-row:focus-within .row-actions { max-width: 10rem; margin-left: var(--space-gap); opacity: 1; }
+@media (hover: none) {
+  .row-side { display: flex; flex-wrap: wrap; gap: var(--space-gap); }
+}
+.agenda-row[data-acted] .row-actions { display: none; }
 .row-action-form { display: flex; }
 .row-action-form + .row-action-form::before { content: ""; align-self: center; width: 1px; height: 0.875rem; background: var(--border); }
 .row-action {
-  padding: var(--space-1) var(--space-2); border: 0; border-radius: var(--radius-sm);
-  background: transparent; color: var(--muted-foreground); font: inherit; font-size: var(--text-sm); white-space: nowrap;
+  min-height: 2rem; padding: var(--space-1) var(--space-3); border: 0; border-radius: var(--radius-sm);
+  background: transparent; color: var(--foreground); font: inherit; font-size: var(--text-sm); white-space: nowrap;
   cursor: pointer; outline: none;
 }
 .row-action[data-verdict="relevant"] { color: var(--primary); font-weight: var(--font-weight-medium); }
 .row-action:hover { background: var(--accent); color: var(--foreground); }
 .row-action:focus-visible { box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 50%, transparent); }
-@media (hover: none) {
-  .row-actions { max-width: none; margin-left: var(--space-gap); opacity: 1; }
-}
 
 /* ---------------- 右栏 ---------------- */
 .rail { position: sticky; top: var(--content-padding); display: grid; gap: var(--space-section); }
@@ -191,14 +193,14 @@ button.check:focus-visible { border-color: var(--ring); box-shadow: 0 0 0 3px co
   .focus-title { font-size: var(--text-3xl); }
   .week-strip { gap: var(--space-1); } /* 390px 宽放七个胶囊，各档都只能留最小间隙 */
   .week-day { border-radius: var(--radius-lg); }
-  .agenda-row { grid-template-columns: auto minmax(0, 1fr); align-items: start; }
-  .agenda-row-plain { grid-template-columns: minmax(0, 1fr); }
-  .row-check { padding-top: 2px; }
+  .agenda-row { grid-template-columns: minmax(0, 1fr); align-items: start; }
   .row-title { white-space: normal; }
-  .row-side { grid-column: -2 / -1; flex-wrap: wrap; justify-content: space-between; gap: var(--space-gap); }
-  .row-actions { margin-left: 0; }
+  .row-side { grid-column: -2 / -1; display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--space-gap); }
+  .row-actions { margin-left: auto; opacity: 1 !important; pointer-events: auto !important; }
+  .row-action { min-height: 2.5rem; }
+  .row-tags { opacity: 1 !important; }
   .row-tags { justify-content: flex-start; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .week-day, .agenda-row, .check, .row-actions { transition: none; }
+  .week-day, .agenda-row { transition: none; }
 }

@@ -7,12 +7,11 @@ import pytest
 from note_cue.consts.time_consts import MILLIS_PER_MINUTE, MILLIS_PER_SECOND
 from note_cue_hub.consts.node_consts import INSTALL_TOKEN_TTL_MINUTES, NODE_STALE_MINUTES, WIZARD_SLOW_MINUTES
 from note_cue_hub.model.orm import Node, NodeInstallToken
+from note_cue_hub.service.node_state import NodeStatus, is_stale, node_status
 from note_cue_hub.service.wizard import (
-    NodeStatus,
     WizardState,
     WizardStatus,
     WizardStep,
-    node_status,
     resolve_step,
     wizard_step,
 )
@@ -128,3 +127,15 @@ def test_skipping_is_brought_back_except_regenerating() -> None:
 )
 def test_node_status(values: dict[str, Any], expected: NodeStatus) -> None:
     assert node_status(a_node(**values), NOW) == expected
+
+
+@pytest.mark.parametrize(
+    ("last_seen_at", "expected"),
+    [
+        (None, True),
+        (NOW - NODE_STALE_MINUTES * MILLIS_PER_MINUTE, False),
+        (NOW - NODE_STALE_MINUTES * MILLIS_PER_MINUTE - 1, True),
+    ],
+)
+def test_is_stale(last_seen_at: int | None, expected: bool) -> None:
+    assert is_stale(last_seen_at, NOW) == expected

@@ -1,4 +1,5 @@
-"""定时任务：流水线、公告轮询、开始前提醒、推送重试、过期扫描、过期原始消息清理、每日摘要，以及 QQ 槽位的维护。
+"""定时任务：流水线、公告轮询、开始前提醒、推送重试、过期扫描、过期原始消息清理、每日摘要、数据库统计信息刷新，
+以及 QQ 槽位的维护。
 
 按用户的任务用 ``for_each_active_user`` 包一层，各 active 用户并发执行，有并发上限，每个用户有总时限；
 单个用户抛异常或超时只记日志，不影响其他用户。公告轮询与群列表刷新对每个运行中的 QQ 运行时各跑一次，约束相同。
@@ -7,6 +8,7 @@
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
+from datetime import datetime
 from functools import partial
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
@@ -34,12 +36,14 @@ from note_cue.consts.slot_consts import (
     TENANT_JOB_TIMEOUT_SECONDS,
 )
 from note_cue.dao import user_dao
+from note_cue.dao.database import STATISTICS_REFRESH_HOURS, refresh_statistics
 from note_cue.service.tenant_runtime import run_tenant_job
 
 logger = logging.getLogger(__name__)
 
 POLL_ANNOUNCEMENTS_JOB = "poll_announcements"
 REFRESH_GROUPS_JOB = "refresh_groups"
+REFRESH_STATISTICS_JOB = "refresh_statistics"
 JOB_DEFAULTS = {"max_instances": 1, "coalesce": True}
 PIPELINE_MAX_INSTANCES = TENANT_JOB_TIMEOUT_SECONDS // PIPELINE_INTERVAL_SECONDS + 1
 """流水线的间隔比单个用户的时限短得多：一个用户卡住时，允许后面的轮次照常为其他用户执行（卡住的用户会被跳过）。"""
@@ -139,6 +143,19 @@ def build_scheduler(context: AppContext) -> AsyncIOScheduler:
         misfire_grace_time=DIGEST_MISFIRE_GRACE_SECONDS,
     )
     _add_slot_jobs(scheduler, context)
+
+    async def refresh_database_statistics() -> None:
+        async with context.session_factory() as session:
+            await refresh_statistics(session)
+
+    # 启动（迁移刚做完）时先跑一次，之后每天一次；不限迟到时间，启动再慢也不会跳过这一次
+    scheduler.add_job(
+        refresh_database_statistics,
+        IntervalTrigger(hours=STATISTICS_REFRESH_HOURS),
+        id=REFRESH_STATISTICS_JOB,
+        next_run_time=datetime.now(tz),
+        misfire_grace_time=None,
+    )
     return scheduler
 
 

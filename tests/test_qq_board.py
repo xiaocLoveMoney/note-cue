@@ -50,7 +50,7 @@ SWITCHER = 'class="qq-switcher"'
 FILTER = 'class="qq-filter"'
 HREF_PATTERN = re.compile(r'href="([^"]+)"')
 CSRF_PATTERN = re.compile(r'name="csrf_token" value="([^"]+)"')
-SWITCH_PATTERN = re.compile(r'<a class="qq-option" href="([^"]+)"( aria-current="true")?>')
+SWITCH_PATTERN = re.compile(r'<a class="qq-(?:option|tab)" href="([^"]+)"( aria-current="true")?')
 
 
 @dataclass(slots=True)
@@ -226,7 +226,7 @@ async def test_same_message_from_two_qqs_is_one_item_everywhere(board: Board) ->
             assert await item_dao.count_active(session, board.user.id, qq=qq) == 1
             assert await qq_stats_dao.count_messages_from(session, board.user.id, qq) == 1
     counts = await board.context.dashboard.count_items_by_qq(board.user.id)
-    assert counts.pending == {1: 1, 2: 1} == counts.total
+    assert counts.pending == {1: 1, 2: 1}
 
 
 async def test_items_merged_across_groups_show_the_group_each_qq_saw(board: Board) -> None:
@@ -273,7 +273,7 @@ async def test_retired_qq_stays_viewable_only_while_it_has_items(board: Board) -
     await board.join(900000003, 3, name="丙群")
     await board.add_item("历史事务", (900000003, (3,)))
     html = await board.html("/items")
-    assert "已停用</p>" in html and "旧号" in html
+    assert "已停用</span>" in html and "旧号" in html
     assert await board.titles("/items?qq=3") == ["历史事务"]
 
 
@@ -310,7 +310,11 @@ async def test_every_board_link_keeps_the_selection(board: Board) -> None:
         )
         for path in (*BOARD_PATHS, f"/items/{item_id}?from=inbox"):
             html = await board.html(path + ("&" if "?" in path else "?") + "qq=2")
-            body = re.sub(r'<details class="qq-switcher".*?</details>', "", html, flags=re.S)
+            switchers = (
+                r'<details class="qq-switcher".*?</details>|<nav class="qq-tabs".*?</nav>'
+                r"|<a [^>]*>(?:清除筛选|在全部 QQ 里找)"
+            )
+            body = re.sub(switchers, "", html, flags=re.S)
             links = [urlsplit(href) for href in HREF_PATTERN.findall(body)]
             board_links = [
                 link
@@ -318,7 +322,7 @@ async def test_every_board_link_keeps_the_selection(board: Board) -> None:
                 if re.fullmatch(r"/(today|inbox|items(/\d+)?|archive|search|calendar|groups)", link.path)
             ]
             assert board_links
-            # 「清除筛选」之外，看板内的链接都带着当前选择
+            # 「清除筛选」「在全部 QQ 里找」之外，看板内的链接都带着当前选择
             assert [link.geturl() for link in board_links if parse_qs(link.query).get("qq") != ["2"]] == [], path
 
 
@@ -413,11 +417,19 @@ async def test_switcher_keeps_other_filters_and_drops_page_state(board: Board) -
         ("/items?status=pending&sort=start&qq=1", False),
         ("/items?status=pending&sort=start&qq=2", True),
     ]
-    assert 'href="/qq"' in html and FILTER not in html
+    # 列表页用内容上方的标签切换，侧栏不再重复放切换器；只有两个 QQ 时全选就是「全部」，不给多选
+    assert SWITCHER not in html and FILTER not in html
     everything = await board.html("/items")
     assert SWITCH_PATTERN.findall(everything)[0] == ("/items", ' aria-current="true"')
-    assert FILTER in everything
+    await board.add_qq(QQ_THREE, slot_id=None, label="第三个号")
+    await board.join(900000003, 3, name="丙群")
+    await board.add_item("三号的", (900000003, (3,)))
+    assert FILTER in await board.html("/items") and FILTER in await board.html("/items?qq=3")
     partial = await board.html("/items?qq=1&qq=2")
+    assert (
+        partial.count(" data-picked") == 2
+        and '<a class="pk-btn" data-variant="ghost" data-size="sm" href="/items">清除' in partial
+    )
     assert not any(current for _, current in SWITCH_PATTERN.findall(partial))
     assert len(re.findall(r'name="qq" value="\d" checked', partial)) == 2
 

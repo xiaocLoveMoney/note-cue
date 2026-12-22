@@ -10,12 +10,10 @@ from pathlib import Path
 
 from note_cue_node.config import NodeConfig, NodePaths
 from note_cue_node.consts import (
-    MANIFEST_FILE_NAME,
     MAX_ALLOWED_SIGNERS_BYTES,
-    MILLIS_PER_SECOND,
+    NANOS_PER_MILLI,
     PRIVATE_DIR_MODE,
     PUBLIC_DIR_MODE,
-    SIGNATURE_FILE_NAME,
     RunningStep,
 )
 from note_cue_node.deployment import Deployment
@@ -24,10 +22,9 @@ from note_cue_node.exchange import write_status
 from note_cue_node.files import read_limited
 from note_cue_node.hub_client import HubClient
 from note_cue_node.state import NodeState, load_state, save_state
-from note_cue_release.consts import MAX_MANIFEST_BYTES, MAX_SIGNATURE_BYTES
 from note_cue_release.fetch import fetch_file
 from note_cue_release.manifest import ReleaseManifest
-from note_cue_release.signature import load_verified_manifest
+from note_cue_release.source import fetch_verified_manifest, latest_url, version_url
 
 _logger = logging.getLogger(__name__)
 
@@ -54,7 +51,7 @@ class NodeContext:
     create_hub_client: Callable[[str], HubClient] = HubClient
     arch: str = field(default_factory=detect_arch)
     free_bytes: Callable[[Path], int] = free_disk_bytes
-    now: Callable[[], int] = lambda: time.time_ns() // (1_000_000_000 // MILLIS_PER_SECOND)
+    now: Callable[[], int] = lambda: time.time_ns() // NANOS_PER_MILLI
     sleep: Callable[[float], None] = time.sleep
 
     def prepare_directories(self) -> None:
@@ -78,6 +75,15 @@ class NodeContext:
         except OSError as error:
             _logger.error("状态文件没能写入：%s", error)
 
+    def save_and_publish(self, state: NodeState) -> None:
+        """先落盘状态，再写出供前台显示的那份；此时没有正在进行的步骤。
+
+        Raises:
+            OSError: 状态文件写不进去。
+        """
+        self.save_state(state)
+        self.publish_status(state)
+
     def allowed_signers(self) -> str:
         """读取验签公钥。
 
@@ -89,11 +95,11 @@ class NodeContext:
         except (OSError, ValueError) as error:
             raise StateError(f"验签公钥 {self.paths.allowed_signers} 不可用（{error}），请重新运行安装命令") from error
 
-    def fetch_manifest(self, base_url: str) -> tuple[ReleaseManifest, bytes, bytes]:
+    def fetch_manifest(self, files_url: str) -> tuple[ReleaseManifest, bytes, bytes]:
         """下载清单与签名，先验签再解析。
 
         Args:
-            base_url: 清单所在的网址前缀，末尾不带斜杠。
+            files_url: 清单所在的网址前缀，末尾不带斜杠。
 
         Returns:
             已验签的清单、清单原文、签名原文。
@@ -102,15 +108,13 @@ class NodeContext:
             ReleaseError: 下载、验签或解析失败，一律当作拒绝。
             StateError: 验签公钥不可用。
         """
-        raw = self.fetch(f"{base_url}/{MANIFEST_FILE_NAME}", max_bytes=MAX_MANIFEST_BYTES)
-        signature = self.fetch(f"{base_url}/{SIGNATURE_FILE_NAME}", max_bytes=MAX_SIGNATURE_BYTES)
-        return load_verified_manifest(raw, signature, self.allowed_signers()), raw, signature
+        return fetch_verified_manifest(files_url, self.allowed_signers(), self.fetch)
 
     def fetch_latest_manifest(self, config: NodeConfig) -> ReleaseManifest:
         """取发布页上最新的清单，异常同 ``fetch_manifest``。"""
-        return self.fetch_manifest(f"{config.release_base_url}/latest/download")[0]
+        return self.fetch_manifest(latest_url(config.release_base_url))[0]
 
 
 def release_url(config: NodeConfig, version: str) -> str:
     """某个版本的文件所在的网址前缀。"""
-    return f"{config.release_base_url}/download/{version}"
+    return version_url(config.release_base_url, version)

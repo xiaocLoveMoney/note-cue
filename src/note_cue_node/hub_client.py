@@ -16,10 +16,11 @@ from note_cue_node.consts import (
 )
 from note_cue_node.errors import HubError, HubRejectedError, InstallCodeError
 from note_cue_node.files import dump_json, parse_object, require_int, require_object, require_text
-from note_cue_node.patterns import TOKEN_PATTERN, VERSION_PATTERN
+from note_cue_node.patterns import TOKEN_PATTERN
 from note_cue_node.state import ReleaseTarget
 from note_cue_release.consts import MAX_SEQUENCE
 from note_cue_release.fetch import Opener, create_opener
+from note_cue_release.patterns import VERSION_PATTERN
 
 _HTTP_OK = 200
 _HTTP_UNAUTHORIZED = 401

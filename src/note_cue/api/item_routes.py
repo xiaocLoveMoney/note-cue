@@ -46,7 +46,14 @@ from note_cue.consts.bulk_consts import (
     SelectMode,
 )
 from note_cue.consts.calendar_view_consts import MAX_CALENDAR_YEAR, MIN_CALENDAR_YEAR
-from note_cue.consts.item_consts import FeedbackVerdict, ItemStatus, Urgency
+from note_cue.consts.item_consts import (
+    MAX_ACTION_LENGTH,
+    MAX_LOCATION_LENGTH,
+    MAX_TITLE_LENGTH,
+    FeedbackVerdict,
+    ItemStatus,
+    Urgency,
+)
 from note_cue.consts.web_consts import (
     DEFAULT_PAGE_SIZE,
     DETAIL_ORIGIN_PARAM,
@@ -124,6 +131,14 @@ ORIGIN_NAV: dict[ReturnTo, NavKey] = {
     ReturnTo.CALENDAR: NavKey.CALENDAR,
 }
 """详情页侧栏高亮跟着来源走；来源是搜索或没有来源时高亮「全部事务」。"""
+CORRECTION_ERRORS = {
+    "title": f"标题没有保存：要填写，最多 {MAX_TITLE_LENGTH} 个字。",
+    "start_time": "开始时间没有保存：请选完整的日期和时间，或整个清空。",
+    "deadline": "截止时间没有保存：请选完整的日期和时间，或整个清空。",
+    "location": f"地点没有保存：最多 {MAX_LOCATION_LENGTH} 个字。",
+    "action_required": f"「需要做」没有保存：最多 {MAX_ACTION_LENGTH} 个字。",
+}
+CORRECTION_ERROR_DEFAULT = "修改没有保存，请检查填写的内容。"
 FIRST_MONTH = 1
 LAST_MONTH = 12
 BulkItemIds = Annotated[list[Annotated[int, Field(ge=1, le=MAX_ITEM_ID)]], Form(alias="item_ids")]
@@ -132,6 +147,7 @@ ReturnStatus = Annotated[ItemStatus | None, Form()]
 ReturnSort = Annotated[str | None, Form(max_length=MAX_SORT_FIELD_LENGTH)]
 ReturnPage = Annotated[int | None, Form(ge=1, le=MAX_PAGE_NUMBER)]
 ReturnUrgency = Annotated[Urgency | None, Form()]
+ReturnKeyword = Annotated[str, Form(alias="return_q", max_length=MAX_SEARCH_LENGTH)]
 ReturnItem = Annotated[int | None, Form(ge=1, le=MAX_ITEM_ID)]
 
 
@@ -456,6 +472,12 @@ async def item_detail(
     return await render_page(request, "item_detail.html", values, qq_switch_path=switch_path)
 
 
+def _correction_error(error: ValidationError) -> str:
+    """把纠正表单的校验失败说成人话：指出是哪一栏。"""
+    fields = [str(detail["loc"][0]) for detail in error.errors()]
+    return next((CORRECTION_ERRORS[field] for field in fields if field in CORRECTION_ERRORS), CORRECTION_ERROR_DEFAULT)
+
+
 def _is_valid_return_sort(return_to: ReturnTo, value: str) -> bool:
     """``return_sort`` 是否在去向的排序白名单里；去向不带排序时，只要是任一列表页的合法排序即可（随后被丢弃）。"""
     allowed = RETURN_SORT_FIELDS.get(return_to)
@@ -473,9 +495,16 @@ def _list_return_query(
     urgency: Urgency | None,
     item: int | None,
     qq: QqSelection,
+    keyword: str = "",
 ) -> dict[str, str | list[str]]:
     """回去时带上的查询参数：QQ 筛选总是带上，其余只取去向白名单（``RETURN_QUERY_KEYS``）里的那几个；值都已校验过。"""
-    list_values: dict[str, object | None] = {"status": status, "sort": sort, "page": page, "urgency": urgency}
+    list_values: dict[str, object | None] = {
+        "status": status,
+        "sort": sort,
+        "page": page,
+        "urgency": urgency,
+        "q": keyword,
+    }
     query: dict[str, str | list[str]] = {
         key: str(list_values[key]) for key in RETURN_QUERY_KEYS.get(return_to, ()) if list_values[key]
     }
@@ -505,6 +534,7 @@ async def submit_feedback(
     return_page: ReturnPage = None,
     return_urgency: ReturnUrgency = None,
     return_item: ReturnItem = None,
+    return_keyword: ReturnKeyword = "",
     return_qq: ReturnQq = [],  # noqa: B006 - FastAPI 每次请求都会复制默认值
 ) -> Response:
     """提交反馈：相关 / 无关 / 纠正字段。完成后回到 ``return_to`` 指定的页面（白名单）。
@@ -530,6 +560,7 @@ async def submit_feedback(
         urgency=return_urgency,
         item=return_item,
         qq=qq,
+        keyword=return_keyword,
     )
     calendar_query: dict[str, str] = {}
     if return_to == ReturnTo.CALENDAR:
@@ -554,8 +585,9 @@ async def submit_feedback(
                 location=location,
                 action_required=action_required,
             )
-        except ValidationError:
-            return await render_page(request, "error.html", {"message": "纠正内容不合法"}, HTTP_BAD_REQUEST)
+        except ValidationError as exc:
+            message = _correction_error(exc)
+            return await render_page(request, "error.html", {"message": message}, HTTP_BAD_REQUEST)
         correction = form.to_correction(context.settings.tz)
     try:
         await context.feedback.submit(user.id, item_id, verdict, correction)

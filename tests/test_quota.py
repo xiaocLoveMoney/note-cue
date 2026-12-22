@@ -42,6 +42,7 @@ from tests.web_support import isolate_rate_limiters
 
 HTTP_OK = 200
 HTTP_SEE_OTHER = 303
+HTTP_BAD_REQUEST = 400
 HTTP_FORBIDDEN = 403
 HTTP_NOT_FOUND = 404
 FIRST_GROUP = 700000001
@@ -504,11 +505,14 @@ async def test_admin_pages_save_and_validate(web, make_user) -> None:
     assert "单独设置配额" in page and "修改配额" in page
 
     for bad in ("abc", "-1", "1.5", str(MAX_GROUP_LIMIT + 1)):
-        for target in ("/admin/system", path):
-            response = await web.client.post(f"{target}/quota", data={**form, "group_limit": bad})
-            assert response.headers["location"].endswith("notice=invalid"), bad
-    response = await web.client.post("/admin/system/quota", data={**form, "group_limit": ""})
-    assert response.headers["location"].endswith("notice=invalid")
+        response = await web.client.post(f"{path}/quota", data={**form, "group_limit": bad})
+        assert response.headers["location"].endswith("notice=invalid"), bad
+    for bad in ("abc", "-1", "1.5", str(MAX_GROUP_LIMIT + 1), ""):
+        response = await web.client.post("/admin/system/quota", data={**form, "group_limit": bad, "slot_limit": "3"})
+        assert response.status_code == HTTP_BAD_REQUEST, bad
+        assert re.findall(r'<p class="field-error" id="(\w+)-error"', response.text) == ["group_limit"]
+        assert re.search(rf'name="group_limit"[^>]* value="{re.escape(bad)}"', response.text)
+        assert re.search(r'name="slot_limit"[^>]* value="3"', response.text)
     assert await effective(factory, user.id) == QuotaValues(3, RETENTION_DAYS)
     missing = await web.client.post(f"/admin/users/{MISSING_USER_ID}/quota", data=form)
     assert missing.status_code == HTTP_NOT_FOUND
@@ -580,7 +584,10 @@ async def test_slot_limit_forms(web, make_user) -> None:
     for path in ("/admin/system", user_path):
         for bad in ("0", "4", "-1", "abc"):
             response = await web.client.post(f"{path}/quota", data={**form, "slot_limit": bad})
-            assert response.headers["location"].endswith("notice=invalid"), (path, bad)
+            if path == user_path:
+                assert response.headers["location"].endswith("notice=invalid"), bad
+            else:
+                assert response.status_code == HTTP_BAD_REQUEST and 'id="slot_limit-error"' in response.text, bad
     assert await slot_limit(web.context.quotas, factory, user.id) == 1
     system = (await web.client.get("/admin/system")).text
     assert re.search(r'name="slot_limit" type="number" min="1" max="3" value="" placeholder="1"', system)

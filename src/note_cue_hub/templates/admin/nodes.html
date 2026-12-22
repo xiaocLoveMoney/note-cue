@@ -1,27 +1,29 @@
-{# 全部服务器。变量：listing (Page[Node])、owner_names（用户 id → 用户名）、stale_before。 #}
+{# 全部服务器。变量：listing (Page[Node])、owner_names（用户 id → 用户名）、statuses（服务器 id → NodeStatus）。 #}
 {% extends "base.html" %}
 {% from "_macros.html" import pager, empty_state with context %}
 {% import "admin/_admin.html" as admin with context %}
+{% import "_ui.html" as hub with context %}
+{% import "nodes/_nodes.html" as ui with context %}
 {% block title %}全部服务器 · note-cue 管理后台{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/admin.css">{% endblock %}
 {% block content %}
+<div data-list hidden></div>
 {{ admin.header('全部服务器', '所有用户接入的服务器。状态由服务器自己上报，这里不保存服务器的地址。') }}
 <div class="table-wrap">
   <table class="pk-table admin-table">
-    <thead><tr><th>名字</th><th>主人</th><th>登记</th><th>状态</th><th>版本</th><th class="admin-col-optional">更新方式</th><th class="admin-col-optional">最近上报</th></tr></thead>
+    <thead><tr><th>名字</th><th>主人</th><th>状态</th><th class="admin-col-optional">版本</th><th class="admin-col-optional">更新方式</th><th class="admin-col-optional">最近消息</th></tr></thead>
     <tbody>
     {% for node in listing.rows %}
-      <tr>
-        <td><a class="link" href="/admin/nodes/{{ node.public_id }}">{{ node.name }}</a></td>
+      <tr data-row>
+        <td><a class="link" href="/admin/nodes/{{ node.public_id }}" data-row-link>{{ node.name }}</a></td>
         <td><a class="link mono" href="/admin/users/{{ node.user_id }}">{{ owner_names[node.user_id] }}</a></td>
-        <td>{{ admin.node_state(node) }}</td>
-        <td>{{ admin.node_health(node, stale_before) }}</td>
-        <td class="mono">{{ node.version or '—' }}</td>
+        <td>{{ ui.status_badge(statuses[node.id]) }}</td>
+        <td class="mono admin-col-optional">{{ node.version or '—' }}</td>
         <td class="admin-col-optional">{{ admin.UPDATE_POLICIES.get(node.update_policy, node.update_policy) }}</td>
-        <td class="numeric admin-col-optional">{{ node.last_seen_at | display_time }}</td>
+        <td class="admin-col-optional">{{ hub.when(node.last_seen_at) }}</td>
       </tr>
     {% else %}
-      <tr><td colspan="7">{{ empty_state('还没有服务器接入') }}</td></tr>
+      <tr><td colspan="6">{{ empty_state('还没有服务器接入') }}</td></tr>
     {% endfor %}
     </tbody>
   </table>

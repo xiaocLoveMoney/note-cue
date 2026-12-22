@@ -1,23 +1,21 @@
-{# 系统设置。变量：overview (SystemSettingsOverview)、can_manage_smtp、notice、reentry_error、smtp_securities、limits、
-   rollout (RolloutSettings，没有权限时为空)。
+{# 系统设置。变量：overview (SystemSettingsOverview)、can_manage_smtp、notice、
+   typed_smtp、typed_rollout（没通过校验时刚填的内容）、field_errors（没通过校验的栏目 → 说明，这次什么都没保存）、smtp_securities、limits、
+   rollout (RolloutSettings，没有权限时为空)、rollout_reauth（灰度设置要二次验证时的说明，其余时候为空串）。
    发件服务器只给有 system.smtp 的人看；授权码只显示来源。 #}
 {% extends "base.html" %}
 {% from "_icons.html" import icon %}
 {% from "_macros.html" import csrf_field with context %}
 {% import "admin/_admin.html" as admin with context %}
+{% import "_ui.html" as hub with context %}
+{% set smtp = typed_smtp or {
+  'host': overview.smtp_host, 'port': overview.smtp_port, 'security': overview.smtp_security, 'user': overview.smtp_user,
+  'from_name': overview.mail_from_name} %}
 {% set has_auth_code = overview.smtp_auth_code_origin in ('dashboard', 'env') %}
 {% block title %}系统设置 · note-cue 管理后台{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/admin.css">{% endblock %}
 {% block content %}
 {{ admin.header('系统设置') }}
 {{ admin.notice_bar(notice) }}
-{% if reentry_error %}
-<div class="pk-alert admin-notice" data-variant="destructive" role="alert">
-  {{ icon('alert') }}
-  <div class="pk-alert-title">{{ reentry_error }}</div>
-  <div class="pk-alert-description">已保存的授权码不会发往新的地址。这次没有保存任何改动。</div>
-</div>
-{% endif %}
 
 <section class="admin-card">
   <header class="admin-card-head"><h2 class="admin-card-title">注册</h2></header>
@@ -35,29 +33,47 @@
     {{ admin.pair_badge(('已配置', 'success') if overview.is_smtp_ready else ('未配置', 'warning')) }}
   </header>
   <p class="muted">验证邮箱、找回口令、审批结果等账号邮件都经它发出。</p>
+  {% if typed_smtp %}<p class="field-error" role="alert" data-page-url="/admin/system">这次没有保存任何改动，请改好标红的地方再保存。授权码如果填过，要重新填一次。</p>{% endif %}
   <form method="post" action="/admin/system/smtp" id="smtp-form" class="admin-form-grid">
     {{ csrf_field() }}
     <label class="pk-label" for="smtp_host">服务器</label>
-    <input class="pk-input mono" id="smtp_host" name="smtp_host" value="{{ overview.smtp_host }}" maxlength="{{ limits.hostname }}" placeholder="smtp.example.com">
+    <div class="admin-stack">
+      <input class="pk-input mono" id="smtp_host" name="smtp_host" value="{{ smtp.host }}" maxlength="{{ limits.hostname }}" placeholder="smtp.example.com" autocapitalize="none" spellcheck="false" {{ hub.field_attrs(field_errors, 'smtp_host') }}>
+      {{ hub.field_error(field_errors, 'smtp_host') }}
+    </div>
     <label class="pk-label" for="smtp_port">端口</label>
-    <input class="pk-input numeric" id="smtp_port" name="smtp_port" type="number" min="1" max="{{ limits.port }}" value="{{ overview.smtp_port }}" required>
+    <div class="admin-stack">
+      <input class="pk-input numeric" id="smtp_port" name="smtp_port" type="number" min="1" max="{{ limits.port }}" value="{{ smtp.port }}" required {{ hub.field_attrs(field_errors, 'smtp_port') }}>
+      {{ hub.field_error(field_errors, 'smtp_port') }}
+    </div>
     <label class="pk-label" for="smtp_security">加密方式</label>
-    <select class="pk-select" id="smtp_security" name="smtp_security">
-      {% for security in smtp_securities %}<option value="{{ security }}" {{ 'selected' if overview.smtp_security == security }}>{{ admin.SMTP_SECURITIES[security] }}</option>{% endfor %}
+    <div class="admin-stack">
+    <select class="pk-select" id="smtp_security" name="smtp_security" {{ hub.field_attrs(field_errors, 'smtp_security') }}>
+      {% for security in smtp_securities %}<option value="{{ security }}" {{ 'selected' if smtp.security == security }}>{{ admin.SMTP_SECURITIES[security] }}</option>{% endfor %}
     </select>
+    {{ hub.field_error(field_errors, 'smtp_security') }}
+    </div>
     <label class="pk-label" for="smtp_user">发件账号</label>
-    <input class="pk-input mono" id="smtp_user" name="smtp_user" value="{{ overview.smtp_user }}" maxlength="{{ limits.email }}" placeholder="noreply@example.com" autocomplete="off">
+    <div class="admin-stack">
+      <input class="pk-input mono" id="smtp_user" name="smtp_user" value="{{ smtp.user }}" maxlength="{{ limits.email }}" placeholder="noreply@example.com" autocomplete="off" {{ hub.field_attrs(field_errors, 'smtp_user') }}>
+      {{ hub.field_error(field_errors, 'smtp_user') }}
+    </div>
     <label class="pk-label" for="smtp_auth_code">授权码 {{ admin.pair_badge(admin.SECRET_SOURCES[overview.smtp_auth_code_origin]) }}</label>
     <div class="admin-stack">
-      <input class="pk-input" id="smtp_auth_code" type="password" name="smtp_password" maxlength="{{ limits.auth_code }}" autocomplete="new-password" placeholder="{{ '留空则保持不变' if has_auth_code else '尚未设置' }}">
+      <input class="pk-input" id="smtp_auth_code" type="password" name="smtp_password" maxlength="{{ limits.auth_code }}" autocomplete="new-password" placeholder="{{ '留空则保持不变' if has_auth_code else '尚未设置' }}" {{ hub.field_attrs(field_errors, 'smtp_password') }}>
+      {{ hub.field_error(field_errors, 'smtp_password') }}
       {% if has_auth_code %}<label class="admin-check"><input class="pk-checkbox" type="checkbox" name="clear_smtp_password"> 清除授权码</label>{% endif %}
     </div>
     <label class="pk-label" for="mail_from_name">发件人显示名</label>
-    <input class="pk-input" id="mail_from_name" name="mail_from_name" value="{{ overview.mail_from_name }}" maxlength="{{ limits.from_name }}" placeholder="note-cue 管理后台">
+    <div class="admin-stack">
+      <input class="pk-input" id="mail_from_name" name="mail_from_name" value="{{ smtp.from_name }}" maxlength="{{ limits.from_name }}" placeholder="note-cue 管理后台" {{ hub.field_attrs(field_errors, 'mail_from_name') }}>
+      {{ hub.field_error(field_errors, 'mail_from_name') }}
+    </div>
   </form>
   <div class="admin-actions">
     <button type="submit" class="pk-btn" form="smtp-form">保存发件服务器</button>
-    <form method="post" action="/admin/system/smtp/test">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">{{ icon('mail') }} 发一封测试邮件给自己</button></form>
+    <form method="post" action="/admin/system/smtp/test" data-busy-text="正在发送…">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">{{ icon('mail') }} 发一封测试邮件给自己</button></form>
+    <span class="form-hint">测试用的是已经保存的设置，改了要先保存。</span>
   </div>
 </section>
 {% endif %}
@@ -68,11 +84,19 @@
   <p class="muted">灰度先把新版本推荐给初始所有者名下自动更新的服务器，观察期满且都正常，再分批推荐给其他自动更新的服务器。</p>
   <form method="post" action="/admin/system/rollout" id="rollout-form" class="admin-stack">
     {{ csrf_field() }}
-    <label class="admin-switch"><span>发现新版本后自动开始灰度（关闭时要逐个版本放行）</span><input class="pk-switch" type="checkbox" name="rollout_enabled" {{ 'checked' if rollout.is_enabled }}></label>
+    <label class="admin-switch"><span>发现新版本后自动开始灰度（关闭时要逐个版本放行）</span><input class="pk-switch" type="checkbox" name="rollout_enabled" {{ 'checked' if (typed_rollout or rollout).is_enabled }}></label>
     <div class="admin-form-grid">
       <label class="pk-label" for="canary_hours">灰度观察小时数</label>
-      <input class="pk-input numeric" id="canary_hours" name="canary_hours" type="number" min="{{ limits.min_canary_hours }}" max="{{ limits.max_canary_hours }}" value="{{ rollout.canary_hours }}" required>
+      <div class="admin-stack">
+        <input class="pk-input numeric" id="canary_hours" {% if typed_rollout %}data-page-url="/admin/system"{% endif %} name="canary_hours" type="number" min="{{ limits.min_canary_hours }}" max="{{ limits.max_canary_hours }}" value="{{ (typed_rollout or rollout).canary_hours }}" required {{ hub.field_attrs(field_errors, 'canary_hours') }}>
+        {{ hub.field_error(field_errors, 'canary_hours') }}
+        <p class="form-hint">打开自动灰度或缩短观察时间时，要再输入一次当前口令。</p>
+      </div>
     </div>
+    {% if rollout_reauth %}
+    <p class="field-error" id="rollout-reauth-text" role="alert">{{ rollout_reauth }}</p>
+    {{ admin.reauth_fields('rollout', 'rollout-reauth-text') }}
+    {% endif %}
   </form>
   <div class="admin-actions"><button type="submit" class="pk-btn" form="rollout-form">保存灰度设置</button></div>
 </section>

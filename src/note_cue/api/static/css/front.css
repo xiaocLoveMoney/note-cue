@@ -1,0 +1,120 @@
+/* 事务前台各页共用（管理后台不加载）：底部提示条、确认弹层、忙碌状态、栏内错误、「新」标记、手机上的导航。
+   只引用 ProtoKit 与 css/app-tokens.css 的变量。 */
+
+.skip-link {
+  position: fixed; top: var(--space-2); left: var(--space-2); z-index: 60; padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-md); background: var(--primary); color: var(--primary-foreground);
+}
+.skip-link:not(:focus) { transform: translateY(-300%); }
+.content:focus { outline: none; }
+.link:focus-visible, .back-link:focus-visible, .pk-tabs-trigger:focus-visible, .sidebar-user:focus-visible, .status:focus-visible {
+  outline: 2px solid var(--ring); outline-offset: 2px; border-radius: var(--radius-sm);
+}
+
+/* ---------------- 底部提示条：单条操作（js/live.js）与批量结果（lists/_bulk.html）用同一个样子 ---------------- */
+.snackbar, .bulk-notice {
+  position: fixed; bottom: var(--space-6); left: 50%; z-index: 40; transform: translateX(-50%);
+  display: flex; align-items: center; gap: var(--space-2) var(--space-4);
+  width: max-content; max-width: min(40rem, calc(100vw - 2rem)); min-height: 3rem;
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
+  border: 1px solid var(--border); border-radius: var(--radius-lg);
+  background: var(--foreground); color: var(--background); box-shadow: var(--shadow-lg);
+  font-size: var(--text-sm); line-height: 1.5;
+}
+.snackbar[data-tone="warning"], .bulk-notice[data-tone="warning"] { border-color: var(--warning); box-shadow: inset 4px 0 0 var(--warning), var(--shadow-lg); }
+.snackbar-undo, .bulk-undo {
+  flex-shrink: 0; min-height: 2rem; padding: 0 var(--space-3); border: 0; border-radius: var(--radius-md); background: transparent;
+  color: inherit; font: inherit; font-weight: var(--font-weight-semibold); text-decoration: underline; text-underline-offset: 3px; cursor: pointer;
+}
+.snackbar-undo:hover, .bulk-undo:hover { background: color-mix(in oklab, var(--background) 18%, transparent); }
+.snackbar-undo:focus-visible, .bulk-undo:focus-visible, .toast-close:focus-visible { outline: 2px solid var(--background); outline-offset: -2px; }
+.toast-close { flex-shrink: 0; color: inherit; }
+.toast-close:hover { background: color-mix(in oklab, var(--background) 18%, transparent); color: inherit; }
+.toast-slot:empty, .bulk-slot:empty { display: none; }
+
+/* ---------------- 确认弹层 ---------------- */
+.ask-dialog {
+  width: calc(100% - 2rem); max-width: 28rem; margin: auto; padding: var(--space-6);
+  border: 1px solid var(--border); border-radius: var(--radius-lg);
+  background: var(--background); color: var(--foreground); box-shadow: var(--shadow-lg);
+}
+.ask-dialog[open] { display: grid; gap: var(--space-4); }
+.ask-dialog::backdrop { background: rgb(0 0 0 / 0.5); }
+.ask-dialog .pk-dialog-title { line-height: 1.4; }
+.ask-dialog .pk-dialog-description { line-height: 1.7; }
+
+/* ---------------- 表单 ---------------- */
+.field-error, .form-error { color: var(--destructive); font-size: var(--text-sm); }
+.pk-input[aria-invalid="true"], .pk-textarea[aria-invalid="true"], .pk-select[aria-invalid="true"] { border-color: var(--destructive); }
+[data-busy] { cursor: progress; }
+/* 一次性内容（恢复码、邀请码、密钥、订阅地址）与它旁边的复制按钮 */
+.copy-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.copy-row > :first-child { flex: 1 1 14rem; min-width: 0; overflow-wrap: anywhere; }
+
+/* ---------------- 上次来看之后新整理出、还没点开的事务 ---------------- */
+.new-mark {
+  flex-shrink: 0; align-self: center; padding: 0 var(--space-1-5); border-radius: var(--radius-full);
+  background: var(--primary); color: var(--primary-foreground);
+  font-size: 0.6875rem; font-weight: var(--font-weight-semibold); line-height: 1.125rem;
+}
+
+/* 铺满整屏的页面（分诊、日历）上方有公告时，公告占自己那一行，不把下面的内容挤出屏幕 */
+.content-fill:has(> .announcement-bar) { grid-template-rows: auto minmax(0, 1fr); }
+.content-fill > .announcement-bar { margin: var(--space-3) var(--space-4) 0; }
+
+/* ---------------- 手机：常用的五页固定在底部，其余在顶部第二行 ---------------- */
+@media (max-width: 768px) {
+  .shell:has(> .sidebar-front) { --bottom-nav-height: 3.5rem; }
+  /* 用键盘移到按钮、出错后移到输入框时，别让它停在底部导航后面 */
+  html:has(.sidebar-front) { scroll-padding-bottom: 5rem; }
+  .sidebar-front {
+    flex-wrap: wrap; gap: var(--space-2); padding: var(--space-2) var(--space-3) 0; overflow: visible;
+  }
+  .sidebar-front .brand { padding: 0; }
+  .sidebar-front .sidebar-search { display: flex; flex: 1; min-width: 0; height: 2.5rem; }
+  .sidebar-front .sidebar-search .kbd, .sidebar-front .density-switch, .sidebar-front .sidebar-user { display: none; }
+  /* 列表页上方有 QQ 标签；其余页面切换后也是回到列表，手机上不为它占一行 */
+  .sidebar-front .qq-switcher { display: none; }
+  .sidebar-front .sidebar-foot { position: static; padding: 0; margin-left: 0; }
+  .sidebar-front .icon-btn { width: 2.5rem; height: 2.5rem; }
+  .sidebar-front .nav-secondary { order: 2; flex: 1 1 100%; justify-content: space-between; gap: 0; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+  .sidebar-front .nav-secondary .icon { display: none; }
+  .sidebar-front .nav-secondary .nav-item { min-height: 2.5rem; padding: 0 var(--space-2); border-radius: 0; }
+  .sidebar-front .nav-secondary .nav-item[aria-current="page"] { background: transparent; box-shadow: inset 0 -2px 0 var(--primary); }
+  .sidebar-front .nav-primary {
+    position: fixed; right: 0; bottom: 0; left: 0; z-index: 30;
+    display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0;
+    padding-bottom: env(safe-area-inset-bottom); border-top: 1px solid var(--border); background: var(--surface);
+  }
+  .sidebar-front .nav-primary .nav-item {
+    position: relative; flex-direction: column; justify-content: center; gap: 2px; height: var(--bottom-nav-height);
+    padding: 0; border-radius: 0; font-size: 0.6875rem; text-align: center;
+  }
+  .sidebar-front .nav-primary .nav-item[aria-current="page"] { background: transparent; color: var(--primary); }
+  .sidebar-front .nav-primary .icon { width: 1.25rem; height: 1.25rem; }
+  .sidebar-front .nav-primary .nav-text { flex: none; }
+  .sidebar-front .nav-primary .nav-count {
+    position: absolute; top: 0.25rem; left: calc(50% + 0.375rem); min-width: 1rem; padding: 0 0.25rem;
+    border-radius: var(--radius-full); background: var(--primary); color: var(--primary-foreground) !important;
+    font-size: 0.625rem; line-height: 1rem;
+  }
+  .sidebar-front ~ .content { padding-bottom: calc(var(--bottom-nav-height) + var(--space-8) + env(safe-area-inset-bottom)); }
+  .snackbar, .bulk-notice { bottom: calc(4.25rem + env(safe-area-inset-bottom)); width: calc(100vw - 1.5rem); max-width: none; }
+  /* 分诊板式的「确认 / 忽略」固定在底部导航上方，提示条让到它上面 */
+  body:has(.triage-pane .detail-feedback) .snackbar { bottom: calc(8.25rem + env(safe-area-inset-bottom)); }
+  .snackbar > span, .bulk-notice > p { flex: 1; min-width: 0; }
+  /* 小于 16px 时 iPhone 点进输入框会自动放大整个页面 */
+  .sidebar-front .sidebar-search input, .content .pk-input, .content .pk-textarea, .content .pk-select { font-size: 1rem; }
+  .content .pk-input, .content .pk-select { min-height: 2.75rem; }
+  .content .pk-btn { min-height: 2.5rem; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .snackbar:not([hidden]), .bulk-notice { animation: toast-in var(--duration-fast) var(--ease-power2-out); }
+}
+@keyframes toast-in { from { opacity: 0; transform: translate(-50%, 0.5rem); } }
+@media (prefers-reduced-motion: reduce) {
+  .snackbar:not([hidden]), .bulk-notice { animation: none; }
+}
+
+.settings-tabs, .admin-tabs { scrollbar-width: none; }

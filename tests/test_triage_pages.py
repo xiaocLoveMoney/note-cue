@@ -181,7 +181,7 @@ async def test_empty_list_shows_empty_states(triage) -> None:
     client, _ = triage
     page = (await client.get("/inbox?urgency=board_only")).text
     assert _rows(page) == []
-    assert "这里没有事务。" in page and "没有选中的事务。" in page
+    assert "当前筛选下没有事务" in page and "清除筛选" in page and "没有选中的事务。" in page
     assert 'class="triage-section-title"' not in page
 
 

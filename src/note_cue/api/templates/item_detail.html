@@ -9,5 +9,5 @@
 <a class="back-link detail-back" href="{{ qq_board.url(back_href) if back_href != '/' else back_href }}">{{ icon('chevron-left') }} {{ back_label }}</a>
 {% set return_to = 'detail' %}
 {% set detail_wide = true %}
-{% include "_item_detail.html" %}
+<div data-live="detail" data-item="{{ detail.item.id }}">{% include "_item_detail.html" %}</div>
 {% endblock %}

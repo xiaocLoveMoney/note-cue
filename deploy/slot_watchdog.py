@@ -127,7 +127,7 @@ def load_slots(path: Path) -> list[SlotServices]:
     """读槽位清单，返回其中带边车的槽位。
 
     Raises:
-        WatchdogError: 文件读不了，或内容不是 ``gen_slots.py`` 生成的格式。
+        WatchdogError: 文件读不了，内容不是 ``gen_slots.py`` 生成的格式，或编号有重复。
     """
     try:
         # 清单在容器能写的目录里，而这里常以 root 运行：不跟随链接、不等待管道、限长
@@ -142,7 +142,12 @@ def load_slots(path: Path) -> list[SlotServices]:
     entries = manifest.get("slots")
     if not isinstance(entries, list):
         raise WatchdogError(f"槽位清单 {path} 缺少 slots 列表")
+    if len(entries) > MAX_SLOT_ID - MIN_SLOT_ID + 1:
+        raise WatchdogError(f"槽位清单 {path} 的条目太多")
     services = [_parse_entry(entry, index) for index, entry in enumerate(entries)]
+    # 重复的编号会让同一个容器在一轮里被反复重启，整份都不采用
+    if len({entry["id"] for entry in entries}) != len(entries):
+        raise WatchdogError(f"槽位清单 {path} 里有重复的编号")
     return [slot for slot in services if slot is not None]
 
 

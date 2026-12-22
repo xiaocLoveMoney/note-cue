@@ -28,7 +28,7 @@ from note_cue.manager import mailer
 from note_cue.manager.password_hasher import token_digest
 from note_cue.model.account_orm import AppUser, InviteCode
 from note_cue.service import user_admin_service
-from note_cue_hub.api import admin_system_routes, admin_user_routes
+from note_cue_hub.api import admin_reauth, admin_system_routes
 from note_cue_hub.consts.auth_consts import HubPermission
 from note_cue_hub.consts.node_consts import NODE_PUBLIC_ID_BYTES
 from note_cue_hub.consts.release_consts import ReleaseState
@@ -165,7 +165,7 @@ class Session:
 @pytest.fixture(autouse=True)
 def fresh_limiters(monkeypatch: pytest.MonkeyPatch) -> None:
     """频控器是模块级单例，测试库里的用户 id 每次都从头开始：每个测试换新的。"""
-    monkeypatch.setattr(admin_user_routes, "reauth_limiter", LoginRateLimiter())
+    monkeypatch.setattr(admin_reauth, "reauth_limiter", LoginRateLimiter())
     for name in ("smtp_test_account_limiter", "smtp_test_ip_limiter"):
         monkeypatch.setattr(admin_system_routes, name, WindowRateLimiter(TEST_MAX_PER_HOUR))
 

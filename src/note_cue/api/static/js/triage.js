@@ -1,8 +1,9 @@
 // 分诊板式的键盘操作：J / K（↓ / ↑）上下切换事务，⏎ 确认，E 忽略，C 展开纠正字段。
 // 有批量勾选时 ⏎ / E 由先执行的 bulk.js 处理并 preventDefault，这里见到 defaultPrevented 就不再处理。
 // 输入框、下拉框、文本域、可编辑元素聚焦时，或按着 ⌘ / Ctrl / Alt 时不响应，避免打字时误触发。
-// 只做增强：没有 JS 时点行、点按钮照样能完成全部操作。切换事务是整页跳转，
-// 跳转前把列表的滚动位置记在 sessionStorage，新页面载入后还原，再把选中行滚到可见处。
+// 只做增强：没有 JS 时点行、点按钮照样能完成全部操作。切换事务由 js/live.js 接管，只换右栏；
+// 列表的滚动位置仍记在 sessionStorage，刷新或从别的页面回来时还原，再把选中行滚到可见处。
+// 列表与右栏会被就地换掉，所以行和按钮每次现查。
 (function () {
   "use strict";
 
@@ -28,7 +29,6 @@
   const KEY_CORRECT = "c";
 
   const list = document.querySelector(LIST_SELECTOR);
-  const pane = document.querySelector(PANE_SELECTOR);
   if (!list) {
     return;
   }
@@ -72,7 +72,9 @@
   }
 
   function step(direction) {
-    const rows = Array.prototype.slice.call(list.querySelectorAll(ROW_SELECTOR));
+    const rows = Array.prototype.slice.call(list.querySelectorAll(ROW_SELECTOR)).filter(function (row) {
+      return row.offsetParent !== null;
+    });
     if (rows.length === 0) {
       return;
     }
@@ -82,18 +84,12 @@
     if (!target || targetIndex === currentIndex) {
       return;
     }
-    // 先把高亮挪过去，整页跳转期间就能看到选中了哪条
-    rows.forEach(function (row) {
-      row.removeAttribute("aria-current");
-    });
-    target.setAttribute("aria-current", "true");
-    target.scrollIntoView({ block: "nearest" });
     rememberScroll();
-    // 走一次点击，让 app.js 的顶部进度条照常出现
     target.click();
   }
 
   function paneHotkey(hotkey) {
+    const pane = document.querySelector(PANE_SELECTOR);
     return pane ? pane.querySelector("[data-hotkey='" + hotkey + "']") : null;
   }
 

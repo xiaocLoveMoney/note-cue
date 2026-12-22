@@ -12,18 +12,31 @@ from note_cue.api.admin_routes import (
     AdminNotice,
     SystemUser,
     UserId,
+    render_system,
 )
 from note_cue.api.deps import get_context
 from note_cue.api.render import HTTP_NOT_FOUND, CsrfField, redirect, render_page
 from note_cue.api.security import PermissionDeniedError, verify_csrf
-from note_cue.consts.quota_consts import QUOTA_FIELD_LENGTH
+from note_cue.consts.quota_consts import (
+    QUOTA_FIELD_LENGTH,
+    QUOTA_RANGES,
+    QUOTA_UNLIMITED,
+    QUOTAS_WITHOUT_UNLIMITED,
+    QuotaKey,
+)
 from note_cue.service.errors import InvalidInputError
-from note_cue.service.quota_service import QuotaOverride, QuotaValues
+from note_cue.service.quota_service import QuotaOverride, QuotaValues, is_valid_quota
 from note_cue.service.user_admin_service import AdminForbiddenError, AdminTargetNotFoundError
 
 router = APIRouter()
 
 QuotaField = Annotated[str, Form(max_length=QUOTA_FIELD_LENGTH)]
+DEFAULT_QUOTA_INPUTS = {
+    "group_limit": QuotaKey.GROUP_LIMIT,
+    "retention_days": QuotaKey.RETENTION_DAYS,
+    "slot_limit": QuotaKey.SLOT_LIMIT,
+}
+"""系统默认配额表单的输入框名 → 配额。"""
 
 
 def _optional_number(raw: str) -> int | None:
@@ -40,16 +53,20 @@ def _optional_number(raw: str) -> int | None:
     return int(text)
 
 
-def _required_number(raw: str) -> int:
-    """解析必填的配额字段。
+def _quota_message(key: QuotaKey) -> str:
+    """某一项填得不对时写在那一栏下面的说明。"""
+    low, high = QUOTA_RANGES[key]
+    if key in QUOTAS_WITHOUT_UNLIMITED:
+        return f"请留空，或填 {low} 到 {high} 之间的整数"
+    return f"请填 {QUOTA_UNLIMITED}，或 {low} 到 {high} 之间的整数"
 
-    Raises:
-        InvalidInputError: 留空或不是非负整数。
-    """
-    value = _optional_number(raw)
-    if value is None:
-        raise InvalidInputError("quota is required")
-    return value
+
+def _is_valid_default(key: QuotaKey, raw: str) -> bool:
+    """系统默认配额里的一项填得对不对；只有不能填 0 的那一项可以留空。"""
+    text = raw.strip()
+    if not text:
+        return key in QUOTAS_WITHOUT_UNLIMITED
+    return text.isdecimal() and is_valid_quota(key, int(text))
 
 
 @router.post(SYSTEM_PATH + "/quota")
@@ -61,19 +78,25 @@ async def update_default_quota(
     retention_days: QuotaField = "",
     slot_limit: QuotaField = "",
 ) -> Response:
-    """保存系统默认配额。群数与保留天数必填，0 表示不限制；QQ 数量不能填 0，留空按部署模式取默认值。"""
+    """保存系统默认配额。群数与保留天数必填，0 表示不限制；QQ 数量不能填 0，留空按部署模式取默认值。
+
+    有一项不对时什么都不保存，留在页面上，保留填过的内容。
+    """
     verify_csrf(request, csrf)
-    notice = AdminNotice.SAVED
+    typed = {"group_limit": group_limit, "retention_days": retention_days, "slot_limit": slot_limit}
+    errors = {
+        name: _quota_message(key)
+        for name, key in DEFAULT_QUOTA_INPUTS.items()
+        if not _is_valid_default(key, typed[name])
+    }
+    if errors:
+        return await render_system(request, user, field_errors=errors, typed=typed)
+    quota = QuotaValues(int(group_limit), int(retention_days), _optional_number(slot_limit))
     try:
-        quota = QuotaValues(
-            _required_number(group_limit), _required_number(retention_days), _optional_number(slot_limit)
-        )
         await get_context(request).quota_admin.update_defaults(user, quota, request)
-    except InvalidInputError:
-        notice = AdminNotice.INVALID
     except AdminForbiddenError as e:
         raise PermissionDeniedError(str(e)) from e
-    return redirect(f"{SYSTEM_PATH}?notice={notice.value}")
+    return redirect(f"{SYSTEM_PATH}?notice={AdminNotice.SAVED.value}")
 
 
 @router.post(USERS_PATH + "/{user_id}/quota")

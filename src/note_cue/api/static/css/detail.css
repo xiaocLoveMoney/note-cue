@@ -136,6 +136,12 @@
   .detail-side { position: static; }
   .detail-week[data-placement="inline"] { display: grid; }
   .detail-side > .detail-week-card { display: none; }
+  /* 收成一列后，确认 / 忽略紧跟在时间下面，不用滚过来源消息才找得到 */
+  .detail[data-width="wide"] { display: flex; flex-direction: column; align-items: stretch; }
+  .detail[data-width="wide"] > .detail-main, .detail[data-width="wide"] > .detail-side { display: contents; }
+  .detail[data-width="wide"] .detail-header { order: -3; }
+  .detail[data-width="wide"] .detail-when { order: -2; }
+  .detail[data-width="wide"] .detail-feedback { order: -1; }
 }
 /* 按片段自身宽度收紧（分诊右栏约 560px 时） */
 @container detail (max-width: 600px) {

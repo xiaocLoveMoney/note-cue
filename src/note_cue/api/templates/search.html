@@ -2,7 +2,7 @@
 {% extends "base.html" %}
 {% from "_macros.html" import pager, empty_state with context %}
 {% from "lists/_focus_row.html" import focus_row with context %}
-{% from "_qq_board.html" import qq_filter with context %}
+{% from "_qq_board.html" import qq_tabs with context %}
 {% block title %}{% if keyword %}{{ keyword }} · {% endif %}搜索 · note-cue{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/focus.css">{% endblock %}
 {% block content %}
@@ -11,24 +11,26 @@
     <header class="page-header focus-header">
       <div class="page-heading">
         <h1 class="page-title focus-title">{% if keyword %}「{{ keyword }}」{% else %}搜索{% endif %}</h1>
-        <p class="page-subtitle focus-subtitle numeric">{% if keyword %}搜索结果共 {{ listing.total }} 条{% else %}按标题和摘要查找事务{% endif %}</p>
+        <p class="page-subtitle focus-subtitle numeric" data-live="summary">{% if keyword %}搜索结果共 {{ listing.total }} 条{% else %}按标题和摘要查找事务{% endif %}</p>
       </div>
     </header>
-    {% if qq_board.is_filter_visible %}<div class="focus-toolbar">{{ qq_filter() }}</div>{% endif %}
+    {{ qq_tabs() }}
+    <div class="focus-list" data-live="list">
     <div class="agenda">
       <section class="agenda-section">
         {% if listing.views %}
         <ul class="agenda-list">
-          {% for view in listing.views %}{{ focus_row(view, 'items', show_check=true, show_status=true, origin='search') }}{% endfor %}
+          {% for view in listing.views %}{{ focus_row(view, 'search', show_status=true) }}{% endfor %}
         </ul>
         {% elif keyword %}
-        {{ empty_state('没有找到与「' ~ keyword ~ '」相关的事务，换个关键词试试。') }}
+        {{ empty_state('没有找到与「' ~ keyword ~ '」相关的事务。只查标题和摘要，换个更短的词试试。', page_url(request, qq=none, page=none) if qq_board.selection.seqs else none, '在全部 QQ 里找') }}
         {% else %}
-        {{ empty_state('在左侧搜索框输入关键词，按 ⌘K 可以快速聚焦。') }}
+        {{ empty_state('在搜索框里输入标题或摘要里的词。按 ⌘K（Windows 是 Ctrl+K）可以直接开始输入。') }}
         {% endif %}
       </section>
     </div>
     {{ pager(listing) }}
+    </div>
   </div>
 </div>
 {% endblock %}

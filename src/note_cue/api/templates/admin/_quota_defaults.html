@@ -1,5 +1,5 @@
-{# 系统设置页 · 默认配额。变量：quota (QuotaValues)、quota_ranges（键名到 (最小, 最大)）、slot_limit_fallback（没设过时每个账号的 QQ 数量）。 #}
-{% from "_macros.html" import csrf_field with context %}
+{# 系统设置页 · 默认配额。变量：quota (QuotaValues)、quota_ranges（键名到 (最小, 最大)）、slot_limit_fallback（没设过时每个账号的 QQ 数量）、field_errors、typed（见 system.html）。 #}
+{% from "_macros.html" import csrf_field, column_attrs, column_error with context %}
 {% set group_min, group_max = quota_ranges['quota_group_limit'] %}
 {% set days_min, days_max = quota_ranges['quota_message_retention_days'] %}
 {% set slot_min, slot_max = quota_ranges['quota_slot_limit'] %}
@@ -11,17 +11,20 @@
     <div class="admin-form-grid">
       <label class="pk-label" for="quota_group_limit">每人关注的群数上限</label>
       <div class="admin-field">
-        <input class="pk-input numeric" id="quota_group_limit" name="group_limit" type="number" min="0" max="{{ group_max }}" value="{{ quota.group_limit }}" required>
+        <input class="pk-input numeric" id="quota_group_limit" name="group_limit" type="number" min="0" max="{{ group_max }}" value="{{ typed.get('group_limit', quota.group_limit) }}" required {{ column_attrs(field_errors, 'group_limit') }}>
+        {{ column_error(field_errors, 'group_limit') }}
         <p class="form-hint">0 或 {{ group_min }}–{{ group_max }}。分级不是「忽略」的群算关注。超过上限后新出现的群按「忽略」处理，已有的群不受影响。</p>
       </div>
       <label class="pk-label" for="quota_retention_days">原始消息保留天数</label>
       <div class="admin-field">
-        <input class="pk-input numeric" id="quota_retention_days" name="retention_days" type="number" min="0" max="{{ days_max }}" value="{{ quota.retention_days }}" required>
+        <input class="pk-input numeric" id="quota_retention_days" name="retention_days" type="number" min="0" max="{{ days_max }}" value="{{ typed.get('retention_days', quota.retention_days) }}" required {{ column_attrs(field_errors, 'retention_days') }}>
+        {{ column_error(field_errors, 'retention_days') }}
         <p class="form-hint">0 或 {{ days_min }}–{{ days_max }}。更早的原始消息每小时分批删除，<strong>不能恢复</strong>；已生成的事务和它们引用的消息保留。</p>
       </div>
       <label class="pk-label" for="quota_slot_limit">每人可接入的 QQ 数量</label>
       <div class="admin-field">
-        <input class="pk-input numeric" id="quota_slot_limit" name="slot_limit" type="number" min="{{ slot_min }}" max="{{ slot_max }}" value="{{ '' if quota.slot_limit is none else quota.slot_limit }}" placeholder="{{ slot_limit_fallback }}">
+        <input class="pk-input numeric" id="quota_slot_limit" name="slot_limit" type="number" min="{{ slot_min }}" max="{{ slot_max }}" value="{{ typed.get('slot_limit', '' if quota.slot_limit is none else quota.slot_limit) }}" placeholder="{{ slot_limit_fallback }}" {{ column_attrs(field_errors, 'slot_limit') }}>
+        {{ column_error(field_errors, 'slot_limit') }}
         <p class="form-hint">{{ slot_min }}–{{ slot_max }}，留空为 {{ slot_limit_fallback }}。每个 QQ 占一个槽位；调低后已接入的不受影响，只是不能再增加。</p>
       </div>
     </div>

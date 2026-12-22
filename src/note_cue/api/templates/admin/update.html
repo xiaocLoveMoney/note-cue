@@ -6,6 +6,7 @@
 {% import "admin/_admin.html" as admin with context %}
 {% block title %}系统更新 · 管理 · note-cue{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/admin.css">{% endblock %}
+{% block scripts %}<script src="/static/js/poll.js" defer></script><script src="/static/js/node-update.js" defer></script>{% endblock %}
 {% block content %}
 {% set POLICY_LABELS = {'auto': '自动', 'manual': '手动'} %}
 {% set STEP_LABELS = {'download': '下载新版本', 'backup': '备份数据', 'migrate': '升级数据库', 'start': '启动新版本', 'health': '检查是否正常'} %}
@@ -29,17 +30,19 @@
   <div class="pk-alert-description">{% if status %}下面是 {{ status.checked_at | display_time }} 的情况，可能已经过时。{% else %}读不到它的状态。{% endif %}note-cue 本身不受影响。请在服务器上运行 <code class="mono">sudo note-cue-node doctor</code> 查看原因。</div>
 </div>
 {% endif %}
+{# 正在更新或等待处理时，脚本每隔几秒看一次这个标记，变了就换成新页面 #}
+{% if view.is_updating or view.has_pending_request %}<div data-update-state="{{ status.running_step if view.is_updating else 'pending' }}" hidden></div>{% endif %}
 {% if view.is_updating %}
 <div class="pk-alert admin-notice" role="status">
   {{ icon('refresh') }}
   <div class="pk-alert-title">正在更新：{{ STEP_LABELS[status.running_step] }}</div>
-  <div class="pk-alert-description">期间页面会短暂打不开，不用操作，几分钟后刷新即可。</div>
+  <div class="pk-alert-description">期间页面会短暂打不开，不用操作，有进展时本页会自动刷新。</div>
 </div>
 {% elif view.has_pending_request and not notice %}
 <div class="pk-alert admin-notice" role="status">
   {{ icon('clock') }}
   <div class="pk-alert-title">请求已提交，等待更新程序处理</div>
-  <div class="pk-alert-description">通常不到一分钟，刷新本页查看结果。</div>
+  <div class="pk-alert-description">通常不到一分钟，处理完本页会自动刷新。</div>
 </div>
 {% endif %}
 {% set is_restore_failed = status and status.last_update and status.last_update.error_code == 'restore_failed' %}

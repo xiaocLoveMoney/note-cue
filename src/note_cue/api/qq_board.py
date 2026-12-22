@@ -164,11 +164,6 @@ class QqBoard:
         return NAME_SEPARATOR.join(names) or ALL_QQ_LABEL
 
     @property
-    def is_filter_visible(self) -> bool:
-        """工具栏上的多选筛选：单独看某个 QQ 时由切换器负责，不显示。"""
-        return self.is_visible and not self.selection.is_single
-
-    @property
     def online_text(self) -> str:
         """侧栏连接状态；只接入一个 QQ 时为空串，沿用「已连接 / 未连接」。"""
         bound = [account for account in self.accounts.values() if not account.is_retired]
@@ -223,14 +218,15 @@ async def load_qq_board(request: Request, user_id: int, switch_path: str | None 
     active: list[QqEntry] = []
     retired: list[QqEntry] = []
     if len(accounts) >= MIN_SWITCHABLE_ACCOUNTS:
-        counts = await context.dashboard.count_items_by_qq(user_id)
+        retired_seqs = [account.seq for account in accounts if account.is_retired]
+        counts = await context.dashboard.count_items_by_qq(user_id, retired_seqs)
         for account in accounts:
             seq = account.seq
             is_selected = seq in selection.seqs
             entry = QqEntry(account, counts.pending.get(seq, 0), _switch_url(path, kept, seq), is_selected)
             if not account.is_retired:
                 active.append(entry)
-            elif counts.total.get(seq, 0) or is_selected:
+            elif seq in counts.retired_with_items or is_selected:
                 retired.append(entry)
     by_seq = {account.seq: account for account in accounts}
     return QqBoard(selection, by_seq, tuple(active), tuple(retired), _switch_url(path, kept), path, kept)

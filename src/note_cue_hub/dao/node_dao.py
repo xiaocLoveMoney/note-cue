@@ -8,6 +8,7 @@ from sqlalchemy import delete, func, insert, literal, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from note_cue.dao.errors import wrap_dao_errors
+from note_cue_hub.dao import node_token_dao
 from note_cue_hub.dao.page import Page
 from note_cue_hub.model.orm import Node, NodeInstallToken
 
@@ -91,18 +92,14 @@ async def revoke_node(session: AsyncSession, node_id: int, now: int) -> bool:
     Returns:
         是否改到了什么；已经吊销、也没有待用的安装令牌时返回 False。
     """
-    removed = await session.execute(
-        delete(NodeInstallToken)
-        .where(NodeInstallToken.used_at.is_(None), NodeInstallToken.node_id == node_id)
-        .execution_options(synchronize_session=False)
-    )
+    removed = await node_token_dao.delete_unused(session, node_id)
     revoked = await session.execute(
         update(Node)
         .where(Node.id == node_id, Node.revoked_at.is_(None))
         .values(token_hash=None, revoked_at=now, gmt_modified=now)
         .execution_options(synchronize_session=False)
     )
-    return removed.rowcount + revoked.rowcount > 0
+    return removed + revoked.rowcount > 0
 
 
 @wrap_dao_errors
@@ -145,14 +142,23 @@ async def rename_for_user(session: AsyncSession, user_id: int, public_id: str, n
 
 
 @wrap_dao_errors
-async def delete_for_user(session: AsyncSession, user_id: int, public_id: str) -> bool:
-    """删除自己的节点，安装令牌靠外键级联删除（调用方负责提交）；不存在或属于别人返回 False。"""
-    result = await session.execute(
+async def delete_for_user(session: AsyncSession, user_id: int, public_id: str) -> Node | None:
+    """删除自己的节点，安装令牌靠外键级联删除（调用方负责提交）。
+
+    Returns:
+        删除前的节点，已不属于会话，令牌摘要已清空；不存在或属于别人返回 None。
+    """
+    node = await session.scalar(
         delete(Node)
         .where(Node.user_id == user_id, Node.public_id == public_id)
-        .execution_options(synchronize_session=False)
+        .returning(Node)
+        .execution_options(synchronize_session=False, populate_existing=True)
     )
-    return result.rowcount > 0
+    if node is None:
+        return None
+    session.expunge(node)
+    node.token_hash = None
+    return node
 
 
 @wrap_dao_errors

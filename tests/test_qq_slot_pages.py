@@ -73,7 +73,7 @@ EGRESS_MARKER = "data-qq-egress"
 LEGACY_EGRESS_TEXT = "QQ 连接不走代理"
 MAINTENANCE_TEXT = "槽位维护中，请联系管理员"
 HOSTED_CLOSED_TEXT = "这个站点暂不提供 QQ 托管"
-EGRESS_FAULT_TEXT = "出口边车异常，等待运维处理"
+EGRESS_FAULT_TEXT = "QQ 的网络出口出了问题"
 ASSIGNED = UserSlotView(slot_id=1, ordinal=1, state=SlotState.ASSIGNED, has_egress=True)
 SUSPENDED = UserSlotView(slot_id=1, ordinal=1, state=SlotState.SUSPENDED, has_egress=True)
 LEGACY = UserSlotView(slot_id=0, ordinal=1, state=SlotState.ASSIGNED)

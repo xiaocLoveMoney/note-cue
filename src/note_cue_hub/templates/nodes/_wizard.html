@@ -26,9 +26,14 @@
   </ol>
   <section class="node-card" data-testid="wizard-step-{{ step }}">
     <h2 class="node-card-title">{% block step_title %}{% endblock %}</h2>
-    {% if error %}{{ ui.alert('destructive', ui.SETUP_ERRORS[error]) }}{% endif %}
+    {% if error and error not in ('name_length', 'name_character') %}{{ ui.alert('destructive', ui.SETUP_ERRORS[error]) }}{% endif %}
     {% block step_body %}{% endblock %}
   </section>
+  <nav class="node-wizard-nav" aria-label="接入步骤">
+    {% if step in (3, 4) %}<a class="back-link" href="/nodes/{{ node.public_id }}/setup?step=2">{{ icon('arrow-left') }} 上一步</a>{% endif %}
+    {% if step == 2 and state and state.step > step and not command %}<a class="back-link" href="/nodes/{{ node.public_id }}/setup">{{ icon('arrow-left') }} 不用重新生成，回去接着等</a>{% endif %}
+    <a class="back-link" href="/nodes">{{ '先退出，下次接着做' if node else '取消' }}</a>
+  </nav>
   <details class="node-help">
     <summary>卡住了？</summary>
     <div class="node-help-body">{% block step_help %}{% endblock %}</div>

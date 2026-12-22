@@ -98,7 +98,9 @@
 }
 @media (max-width: 768px) {
   .tier-stats { grid-template-columns: minmax(0, 1fr); }
-  .group-table { grid-template-columns: var(--check-column) minmax(0, 1fr) auto; }
+  .group-table { grid-template-columns: var(--check-column) minmax(0, 1fr); }
+  /* 群名与三个分级按钮挤在一行会把群名压成一字一行：按钮换到下一行 */
+  .group-row > div:last-child { grid-column: 2; }
   .group-activity { display: none; }
   .group-row-head { display: none; }
   .group-cell-count { display: none; }

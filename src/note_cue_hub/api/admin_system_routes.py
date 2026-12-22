@@ -17,7 +17,14 @@ from note_cue.api.security import (
     require_permission,
     verify_csrf,
 )
-from note_cue.api.web_common import HTTP_BAD_REQUEST, CsrfField, redirect, render_page
+from note_cue.api.web_common import (
+    HTTP_BAD_REQUEST,
+    CsrfField,
+    ReauthPasswordField,
+    TotpField,
+    redirect,
+    render_page,
+)
 from note_cue.config_base import MAX_PORT
 from note_cue.consts.auth_consts import SMTP_TEST_ACCOUNT_MAX_PER_HOUR, Permission
 from note_cue.consts.notify_consts import SmtpSecurity
@@ -31,12 +38,13 @@ from note_cue.consts.web_consts import CHECKBOX_ON
 from note_cue.service.errors import InvalidInputError
 from note_cue.service.setting_values import SecretReentryRequiredError, SecretUpdate, SmtpSettingsUpdate
 from note_cue.service.user_admin_service import AdminForbiddenError, SmtpTestResult
+from note_cue_hub.api.admin_reauth import ActionResult, run_sensitive_action
 from note_cue_hub.api.deps import get_context
 from note_cue_hub.api.hub_security import require_hub_permission
 from note_cue_hub.consts.auth_consts import HubPermission
 from note_cue_hub.consts.setting_consts import MAX_CANARY_HOURS, MIN_CANARY_HOURS
 from note_cue_hub.consts.web_consts import ADMIN_SYSTEM_PATH, HubNavKey
-from note_cue_hub.service.release_service import RolloutSettings
+from note_cue_hub.service.release_service import RolloutReauthRequiredError, RolloutSettings
 
 router = APIRouter()
 
@@ -47,7 +55,23 @@ HOSTNAME_PATTERN = re.compile(r"[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){0,8}"
 """主机名，用 ``fullmatch``：两段字符类被点号隔开、重复次数有上限，不会回溯爆炸。"""
 VISIBLE_ASCII_PATTERN = re.compile(r"[\x21-\x7e]+")
 """发件账号与授权码：可见 ASCII，不含空白与换行。"""
-REENTER_MESSAGE = "发件服务器的地址或加密方式变了，请重新填写授权码"
+REENTER_MESSAGE = "发件服务器的地址或加密方式变了，请重新填写授权码；已保存的授权码不会发往新的地址"
+SMTP_FIELD_ERRORS = {
+    "host": ("smtp_host", "只填域名，比如 smtp.example.com，不要带 http:// 和端口"),
+    "port": ("smtp_port", f"填 1 到 {MAX_PORT} 之间的整数，常见的是 465 或 587"),
+    "security": ("smtp_security", "请选择一种加密方式"),
+    "user": ("smtp_user", "发件账号里不能有空格或中文"),
+    "auth_code": ("smtp_password", "授权码里不能有空格、换行或中文，请重新粘贴"),
+    "from_name": ("mail_from_name", "名字里有看不见的特殊字符，请删掉重新输入"),
+}
+"""``SmtpForm`` 的字段 →（页面上的输入框名, 出错时的说明）。"""
+CANARY_HOURS_FIELD = "canary_hours"
+CANARY_HOURS_MESSAGE = f"填 {MIN_CANARY_HOURS} 到 {MAX_CANARY_HOURS} 之间的整数"
+ROLLOUT_REAUTH_MESSAGE = "打开自动灰度或缩短观察时间，等于让新版本更快推荐出去，请再输入一次当前口令"
+ROLLOUT_REAUTH_ERRORS = {
+    ActionResult.REAUTH_FAILED: "没有保存：当前口令或验证码不正确，请重新输入",
+    ActionResult.REAUTH_LOCKED: "没有保存：验证失败次数过多，请稍后再试",
+}
 HTTP_OK = 200
 CHECKBOX_LENGTH = len(CHECKBOX_ON)
 NUMBER_FIELD_LENGTH = 16
@@ -61,7 +85,6 @@ class SystemNotice(StrEnum):
     """系统设置操作后的提示。"""
 
     SAVED = "saved"
-    INVALID = "invalid"
     SMTP_TEST_SENT = "smtp_test_sent"
     SMTP_TEST_SKIPPED = "smtp_test_skipped"
     SMTP_TEST_FAILED = "smtp_test_failed"
@@ -140,16 +163,26 @@ async def _render_system(
     user: CurrentUser,
     *,
     notice: SystemNotice | None = None,
-    reentry_error: str = "",
+    field_errors: dict[str, str] | None = None,
+    typed_smtp: dict[str, str] | None = None,
+    typed_rollout: dict[str, bool | str] | None = None,
+    rollout_reauth: str = "",
     status_code: int = HTTP_OK,
 ) -> HTMLResponse:
+    """渲染系统设置页。没通过校验时传入各栏的说明与刚填的内容；授权码与口令不回填。
+
+    ``rollout_reauth`` 非空时，灰度设置的表单里多出二次验证的输入框，并显示这句话。
+    """
     values = {
         "nav": HubNavKey.ADMIN_SYSTEM.value,
         "overview": await get_context(request).user_admin.system_overview(user),
         "can_manage_smtp": user.can(Permission.SYSTEM_SMTP),
         "rollout": await get_context(request).releases.settings_for(user),
         "notice": notice,
-        "reentry_error": reentry_error,
+        "field_errors": field_errors or {},
+        "typed_smtp": typed_smtp,
+        "typed_rollout": typed_rollout,
+        "rollout_reauth": rollout_reauth,
         "smtp_securities": list(SmtpSecurity),
         "limits": {
             "hostname": MAX_HOSTNAME_LENGTH,
@@ -192,19 +225,57 @@ async def update_rollout_settings(
     csrf: CsrfField,
     canary_hours: Annotated[str, Form(max_length=NUMBER_FIELD_LENGTH)] = "",
     rollout_enabled: CheckboxField = "",
+    reauth_code: ReauthPasswordField = "",
+    totp_code: TotpField = "",
 ) -> Response:
-    """保存两个灰度设置。"""
+    """保存两个灰度设置；小时数不对时留在页面上，保留填过的内容。
+
+    打开自动灰度或缩短观察小时数要二次验证：第一次提交后留在页面上，多出口令框，填好再交一次。
+    """
     verify_csrf(request, csrf)
+    is_enabled = rollout_enabled == CHECKBOX_ON
+
+    async def refused(field_errors: dict[str, str] | None = None, reauth_text: str = "") -> HTMLResponse:
+        return await _render_system(
+            request,
+            user,
+            field_errors=field_errors,
+            typed_rollout={"is_enabled": is_enabled, "canary_hours": canary_hours},
+            rollout_reauth=reauth_text,
+            status_code=HTTP_BAD_REQUEST,
+        )
+
+    invalid_hours = {CANARY_HOURS_FIELD: CANARY_HOURS_MESSAGE}
+
     # isdecimal 还认全角与其他文字的数字，int 也都能转换；范围由 Service 层校验
     if not canary_hours.isdecimal():
-        return _system_redirect(SystemNotice.INVALID)
-    settings = RolloutSettings(is_enabled=rollout_enabled == CHECKBOX_ON, canary_hours=int(canary_hours))
+        return await refused(invalid_hours)
+    settings = RolloutSettings(is_enabled=is_enabled, canary_hours=int(canary_hours))
+    service = get_context(request).releases
     try:
-        await get_context(request).releases.update_settings(user, settings, request)
+        # 先按不用验证的保存：关闭或加长时，不看口令，正在锁定也不挡
+        await service.update_settings(user, settings, request)
     except InvalidInputError:
-        return _system_redirect(SystemNotice.INVALID)
+        return await refused(invalid_hours)
     except AdminForbiddenError as e:
         raise PermissionDeniedError(str(e)) from e
+    except RolloutReauthRequiredError:
+        needs_reauth = True
+    else:
+        needs_reauth = False
+    if not needs_reauth:
+        return _system_redirect(SystemNotice.SAVED)
+    if not reauth_code:
+        return await refused(reauth_text=ROLLOUT_REAUTH_MESSAGE)
+    result = await run_sensitive_action(
+        request,
+        user,
+        reauth_code,
+        totp_code,
+        lambda reauth: service.update_settings(user, settings, request, reauth=reauth),
+    )
+    if result in ROLLOUT_REAUTH_ERRORS:
+        return await refused(reauth_text=ROLLOUT_REAUTH_ERRORS[result])
     return _system_redirect(SystemNotice.SAVED)
 
 
@@ -223,6 +294,15 @@ async def update_system_smtp(
 ) -> Response:
     """保存系统发件服务器与发件人显示名。授权码留空保持不变；换了服务器地址则必须重新填写。"""
     verify_csrf(request, csrf)
+    typed = {
+        "host": smtp_host,
+        "port": smtp_port,
+        "security": smtp_security,
+        "user": smtp_user,
+        "from_name": mail_from_name,
+    }
+    form: SmtpForm | None = None
+    errors: dict[str, str] = {}
     try:
         form = SmtpForm.model_validate(
             {
@@ -235,13 +315,17 @@ async def update_system_smtp(
                 "from_name": mail_from_name,
             }
         )
-    except ValidationError:
-        # 不记录校验错误的内容：里面带着提交的授权码
-        return _system_redirect(SystemNotice.INVALID)
+    except ValidationError as e:
+        # 只取出错的字段名，不记录也不显示错误内容：里面带着提交的授权码
+        errors = dict(SMTP_FIELD_ERRORS[str(error["loc"][0])] for error in e.errors(include_input=False))
+    # 渲染放在 except 外面：万一渲染出错，日志里的异常链不会带上授权码
+    if form is None:
+        return await _render_system(request, user, field_errors=errors, typed_smtp=typed, status_code=HTTP_BAD_REQUEST)
     try:
         await get_context(request).user_admin.update_system_smtp(user, form.to_update(), form.from_name, request)
     except SecretReentryRequiredError:
-        return await _render_system(request, user, reentry_error=REENTER_MESSAGE, status_code=HTTP_BAD_REQUEST)
+        errors = {SMTP_FIELD_ERRORS["auth_code"][0]: REENTER_MESSAGE}
+        return await _render_system(request, user, field_errors=errors, typed_smtp=typed, status_code=HTTP_BAD_REQUEST)
     except AdminForbiddenError as e:
         raise PermissionDeniedError(str(e)) from e
     return _system_redirect(SystemNotice.SAVED)

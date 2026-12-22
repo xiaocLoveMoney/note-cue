@@ -15,7 +15,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from pydantic import ValidationError
 
 from note_cue.api.deps import get_context
-from note_cue.api.forms import SmtpSettingsForm
+from note_cue.api.forms import SMTP_FIELD_MESSAGES, SmtpSettingsForm, invalid_fields
 from note_cue.api.render import (
     HTTP_BAD_REQUEST,
     HTTP_NOT_FOUND,
@@ -29,13 +29,15 @@ from note_cue.api.security import (
     CurrentUser,
     LoginRateLimiter,
     PermissionDeniedError,
+    ReauthLockedError,
     WindowRateLimiter,
-    client_ip,
     client_key,
     require_permission,
+    run_with_reauth,
     start_session,
     verify_csrf,
 )
+from note_cue.api.web_common import ReauthPasswordField, TotpField
 from note_cue.app_context import AppContext
 from note_cue.consts.auth_consts import (
     ADMIN_ASSIGNABLE_ROLES,
@@ -117,7 +119,12 @@ NOT_FOUND_MESSAGE = "账号不存在"
 INVITE_NOT_FOUND_MESSAGE = "邀请码不存在或已吊销"
 ANNOUNCEMENT_NOT_FOUND_MESSAGE = "公告不存在"
 SLOT_NOT_FOUND_MESSAGE = "槽位不存在"
-REENTER_MESSAGE = "SMTP 服务器地址变了，请重新填写授权码"
+REENTER_MESSAGE = "SMTP 服务器地址变了，请重新填写授权码；已保存的授权码不会发往新地址"
+SMTP_CODE_INPUT = "smtp_password"
+FROM_NAME_INPUT = "mail_from_name"
+FROM_NAME_MESSAGE = "名字里有看不见的特殊字符，请删掉重新输入"
+SLOT_IDLE_MESSAGE = f"请填 0，或 {MIN_SLOT_IDLE_DAYS} 到 {MAX_SLOT_DAYS} 之间的整数"
+SLOT_RECLAIM_MESSAGE = f"请填 {SLOT_POLICY_OFF} 到 {MAX_SLOT_DAYS} 之间的整数"
 SMTP_TEST_IP_MAX_PER_HOUR = SMTP_TEST_ACCOUNT_MAX_PER_HOUR
 """系统发信测试按来源 IP 的每小时上限，与按账号的相同（只有 admin 及以上能用）。"""
 CHECKBOX_LENGTH = len(CHECKBOX_ON)
@@ -205,9 +212,6 @@ RecordId = Annotated[int, Path(ge=1, le=MAX_ITEM_ID)]
 SlotId = Annotated[int, Path(ge=0, le=MAX_SLOT_ID)]
 PageParam = Annotated[int, Query(ge=1, le=MAX_PAGE_NUMBER)]
 NoticeParam = Annotated[AdminNotice | None, Query()]
-ReauthPasswordField = Annotated[str, Form(alias="current_password", max_length=MAX_PASSWORD_LENGTH)]
-"""敏感动作的二次验证：操作者的当前口令。"""
-TotpField = Annotated[str, Form(max_length=MAX_TOTP_CODE_LENGTH)]
 CheckboxField = Annotated[str, Form(max_length=CHECKBOX_LENGTH)]
 EMPTY_FILTER = ""
 EmptyFilter = Literal[""]
@@ -475,24 +479,18 @@ async def _run_sensitive(
     request: Request, user: CurrentUser, user_id: int, action: AdminAction
 ) -> tuple[Response | None, Any]:
     """执行要求二次验证的动作：连续失败按操作者锁定一段时间。成功时返回 (None, 动作的返回值)。"""
-    limiter_key = str(user.id)
-    async with reauth_limiter.exclusive(limiter_key):
-        if reauth_limiter.is_locked(limiter_key):
-            return _user_redirect(user_id, AdminNotice.REAUTH_LOCKED), None
-        try:
-            result = await action()
-        except ReauthFailedError:
-            reauth_limiter.record_failure(limiter_key)
-            logger.warning("admin reauth failed: actor=%s ip=%s", user.id, client_ip(request))
-            return _user_redirect(user_id, AdminNotice.REAUTH_FAILED), None
-        except AdminTargetNotFoundError:
-            return await _not_found(request, NOT_FOUND_MESSAGE), None
-        except AdminForbiddenError as e:
-            raise PermissionDeniedError(str(e)) from e
-        except AdminStateConflictError:
-            return _user_redirect(user_id, AdminNotice.STATE_CONFLICT), None
-        reauth_limiter.reset(limiter_key)
-        return None, result
+    try:
+        return None, await run_with_reauth(reauth_limiter, request, user, action)
+    except ReauthLockedError:
+        return _user_redirect(user_id, AdminNotice.REAUTH_LOCKED), None
+    except ReauthFailedError:
+        return _user_redirect(user_id, AdminNotice.REAUTH_FAILED), None
+    except AdminTargetNotFoundError:
+        return await _not_found(request, NOT_FOUND_MESSAGE), None
+    except AdminForbiddenError as e:
+        raise PermissionDeniedError(str(e)) from e
+    except AdminStateConflictError:
+        return _user_redirect(user_id, AdminNotice.STATE_CONFLICT), None
 
 
 @router.post(USERS_PATH + "/{user_id}/role")
@@ -660,14 +658,27 @@ async def audit_page(
 # ---------------------------------------------------------------------- 系统设置
 
 
-async def _render_system(
+async def render_system(
     request: Request,
     user: CurrentUser,
     *,
     notice: AdminNotice | None = None,
-    secret_error: str = "",
-    status_code: int = HTTP_OK,
+    field_errors: dict[str, str] | None = None,
+    typed: dict[str, str] | None = None,
 ) -> HTMLResponse:
+    """渲染系统设置页；``quota_routes`` 保存默认配额失败时也用它。
+
+    Args:
+        request: 当前请求。
+        user: 操作者。
+        notice: 页面顶部的提示。
+        field_errors: 没通过校验的栏目（输入框名 → 说明）；非空时状态码是 400，并提示什么都没有保存。
+        typed: 没通过校验时那个表单刚填的内容（输入框名 → 值）；授权码不放进来。
+
+    Raises:
+        AdminForbiddenError: 没有 ``system.settings``。
+        DAOError: 读库失败。
+    """
     overview = await get_context(request).user_admin.system_overview(user)
     values = {
         # 系统 SMTP 只有 owner 能看能改（system.smtp）；admin 的页面不显示 SMTP 区
@@ -680,8 +691,9 @@ async def _render_system(
         "slot_limit_fallback": get_context(request).quotas.fallback_slot_limit,
         "quota_ranges": QUOTA_RANGES,
         "can_manage_smtp": user.can(Permission.SYSTEM_SMTP),
-        "notice": notice,
-        "secret_error": secret_error,
+        "notice": AdminNotice.INVALID if field_errors else notice,
+        "field_errors": field_errors or {},
+        "typed": typed or {},
         "smtp_securities": list(SmtpSecurity),
         "limits": {
             "hostname": MAX_HOSTNAME_LENGTH,
@@ -691,6 +703,7 @@ async def _render_system(
             "port": MAX_ALLOWED_PORT,
         },
     }
+    status_code = HTTP_BAD_REQUEST if field_errors else HTTP_OK
     return await _render_admin(request, user, "admin/system.html", AdminSection.SYSTEM, values, status_code)
 
 
@@ -700,7 +713,7 @@ async def system_page(request: Request, user: SystemUser, notice: NoticeParam = 
 
     账号邮件只用系统 SMTP；授权码只显示来源。
     """
-    return await _render_system(request, user, notice=notice)
+    return await render_system(request, user, notice=notice)
 
 
 SmtpCodeField = Annotated[str, Form(alias="smtp_password", max_length=MAX_SECRET_LENGTH)]
@@ -710,16 +723,13 @@ ClearSmtpCodeField = Annotated[str, Form(alias="clear_smtp_password", max_length
 SlotDaysField = Annotated[str, Form(max_length=NUMBER_FIELD_LENGTH)]
 
 
-def _parse_slot_days(raw: str) -> int:
-    """解析不活跃策略的天数。0 表示关闭；非 0 的下限只对「暂停」有，由 Service 层校验。
-
-    Raises:
-        InvalidInputError: 不是整数，或不在 0–``MAX_SLOT_DAYS``。
-    """
+def _parse_slot_days(raw: str, min_days: int = SLOT_POLICY_OFF) -> int | None:
+    """解析不活跃策略的天数：0 表示关闭，否则在 ``min_days``–``MAX_SLOT_DAYS``；不合要求返回 None。"""
     text = raw.strip()
-    if not text.isdecimal() or not SLOT_POLICY_OFF <= int(text) <= MAX_SLOT_DAYS:
-        raise InvalidInputError("slot policy days")
-    return int(text)
+    if not text.isdecimal():
+        return None
+    days = int(text)
+    return days if days == SLOT_POLICY_OFF or min_days <= days <= MAX_SLOT_DAYS else None
 
 
 @router.post(SYSTEM_PATH)
@@ -734,21 +744,32 @@ async def update_system(
 ) -> Response:
     """保存系统设置里 SMTP 以外的部分：注册开关、托管开关，以及 QQ 槽位的不活跃策略（两项都没提交时不改策略）。
 
-    策略不合法时整个表单都不保存。
+    策略不合法时整个表单都不保存，留在页面上，保留填过的内容。
     """
     verify_csrf(request, csrf)
     service = get_context(request).user_admin
+    idle_days = _parse_slot_days(slot_idle_days, MIN_SLOT_IDLE_DAYS)
+    reclaim_days = _parse_slot_days(slot_reclaim_days)
+    has_policy = bool(slot_idle_days or slot_reclaim_days)
+    if has_policy and (idle_days is None or reclaim_days is None):
+        errors = {
+            **({"slot_idle_days": SLOT_IDLE_MESSAGE} if idle_days is None else {}),
+            **({"slot_reclaim_days": SLOT_RECLAIM_MESSAGE} if reclaim_days is None else {}),
+        }
+        typed = {
+            "registration_open": registration_open,
+            "hosted_slots_enabled": hosted_slots_enabled,
+            "slot_idle_days": slot_idle_days,
+            "slot_reclaim_days": slot_reclaim_days,
+        }
+        return await render_system(request, user, field_errors=errors, typed=typed)
     try:
-        if slot_idle_days or slot_reclaim_days:
-            await service.update_slot_policy(
-                user, _parse_slot_days(slot_idle_days), _parse_slot_days(slot_reclaim_days), request
-            )
+        if has_policy and idle_days is not None and reclaim_days is not None:
+            await service.update_slot_policy(user, idle_days, reclaim_days, request)
         await get_context(request).slot_admin.update_hosted_slots(
             user, request, is_enabled=hosted_slots_enabled == CHECKBOX_ON
         )
         await service.update_system_settings(user, registration_open == CHECKBOX_ON, request)
-    except InvalidInputError:
-        return redirect(f"{SYSTEM_PATH}?notice={AdminNotice.INVALID.value}")
     except AdminForbiddenError as e:
         raise PermissionDeniedError(str(e)) from e
     return redirect(f"{SYSTEM_PATH}?notice={AdminNotice.SAVED.value}")
@@ -767,9 +788,21 @@ async def update_system_smtp(
     clear_smtp_auth_code: ClearSmtpCodeField = "",
     mail_from_name: Annotated[str, Form(max_length=MAX_MAIL_FROM_NAME_LENGTH)] = "",
 ) -> Response:
-    """保存系统 SMTP 与发件人显示名（只有 owner）。授权码留空保持不变；发件人显示名不能含控制字符（防邮件头注入）。"""
+    """保存系统 SMTP 与发件人显示名（只有 owner）。授权码留空保持不变；发件人显示名不能含控制字符（防邮件头注入）。
+
+    没通过校验时什么都不保存，留在页面上，保留填过的内容；授权码不回填。
+    """
     verify_csrf(request, csrf)
     from_name = mail_from_name.strip()
+    typed = {
+        "smtp_host": smtp_host,
+        "smtp_port": smtp_port,
+        "smtp_security": smtp_security,
+        "smtp_user": smtp_user,
+        FROM_NAME_INPUT: mail_from_name,
+    }
+    form: SmtpSettingsForm | None = None
+    errors = {} if from_name.isprintable() else {FROM_NAME_INPUT: FROM_NAME_MESSAGE}
     try:
         form = SmtpSettingsForm.model_validate(
             {
@@ -781,14 +814,15 @@ async def update_system_smtp(
                 "should_clear_password": clear_smtp_auth_code == CHECKBOX_ON,
             }
         )
-    except ValidationError:
-        return redirect(f"{SYSTEM_PATH}?notice={AdminNotice.INVALID.value}")
-    if not from_name.isprintable():
-        return redirect(f"{SYSTEM_PATH}?notice={AdminNotice.INVALID.value}")
+    except ValidationError as e:
+        errors |= invalid_fields(e, SMTP_FIELD_MESSAGES)
+    # 渲染放在 except 外面：万一渲染出错，日志里的异常链不会带上授权码
+    if form is None or errors:
+        return await render_system(request, user, field_errors=errors, typed=typed)
     try:
         await get_context(request).user_admin.update_system_smtp(user, form.to_update(), from_name, request)
     except SecretReentryRequiredError:
-        return await _render_system(request, user, secret_error=REENTER_MESSAGE, status_code=HTTP_BAD_REQUEST)
+        return await render_system(request, user, field_errors={SMTP_CODE_INPUT: REENTER_MESSAGE}, typed=typed)
     except AdminForbiddenError as e:
         raise PermissionDeniedError(str(e)) from e
     return redirect(f"{SYSTEM_PATH}?notice={AdminNotice.SAVED.value}")
@@ -1007,25 +1041,24 @@ async def reclaim_slot(
     表单带着页面上看到的占用者；槽位已经换了人就不回收，提示刷新。
     """
     verify_csrf(request, csrf)
-    limiter_key = str(user.id)
-    async with reauth_limiter.exclusive(limiter_key):
-        if reauth_limiter.is_locked(limiter_key):
-            return _slots_redirect(AdminNotice.REAUTH_LOCKED)
-        reauth = Reauth(reauth_code, totp_code.strip())
-        expected_user_id = int(expected_user) if expected_user else None
-        service = get_context(request).slot_admin
-        try:
-            response = await _run_slot_action(
-                request,
-                lambda: service.reclaim(user, slot_id, reauth, request, expected_user_id=expected_user_id),
-                AdminNotice.SLOT_RECLAIMED,
-            )
-        except ReauthFailedError:
-            reauth_limiter.record_failure(limiter_key)
-            logger.warning("admin reauth failed: actor=%s ip=%s", user.id, client_ip(request))
-            return _slots_redirect(AdminNotice.REAUTH_FAILED)
-        reauth_limiter.reset(limiter_key)
-        return response
+    reauth = Reauth(reauth_code, totp_code.strip())
+    expected_user_id = int(expected_user) if expected_user else None
+    service = get_context(request).slot_admin
+
+    async def action() -> Response:
+        return await _run_slot_action(
+            request,
+            lambda: service.reclaim(user, slot_id, reauth, request, expected_user_id=expected_user_id),
+            AdminNotice.SLOT_RECLAIMED,
+        )
+
+    try:
+        # reclaim 先做二次验证再看槽位：能正常返回，就说明验证通过了，槽位不能回收时也清零
+        return await run_with_reauth(reauth_limiter, request, user, action)
+    except ReauthLockedError:
+        return _slots_redirect(AdminNotice.REAUTH_LOCKED)
+    except ReauthFailedError:
+        return _slots_redirect(AdminNotice.REAUTH_FAILED)
 
 
 @router.post(SLOTS_PATH + "/{slot_id}/disable")

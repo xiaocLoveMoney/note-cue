@@ -132,15 +132,19 @@ async def test_today_groups_subtitle_and_rows(focus_web) -> None:
     local = to_local(now_millis(), settings.tz)
     assert f"{local.month}月{local.day}日 周{WEEKDAY_TEXTS[local.weekday()]} · 2 件事需要你处理" in page
     assert set(RETURN_TO_PATTERN.findall(page)) == {"today"}
-    # 已逾期行用危险色胶囊；已确认的事务勾选框是已勾状态，且不再给「确认」按钮
+    # 已逾期行用危险色胶囊；已确认的事务标题前有已确认标记，且不再给「确认」按钮
     assert 'data-tone="danger"' in _row_of(page, ids["overdue"])
     today_row = _row_of(page, ids["today"])
     assert "改期 1" in today_row and "A301" in today_row and 'data-category="meeting"' in today_row
     confirmed = _row_of(page, ids["confirmed"])
-    assert 'data-state="checked"' in confirmed and 'value="relevant"' not in confirmed
-    # 待确认的行：勾选框和行尾「确认」都提交 relevant，另有「忽略」
+    assert re.search(r'class="row-confirmed" data-confirmed-mark', confirmed) and 'value="relevant"' not in confirmed
+    # 待确认的行：行尾有「确认」「忽略」，确认后留在「今天」、忽略后收走
     pending = _row_of(page, ids["undated"])
-    assert pending.count('value="relevant"') == 2 and 'value="irrelevant"' in pending
+    assert (
+        'data-vanish="irrelevant"' in pending
+        and pending.count('value="relevant"') == 1
+        and 'value="irrelevant"' in pending
+    )
     assert "班级通知群" in pending and "无明确时间" in pending
     assert f'href="/items/{ids["ignored"]}?' not in page
 
@@ -206,11 +210,11 @@ async def test_search_results_and_empty_states(focus_web) -> None:
     client, ids, _ = focus_web
     page = (await client.get("/search", params={"q": "竞赛"})).text
     assert "「竞赛」" in page and "共 1 条" in page
-    assert "pk-badge" in _row_of(page, ids["undated"]) and set(RETURN_TO_PATTERN.findall(page)) == {"items"}
+    assert "pk-badge" in _row_of(page, ids["undated"]) and set(RETURN_TO_PATTERN.findall(page)) == {"search"}
     missing = (await client.get("/search", params={"q": "不存在的词"})).text
     assert "没有找到与「不存在的词」相关的事务" in missing and not _rows(missing)
     blank = (await client.get("/search")).text
-    assert "输入关键词" in blank and not _rows(blank)
+    assert "输入标题或摘要里的词" in blank and not _rows(blank)
 
 
 async def test_titles_and_keywords_are_escaped(focus_web) -> None:

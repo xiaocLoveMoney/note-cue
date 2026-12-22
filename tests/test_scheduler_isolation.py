@@ -309,6 +309,7 @@ async def test_registered_jobs(web) -> None:
         "slot_reconcile",
         "slot_inactivity",
         "qq_presence",
+        "refresh_statistics",
     }
     assert jobs["slot_inactivity"].misfire_grace_time == DIGEST_MISFIRE_GRACE_SECONDS
     assert jobs["slot_queue"].func == web.context.slots.process_queue

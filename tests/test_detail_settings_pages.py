@@ -162,7 +162,7 @@ async def test_detail_sections_and_hotkeys(pages) -> None:
         "判断理由",
         "来源群",
         "来源消息",
-        "这条和你相关吗？",
+        "这件事和你有关吗？",
         "推送记录",
     ):
         assert text in html, text

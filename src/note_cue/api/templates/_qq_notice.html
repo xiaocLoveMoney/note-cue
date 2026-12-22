@@ -9,14 +9,14 @@
   'qrcode_refreshed': ('success', '已换新二维码', '请用手机 QQ 扫码。'),
   'quick_login_started': ('success', '正在登录', '登录成功后页面会自动刷新。'),
   'logged_out': ('success', '已退出', '可以重新登录，或换一个账号。'),
-  'invalid': ('destructive', '内容不合法', '请检查后重新填写，不要包含空格或换行。'),
+  'invalid': ('destructive', '填的内容不对', '请检查后重新填写，不要包含空格或换行。'),
   'llbot_failed': ('destructive', 'LLBot 没有完成操作', '请稍后再试；下方步骤里可能有具体原因。'),
 } %}
 {% set ACCOUNT_NOTICES = {
   'token_pending': ('warning', 'Auth Token 已保存，还有 QQ 没换上', '没换上的标着「Token 待下发」，note-cue 会自动重试，不用重新填写。'),
   'token_cleared': ('success', '已删除保存的 Auth Token', '已经登录过的 QQ 照常使用：LLBot 自己的数据里还留着一份。再接入 QQ 时要重新填写。'),
   'label_saved': ('success', '备注名已保存', '看板上会用它区分各个 QQ。'),
-  'label_invalid': ('destructive', '备注名不合法', '不能包含换行或不可见字符。'),
+  'label_invalid': ('destructive', '这个备注名不能用', '不能包含换行或不可见字符。'),
   'disowned': ('success', '已标为不再是你的号', '以后别人 @ 它不再算「@我」。它的历史照常保留，重新登录会自动改回来。'),
   'reclaimed': ('success', '已改回你的号', '以后别人 @ 它又会算「@我」。'),
   'ownership_refused': ('warning', '没有标记', '这个 QQ 还占着位置。先退出登录，或登录别的号，再来标记。'),

@@ -18,6 +18,7 @@ from note_cue_hub.api.app import create_app
 from note_cue_hub.api.node_api_routes import NODE_HEARTBEAT_PATH, NODE_REGISTER_PATH
 from note_cue_hub.consts.node_consts import (
     HEARTBEAT_MAX_PER_HOUR,
+    HEARTBEAT_MAX_PER_SOURCE_PER_HOUR,
     INVALID_TOKEN_MAX_PER_HOUR,
     NODE_REQUEST_MAX_BYTES,
     NODE_TOKEN_BYTES,
@@ -28,9 +29,18 @@ from note_cue_hub.service.heartbeat_service import HeartbeatService
 from tests.fakes import TestUser
 from tests.hub.conftest import HUB_BASE_URL, HubWebEnv, MakeNode
 from tests.hub.node_api_helpers import StubRecommender, disable_user, enroll, report_body, report_json
+from tests.validation_support import (
+    PROBE_API_PATH,
+    assert_api_error_has_no_input,
+    assert_long_password_is_not_echoed,
+    probe_api,
+)
 
 CLIENT_ADDRESS = "203.0.113.77"
 JSON_HEADERS = {"Content-Type": "application/json"}
+SMALL_LIMIT = 3
+NODES_BEHIND_ONE_ADDRESS = 60
+"""同一出口后面的正常服务器再多也到不了的台数，用来核对总上限足够宽松。"""
 PATHS = (NODE_REGISTER_PATH, NODE_HEARTBEAT_PATH)
 
 
@@ -261,6 +271,33 @@ async def test_invalid_tokens_are_limited_per_source(api: httpx.AsyncClient, hub
     assert (await beat(api, token)).status_code == 200
 
 
+async def test_total_heartbeats_are_limited_before_the_database(
+    api: httpx.AsyncClient, hub_web: HubWebEnv, node: Node, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """同一来源的总数有宽松的上限，超过之后不再查库；换个来源不受影响。"""
+    assert HEARTBEAT_MAX_PER_SOURCE_PER_HOUR >= NODES_BEHIND_ONE_ADDRESS * HEARTBEAT_MAX_PER_HOUR
+    token = await enroll(hub_web.context, hub_web.owner.id, node.public_id)
+    limiters = node_api_routes.NodeApiLimiters(heartbeat=WindowRateLimiter(SMALL_LIMIT))
+    app = api._transport.app
+    monkeypatch.setattr(app.state, "node_api_limiters", limiters)
+    for _ in range(SMALL_LIMIT):
+        assert (await beat(api, new_plain())).status_code == 401
+    seen: list[str] = []
+
+    async def handle(presented: str, _report: object) -> None:
+        seen.append(presented)
+
+    monkeypatch.setattr(hub_web.context.heartbeats, "handle", handle)
+    limited = await beat(api, token)
+    assert (limited.status_code, limited.json()) == (429, {"error": "rate_limited"})
+    assert_plain_json(limited)
+    assert seen == []
+    transport = httpx.ASGITransport(app=app, client=("198.51.100.9", 40000))
+    async with httpx.AsyncClient(transport=transport, base_url=HUB_BASE_URL) as other:
+        assert (await beat(other, token)).status_code == 200
+    assert seen == [token]
+
+
 async def test_concurrent_invalid_tokens_do_not_exceed_the_limit(api: httpx.AsyncClient) -> None:
     replies = await asyncio.gather(*(beat(api, new_plain()) for _ in range(INVALID_TOKEN_MAX_PER_HOUR * 2)))
     refused = [reply.status_code for reply in replies]
@@ -275,7 +312,14 @@ async def test_heartbeat_is_limited_per_token(api: httpx.AsyncClient, hub_web: H
     assert (limited.status_code, limited.json()) == (429, {"error": "rate_limited"})
 
 
+async def test_validation_errors_do_not_echo_the_input(api: httpx.AsyncClient) -> None:
+    api._transport.app.add_api_route(PROBE_API_PATH, probe_api)
+    await assert_long_password_is_not_echoed(api)
+    await assert_api_error_has_no_input(api)
+
+
 def test_limits_come_from_contract() -> None:
     limiters = node_api_routes.NodeApiLimiters()
     assert limiters.register._max_hits == REGISTER_MAX_PER_HOUR
     assert limiters.invalid_token._max_hits == INVALID_TOKEN_MAX_PER_HOUR
+    assert limiters.heartbeat._max_hits == HEARTBEAT_MAX_PER_SOURCE_PER_HOUR

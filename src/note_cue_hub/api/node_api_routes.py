@@ -20,9 +20,10 @@ from note_cue.api.web_common import (
     HTTP_UNAUTHORIZED,
     HTTP_UNPROCESSABLE_ENTITY,
 )
-from note_cue.consts.web_consts import CACHE_CONTROL_HEADER
+from note_cue.consts.web_consts import CACHE_CONTROL_HEADER, NO_STORE
 from note_cue_hub.api.deps import get_context
 from note_cue_hub.consts.node_consts import (
+    HEARTBEAT_MAX_PER_SOURCE_PER_HOUR,
     INVALID_TOKEN_MAX_PER_HOUR,
     NODE_API_PROTOCOL,
     NODE_REQUEST_MAX_BYTES,
@@ -47,7 +48,6 @@ JSON_MEDIA_TYPE = "application/json"
 MEDIA_TYPE_SEPARATOR = ";"
 CONTENT_TYPE_HEADER = "Content-Type"
 AUTHORIZATION_HEADER = "Authorization"
-NO_STORE = "no-store"
 CHALLENGE_HEADERS = {"WWW-Authenticate": "Bearer"}
 _BEARER_PATTERN = re.compile(rf"(?i:bearer) +({NODE_TOKEN_REGEX})")
 
@@ -64,10 +64,12 @@ class NodeApiError(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class NodeApiLimiters:
-    """按来源计数的两个频控器，每个应用实例一份，只在内存里。"""
+    """按来源计数的频控器，每个应用实例一份，只在内存里。"""
 
     register: WindowRateLimiter = field(default_factory=lambda: WindowRateLimiter(REGISTER_MAX_PER_HOUR))
     invalid_token: WindowRateLimiter = field(default_factory=lambda: WindowRateLimiter(INVALID_TOKEN_MAX_PER_HOUR))
+    heartbeat: WindowRateLimiter = field(default_factory=lambda: WindowRateLimiter(HEARTBEAT_MAX_PER_SOURCE_PER_HOUR))
+    """上报的总次数，不分令牌对不对。"""
 
 
 class _RequestRefusedError(Exception):
@@ -167,6 +169,8 @@ async def node_heartbeat(request: Request) -> JSONResponse:
     token = _bearer_token(request)
     if token is None:
         return _refuse_token(request)
+    if not _limiters(request).heartbeat.try_acquire(client_key(request)):
+        return _rate_limited()
     try:
         report = parse_node_request(NodeReport, await _read_json_body(request))
         recommendation = await get_context(request).heartbeats.handle(token, report)

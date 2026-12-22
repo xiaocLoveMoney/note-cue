@@ -36,7 +36,7 @@
   {% endif %}
   <div class="form-field">
     <label class="pk-label" for="identifier">用户名或邮箱</label>
-    <input class="pk-input" id="identifier" type="text" name="identifier" required autofocus maxlength="{{ form_limits.identifier }}" autocomplete="username" autocapitalize="none" spellcheck="false">
+    <input class="pk-input" id="identifier" type="text" name="identifier" value="{{ identifier or '' }}" required autofocus maxlength="{{ form_limits.identifier }}" autocomplete="username" autocapitalize="none" spellcheck="false">
   </div>
   <button type="submit" class="pk-btn auth-submit">发送重置链接</button>
   <div class="auth-links"><a href="/login">回到登录</a></div>

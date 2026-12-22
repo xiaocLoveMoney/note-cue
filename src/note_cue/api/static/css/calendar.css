@@ -215,7 +215,7 @@ div.cal-event[data-ghost] .event-title { font-weight: var(--font-weight-normal);
 .agenda-today { padding: 0 var(--space-1-5); border-radius: var(--radius-sm); background: var(--primary-soft); color: var(--primary); font-size: var(--text-xs); }
 .agenda-list { display: grid; gap: var(--space-row); }
 .agenda-entry {
-  display: grid; grid-template-columns: 7.5rem minmax(0, 1fr) auto; align-items: center; gap: var(--space-gap);
+  position: relative; display: grid; grid-template-columns: 7.5rem minmax(0, 1fr) auto; align-items: center; gap: var(--space-gap);
   min-height: var(--row-min-height); padding: var(--space-row) var(--space-gap);
   border: 1px solid var(--border); border-radius: var(--radius-md);
   background: color-mix(in oklab, var(--cat-bg) 40%, var(--card));
@@ -242,7 +242,7 @@ div.cal-event[data-ghost] .event-title { font-weight: var(--font-weight-normal);
 .pending-card {
   /* 面板只有 280px 宽，卡片内边距取 --space-card 的一半（8 / 12 / 16px），仍随密度变化 */
   --pending-pad: calc(var(--space-card) / 2);
-  display: grid; gap: var(--space-row);
+  position: relative; display: grid; gap: var(--space-row);
   padding: var(--pending-pad) var(--pending-pad) var(--pending-pad) calc(var(--pending-pad) + 4px);
   border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--card);
   box-shadow: inset 4px 0 0 var(--cat-color), var(--shadow-xs);
@@ -250,6 +250,12 @@ div.cal-event[data-ghost] .event-title { font-weight: var(--font-weight-normal);
 .pending-card[data-overdue] { background: color-mix(in oklab, var(--destructive) 6%, var(--card)); }
 .pending-card[data-undated] { border-style: dashed; border-color: color-mix(in oklab, var(--muted-foreground) 50%, transparent); }
 .pending-title { font-weight: var(--font-weight-semibold); overflow-wrap: anywhere; }
+/* 整张卡片都能点开详情，按钮浮在上面 */
+.pending-title::after, .agenda-title::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
+.pending-title:focus-visible::after, .agenda-title:focus-visible::after { box-shadow: inset 0 0 0 2px var(--ring); }
+.pending-title:focus-visible, .agenda-title:focus-visible { outline: none; }
+.pending-actions, .agenda-actions { position: relative; z-index: 1; }
+[data-acted] > .pending-actions, .agenda-entry[data-acted] .agenda-actions { visibility: hidden; }
 .pending-title:hover { color: var(--primary); }
 .pending-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); color: var(--muted-foreground); font-size: var(--text-xs); }
 .pending-meta .icon { width: 0.875rem; height: 0.875rem; }
@@ -293,6 +299,11 @@ div.cal-event[data-ghost] .event-title { font-weight: var(--font-weight-normal);
 @media (max-width: 768px) {
   .cal-page { padding: var(--content-padding); height: auto; }
   .heat-next { margin-left: 0; padding-left: 0; border-left: 0; }
+  /* 时间、标题、按钮三列在手机上放不下：时间一行、标题一行、按钮一行 */
+  .cal-agenda { padding: var(--space-3); }
+  .agenda-entry { grid-template-columns: minmax(0, 1fr); gap: var(--space-1); padding: var(--space-3) var(--space-4); }
+  .agenda-title { white-space: normal; }
+  .agenda-actions { justify-content: flex-end; }
 }
 
 /* ---------------- 定位 class 全集（由 calendar_view_consts 推出：32 格、跨度最多 4 格、最多 4 条车道） ---------------- */

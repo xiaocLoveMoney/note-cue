@@ -27,6 +27,7 @@ from note_cue_hub.api import (
     admin_audit_routes,
     admin_invite_routes,
     admin_node_routes,
+    admin_reauth,
     admin_release_routes,
     admin_system_routes,
     admin_user_routes,
@@ -63,7 +64,7 @@ SMTP_FORM = {
 
 @pytest.fixture(autouse=True)
 def fresh_limiters(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(admin_user_routes, "reauth_limiter", LoginRateLimiter())
+    monkeypatch.setattr(admin_reauth, "reauth_limiter", LoginRateLimiter())
     for name in ("smtp_test_account_limiter", "smtp_test_ip_limiter"):
         monkeypatch.setattr(admin_system_routes, name, WindowRateLimiter(SMTP_TEST_ACCOUNT_MAX_PER_HOUR))
 
@@ -113,7 +114,7 @@ async def test_user_list_pages(hub_web: HubWebEnv, make_hub_user: MakeHubUser) -
         await make_hub_user()
     first = (await hub_web.client.get("/admin/users")).text
     second = (await hub_web.client.get("/admin/users", params={"page": 2})).text
-    row = re.compile(r'<a class="link mono" href="/admin/users/\d+">')
+    row = re.compile(r'<a class="link mono" href="/admin/users/\d+"')
     assert (len(row.findall(first)), len(row.findall(second))) == (ADMIN_PAGE_SIZE, 1)
     assert "第 1 / 2 页" in first
 
@@ -172,19 +173,50 @@ async def test_review_changes_status_and_sends_mail(
     assert len(hub_mails) == 1
 
 
+@pytest.mark.parametrize(
+    ("return_to", "location"),
+    [("pending", "/admin/users?status=pending&notice=approved"), ("all", "/admin/users?notice=approved")],
+)
+async def test_approve_from_list_returns_to_list(
+    hub_web: HubWebEnv, make_hub_user: MakeHubUser, hub_mails: list[EmailMessage], return_to: str, location: str
+) -> None:
+    target = await make_hub_user(status=UserStatus.PENDING)
+    listing = await hub_web.client.get("/admin/users", params={"status": "pending"})
+    assert f'action="/admin/users/{target.id}/approve"' in listing.text
+    response = await post(hub_web, f"/admin/users/{target.id}/approve", return_to=return_to)
+    assert response.headers["location"] == location
+    assert len(hub_mails) == 1
+
+
+async def test_approve_refuses_other_return_places(hub_web: HubWebEnv, make_hub_user: MakeHubUser) -> None:
+    target = await make_hub_user(status=UserStatus.PENDING)
+    response = await post(hub_web, f"/admin/users/{target.id}/approve", return_to="https://evil.example.test")
+    assert response.status_code == HTTP_UNPROCESSABLE
+    row = await load(hub_web, target.id)
+    assert row is not None and row.status == UserStatus.PENDING
+
+
+async def test_paging_drops_old_notice(hub_web: HubWebEnv, make_hub_user: MakeHubUser) -> None:
+    for _ in range(ADMIN_PAGE_SIZE):
+        await make_hub_user()
+    page = (await hub_web.client.get("/admin/users", params={"status": "active", "notice": "deleted"})).text
+    links = re.findall(r'href="([^"]*page=2[^"]*)"', page)
+    assert links and all("notice" not in link and "status=active" in link for link in links)
+
+
 async def test_disable_revokes_nodes_and_enable_does_not_restore(
     hub_web: HubWebEnv, make_hub_user: MakeHubUser, make_node: MakeNode
 ) -> None:
     target = await make_hub_user()
     node = await make_node(target)
     page = await hub_web.client.get(f"/admin/nodes/{node.public_id}")
-    assert "已登记" in page.text
+    assert "已断开" not in page.text
     assert (await post(hub_web, f"/admin/users/{target.id}/disable")).headers["location"].endswith("notice=disabled")
     assert (await post(hub_web, f"/admin/users/{target.id}/enable")).headers["location"].endswith("notice=enabled")
     async with hub_web.context.session_factory() as session:
         row = await session.get(Node, node.id)
     assert row is not None and row.token_hash is None and row.revoked_at is not None
-    assert "已吊销" in (await hub_web.client.get(f"/admin/nodes/{node.public_id}")).text
+    assert "已断开" in (await hub_web.client.get(f"/admin/nodes/{node.public_id}")).text
 
 
 async def test_delete_user_removes_nodes_and_keeps_audit(
@@ -395,8 +427,14 @@ async def test_smtp_secret_is_stored_encrypted_and_never_shown(hub_web: HubWebEn
 )
 async def test_invalid_smtp_form_is_not_saved(hub_web: HubWebEnv, changes: dict[str, str]) -> None:
     before = await hub_web.context.system_settings.overview()
-    response = await post(hub_web, "/admin/system/smtp", **{**SMTP_FORM, **changes})
-    assert response.headers["location"].endswith("notice=invalid")
+    auth_code = secrets.token_hex(8)
+    response = await post(hub_web, "/admin/system/smtp", **{**SMTP_FORM, "smtp_password": auth_code, **changes})
+    assert response.status_code == HTTP_BAD_REQUEST
+    field = next(iter(changes))
+    assert f'id="{field}-error"' in response.text
+    # 填过的其他内容还在，授权码不回填
+    assert SMTP_FORM["smtp_user"] in response.text or field == "smtp_user"
+    assert auth_code not in response.text
     assert await hub_web.context.system_settings.overview() == before
 
 
@@ -440,13 +478,16 @@ async def test_nodes_list_and_detail_show_registration(
     node = await make_node(user, name=XSS_TEXT, arch="arm64")
     waiting = await make_node(user, name="waiting", token_hash=None, registered_at=None)
     listing = (await hub_web.client.get("/admin/nodes")).text
-    assert "node_owner" in listing and "已登记" in listing and "未登记" in listing
+    # 登记了还没上报的、没登记的，都是还没装好；登记没有看详情页的登记时间
+    assert "node_owner" in listing and listing.count("还没装好") == 2
     detail = (await hub_web.client.get(f"/admin/nodes/{node.public_id}")).text
     assert "node_owner" in detail and "arm64" in detail and node.public_id in detail
     for page in (listing, detail):
         assert XSS_TEXT not in page
         assert node.token_hash is not None and node.token_hash not in page
-    assert "未登记" in (await hub_web.client.get(f"/admin/nodes/{waiting.public_id}")).text
+    unregistered = (await hub_web.client.get(f"/admin/nodes/{waiting.public_id}")).text
+    never_registered = re.compile(r"<dt>登记时间</dt><dd>\s*—\s*</dd>")
+    assert never_registered.search(unregistered) and not never_registered.search(detail)
 
 
 async def test_nodes_are_paged(hub_web: HubWebEnv, make_hub_user: MakeHubUser, make_node: MakeNode) -> None:

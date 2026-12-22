@@ -19,7 +19,7 @@
   <div class="pk-alert-title">重置链接已生成，只显示这一次</div>
   <div class="pk-alert-description">
     <p>把下面的链接私下发给 {{ detail.username }}，{{ reset_valid_hours }} 小时内有效、只能用一次；对方用它设置新口令后，旧的登录全部失效。</p>
-    <p class="admin-secret-value mono" data-testid="reset-link">{{ reset_link }}</p>
+    <div class="copy-row"><p class="admin-secret-value mono" id="reset-link" data-testid="reset-link">{{ reset_link }}</p><button type="button" class="pk-btn" data-variant="outline" data-copy="reset-link" hidden>复制链接</button></div>
     {% if is_reset_link_relative %}<p>站点对外地址（PUBLIC_BASE_URL）还没配置，这是相对地址，请在前面补上站点的域名再发出。</p>{% endif %}
   </div>
 </div>
@@ -73,10 +73,10 @@
   <div class="admin-actions">
     {% if detail.status == 'pending' and current_user.can('user.approve') %}
     <form method="post" action="/admin/users/{{ detail.id }}/approve">{{ csrf_field() }}<button type="submit" class="pk-btn">{{ icon('check') }} 审批通过</button></form>
-    <form method="post" action="/admin/users/{{ detail.id }}/reject">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">{{ icon('x') }} 拒绝</button></form>
+    <form method="post" action="/admin/users/{{ detail.id }}/reject" data-confirm-title="拒绝 {{ detail.username }} 的注册？" data-confirm-text="对方不能用这个账号登录，系统会尽量发邮件告诉对方结果。拒绝后不能再改成通过。" data-confirm-action="拒绝注册">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">{{ icon('x') }} 拒绝</button></form>
     {% endif %}
     {% if detail.status == 'active' and current_user.can('user.disable') %}
-    <form method="post" action="/admin/users/{{ detail.id }}/disable">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">禁用</button></form>
+    <form method="post" action="/admin/users/{{ detail.id }}/disable" data-confirm-title="禁用 {{ detail.username }}？" data-confirm-text="对方会马上从所有设备退出，之后也不能登录。数据都保留，随时可以再启用。" data-confirm-action="禁用">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">禁用</button></form>
     {% endif %}
     {% if detail.status == 'disabled' and current_user.can('user.disable') %}
     <form method="post" action="/admin/users/{{ detail.id }}/enable">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">启用</button></form>
@@ -91,7 +91,7 @@
     {% endif %}
     {% endif %}
     {% if current_user.can('user.force_logout') %}
-    <form method="post" action="/admin/users/{{ detail.id }}/force-logout">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">{{ icon('log-out') }} 强制下线</button></form>
+    <form method="post" action="/admin/users/{{ detail.id }}/force-logout" data-confirm-title="让 {{ detail.username }} 从所有设备退出？" data-confirm-text="对方需要重新输入口令登录，数据不受影响。" data-confirm-action="强制下线">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">{{ icon('log-out') }} 强制下线</button></form>
     {% endif %}
   </div>
 

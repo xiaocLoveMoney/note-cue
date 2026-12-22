@@ -16,34 +16,36 @@ from note_cue.api.security import LoginRateLimiter
 from note_cue.clock import now_millis
 from note_cue.consts.time_consts import MILLIS_PER_MINUTE
 from note_cue.consts.web_consts import LOGIN_MAX_FAILURES
-from note_cue_hub.api import admin_user_routes, node_routes
+from note_cue_hub.api import admin_reauth, node_routes
 from note_cue_hub.api.render import HUB_STATIC_DIR, HUB_TEMPLATE_DIR
 from note_cue_hub.consts.node_consts import (
     INSTALL_COMMAND_MAX_PER_HOUR,
     INSTALL_TOKEN_TTL_MINUTES,
+    MAX_NODE_NAME_LENGTH,
     MAX_NODES_PER_USER,
     NODE_STALE_MINUTES,
     WIZARD_SLOW_MINUTES,
     UpdateErrorCode,
 )
 from note_cue_hub.model.orm import Node, NodeInstallToken
-from note_cue_hub.service.wizard import NodeStatus
+from note_cue_hub.service.node_state import NodeStatus
 from tests.fakes import TestUser
 from tests.hub.conftest import HubWebEnv, MakeHubUser, MakeNode, hub_login
 from tests.hub.node_api_helpers import load_node, report_body
 from tests.hub.test_node_service import add_release
 
 FORBIDDEN_WORDS = ("公钥", "私钥", "令牌", "签名", "摘要", "容器", "镜像", "心跳")
+HTTP_BAD_REQUEST = 400
 XSS_TEXT = "<script>alert(1)</script>"
 CODE_PATTERN = re.compile(r'id="node-code"[^>]*>([^<]+)<')
 STEP_PATTERN = re.compile(r'data-testid="wizard-step-(\d)"')
 CSRF_VALUE_PATTERN = re.compile(r'name="csrf_token" value="[^"]*"')
-SCRIPT_PATH = HUB_STATIC_DIR / "js" / "node-wizard.js"
+SCRIPT_PATHS = (HUB_STATIC_DIR / "js" / "node-wizard.js", HUB_STATIC_DIR / "js" / "hub.js")
 
 
 @pytest.fixture(autouse=True)
 def fresh_reauth_limiter(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(admin_user_routes, "reauth_limiter", LoginRateLimiter())
+    monkeypatch.setattr(admin_reauth, "reauth_limiter", LoginRateLimiter())
 
 
 @dataclass(slots=True)
@@ -255,7 +257,7 @@ async def test_other_peoples_servers_look_like_missing_ones(
         assert await answers(public_id) == foreign
     # 二次验证锁定期间也不能区分
     for _ in range(LOGIN_MAX_FAILURES):
-        admin_user_routes.reauth_limiter.record_failure(str(visitor.user.id))
+        admin_reauth.reauth_limiter.record_failure(str(visitor.user.id))
     assert await answers(node.public_id) == foreign
     assert (await load_node(visitor.env.context, node.id)).token_hash == node.token_hash
     assert "别人的书房" not in (await visitor.client.get("/nodes")).text
@@ -295,8 +297,11 @@ async def test_rename(visitor: Visitor) -> None:
     response = await visitor.post(f"{url}/rename", name=" 学校 ")
     assert response.headers["location"] == f"{url}?notice=renamed"
     assert "学校" in (await visitor.client.get(url)).text
-    refused = await visitor.post(f"{url}/rename", name=" ")
-    assert "名字没有修改" in (await visitor.client.get(refused.headers["location"])).text
+    too_long = "名" * (MAX_NODE_NAME_LENGTH + 1)
+    refused = await visitor.post(f"{url}/rename", name=too_long)
+    assert refused.status_code == HTTP_BAD_REQUEST
+    assert 'id="rename-error"' in refused.text and f'value="{too_long}"' in refused.text
+    assert [node.name for node in await visitor.env.context.nodes.list_nodes(visitor.user.id)] == ["学校"]
 
 
 async def test_concurrent_reauth_does_not_add_guesses(
@@ -337,7 +342,7 @@ async def test_delete_and_lockout(visitor: Visitor) -> None:
     locked = await visitor.post(f"{url}/delete", current_password=visitor.user.password)
     assert locked.headers["location"] == f"{url}?notice=reauth_locked"
     assert (await visitor.client.get(url)).status_code == 200
-    admin_user_routes.reauth_limiter.reset(str(visitor.user.id))
+    admin_reauth.reauth_limiter.reset(str(visitor.user.id))
     done = await visitor.post(f"{url}/delete", current_password=visitor.user.password)
     assert done.headers["location"] == "/nodes?notice=deleted"
     assert "已删除" in (await visitor.client.get("/nodes?notice=deleted")).text
@@ -407,7 +412,7 @@ def test_wording_and_unsafe_calls() -> None:
     """硬约束 55：模板与脚本的源码里（连注释）都没有禁用的词；也不绕过转义。"""
     templates = sorted((HUB_TEMPLATE_DIR / "nodes").glob("*.html"))
     assert len(templates) >= len(node_routes.STEP_TEMPLATES) + 2
-    for path in (*templates, SCRIPT_PATH):
+    for path in (*templates, *SCRIPT_PATHS):
         text = path.read_text(encoding="utf-8")
         assert [word for word in FORBIDDEN_WORDS if word in text] == [], path.name
         assert not re.search(r"\|\s*safe|innerHTML|outerHTML|insertAdjacentHTML|document\.write", text), path.name
@@ -418,5 +423,5 @@ def test_wording_and_unsafe_calls() -> None:
 
 
 async def test_script_and_styles_are_served(visitor: Visitor) -> None:
-    for path in ("/static/js/node-wizard.js", "/static/css/nodes.css"):
+    for path in ("/static/js/node-wizard.js", "/static/js/hub.js", "/static/css/nodes.css", "/static/css/hub.css"):
         assert (await visitor.client.get(path)).status_code == 200

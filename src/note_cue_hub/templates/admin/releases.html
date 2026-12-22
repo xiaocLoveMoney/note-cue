@@ -2,15 +2,17 @@
 {% extends "base.html" %}
 {% from "_macros.html" import pager, empty_state with context %}
 {% import "admin/_admin.html" as admin with context %}
+{% import "_ui.html" as hub with context %}
 {% import "admin/releases_labels.html" as labels %}
 {% block title %}版本发布 · note-cue 管理后台{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/admin.css">{% endblock %}
 {% block content %}
+<div data-list hidden></div>
 {{ admin.header('版本发布', '这里决定推荐哪个版本。装不装、何时装由服务器自己执行，已经更新的不会退回。') }}
 <section class="admin-card">
   <dl class="admin-meta">
     <dt>发布页</dt>
-    <dd>{% if last_sync %}{{ admin.pair_badge(labels.SYNC_OUTCOMES[last_sync.outcome]) }} {% if last_sync.reason %}{{ labels.REJECT_REASONS[last_sync.reason] }} {% endif %}<span class="muted numeric">{{ last_sync.at | display_time }}</span>{% else %}<span class="muted">启动后还没有检查过</span>{% endif %}</dd>
+    <dd>{% if last_sync %}{{ admin.pair_badge(labels.SYNC_OUTCOMES[last_sync.outcome]) }} {% if last_sync.reason %}{{ labels.REJECT_REASONS[last_sync.reason] }} {% endif %}<span class="muted">{{ hub.when(last_sync.at) }}检查</span>{% else %}<span class="muted">启动后还没有检查过</span>{% endif %}</dd>
     <dt>自动灰度</dt>
     <dd>{{ '开启' if settings.is_enabled else '关闭，新版本要由所有者放行' }}，观察 {{ settings.canary_hours }} 小时</dd>
   </dl>
@@ -21,12 +23,12 @@
     <tbody>
     {% for release in listing.rows %}
       {% set result = results.get(release.sequence) %}
-      <tr>
-        <td><a class="link mono" href="/admin/releases/{{ release.sequence }}">{{ release.version }}</a></td>
+      <tr data-row>
+        <td><a class="link mono" href="/admin/releases/{{ release.sequence }}" data-row-link>{{ release.version }}</a></td>
         <td class="numeric">{{ release.sequence }}</td>
-        <td>{{ admin.pair_badge(labels.COMPLETED_WITH_FAILURES if result and result.failed else labels.STATES[release.state]) }}{% if result %} <span class="muted numeric">成功 {{ result.succeeded }} 台，失败 {{ result.failed }} 台</span>{% endif %}</td>
+        <td>{{ labels.state_badge(release, result) }}{% if result %} <span class="muted numeric">成功 {{ result.succeeded }} 台，失败 {{ result.failed }} 台</span>{% endif %}</td>
         <td class="numeric admin-col-optional">{{ release.min_sequence or '不限' }}</td>
-        <td class="numeric admin-col-optional">{{ release.created_at | display_time }}</td>
+        <td class="admin-col-optional">{{ hub.when(release.created_at) }}</td>
       </tr>
     {% else %}
       <tr><td colspan="5">{{ empty_state('还没有发现版本') }}</td></tr>

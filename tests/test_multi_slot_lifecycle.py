@@ -538,5 +538,5 @@ async def test_network_tab_lists_each_qq(slot_env, make_slot_user, caplog) -> No
     assert page.count("data-slot-egress") == 2
     assert SIDECAR_STATE_HINTS[SidecarState.ACTIVE] in page and "第 1 个位置" in page
     assert "&lt;b&gt;小号&lt;/b&gt;" in page and "*0001" in page and str(SELF_ID) not in page
-    assert SYNC_PENDING_HINT in page or "出口边车异常" in page
+    assert SYNC_PENDING_HINT in page or "QQ 的网络出口出了问题" in page
     assert str(SELF_ID) not in caplog.text

@@ -36,9 +36,9 @@ sys.path.insert(0, str(ROOT / "src"))
 from note_cue_node.consts import (  # noqa: E402 -- 要先把 src 放进搜索路径，发布时不安装本项目
     DEFAULT_IMAGE_PREFIX,
     DEFAULT_RELEASE_BASE_URL,
-    MANIFEST_FILE_NAME,
     PROGRAM_NAME,
-    SIGNATURE_FILE_NAME,
+    SELF_TEST_OPTION,
+    SELF_TEST_TIMEOUT_SECONDS,
 )
 from note_cue_release.bundle import extract_bundle  # noqa: E402
 from note_cue_release.consts import (  # noqa: E402
@@ -47,7 +47,9 @@ from note_cue_release.consts import (  # noqa: E402
     FILE_NAMES,
     IMAGE_NAMES,
     INSTALL_SCRIPT_FILE_NAME,
+    MANIFEST_FILE_NAME,
     MANIFEST_FORMAT,
+    SIGNATURE_FILE_NAME,
     SIGNATURE_NAMESPACE,
     SIGNER_IDENTITY,
 )
@@ -59,6 +61,7 @@ from note_cue_release.manifest import (  # noqa: E402
     image_reference,
     parse_manifest,
 )
+from note_cue_release.patterns import CREATED_AT_FORMAT, IMAGE_DIGEST_PATTERN  # noqa: E402
 from note_cue_release.signature import load_verified_manifest, sign_payload  # noqa: E402
 
 EXIT_OK = 0
@@ -91,8 +94,6 @@ SECRET_NAME_PATTERN = re.compile(r"\.env(\..*)?|.*\.(pem|key|p12|pfx|db|sqlite3?
 
 INTERPRETER = "/usr/bin/env -S python3 -I"
 PROGRAM_MAIN = "import sys\n\nfrom note_cue_node.cli import main\n\nsys.exit(main(sys.argv[1:]))\n"
-SELF_TEST_OPTION = "--self-test"
-SELF_TEST_TIMEOUT_SECONDS = 30
 
 # 可复现：时间戳取 zip 能表示的最早时刻，属主一律为 root，权限只分可执行与不可执行
 ZIP_TIMESTAMP = (1980, 1, 1, 0, 0, 0)
@@ -114,9 +115,7 @@ SIGNER_LINE_PATTERN = re.compile(
 UPSTREAM_IMAGE_PATTERN = re.compile(
     r"^ +image: (?P<reference>(?P<name>[a-z0-9]+):(?P<tag>[A-Za-z0-9._-]+)@sha256:[0-9a-f]{64})$", re.MULTILINE
 )
-DIGEST_PATTERN = re.compile(r"sha256:[0-9a-f]{64}")
 SEQUENCE_PATTERN = re.compile(r"[0-9]{1,7}")
-CREATED_AT_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 TARGET_OS = "linux"
 _EMPTY_FILE = ReleaseFile(sha256="0" * hashlib.sha256().digest_size * 2, size=1)
 
@@ -220,7 +219,7 @@ def platform_digests(index: bytes) -> dict[str, str]:
             digests[arch] = entry["digest"]
     except (ValueError, KeyError, TypeError, AttributeError) as error:
         raise BuildError(f"不是多架构镜像索引：{type(error).__name__}") from error
-    missing = [arch for arch in ARCHITECTURES if not DIGEST_PATTERN.fullmatch(str(digests.get(arch)))]
+    missing = [arch for arch in ARCHITECTURES if not IMAGE_DIGEST_PATTERN.fullmatch(str(digests.get(arch)))]
     if missing:
         raise BuildError(f"索引里没有这些架构的镜像：{'、'.join(missing)}")
     return digests

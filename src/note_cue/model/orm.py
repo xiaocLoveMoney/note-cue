@@ -267,6 +267,8 @@ class ItemSource(Base):
     """事务与原始消息的多对多关系，用于溯源。不带 ``user_id``：读写时经 ``notice_item.user_id`` 校验归属。"""
 
     __tablename__ = "item_source"
+    # 主键以 item_id 开头，按消息反查（来源 QQ、删除消息时的外键级联）用不上它
+    __table_args__ = (Index("idx_item_source_message", "raw_message_id"),)
 
     item_id: Mapped[int] = mapped_column(ForeignKey("notice_item.id", ondelete="CASCADE"), primary_key=True)
     raw_message_id: Mapped[int] = mapped_column(ForeignKey("raw_message.id", ondelete="CASCADE"), primary_key=True)

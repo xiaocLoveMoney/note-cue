@@ -15,11 +15,12 @@ from note_cue.consts.setting_consts import SystemSettingKey
 from note_cue.consts.web_consts import LOGIN_MAX_FAILURES
 from note_cue.dao import app_setting_dao
 from note_cue.model.account_orm import AuditLog
-from note_cue_hub.api import admin_user_routes
+from note_cue_hub.api import admin_reauth
 from note_cue_hub.api.render import HUB_TEMPLATE_DIR
 from note_cue_hub.consts.auth_consts import HubAuditAction
 from note_cue_hub.consts.node_consts import NODE_STALE_MINUTES, UpdateErrorCode, UpdatePolicy, UpdateResult
 from note_cue_hub.consts.release_consts import PauseReason, RejectReason, ReleaseState, SyncOutcome
+from note_cue_hub.consts.setting_consts import DEFAULT_CANARY_HOURS
 from note_cue_hub.dao import node_dao
 from note_cue_hub.model.orm import Node, NodeInstallToken, Release
 from note_cue_hub.service.release_service import SyncStatus
@@ -31,6 +32,7 @@ from tests.hub.release_fakes import MINUTE, make_release, node_values, reported
 from tests.release.conftest import encode, make_document
 
 HTTP_OK = 200
+HTTP_BAD_REQUEST = 400
 HTTP_FORBIDDEN = 403
 HTTP_NOT_FOUND = 404
 HTTP_UNPROCESSABLE = 422
@@ -40,7 +42,7 @@ XSS_TEXT = "<script>alert(1)</script>"
 
 @pytest.fixture(autouse=True)
 def fresh_reauth_limiter(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(admin_user_routes, "reauth_limiter", LoginRateLimiter())
+    monkeypatch.setattr(admin_reauth, "reauth_limiter", LoginRateLimiter())
 
 
 async def save(env: HubWebEnv, *rows: object) -> None:
@@ -284,10 +286,40 @@ async def test_node_pages_show_reported_state(
     assert "不正常" in pages[sick.id]
     assert "失败，已恢复原版本" in pages[sick.id] and "新版本启动后不正常" in pages[sick.id]
     assert "很久没有消息" in pages[stale.id] and "下面是最后一次的内容" in pages[stale.id]
-    assert "还没有上报" in pages[fresh.id] and "还没有更新过" in pages[fresh.id]
+    assert "还没装好" in pages[fresh.id] and "还没有更新过" in pages[fresh.id]
     listing = (await hub_web.client.get("/admin/nodes")).text
-    for text in ("不正常", "很久没有消息", "还没有上报", "v0.3.0", "自动"):
+    for text in ("不正常", "很久没有消息", "还没装好", "v0.3.0", "自动"):
         assert text in listing
+
+
+def status_badges(page: str) -> set[str]:
+    """页面上服务器状态的徽章文案。"""
+    words = "正常|不正常|很久没有消息|还没装好|已断开|已登记|未登记|还没有上报"
+    return set(re.findall(rf'<span class="pk-badge" data-variant="[a-z]+">({words})</span>', page))
+
+
+@pytest.mark.parametrize(
+    ("values", "expected"),
+    [
+        ({"registered_at": None}, "还没装好"),
+        ({"registered_at": 1}, "还没装好"),
+        ({"last_seen_at": 1}, "还没装好"),
+        ({"version": "v0.3.0", "last_seen_at": 1, "is_healthy": True}, "很久没有消息"),
+        ({"version": "v0.3.0", "is_healthy": True, "is_recent": True}, "正常"),
+        ({"version": "v0.3.0", "is_healthy": True, "is_recent": True, "registered_at": None}, "正常"),
+        ({"version": "v0.3.0", "is_healthy": False, "is_recent": True}, "不正常"),
+        ({"version": "v0.3.0", "is_healthy": True, "is_recent": True, "revoked_at": 1}, "已断开"),
+    ],
+)
+async def test_owner_and_manager_see_the_same_status(
+    hub_web: HubWebEnv, make_node: MakeNode, values: dict[str, object], expected: str
+) -> None:
+    fields = {key: value for key, value in values.items() if key != "is_recent"}
+    if values.get("is_recent"):
+        fields["last_seen_at"] = now_millis()
+    node = await make_node(hub_web.owner, **fields)
+    for path in ("/nodes", f"/nodes/{node.public_id}", "/admin/nodes", f"/admin/nodes/{node.public_id}"):
+        assert status_badges((await hub_web.client.get(path)).text) == {expected}, path
 
 
 async def test_revoke_removes_both_tokens_and_is_audited(
@@ -311,7 +343,7 @@ async def test_revoke_removes_both_tokens_and_is_audited(
     assert [(log.actor_id, log.target_user_id, log.detail) for log in logs] == [
         (hub_web.owner.id, user.id, {"node": node.public_id})
     ]
-    assert "已吊销" in (await hub_web.client.get(path)).text
+    assert "已断开" in (await hub_web.client.get(path)).text
 
 
 async def test_revoking_twice_keeps_the_first_time(hub_web: HubWebEnv, make_node: MakeNode) -> None:
@@ -356,15 +388,62 @@ async def test_revoke_unknown_or_unverified(
 
 
 async def test_rollout_settings_form(hub_web: HubWebEnv, make_hub_user: MakeHubUser) -> None:
-    saved = await post(hub_web, "/admin/system/rollout", rollout_enabled="on", canary_hours="48")
+    fields = {"rollout_enabled": "on", "canary_hours": "48"}
+    saved = await post(hub_web, "/admin/system/rollout", **fields, **reauth(hub_web.owner))
     assert saved.headers["location"] == "/admin/system?notice=saved"
     page = (await hub_web.client.get("/admin/system")).text
     assert re.search(r'name="rollout_enabled" checked', page) and 'value="48"' in page
     for hours in ("", "0", "337", "-1", "1.5", "abc"):
         response = await post(hub_web, "/admin/system/rollout", canary_hours=hours)
-        assert response.headers["location"].endswith("notice=invalid"), hours
+        assert response.status_code == HTTP_BAD_REQUEST, hours
+        assert 'id="canary_hours-error"' in response.text and f'value="{hours}"' in response.text
     assert "开启，观察 48 小时" in (await hub_web.client.get("/admin/releases")).text
     admin_client = hub_web.open_client()
     await hub_login(admin_client, await make_hub_user(role=Role.ADMIN))
     admin_page = await admin_client.get("/admin/system")
     assert admin_page.status_code == HTTP_OK and "/admin/system/rollout" not in admin_page.text
+
+
+async def rollout_settings(env: HubWebEnv) -> tuple[bool, int]:
+    settings = await env.context.releases.settings_for(env.owner)
+    assert settings is not None
+    return settings.is_enabled, settings.canary_hours
+
+
+async def test_faster_rollout_needs_reauth(hub_web: HubWebEnv) -> None:
+    """打开自动灰度、缩短观察时间等于提前放行；关闭与加长不问口令，正在锁定也能做。"""
+    path = "/admin/system/rollout"
+    assert await rollout_settings(hub_web) == (False, DEFAULT_CANARY_HOURS)
+    assert 'name="current_password"' not in (await hub_web.client.get("/admin/system")).text
+    longer = str(DEFAULT_CANARY_HOURS + 1)
+    assert (await post(hub_web, path, canary_hours=longer)).headers["location"].endswith("notice=saved")
+
+    faster = ({"rollout_enabled": "on", "canary_hours": longer}, {"canary_hours": str(DEFAULT_CANARY_HOURS)})
+    for fields in faster:
+        asked = await post(hub_web, path, **fields)
+        assert asked.status_code == HTTP_BAD_REQUEST and "请再输入一次当前口令" in asked.text
+        assert 'name="current_password"' in asked.text and f'value="{fields["canary_hours"]}"' in asked.text
+        assert bool(re.search(r'name="rollout_enabled" checked', asked.text)) == ("rollout_enabled" in fields)
+        wrong_code = secrets.token_hex(4)
+        wrong = await post(hub_web, path, **fields, current_password=wrong_code)
+        assert wrong.status_code == HTTP_BAD_REQUEST and "当前口令或验证码不正确" in wrong.text
+        assert wrong_code not in wrong.text
+        assert await rollout_settings(hub_web) == (False, DEFAULT_CANARY_HOURS + 1)
+
+    saved = await post(hub_web, path, **faster[0], **reauth(hub_web.owner))
+    assert saved.headers["location"].endswith("notice=saved")
+    assert await rollout_settings(hub_web) == (True, DEFAULT_CANARY_HOURS + 1)
+    for _ in range(LOGIN_MAX_FAILURES):
+        await post(hub_web, path, **faster[1], current_password=secrets.token_hex(4))
+    locked = await post(hub_web, path, rollout_enabled="on", canary_hours="1", **reauth(hub_web.owner))
+    assert locked.status_code == HTTP_BAD_REQUEST and "验证失败次数过多" in locked.text
+    assert (await post(hub_web, path, canary_hours=longer)).headers["location"].endswith("notice=saved")
+    assert await rollout_settings(hub_web) == (False, DEFAULT_CANARY_HOURS + 1)
+
+
+async def test_asking_for_a_password_is_not_a_failure(hub_web: HubWebEnv) -> None:
+    fields = {"rollout_enabled": "on", "canary_hours": str(DEFAULT_CANARY_HOURS)}
+    for _ in range(LOGIN_MAX_FAILURES + 1):
+        assert (await post(hub_web, "/admin/system/rollout", **fields)).status_code == HTTP_BAD_REQUEST
+    saved = await post(hub_web, "/admin/system/rollout", **fields, **reauth(hub_web.owner))
+    assert saved.headers["location"].endswith("notice=saved")

@@ -4,8 +4,7 @@ from fastapi import Request
 from fastapi.responses import HTMLResponse
 
 from note_cue.api.render import HTTP_NOT_FOUND, render_page
-
-NOT_FOUND_MESSAGE = "页面不存在"
+from note_cue.api.web_common import PAGE_NOT_FOUND_MESSAGE
 
 
 class NodePageNotFoundError(Exception):
@@ -14,4 +13,4 @@ class NodePageNotFoundError(Exception):
 
 async def on_node_page_not_found(request: Request, _exc: Exception) -> HTMLResponse:
     """``NodePageNotFoundError`` 的处理器，由 ``app.create_app`` 登记。"""
-    return await render_page(request, "error.html", {"message": NOT_FOUND_MESSAGE}, HTTP_NOT_FOUND)
+    return await render_page(request, "error.html", {"message": PAGE_NOT_FOUND_MESSAGE}, HTTP_NOT_FOUND)

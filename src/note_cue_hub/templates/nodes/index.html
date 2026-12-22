@@ -2,6 +2,7 @@
 {% extends "base.html" %}
 {% from "_icons.html" import icon %}
 {% import "nodes/_nodes.html" as ui with context %}
+{% import "_ui.html" as hub with context %}
 {% block title %}我的服务器 · note-cue 管理后台{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/nodes.css">{% endblock %}
 {% block content %}
@@ -16,18 +17,18 @@
 {% if entries %}
 <ul class="node-rows">
   {% for node, status in entries %}
-  <li class="node-row">
+  <li class="node-row" data-row>
     <div class="node-row-text">
-      <a class="node-row-name" href="/nodes/{{ node.public_id }}">{{ node.name }}</a>
-      <span class="muted numeric">{% if node.version %}{{ node.version }} · {% endif %}{% if node.last_seen_at %}最近消息 {{ node.last_seen_at | display_time }}{% else %}还没有收到过消息{% endif %}</span>
+      <a class="node-row-name" data-row-link href="/nodes/{{ node.public_id }}{{ '/setup' if status == 'not_ready' }}">{{ node.name }}</a>
+      <span class="muted numeric">{% if node.version %}{{ node.version }} · {% endif %}{% if node.last_seen_at %}最近消息 {{ hub.when(node.last_seen_at) }}{% else %}还没有收到过消息{% endif %}</span>
     </div>
     {{ ui.status_badge(status) }}
-    {% if status == 'not_ready' %}<a class="pk-btn" data-size="sm" href="/nodes/{{ node.public_id }}/setup">继续接入</a>
-    {% else %}<a class="pk-btn" data-variant="outline" data-size="sm" href="/nodes/{{ node.public_id }}">查看</a>{% endif %}
+    {% if status == 'not_ready' %}<a class="pk-btn" data-size="sm" href="/nodes/{{ node.public_id }}/setup">继续接入</a>{% endif %}
+    <a class="pk-btn" data-variant="outline" data-size="sm" href="/nodes/{{ node.public_id }}" aria-label="管理{{ node.name }}">管理</a>
   </li>
   {% endfor %}
 </ul>
-{% if not can_add %}<p class="muted">每人最多登记 {{ max_nodes }} 台。</p>{% endif %}
+{% if not can_add %}<p class="muted">每人最多登记 {{ max_nodes }} 台。想接入新的，先删掉一台不用的。</p>{% endif %}
 {% else %}
 <section class="node-card node-empty">
   <h2 class="node-card-title">还没有接入服务器</h2>

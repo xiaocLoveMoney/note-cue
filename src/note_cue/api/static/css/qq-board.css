@@ -12,10 +12,9 @@
 }
 .qq-switcher-button:hover { background: var(--accent); }
 .qq-switcher-button:focus-visible { box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 50%, transparent); }
-.qq-switcher-label, .qq-filter-label, .qq-option-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qq-switcher-label, .qq-option-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .qq-switcher-chevron { color: var(--muted-foreground); transform: rotate(90deg); }
 .qq-switcher[open] .qq-switcher-chevron, .qq-filter[open] .qq-switcher-chevron { transform: rotate(-90deg); }
-.qq-filter-label { max-width: 13rem; }
 
 .qq-menu {
   position: absolute; z-index: 30; top: calc(100% + var(--space-1)); left: 0;
@@ -26,7 +25,6 @@
 }
 .qq-switcher .qq-menu { right: 0; }
 .qq-filter .qq-menu { width: max-content; min-width: 12rem; max-width: 18rem; }
-.triage-head .qq-filter .qq-menu { right: 0; left: auto; }
 .qq-menu ul { display: grid; gap: 2px; }
 .qq-menu-title { padding: var(--space-2) var(--space-2) 0; color: var(--muted-foreground); font-size: var(--text-xs); }
 .qq-option {
@@ -44,6 +42,24 @@
 .qq-option-meta { color: var(--muted-foreground); font-size: var(--text-xs); }
 .qq-manage { border-top: 1px solid var(--border); border-radius: 0 0 var(--radius-sm) var(--radius-sm); }
 
+/* 列表上方的 QQ 标签：放不下时横向滑动，右边的「多选」始终露着 */
+.qq-bar { display: flex; flex-basis: 100%; align-items: center; gap: var(--space-2); min-width: 0; border-bottom: 1px solid var(--border); }
+/* 定位：里面给读屏用的隐藏文字是绝对定位的，不定位会跑出横向滚动区，把手机页面撑宽 */
+.qq-tabs { position: relative; display: flex; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.qq-tab {
+  display: inline-flex; flex-shrink: 0; align-items: center; gap: var(--space-2); max-width: 14rem; min-height: 2.5rem; padding: 0 var(--space-3);
+  color: var(--muted-foreground); font-size: var(--text-sm); font-weight: var(--font-weight-medium); outline: none;
+}
+.qq-tab:hover { background: var(--accent); color: var(--foreground); }
+.qq-tab[aria-current="true"], .qq-tab[data-picked] { color: var(--foreground); box-shadow: inset 0 -2px 0 var(--primary); }
+.qq-tab[aria-current="true"] .nav-count, .qq-tab[data-picked] .nav-count { color: var(--primary); }
+.qq-tab:focus-visible { box-shadow: inset 0 0 0 2px var(--ring); }
+.qq-tab-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qq-tab .status-dot { flex-shrink: 0; }
+.qq-bar .qq-filter { flex-shrink: 0; }
+.qq-bar .qq-filter .qq-menu { right: 0; left: auto; }
+.qq-filter-actions { display: flex; justify-content: flex-end; gap: var(--space-2); padding: var(--space-2) var(--space-1) var(--space-1); }
+
 /* 来源标注：群名旁的小标签 */
 .qq-sources { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); color: var(--muted-foreground); font-size: var(--text-xs); }
 .qq-tag {
@@ -59,11 +75,7 @@
 .triage-row-line .qq-tag { max-width: 5rem; }
 
 @media (max-width: 768px) {
-  /* 窄屏的侧栏是一条可横向滚动的横条，会裁掉里面的绝对定位菜单，改用固定定位 */
   .qq-switcher { flex-shrink: 0; }
   .qq-switcher-label { max-width: 7rem; }
-  .qq-switcher .qq-menu {
-    position: fixed; top: calc(var(--row-min-height) + var(--space-6)); right: var(--space-4); left: var(--space-4);
-    max-height: 70vh; overflow-y: auto;
-  }
+  .qq-switcher .qq-menu { max-height: 60vh; overflow-y: auto; }
 }

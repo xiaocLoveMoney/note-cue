@@ -66,15 +66,29 @@ def resolve_domain(domain: str) -> tuple[str, ...]:
     return tuple(sorted({str(result[4][0]) for result in results}))
 
 
+def fetch_health(url: str, timeout: float) -> bool:
+    """请求一次健康检查网址，回答的是 ``{"status": "ok"}`` 才算正常。证书按系统设置校验，不跟随跳转。
+
+    Args:
+        url: 完整的 HTTPS 网址。
+        timeout: 从连接到读完正文的总秒数。
+
+    Raises:
+        OSError: 连不上、超时或状态码不对（``URLError`` 与 ``HTTPError`` 都是它的子类）。
+        HTTPException: 响应不合 HTTP 格式。
+        ValueError: 正文不是 JSON。
+        RecursionError: 正文嵌套太深。
+    """
+    request = urllib.request.Request(url, headers={"User-Agent": PROGRAM_NAME})  # noqa: S310 -- 调用方只给 HTTPS
+    with create_opener().open(request, timeout=timeout) as response:
+        document = json.loads(response.read(MAX_HUB_RESPONSE_BYTES))
+    return isinstance(document, dict) and document.get("status") == "ok"
+
+
 def site_problem(domain: str) -> str:
     """从公开的网址访问一次网站，返回问题说明，正常时为空串。证书按系统设置校验。"""
-    request = urllib.request.Request(  # noqa: S310 -- 固定走 HTTPS
-        f"https://{domain}{SITE_HEALTH_PATH}", headers={"User-Agent": PROGRAM_NAME}
-    )
-    opener = create_opener()
     try:
-        with opener.open(request, timeout=_SITE_TIMEOUT_SECONDS) as response:
-            document = json.loads(response.read(MAX_HUB_RESPONSE_BYTES))
+        is_ok = fetch_health(f"https://{domain}{SITE_HEALTH_PATH}", _SITE_TIMEOUT_SECONDS)
     except urllib.error.HTTPError as error:
         with error:
             return f"网站返回了错误（HTTP {error.code}）"
@@ -83,5 +97,4 @@ def site_problem(domain: str) -> str:
         return "证书还没有准备好" if is_certificate_problem else "网站打不开"
     except (OSError, HTTPException, ValueError, RecursionError):
         return "网站打不开"
-    is_ok = isinstance(document, dict) and document.get("status") == "ok"
     return "" if is_ok else "这个网址打开的不是本机的网站"

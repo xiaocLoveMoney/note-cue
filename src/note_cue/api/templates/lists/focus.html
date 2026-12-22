@@ -3,11 +3,12 @@
    收件箱另有 urgency、urgencies、inbox_sort、inbox_sorts；全部事务另有 status、sort、statuses、sorts。
    右栏月历用 ?month=YYYY-MM 翻月（见 lists/_rail.html）；批量处理部件见 lists/_bulk.html（bulk 变量）。 #}
 {% extends "base.html" %}
-{% from "_macros.html" import pager, empty_state with context %}
+{% from "_macros.html" import pager with context %}
 {% from "_icons.html" import icon %}
 {% from "lists/_focus_row.html" import focus_row with context %}
+{% from "lists/_empty.html" import list_empty with context %}
 {% from "lists/_bulk.html" import bulk_notice, bulk_bar with context %}
-{% from "_qq_board.html" import qq_filter, qq_fields with context %}
+{% from "_qq_board.html" import qq_tabs, qq_fields with context %}
 {% block title %}{{ scope | scope_label }} · note-cue{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/focus.css"><link rel="stylesheet" href="/static/css/bulk.css">{% endblock %}
 {% block scripts %}<script src="/static/js/bulk.js" defer></script>{% endblock %}
@@ -19,7 +20,7 @@
     <header class="page-header focus-header">
       <div class="page-heading">
         <h1 class="page-title focus-title">{{ scope | scope_label }}</h1>
-        <p class="page-subtitle focus-subtitle numeric">
+        <p class="page-subtitle focus-subtitle numeric" data-live="summary">
           {%- if scope == 'today' -%}
             {# 用导航计数（COUNT 统计），列表被截断时也是真实数量 #}
             {% set due_count = nav_counts.today if nav_counts is defined else 0 %}
@@ -41,6 +42,7 @@
       {% endif %}
     </header>
 
+    {{ qq_tabs() }}
     {% if scope == 'inbox' %}
     <div class="focus-toolbar">
       <nav class="pk-tabs-list focus-filter" aria-label="按紧急度筛选">
@@ -49,7 +51,6 @@
         <a class="pk-tabs-trigger" href="{{ page_url(request, urgency=value) }}" data-state="{{ 'active' if urgency == value else 'inactive' }}">{{ value | label }}</a>
         {% endfor %}
       </nav>
-      {{ qq_filter() }}
       <form method="get" action="/inbox" class="focus-sort">
         {{ qq_fields() }}
         {% if urgency %}<input type="hidden" name="urgency" value="{{ urgency }}">{% endif %}
@@ -68,7 +69,6 @@
         <a class="pk-tabs-trigger" href="{{ page_url(request, status=value, page=none) }}" data-state="{{ 'active' if status == value else 'inactive' }}">{{ value | label }}</a>
         {% endfor %}
       </nav>
-      {{ qq_filter() }}
       <form method="get" action="/items" class="focus-sort">
         {{ qq_fields() }}
         {% if status %}<input type="hidden" name="status" value="{{ status }}">{% endif %}
@@ -79,13 +79,12 @@
         <button type="submit" class="pk-btn" data-variant="outline" data-size="sm" data-js-hidden>排序</button>
       </form>
     </div>
-    {% elif qq_board.is_filter_visible %}
-    <div class="focus-toolbar">{{ qq_filter() }}</div>
     {% endif %}
 
-    {{ bulk_notice(bulk, scope) }}
-    {% if listing.views %}{{ bulk_bar(bulk, listing, scope) }}{% endif %}
+    <div class="toast-slot" data-live="notice">{{ bulk_notice(bulk, scope) }}</div>
+    <div class="bulk-slot" data-live="bulk">{% if listing.views %}{{ bulk_bar(bulk, listing, scope) }}{% endif %}</div>
 
+    <div class="focus-list" data-live="list">
     {% if listing.is_truncated %}
     <p class="list-truncated" role="note">仅显示最紧迫的前 {{ listing.views | length }} 条，共 {{ listing.total }} 条。</p>
     {% endif %}
@@ -113,24 +112,19 @@
         {% if section.bucket %}<h2 class="agenda-heading">{{ section.bucket | bucket_label }}</h2>{% endif %}
         {% if section.views %}
         <ul class="agenda-list">
-          {% for view in section.views %}{{ focus_row(view, scope, show_check=not is_archive, show_status=is_archive, bulk=bulk) }}{% endfor %}
+          {% for view in section.views %}{{ focus_row(view, scope, show_status=is_archive, bulk=bulk, status=status if status is defined else none) }}{% endfor %}
         </ul>
         {% elif listing.is_grouped %}
         <p class="agenda-empty">{{ icon('check') }}暂无安排</p>
-        {% elif scope == 'inbox' %}
-        {{ empty_state('没有待确认的事务。') }}
-        {% elif is_archive %}
-        {{ empty_state('没有已归档的事务。') }}
-        {% elif status %}
-        {{ empty_state('没有' ~ (status | label) ~ '的事务。') }}
         {% else %}
-        {{ empty_state('还没有事务。群里出现通知后会整理到这里。') }}
+        {{ list_empty(scope) }}
         {% endif %}
       </section>
       {% endif %}
     {% endfor %}
     </div>
     {{ pager(listing) }}
+    </div>
   </div>
   {% include "lists/_rail.html" %}
 </div>

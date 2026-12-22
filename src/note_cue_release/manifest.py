@@ -24,15 +24,17 @@ from note_cue_release.consts import (
     MAX_SEQUENCE,
 )
 from note_cue_release.errors import ManifestError
+from note_cue_release.patterns import (
+    COMMIT_PATTERN,
+    CREATED_AT_FORMAT,
+    CREATED_AT_PATTERN,
+    IMAGE_DIGEST_PATTERN,
+    SHA256_PATTERN,
+    VERSION_PATTERN,
+)
 
 UTC = timezone.utc  # noqa: UP017 -- Python 3.10 没有 datetime.UTC
 
-_VERSION_PATTERN = re.compile(r"v(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})")
-_COMMIT_PATTERN = re.compile(r"[0-9a-f]{40}")
-_SHA256_PATTERN = re.compile(r"[0-9a-f]{64}")
-_IMAGE_DIGEST_PATTERN = re.compile(r"sha256:[0-9a-f]{64}")
-_CREATED_AT_PATTERN = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
-_CREATED_AT_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 # 更新说明会显示在终端里：除换行与制表符外的控制字符能改写终端内容，孤立代理字符无法编码成 UTF-8
 _FORBIDDEN_NOTES_PATTERN = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\ud800-\udfff]")
 # 仓库前缀：主机名（可带端口）加若干级小写路径，每段以字母或数字开头和结尾
@@ -106,11 +108,11 @@ def parse_manifest(raw: bytes) -> ReleaseManifest:
     sequence = _require_int(fields["sequence"], "sequence", minimum=1, maximum=MAX_SEQUENCE)
     return ReleaseManifest(
         format=MANIFEST_FORMAT,
-        version=_require_match(fields["version"], "version", _VERSION_PATTERN),
+        version=_require_match(fields["version"], "version", VERSION_PATTERN),
         sequence=sequence,
         min_sequence=_require_int(fields["min_sequence"], "min_sequence", minimum=0, maximum=sequence - 1),
         security_sequence=_require_int(fields["security_sequence"], "security_sequence", minimum=0, maximum=sequence),
-        commit=_require_match(fields["commit"], "commit", _COMMIT_PATTERN),
+        commit=_require_match(fields["commit"], "commit", COMMIT_PATTERN),
         created_at=_parse_created_at(fields["created_at"]),
         images=_parse_images(fields["images"]),
         files=_parse_files(fields["files"]),
@@ -229,9 +231,9 @@ def _require_match(value: Any, label: str, pattern: re.Pattern[str]) -> str:
 
 
 def _parse_created_at(value: Any) -> datetime:
-    text = _require_match(value, "created_at", _CREATED_AT_PATTERN)
+    text = _require_match(value, "created_at", CREATED_AT_PATTERN)
     try:
-        return datetime.strptime(text, _CREATED_AT_FORMAT).replace(tzinfo=UTC)
+        return datetime.strptime(text, CREATED_AT_FORMAT).replace(tzinfo=UTC)
     except ValueError as error:
         raise ManifestError(f"created_at 不是有效的时间：{_quote(text)}") from error
 
@@ -248,7 +250,7 @@ def _parse_images(value: Any) -> Mapping[str, Mapping[str, str]]:
 def _parse_digests(value: Any, label: str) -> Mapping[str, str]:
     digests = _require_object(value, ARCHITECTURES, label)
     return MappingProxyType(
-        {arch: _require_match(digests[arch], f"{label}.{arch}", _IMAGE_DIGEST_PATTERN) for arch in ARCHITECTURES}
+        {arch: _require_match(digests[arch], f"{label}.{arch}", IMAGE_DIGEST_PATTERN) for arch in ARCHITECTURES}
     )
 
 
@@ -261,7 +263,7 @@ def _parse_file(value: Any, name: str) -> ReleaseFile:
     label = f"files.{name}"
     fields = _require_object(value, _FILE_KEYS, label)
     return ReleaseFile(
-        sha256=_require_match(fields["sha256"], f"{label}.sha256", _SHA256_PATTERN),
+        sha256=_require_match(fields["sha256"], f"{label}.sha256", SHA256_PATTERN),
         size=_require_int(fields["size"], f"{label}.size", minimum=1, maximum=MAX_FILE_BYTES[name]),
     )
 

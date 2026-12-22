@@ -3,4 +3,5 @@
 <div data-wizard-poll="/nodes/{{ node.public_id }}/progress" data-next="/nodes/{{ node.public_id }}/setup"
      data-poll-seconds="{{ poll_seconds }}" data-step="{{ state.step.value }}" data-status="{{ state.status.value }}"
      data-error="{{ state.error }}" data-ignored="{{ ignored | default('') }}" hidden></div>
+<p class="node-tip" data-tip="warning" data-poll-offline role="status" hidden>暂时连不上本站，正在自动重试。一直这样的话，看看自己的网络是不是断了。</p>
 <noscript><p class="muted">这个页面不会自己刷新，请过一会儿手动刷新看看。</p></noscript>

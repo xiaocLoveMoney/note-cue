@@ -103,7 +103,7 @@ hub（compose 项目 note-cue-hub）─┘            │              │
 
 ### 直接共享，不改动
 
-`clock.py`；`consts/` 下的 `auth_consts` `web_consts` `time_consts` `setting_consts` `notify_consts` `egress_consts`；`manager/` 下的 `secret_box` `password_hasher` `legacy_scrypt` `mailer` `egress`；`dao/` 下的 `database` `dialect` `errors` `migration`（`upgrade_to_head` 已支持传入别的 ini）；`service/errors.py`。
+`clock.py`、`strict_json.py`；`consts/` 下的 `auth_consts` `web_consts` `time_consts` `setting_consts` `notify_consts` `egress_consts`；`manager/` 下的 `secret_box` `password_hasher` `legacy_scrypt` `mailer` `egress`；`dao/` 下的 `database` `dialect` `errors` `migration`（`upgrade_to_head` 已支持传入别的 ini）；`service/errors.py`。
 
 ### 需要拆分后共享
 
@@ -146,7 +146,8 @@ hub 镜像里会带有 `note_cue` 的代码（公开仓库，不含密钥），�
 | 暂停推荐 | `release.pause` | | ✓ | ✓ | 只会让更新停下，出事时要有更多人能按 |
 | 放行、恢复、撤回，改灰度参数 | `release.manage` | | | ✓ | 决定所有自动更新的服务器跑哪个版本，影响面与 `system.smtp` 同类 |
 
-- 放行、恢复、撤回、吊销、删除节点都要二次验证（共享的 `verify_reauth`）。
+- 放行、恢复、撤回、吊销、删除节点都要二次验证（共享的 `verify_reauth`）。改灰度参数时，打开「新版本自动开始灰度」或缩短观察小时数也要：两者都等于提前放行；关闭或加长不要求。
+- 前台与管理后台要二次验证的路由都经 `note_cue.api.security.run_with_reauth`（逐个处理、查锁定、记失败、成功清零），不自己写；同一个应用共用一份失败计数。
 - 用户管理、邀请码、审计、系统设置沿用第一期权限点。
 - 前台新增 `Permission.SYSTEM_UPDATE = "system.update"`（第二段），只给 owner：节点上的 owner 就是服务器的主人。非节点模式下「系统更新」页一律 404。
 
@@ -225,6 +226,7 @@ INSTALL_COMMAND_MAX_PER_HOUR = 10      # 每用户
 REGISTER_MAX_PER_HOUR = 20             # 每来源
 HEARTBEAT_MAX_PER_HOUR = 30            # 每令牌；正常约 6 次
 INVALID_TOKEN_MAX_PER_HOUR = 60        # 每来源，挡猜测
+HEARTBEAT_MAX_PER_SOURCE_PER_HOUR = 3600  # 每来源的总次数，查库之前就挡下；远高于同一出口下几十台正常节点
 NODE_REQUEST_MAX_BYTES = 4096
 NODE_STALE_MINUTES = 60                # 超过就显示「很久没有消息」
 ```
@@ -480,7 +482,7 @@ AVAILABLE ─自动灰度开着─▶ CANARY ─观察期满、无失败─▶ R
 
 - 灰度节点 = 初始 owner（`app_setting.initial_owner_id`）名下、`auto`、未吊销、最近一小时上报过的节点。默认是 `manual`，所以 **owner 至少要把自己的一台改成 `auto`**；一台都没有时停在 `CANARY`，页面写明原因，由 owner 决定是否放行。
 - 观察期从最后一台灰度节点更新成功算起，期满时 `is_healthy` 都为真才算通过。
-- 分批：同时处于「已推荐、还没有结果」的 `auto` 节点不超过 `ROLLOUT_CONCURRENCY`；超过 `OFFER_TIMEOUT_MINUTES` 没有结果就让出名额，不算失败。
+- 分批：名额按**用户**计。同时有「已推荐、还没有结果」的 `auto` 节点的用户不超过 `ROLLOUT_CONCURRENCY` 个，每个用户同一时刻最多 1 台，其余的等这一台有结果或超时；吊销或删除正在等结果的节点，名额让给别人，但主人要等到那次推荐超时才能再占（删除的只记在内存里，管理后台重启后失效）。超过 `OFFER_TIMEOUT_MINUTES` 没有结果就让出名额，不算失败。
 - 失败按**用户**去重：节点上报的内容不可信，参与的人够多时，一个人的几台服务器不应能让发布暂停。暂停的门槛是 `min(ROLLOUT_MAX_FAILED_USERS, 本轮参与分批的 auto 节点的不同主人数)`，最少为 1（上图的「3 个用户」是上限）；参与的人不足 3 个时，全部失败就转 `PAUSED`，不进入 `COMPLETED`。`manual` 节点的失败计入失败数，但主人不计入参与人数。
 - 撤回、暂停只影响之后的推荐，已更新的节点不会退回。
 
@@ -559,7 +561,7 @@ hub 页面 `/nodes/{public_id}/setup`，当前屏由事实推出（`wizard_step(
 | `update_policy` | `UpdatePolicy` |
 | `is_healthy` | 布尔 |
 | `slots_total` `slots_used` | 0–999 或 null |
-| `last_update` | `{"sequence", "result", "error_code", "finished_at"}` 或 null |
+| `last_update` | `{"sequence", "result", "error_code", "finished_at"}` 或 null。`finished_at` 入库时收拢到不晚于收到的时刻；同一条结果重复上报时保留第一次记下的 |
 
 200：`{"protocol": 1, "recommended": {"version", "sequence"} | null}`。令牌无效或已吊销都是 401，不区分；422、429 同上。
 
@@ -569,7 +571,7 @@ hub 页面 `/nodes/{public_id}/setup`，当前屏由事实推出（`wizard_step(
 
 - `public/status.json`：`{"protocol": 1, "checked_at", "version", "sequence", "update_policy", "available": {"version", "sequence", "notes", "is_security", "created_at"} | null, "running_step": "" | "download" | "backup" | "migrate" | "start" | "health", "last_update": {…} | null, "notices": [{"code", "version", "days"}], "history": […]}`。不超过 64 KB。
 - `requests/request.json`：`{"protocol": 1, "action": "check" | "approve" | "set_policy", "sequence": 整数或 null, "policy": "auto" | "manual" | null}`。`approve` 的序号必须等于 `status.json` 里正提供的那个。
-- `python -m note_cue.tools.node_status`：输出 `{"slots_total", "slots_used"}`，供更新程序在容器里调用。
+- `python -m note_cue.tools.node_status`：输出 `{"slots_total", "slots_used"}`，供更新程序在容器里调用。加 `--with-health` 时多一项 `is_healthy`；旧版前台不认识这个参数，只输出前两项，更新程序这时另外检查一次网站，不当成不正常。
 
 ### Python 接口
 

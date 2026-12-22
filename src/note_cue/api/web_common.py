@@ -24,11 +24,19 @@ HTTP_BAD_REQUEST = 400
 HTTP_UNAUTHORIZED = 401
 HTTP_FORBIDDEN = 403
 HTTP_NOT_FOUND = 404
+HTTP_METHOD_NOT_ALLOWED = 405
 HTTP_CONFLICT = 409
 HTTP_UNPROCESSABLE_ENTITY = 422
 HTTP_TOO_MANY_REQUESTS = 429
 HTTP_INTERNAL_SERVER_ERROR = 500
 CsrfField = Annotated[str, Form(alias=CSRF_FORM_FIELD, max_length=MAX_CSRF_FIELD_LENGTH)]
+ReauthPasswordField = Annotated[str, Form(alias="current_password", max_length=MAX_PASSWORD_LENGTH)]
+"""敏感动作的二次验证：操作者的当前口令。"""
+TotpField = Annotated[str, Form(max_length=MAX_TOTP_CODE_LENGTH)]
+"""敏感动作的二次验证：验证码或恢复码；没开二步验证时为空串。"""
+
+PAGE_NOT_FOUND_MESSAGE = "页面不存在"
+"""网址不存在，或不告诉对方存在时的说明；两种情况必须是同一句。"""
 
 ACCOUNT_FORM_LIMITS: dict[str, int] = {
     "password": MAX_PASSWORD_LENGTH,

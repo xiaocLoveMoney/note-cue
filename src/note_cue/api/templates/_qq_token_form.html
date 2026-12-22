@@ -20,7 +20,7 @@
     <div class="form-actions"><button type="submit" class="pk-btn"{% if needs_confirm %} data-variant="outline"{% endif %}>{{ '更换 Token' if is_replacing else '验证并保存' }}</button></div>
   </form>
   {% if token_source != 'unset' %}
-  <form method="post" action="/qq/token/clear" class="form-grid">
+  <form method="post" action="/qq/token/clear" data-confirm-title="删除保存的 Token？" data-confirm-text="现在登录着的 QQ 照常使用；以后要再接入 QQ，得重新填一次 Token。" data-confirm-action="删除" class="form-grid">
     {{ csrf_field() }}
     <p class="settings-prose">删除只去掉 note-cue 里的这一份：已经登录过的 QQ，LLBot 的数据里仍有 Token 文件。</p>
     <div class="form-actions"><button type="submit" class="pk-btn" data-variant="outline" data-size="sm">删除保存的 Token</button></div>

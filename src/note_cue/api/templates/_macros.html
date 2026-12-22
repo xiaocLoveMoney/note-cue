@@ -13,7 +13,7 @@
 
 {# 相对时间胶囊，如「逾期 6 天」「还有 21 天」；view 是 ItemView。 #}
 {% macro time_chip(view) -%}
-<span class="chip numeric" data-tone="{{ view.tone }}">{{ view.relative_text }}</span>
+<span class="chip numeric" data-tone="{{ view.tone }}" title="{{ view.time_text }}">{{ view.relative_text }}</span>
 {%- endmacro %}
 
 {# 改期徽章；没改过期不输出。 #}
@@ -54,9 +54,25 @@
 {%- endif %}
 {%- endmacro %}
 
+{# 反馈表单交给 js/live.js 就地处理时要的属性：操作后行留在原处还是收走由行上的 data-vanish 决定。没有 JS 时照常整页提交。 #}
+{% macro live_item_attrs(item, verdict) -%}
+data-live-form="item" data-item-id="{{ item.id }}" data-verdict="{{ verdict }}" data-item-title="{{ item.title }}"
+{%- endmacro %}
+
+{# 某一行在哪些操作之后会离开当前列表（空格分隔的 verdict），写在行的 data-vanish 上。
+   scope 是 ListScope 的值，status 是「全部事务」的状态筛选。与 dashboard_service 各列表的口径一致。 #}
+{% macro vanish_on(item, scope, status=none) -%}
+{% if scope == 'inbox' or (scope == 'items' and status == 'pending') %}relevant irrelevant
+{%- elif scope == 'today' %}{% if item.status == 'expired' %}relevant {% endif %}irrelevant
+{%- elif scope == 'archive' %}{% if item.status == 'ignored' %}relevant{% endif %}
+{%- elif scope == 'items' and status in ['confirmed', 'expired'] %}irrelevant
+{%- elif scope == 'items' and status == 'ignored' %}relevant
+{%- endif %}
+{%- endmacro %}
+
 {# 一键反馈按钮（确认 / 忽略）。return_to 取 ReturnTo 的值，决定提交后回到哪个页面；return_item 见 return_fields。 #}
-{% macro feedback_button(item_id, verdict, return_to, text, variant='', size='sm', hotkey='', return_item=none) -%}
-<form method="post" action="/items/{{ item_id }}/feedback" class="inline-form" {% if hotkey %}data-hotkey="{{ hotkey }}"{% endif %}>
+{% macro feedback_button(item_id, verdict, return_to, text, variant='', size='sm', hotkey='', return_item=none, item=none) -%}
+<form method="post" action="/items/{{ item_id }}/feedback" class="inline-form"{% if item %} {{ live_item_attrs(item, verdict) }}{% endif %} {% if hotkey %}data-hotkey="{{ hotkey }}"{% endif %}>
   {{ csrf_field() }}
   <input type="hidden" name="verdict" value="{{ verdict }}">
   {{ return_fields(return_to, return_item) }}
@@ -80,6 +96,25 @@
 {% endif %}
 {%- endmacro %}
 
-{% macro empty_state(text) -%}
-<p class="empty-state">{{ text }}</p>
+{# 空状态：text 说明为什么是空的；href / link 给出下一步，没有下一步时不传。 #}
+{% macro empty_state(text, href=none, link='') -%}
+<p class="empty-state">{{ text }}{% if href %} <a class="link" href="{{ href }}">{{ link }}</a>{% endif %}</p>
+{%- endmacro %}
+
+{# 出错的栏：标成无效并指向说明。error_field 是出错的输入框名，error 是说明；hint 是这一栏本来就有的提示的 id #}
+{% macro invalid_attrs(name, ident, hint='') -%}
+{% if error and error_field == name %}aria-invalid="true" aria-describedby="{{ ident }}-error{{ ' ' ~ hint if hint }}"{% elif hint %}aria-describedby="{{ hint }}"{% endif %}
+{%- endmacro %}
+
+{# 一页有几栏同时出错时用：errors 是（输入框名 → 说明）。一个放在输入框上，一个写在输入框下面 #}
+{% macro column_attrs(errors, name) -%}
+{% if name in errors %}aria-invalid="true" aria-describedby="{{ name }}-error"{% endif %}
+{%- endmacro %}
+{% macro column_error(errors, name) -%}
+{% if name in errors %}<p class="field-error" id="{{ name }}-error" role="alert">{{ errors[name] }}</p>{% endif %}
+{%- endmacro %}
+
+{# 写在输入框下面的错误说明；没有指明哪一栏的错误仍放在表单顶部 #}
+{% macro field_error(name, ident) -%}
+{% if error and error_field == name %}<span class="field-error" id="{{ ident }}-error" role="alert">{{ error }}</span>{% endif %}
 {%- endmacro %}

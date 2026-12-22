@@ -7,10 +7,8 @@ from dataclasses import dataclass
 from enum import IntEnum, StrEnum
 
 from note_cue.consts.time_consts import MILLIS_PER_MINUTE, MILLIS_PER_SECOND
-from note_cue_hub.consts.node_consts import NODE_STALE_MINUTES, WIZARD_SLOW_MINUTES, UpdateResult
+from note_cue_hub.consts.node_consts import FAILURE_RESULTS, WIZARD_SLOW_MINUTES
 from note_cue_hub.model.orm import Node, NodeInstallToken
-
-FAILED_RESULTS = frozenset({UpdateResult.FAILED, UpdateResult.ROLLED_BACK})
 
 
 class WizardStep(IntEnum):
@@ -39,18 +37,6 @@ class WizardStatus(StrEnum):
     """服务器报告安装失败，原因见 ``error``。"""
     STARTING = "starting"
     """已经装好，还没有正常运行。"""
-
-
-class NodeStatus(StrEnum):
-    """「我的服务器」里一台服务器的状态。"""
-
-    REVOKED = "revoked"
-    NOT_READY = "not_ready"
-    """还没装好。"""
-    STALE = "stale"
-    """很久没有消息。"""
-    UNHEALTHY = "unhealthy"
-    HEALTHY = "healthy"
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,7 +70,7 @@ def wizard_step(node: Node | None, token: NodeInstallToken | None, now: int) -> 
         return _waiting_state(token, now)
     if node.version and node.is_healthy:
         return WizardState(WizardStep.ACCOUNT)
-    if node.last_update_result in FAILED_RESULTS:
+    if node.last_update_result in FAILURE_RESULTS:
         return WizardState(WizardStep.DOMAIN, WizardStatus.FAILED, node.last_update_error)
     return WizardState(WizardStep.DOMAIN, WizardStatus.STARTING if node.version else WizardStatus.WAITING)
 
@@ -118,19 +104,3 @@ def resolve_step(state: WizardState, requested: int | None) -> WizardStep | None
     if requested == WizardStep.COMMAND and can_go_back:
         return WizardStep.COMMAND
     return None
-
-
-def node_status(node: Node, now: int) -> NodeStatus:
-    """一台服务器在列表与详情页上的状态。
-
-    Args:
-        node: 节点。
-        now: 当前时间，毫秒时间戳。
-    """
-    if node.revoked_at is not None:
-        return NodeStatus.REVOKED
-    if not node.version or node.last_seen_at is None:
-        return NodeStatus.NOT_READY
-    if now - node.last_seen_at > NODE_STALE_MINUTES * MILLIS_PER_MINUTE:
-        return NodeStatus.STALE
-    return NodeStatus.HEALTHY if node.is_healthy else NodeStatus.UNHEALTHY

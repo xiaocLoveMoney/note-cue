@@ -107,6 +107,25 @@ async def get_by_message_id(session: AsyncSession, user_id: int, group_id: int, 
 
 
 @wrap_dao_errors
+async def map_plain_texts(
+    session: AsyncSession, user_id: int, group_ids: Collection[int], message_ids: Collection[str]
+) -> dict[tuple[int, str], str]:
+    """该用户在这些群里、这些消息 id 对应的正文，键为 (群号, 消息 id)；查不到的不在结果里。
+
+    群号必须给：唯一索引是 (用户, 群, 消息 id)，只按消息 id 查会扫过该用户的全部消息。
+    """
+    if not message_ids:
+        return {}
+    statement = select(RawMessage.group_id, RawMessage.message_id, RawMessage.plain_text).where(
+        RawMessage.user_id == user_id,
+        RawMessage.group_id.in_(sorted(set(group_ids))),
+        RawMessage.message_id.in_(sorted(set(message_ids))),
+    )
+    rows = await session.execute(statement)
+    return {(group_id, message_id): plain_text for group_id, message_id, plain_text in rows}
+
+
+@wrap_dao_errors
 async def get_latest_from_sender(
     session: AsyncSession, user_id: int, group_id: int, sender_id: int, sent_at_or_before: int
 ) -> RawMessage | None:

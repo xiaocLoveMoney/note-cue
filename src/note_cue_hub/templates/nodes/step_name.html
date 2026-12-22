@@ -8,7 +8,8 @@
 <form method="post" action="/nodes" class="node-form">
   {{ csrf_field() }}
   <label class="pk-label" for="node-name">名字</label>
-  <input class="pk-input" id="node-name" name="name" value="{{ name }}" maxlength="{{ max_name_length }}" required autofocus autocomplete="off">
+  <input class="pk-input" id="node-name" name="name" value="{{ name }}" maxlength="{{ max_name_length }}" required autofocus autocomplete="off" {% if error %}aria-invalid="true" aria-describedby="node-name-error"{% endif %}>
+  {% if error %}<p class="field-error" id="node-name-error" role="alert">{{ ui.SETUP_ERRORS[error] }}</p>{% endif %}
   <button type="submit" class="pk-btn node-primary">保存，下一步 {{ icon('arrow-right') }}</button>
 </form>
 {% else %}

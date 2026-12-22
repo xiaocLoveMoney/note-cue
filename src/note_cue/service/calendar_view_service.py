@@ -12,6 +12,8 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from note_cue.clock import from_local, to_local
 from note_cue.consts.agenda_consts import (
     DATE_FORMAT,
@@ -557,6 +559,12 @@ def _neighbor_week(monday: date, weeks: int) -> date | None:
     return target if is_day_in_range(target) else None
 
 
+def _is_timed_between(item: NoticeItem, range_start: int, range_end: int) -> bool:
+    """与 ``item_dao.list_timed_between`` 同口径：开始、截止或改期前的原定时间落在 [range_start, range_end) 内。"""
+    times = (item.start_at, item.deadline_at, item.previous_start_at, item.previous_deadline_at)
+    return any(value is not None and range_start <= value < range_end for value in times)
+
+
 class CalendarViewService:
     """日历页服务。"""
 
@@ -568,6 +576,30 @@ class CalendarViewService:
         """
         self._session_factory = session_factory
         self._tz = tz
+
+    @staticmethod
+    async def _load_week_and_heat(
+        session: AsyncSession,
+        user_id: int,
+        week: tuple[int, int],
+        heat: tuple[int, int],
+        statuses: Sequence[str],
+        qq: QqFilter,
+    ) -> tuple[list[NoticeItem], list[NoticeItem]]:
+        """这一周的事务（按 ``statuses``）与热力条四周的活跃事务。
+
+        这一周在热力条范围内时只查一次再切分；取满上限说明可能有没取到的，切分就不准了，退回各查一次。
+        """
+        if heat[0] <= week[0] and week[1] <= heat[1]:
+            rows = await item_dao.list_timed_between(session, user_id, *heat, statuses, MAX_CALENDAR_ITEMS, qq=qq)
+            if len(rows) < MAX_CALENDAR_ITEMS:
+                items = [item for item in rows if _is_timed_between(item, *week)]
+                return items, [item for item in rows if item.status in ACTIVE_STATUSES]
+        items = await item_dao.list_timed_between(session, user_id, *week, statuses, MAX_CALENDAR_ITEMS, qq=qq)
+        heat_items = await item_dao.list_timed_between(
+            session, user_id, *heat, ACTIVE_STATUSES, MAX_CALENDAR_ITEMS, qq=qq
+        )
+        return items, heat_items
 
     async def page(
         self,
@@ -605,11 +637,8 @@ class CalendarViewService:
         heat_end = from_local(local_midnight(heat_end_day, tz), tz)
         statuses = (*ACTIVE_STATUSES, ItemStatus.IGNORED) if is_showing_ignored else ACTIVE_STATUSES
         async with self._session_factory() as session:
-            items = await item_dao.list_timed_between(
-                session, user_id, range_start, range_end, statuses, MAX_CALENDAR_ITEMS, qq=qq
-            )
-            heat_items = await item_dao.list_timed_between(
-                session, user_id, heat_start, heat_end, ACTIVE_STATUSES, MAX_CALENDAR_ITEMS, qq=qq
+            items, heat_items = await self._load_week_and_heat(
+                session, user_id, (range_start, range_end), (heat_start, heat_end), statuses, qq
             )
             labels = await group_dao.get_group_labels(session, user_id)
             pending_total = await item_dao.count_active(session, user_id, statuses=(ItemStatus.PENDING,), qq=qq)

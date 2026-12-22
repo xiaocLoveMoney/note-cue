@@ -16,7 +16,7 @@
   <div class="pk-alert-title">邀请码已生成，只显示这一次</div>
   <div class="pk-alert-description">
     <p>库里只保存它的摘要，离开这个页面后就再也看不到明文了。请现在复制，私下发给对方。</p>
-    <p class="admin-secret-value mono" data-testid="invite-code">{{ created.code }}</p>
+    <div class="copy-row"><p class="admin-secret-value mono" id="invite-code" data-testid="invite-code">{{ created.code }}</p><button type="button" class="pk-btn" data-variant="outline" data-copy="invite-code" hidden>复制邀请码</button></div>
     <p class="muted">可用 {{ created.row.max_uses }} 次，{{ created.row.expires_at | display_time }} 前有效{% if created.row.note %}；备注：{{ created.row.note }}{% endif %}。</p>
   </div>
 </div>
@@ -57,7 +57,7 @@
           <td class="numeric">{{ row.expires_at | display_time }}</td>
           <td class="mono">{{ row.creator_name or '—' }}</td>
           <td class="numeric">{{ row.gmt_create | display_time }}</td>
-          <td>{% if row.state == 'active' %}<form method="post" action="/admin/invites/{{ row.id }}/revoke">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline" data-size="sm">吊销</button></form>{% endif %}</td>
+          <td>{% if row.state == 'active' %}<form method="post" action="/admin/invites/{{ row.id }}/revoke" data-confirm-title="吊销邀请码 #{{ row.id }}？" data-confirm-text="之后不能再用它注册，也不能恢复；已经用它注册的账号不受影响。" data-confirm-action="吊销">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline" data-size="sm">吊销</button></form>{% endif %}</td>
         </tr>
       {% else %}
         <tr><td colspan="8">{{ empty_state('还没有邀请码') }}</td></tr>

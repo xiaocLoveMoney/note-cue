@@ -145,6 +145,14 @@ async def list_slots(session: AsyncSession) -> list[QqSlot]:
 
 
 @wrap_dao_errors
+async def count_managed(session: AsyncSession) -> tuple[int, int]:
+    """槽位总数与已分配给用户的个数，都不含 0 号槽位。"""
+    statement = select(func.count(), func.count(QqSlot.user_id)).where(QqSlot.id != LEGACY_SLOT_ID)
+    total, used = (await session.execute(statement)).one()
+    return total, used
+
+
+@wrap_dao_errors
 async def list_runnable(
     session: AsyncSession, user_id: int | None = None, *, slot_id: int | None = None
 ) -> list[tuple[QqSlot, int]]:

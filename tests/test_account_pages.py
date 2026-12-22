@@ -38,7 +38,7 @@ from tests.test_auth_flow import (
 auth_env = flow.auth_env
 fresh_limiters = flow.fresh_limiters
 
-SEED_PATTERN = re.compile(r'<code class="totp-seed">([A-Z2-7]+)</code>')
+SEED_PATTERN = re.compile(r'<code id="totp-seed" class="totp-seed">([A-Z2-7]+)</code>')
 RECOVERY_PATTERN = re.compile(r"<li>([A-Za-z0-9_\-]+)</li>")
 GROUP_ID = 900000001
 SEEDED_ROWS_PER_USER = 4
@@ -219,6 +219,11 @@ async def test_profile_update_and_email_change(auth_env: AuthEnv, make_user, ses
     new_email = f"moved_{secrets.token_hex(4)}@example.test"
     no_current = await post_form(auth_env, "/account/profile", csrf, {"nickname": "小明", "email": new_email})
     assert no_current.status_code == 401
+    # 保存失败：说明写在「当前口令」旁边，已填的新昵称与新邮箱留着
+    assert 'id="profile_current-error"' in no_current.text and f'value="{new_email}"' in no_current.text
+    typo = await post_form(auth_env, "/account/profile", csrf, {"nickname": "小红", "email": "not-an-email"})
+    assert typo.status_code == 400 and 'id="email-error"' in typo.text
+    assert 'value="小红"' in typo.text and 'value="not-an-email"' in typo.text
     fields = {"nickname": "小明", "email": new_email.upper(), CURRENT: user.password}
     changed = await post_form(auth_env, "/account/profile", csrf, fields)
     assert changed.status_code == 303

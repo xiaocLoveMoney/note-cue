@@ -182,6 +182,32 @@ def test_manifest_cannot_name_other_containers(project_dir: Path, change: dict[s
     assert docker.commands == []
 
 
+def test_repeated_slot_rejects_the_whole_manifest(project_dir: Path) -> None:
+    """重复的编号会让同一个容器在一轮里被反复重启。"""
+    path = project_dir / gen_slots.DEFAULT_MANIFEST
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    manifest["slots"].append(manifest["slots"][0])
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    docker = FakeDocker({"slot1-llbot": _raw_state(EARLY), "slot1-egress": _raw_state(LATE)})
+    assert _run(project_dir, docker) == slot_watchdog.EXIT_ERROR
+    assert docker.commands == []
+
+
+def test_too_many_entries_are_refused_before_parsing(project_dir: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    path = project_dir / gen_slots.DEFAULT_MANIFEST
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    manifest["slots"] = [{}] * (gen_slots.MAX_SLOT_ID + 1)
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    assert _run(project_dir, FakeDocker({})) == slot_watchdog.EXIT_ERROR
+    assert "太多" in capsys.readouterr().err
+
+
+def test_node_unit_has_a_start_timeout() -> None:
+    """oneshot 单元默认没有启动时限，卡住之后定时器不会再触发。"""
+    unit = (DEPLOY_DIR / "node" / "note-cue-slot-watchdog.service").read_text(encoding="utf-8")
+    assert any(line.startswith("TimeoutStartSec=") for line in unit.splitlines())
+
+
 @pytest.mark.parametrize("content", [None, "not json", "[]", '{"version": 2, "slots": []}', '{"version": 1}'])
 def test_broken_manifest_is_an_error(tmp_path: Path, content: str | None) -> None:
     if content is not None:

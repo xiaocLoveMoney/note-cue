@@ -5,9 +5,10 @@
    键盘操作见 js/triage.js：它靠 data-triage-row 找行、靠 aria-current 找当前行。
    批量处理部件见 lists/_bulk.html（bulk 变量），勾选与 X / * 快捷键见 js/bulk.js。 #}
 {% extends "base.html" %}
-{% from "_macros.html" import reschedule_pill, urgency_mark, pager, empty_state with context %}
+{% from "_macros.html" import reschedule_pill, urgency_mark, pager, vanish_on with context %}
+{% from "lists/_empty.html" import list_empty with context %}
 {% from "lists/_bulk.html" import bulk_notice, bulk_bar, bulk_check with context %}
-{% from "_qq_board.html" import qq_filter, qq_fields, qq_sources with context %}
+{% from "_qq_board.html" import qq_tabs, qq_fields, qq_sources with context %}
 {% block title %}{{ scope | scope_label }} · note-cue{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/detail.css"><link rel="stylesheet" href="/static/css/triage.css"><link rel="stylesheet" href="/static/css/bulk.css">{% endblock %}
 {# bulk.js 先于 triage.js 执行：有勾选时它先处理 ⏎ / E 并 preventDefault，triage.js 见到 defaultPrevented 就不再处理 #}
@@ -20,9 +21,9 @@
     <header class="triage-head">
       <div class="triage-heading">
         <h1 class="triage-title" id="triage-title">{{ scope | scope_label }}</h1>
-        <span class="triage-total numeric" title="共 {{ listing.total }} 条">{{ listing.total }}</span>
+        <span class="triage-total numeric" title="共 {{ listing.total }} 条" data-live="summary">{{ listing.total }}</span>
       </div>
-      {{ qq_filter() }}
+      {{ qq_tabs() }}
       {% if urgencies is defined %}
       <div class="triage-toolbar">
         <nav class="triage-filters" aria-label="按紧急度筛选">
@@ -63,12 +64,12 @@
       {% endif %}
     </header>
 
-    {{ bulk_notice(bulk, scope) }}
-    {% if listing.views %}{{ bulk_bar(bulk, listing, scope) }}{% endif %}
+    <div class="toast-slot" data-live="notice">{{ bulk_notice(bulk, scope) }}</div>
+    <div class="bulk-slot" data-live="bulk">{% if listing.views %}{{ bulk_bar(bulk, listing, scope) }}{% endif %}</div>
     {% if listing.is_truncated %}
     <p class="triage-truncated" role="note">仅显示最紧迫的前 {{ listing.views | length }} 条，共 {{ listing.total }} 条。</p>
     {% endif %}
-    <div class="triage-scroll" data-triage-list>
+    <div class="triage-scroll" data-triage-list data-live="list">
       {% if listing.views %}
       {% for section in listing.sections if section.views %}
       <section class="triage-section">
@@ -76,12 +77,12 @@
         <ul class="triage-rows">
         {% for view in section.views %}
           {% set item = view.item %}
-          <li class="triage-item" data-bulk-row>
+          <li class="triage-item" data-bulk-row data-item="{{ item.id }}" data-status="{{ item.status }}" data-created="{{ item.gmt_create }}" data-vanish="{{ vanish_on(item, scope, status if status is defined else none) | trim }}">
             {{ bulk_check(view, bulk) }}
             <a class="triage-row" href="{{ page_url(request, item=item.id) }}" data-triage-row {% if item.id == selected_id %}aria-current="true"{% endif %}>
               {{ urgency_mark(item.urgency) }}
               <span class="triage-row-line">
-                <span class="triage-row-title">{{ item.title }}</span>
+                <span class="triage-row-title" data-row-text>{{ item.title }}</span>
                 <span class="triage-row-time numeric" data-tone="{{ view.tone }}" title="{{ view.time_text }}">{{ view.relative_text }}</span>
               </span>
               <span class="triage-row-line">
@@ -97,13 +98,13 @@
       </section>
       {% endfor %}
       {% else %}
-      {{ empty_state('这里没有事务。') }}
+      {{ list_empty(scope) }}
       {% endif %}
     </div>
 
     <footer class="triage-foot">
-      <p class="triage-keys" aria-hidden="true"><kbd class="kbd">J</kbd><span class="triage-keys-sep">/</span><kbd class="kbd">K</kbd><span>上下移动</span><kbd class="kbd">X</kbd><span>勾选</span></p>
-      {{ pager(listing) }}
+      <p class="triage-keys" aria-hidden="true"><kbd class="kbd">?</kbd><span>全部快捷键</span><kbd class="kbd">J</kbd><span class="triage-keys-sep">/</span><kbd class="kbd">K</kbd><span>上下移动</span><kbd class="kbd">X</kbd><span>勾选</span></p>
+      <div data-live="pager">{{ pager(listing) }}</div>
     </footer>
   </section>
   {% include "lists/_triage_pane.html" %}

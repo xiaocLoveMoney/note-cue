@@ -17,6 +17,7 @@
 {% block step_title %}{% if command and node.version %}复制命令，到服务器上重新接入{% else %}复制一条命令，到服务器上运行{% endif %}{% endblock %}
 {% block step_body %}
 {% if command %}
+<div data-page-url="/nodes/{{ node.public_id }}/setup" hidden></div>
 <ol class="node-picture">
   <li><span class="node-picture-icon">{{ icon('layers') }}</span><span>打开服务器的网页终端</span></li>
   <li><span class="node-picture-icon">{{ icon('arrow-right') }}</span><span>粘贴命令，按回车</span></li>
@@ -48,6 +49,7 @@
 {% with ignored = 'slow' %}{% include "nodes/_poll.html" %}{% endwith %}
 {% else %}
 <p>点下面的按钮，会得到一条命令和一个安装码。把它们依次粘贴到服务器上就行，不用懂里面写了什么。</p>
+{% if state and state.step > step %}<p class="muted">重新生成以后，之前那个安装码就不能用了。</p>{% endif %}
 {{ generate('生成安装命令') }}
 {% endif %}
 <div class="node-tip">
@@ -68,5 +70,5 @@
   <li><strong>提示权限不够（Permission denied、not in the sudoers file）：</strong>换用 root 用户登录网页终端，再粘贴一次。</li>
   <li><strong>让你输入 password：</strong>输入这台服务器的登录密码。输入时屏幕上不会显示，输完按回车。</li>
 </ul>
-{% if command %}<p>安装码弄丢了或者过期了：</p>{{ generate('重新生成', 'outline') }}{% endif %}
+{% if command %}<p>安装码弄丢了或者过期了（重新生成以后，上面这个就不能用了）：</p>{{ generate('重新生成', 'outline') }}{% endif %}
 {% endblock %}

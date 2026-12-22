@@ -15,7 +15,7 @@ from note_cue.app_context import build_context
 from note_cue.clock import from_local, now_millis, to_local
 from note_cue.consts.item_consts import FeedbackVerdict, ItemStatus, UpsertChange, Urgency
 from note_cue.consts.time_consts import MILLIS_PER_DAY, MILLIS_PER_HOUR
-from note_cue.consts.web_consts import SESSION_COOKIE_NAME, HomePage, ItemSortField, UiLayout
+from note_cue.consts.web_consts import MAX_SEARCH_LENGTH, SESSION_COOKIE_NAME, HomePage, ItemSortField, UiLayout
 from note_cue.dao import feedback_dao, item_dao
 from note_cue.dao.item_dao import ItemQuery
 from note_cue.model.orm import Feedback, NoticeItem, RawMessage
@@ -408,15 +408,20 @@ async def test_return_fields_are_whitelisted_and_validated(web) -> None:
     client, context = web
     now = now_millis()
     (item_id,) = await _add(context, _item("待确认", now, start_at=now + MILLIS_PER_DAY))
-    # 搜索页的行回到全部事务，但搜索页自己的 q / page 不能带过去
+    # 搜索页的行回到搜索结果，带着搜索词与页码；提交后由服务端重新编码拼接
     search = (await client.get("/search?q=待确认&page=1")).text
-    assert _return_fields(search, item_id) == {"return_to": "items"}
+    assert _return_fields(search, item_id) == {"return_to": "search", "return_q": "待确认", "return_page": "1"}
+    response = await _post_feedback(
+        client, item_id, {"return_to": "search", "return_q": "a&page=9", "return_page": "2"}
+    )
+    assert response.headers["location"] == "/search?q=a%26page%3D9&page=2"
     # 不属于该去向的参数忽略
     response = await _post_feedback(client, item_id, {"return_to": "today", "return_status": "pending"})
     assert response.headers["location"] == "/today"
     response = await _post_feedback(client, item_id, {"return_to": "detail", "return_page": "3", "return_item": "5"})
     assert response.headers["location"] == f"/items/{item_id}"
     for bad in (
+        {"return_q": "长" * (MAX_SEARCH_LENGTH + 1)},
         {"return_page": "0"},
         {"return_page": "javascript:x"},
         {"return_status": "bogus"},

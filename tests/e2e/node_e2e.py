@@ -54,6 +54,17 @@ def release_action(world: World, sequence: int, action: str) -> None:
     check(not notice.startswith(("reauth", "state")), f"{action} v0.0.{sequence}（{notice}）")
 
 
+def enable_rollout(world: World) -> None:
+    """打开自动灰度并把观察期缩到最短；要二次验证，没填口令时不保存。"""
+    site, fields = owner_site(world), {"rollout_enabled": "on", "canary_hours": "1"}
+    site.post("/admin/system/rollout", "/admin/system", status=400, **fields)
+    password = world.state["owner_password"]
+    response = site.post(
+        "/admin/system/rollout", "/admin/system", current_password=password, totp_code=site.code(), **fields
+    )
+    check(response.headers["location"].endswith("saved"), "打开自动灰度要二次验证")
+
+
 def release_state(world: World, sequence: int) -> str:
     """管理后台里一个版本的状态与暂停原因。"""
     rows = world.hub_sql("SELECT state, pause_reason FROM release WHERE sequence = ?", sequence)
@@ -270,7 +281,7 @@ def stage_manual(world: World) -> None:
 def stage_broken(world: World) -> None:
     """改成自动；启动必失败的 v0.0.3 自动恢复，灰度暂停。"""
     node = world.node("n1")
-    owner_site(world).post("/admin/system/rollout", "/admin/system", rollout_enabled="on", canary_hours="1")
+    enable_rollout(world)
     set_policy(world, node, "auto")
     release(world, 3, 2, is_broken=True)
     sync_release(world, 3)

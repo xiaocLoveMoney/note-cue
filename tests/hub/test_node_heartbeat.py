@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from note_cue.api.security import WindowRateLimiter
 from note_cue.clock import now_millis
+from note_cue.consts.time_consts import MILLIS_PER_DAY, MILLIS_PER_HOUR, MILLIS_PER_MINUTE
 from note_cue_hub.app_context import HubContext
 from note_cue_hub.consts.node_consts import (
     HEARTBEAT_MAX_PER_HOUR,
@@ -22,6 +23,7 @@ from note_cue_hub.consts.release_consts import SHA256_HEX_LENGTH, ReleaseState
 from note_cue_hub.dao import node_dao
 from note_cue_hub.model.node_schemas import NodeReport, NodeRequestInvalidError, parse_node_request
 from note_cue_hub.model.orm import Node, Release
+from note_cue_hub.service import heartbeat_service
 from note_cue_hub.service.heartbeat_service import HeartbeatService, Recommendation
 from note_cue_hub.service.node_errors import HeartbeatLimitedError, NodeTokenInvalidError
 from tests.hub.conftest import MakeHubUser, MakeNode
@@ -90,6 +92,47 @@ async def test_heartbeat_stores_report(
         None,
     )
     assert (row.slots_total, row.slots_used) == (None, None)
+
+
+async def _stored_time(context: HubContext, node_id: int) -> int:
+    row = await load_node(context, node_id)
+    assert row.last_update_at is not None
+    return row.last_update_at
+
+
+async def test_future_finish_time_is_clamped_and_stays(
+    hub_context: HubContext,
+    heartbeats: HeartbeatService,
+    make_hub_user: MakeHubUser,
+    make_node: MakeNode,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """完成时间是服务器自报的：不能晚于收到的时刻，重复上报同一条结果也不能把它往后推。"""
+    clock = [now_millis()]
+    monkeypatch.setattr(heartbeat_service, "now_millis", lambda: clock[0])
+    user = await make_hub_user()
+    node = await make_node(user)
+    token = await enroll(hub_context, user.id, node.public_id)
+    received = clock[0]
+    forged = _last_update(result="failed", error_code="disk_full", finished_at=received + MILLIS_PER_DAY)
+    for _ in range(3):
+        await heartbeats.handle(token, report(last_update=forged))
+        assert await _stored_time(hub_context, node.id) == received
+        clock[0] += MILLIS_PER_HOUR
+    # 同一个版本真的又失败了一次：时间更新且不在将来，是新的一条
+    clock[0] = received + 2 * MILLIS_PER_DAY
+    again = {**forged, "finished_at": clock[0] - MILLIS_PER_MINUTE}
+    await heartbeats.handle(token, report(last_update=again))
+    assert await _stored_time(hub_context, node.id) == again["finished_at"]
+    # 比记下的早，不往前拉
+    await heartbeats.handle(token, report(last_update={**forged, "finished_at": received}))
+    assert await _stored_time(hub_context, node.id) == again["finished_at"]
+    # 结果或序号变了，按新的一条记，同样收拢到收到的时刻
+    for changed in ({"result": "rolled_back"}, {"result": "rolled_back", "sequence": 2}):
+        clock[0] += MILLIS_PER_HOUR
+        future = {**forged, **changed, "finished_at": clock[0] + MILLIS_PER_DAY}
+        await heartbeats.handle(token, report(last_update=future))
+        assert await _stored_time(hub_context, node.id) == clock[0]
 
 
 async def test_recommendation_runs_in_same_transaction(

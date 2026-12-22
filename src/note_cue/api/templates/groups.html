@@ -5,14 +5,14 @@
    批量表单和每行的分级表单是兄弟关系（表单不能嵌套），行里的复选框用 form 属性挂到批量表单上。 #}
 {% extends "base.html" %}
 {% from "_icons.html" import icon %}
-{% from "_qq_board.html" import qq_filter, qq_fields, qq_sources with context %}
+{% from "_qq_board.html" import qq_tabs, qq_fields, qq_sources with context %}
 {% block title %}群分级 · note-cue{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/groups.css">{% endblock %}
 {% block scripts %}<script src="/static/js/groups.js" defer></script>{% endblock %}
 {% set TIER_HINTS = {
   'full': '所有非闲聊消息都交给模型判断',
   'notice_only': '只处理 @我、@全体成员 与群公告',
-  'ignore': '不处理也不落库，不花钱',
+  'ignore': '完全不看，也不保存，不花钱',
 } %}
 {% set SORT_LABELS = {'activity': '近 7 天消息数', 'name': '名称'} %}
 {% set NOTICES = {
@@ -36,6 +36,7 @@
     </header>
     {% include "_group_quota.html" %}
 
+    <div data-live="notice">
     {% if notice == 'updated' and done_tier %}
     <div class="pk-alert" data-variant="success" role="status">
       {{ icon('check') }}
@@ -49,14 +50,15 @@
       <div class="pk-alert-description">{{ NOTICES[notice][2] }}</div>
     </div>
     {% endif %}
+    </div>
 
-    <ul class="tier-stats" aria-label="各分级的群数">
+    <ul class="tier-stats" data-live="stats" aria-label="各分级的群数">
       {% for tier in tiers %}
       <li class="tier-stat" data-tier="{{ tier }}"><i class="tier-dot"></i><span>{{ tier | label }}</span><strong class="numeric">{{ groups | selectattr('group.tier', 'equalto', tier) | list | length }}</strong></li>
       {% endfor %}
     </ul>
 
-    {{ qq_filter() }}
+    {{ qq_tabs() }}
 
     {% if groups %}
     <form method="get" action="/groups" class="group-filter" role="search" aria-label="筛选群">
@@ -64,15 +66,15 @@
       <label class="visually-hidden" for="group-search">按名称或备注搜索</label>
       <input class="pk-input group-search" id="group-search" type="search" name="q" value="{{ group_filter.query }}" maxlength="{{ max_search_length }}" placeholder="搜索群名或备注">
       <label class="visually-hidden" for="group-tier-filter">按分级筛选</label>
-      <select class="pk-select" id="group-tier-filter" name="tier">
+      <select class="pk-select" id="group-tier-filter" name="tier" data-autosubmit>
         <option value="">全部分级</option>
         {% for tier in tiers %}<option value="{{ tier }}" {{ 'selected' if group_filter.tier == tier }}>{{ tier | label }}</option>{% endfor %}
       </select>
       <label class="visually-hidden" for="group-sort">排序</label>
-      <select class="pk-select" id="group-sort" name="sort">
+      <select class="pk-select" id="group-sort" name="sort" data-autosubmit>
         {% for value in sorts %}<option value="{{ value }}" {{ 'selected' if group_filter.sort == value }}>按{{ SORT_LABELS.get(value, value) }}</option>{% endfor %}
       </select>
-      <button type="submit" class="pk-btn" data-variant="outline" data-size="sm">筛选</button>
+      <button type="submit" class="pk-btn" data-variant="outline" data-size="sm">搜索</button>
       {% if group_filter.has_group_condition %}<a class="pk-btn" data-variant="ghost" data-size="sm" href="{{ clear_url }}">清除筛选</a>{% endif %}
     </form>
 
@@ -92,7 +94,7 @@
     </form>
 
     {% if rows %}
-    <div class="group-table" role="table" aria-label="群列表">
+    <div class="group-table" data-live="list" role="table" aria-label="群列表">
       <div class="group-row group-row-head" role="row">
         <span role="columnheader" class="group-cell-check"><input type="checkbox" class="pk-checkbox" data-bulk-select-all aria-label="全选当前列表" hidden></span>
         <span role="columnheader">群</span>
@@ -118,7 +120,7 @@
         </div>
         <div class="group-cell-count numeric" role="cell">{{ row.item_count }}</div>
         <div role="cell">
-          <form method="post" action="/groups/{{ group.group_id }}/tier" class="tier-switch" aria-label="{{ display_name }} 的分级">
+          <form method="post" action="/groups/{{ group.group_id }}/tier" class="tier-switch" data-live-form="save" data-saved-text="已改好「{{ display_name }}」的分级，新消息马上按它处理" aria-label="{{ display_name }} 的分级">
             <input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
             {{ filter_fields() }}
             {% for tier in tiers %}
@@ -130,10 +132,10 @@
       {% endfor %}
     </div>
     {% else %}
-    <p class="empty-state">没有符合条件的群。</p>
+    <p class="empty-state">没有符合条件的群。<a class="link" href="{{ clear_url }}">清除筛选，看全部</a></p>
     {% endif %}
     {% else %}
-    <p class="empty-state">尚未同步到群列表。连接 QQ 后会自动同步。</p>
+    <p class="empty-state">还没有群。连上 QQ 之后，会自动列出你加入的群。{% if not onebot_connected %}<a class="link" href="/qq">去接入 QQ</a>{% endif %}</p>
     {% endif %}
     <p class="form-hint">分级只作用于你自己的看板，保存后立即生效。</p>
   </div>

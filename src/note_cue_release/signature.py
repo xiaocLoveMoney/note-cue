@@ -13,6 +13,7 @@ from pathlib import Path
 from note_cue_release.consts import (
     MAX_MANIFEST_BYTES,
     MAX_SIGNATURE_BYTES,
+    SIGNATURE_FILE_NAME,
     SIGNATURE_NAMESPACE,
     SIGNER_IDENTITY,
     VERIFY_TIMEOUT_SECONDS,
@@ -25,7 +26,6 @@ _TOOL_DIRECTORIES = ("/usr/bin", "/bin")
 """只在这些由系统管理的目录里找，不看 ``PATH``：更新程序以 root 运行，``PATH`` 里若有别人可写的目录，
 放一个总是返回 0 的假程序就能让任何签名通过。"""
 _ALLOWED_SIGNERS_FILE_NAME = "allowed_signers"
-_SIGNATURE_FILE_NAME = "manifest.json.sig"
 _EXIT_OK = 0
 # ssh-keygen 对「签名不符、密钥读不了」返回 -1；用法错误（包括 8.1 以前不认识 -Y）返回 1
 _EXIT_REJECTED = 255
@@ -52,7 +52,7 @@ def verify_signature(payload: bytes, signature: bytes, allowed_signers: str) -> 
     try:
         with tempfile.TemporaryDirectory() as directory:
             signers_path = Path(directory) / _ALLOWED_SIGNERS_FILE_NAME
-            signature_path = Path(directory) / _SIGNATURE_FILE_NAME
+            signature_path = Path(directory) / SIGNATURE_FILE_NAME
             signers_path.write_bytes(allowed_signers.encode())
             signature_path.write_bytes(signature)
             _run_tool(

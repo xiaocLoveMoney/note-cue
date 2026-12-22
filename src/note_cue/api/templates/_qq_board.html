@@ -17,7 +17,7 @@
 {# 侧栏顶部的切换器：<details> 加链接，没有脚本也能用。 #}
 {% macro qq_switcher() -%}
 {% if qq_board.is_visible %}
-<details class="qq-switcher" data-qq-menu>
+<details class="qq-switcher" data-menu>
   <summary class="qq-switcher-button" title="切换 QQ：{{ qq_board.label }}"><span class="visually-hidden">切换 QQ，当前：</span><span class="qq-switcher-label">{{ qq_board.label }}</span>{{ icon('chevron-right', 'qq-switcher-chevron') }}</summary>
   <div class="qq-menu">
     <ul aria-label="选择要看的 QQ">
@@ -34,17 +34,43 @@
 {% endif %}
 {%- endmacro %}
 
-{# 工具栏上的多选筛选，与切换器共用参数 qq；一个都不勾就是全部。单独看某个 QQ 时不显示。 #}
+{# 列表上方的 QQ 标签（仿 Gmail 收件箱分类）：点一下切换，全部与单个并排；最右边的「多选」把几个 QQ 合在一起看。
+   有这排标签的页面侧栏不再放切换器，免得同一件事有两个入口。只有一个 QQ 时不输出。 #}
+{% macro qq_tabs() -%}
+{% if qq_board.is_visible %}
+{% set picked = qq_board.selection.seqs | length %}
+<div class="qq-bar">
+  <nav class="qq-tabs" aria-label="按 QQ 查看">
+    <a class="qq-tab" href="{{ qq_board.all_href }}"{% if not picked %} aria-current="true"{% endif %}>全部</a>
+    {% for entry in qq_board.entries %}
+    {% set account = entry.account %}
+    <a class="qq-tab" href="{{ entry.href }}"{% if entry.is_selected and qq_board.selection.is_single %} aria-current="true"{% elif entry.is_selected %} data-picked{% endif %} title="{{ account.name }}{% if account.masked_id %} {{ account.masked_id }}{% endif %} · {{ '在线' if account.is_online else ('已停用' if account.is_retired else '离线') }}">
+      <i class="status-dot" data-state="{{ 'on' if account.is_online else ('retired' if account.is_retired else 'off') }}" aria-hidden="true"></i>
+      <span class="qq-tab-name">{{ account.name }}</span>{% if account.is_retired %}<span class="qq-option-meta">已停用</span>{% endif %}
+      {% if entry.pending_count %}<span class="nav-count numeric">{{ entry.pending_count }}<span class="visually-hidden"> 件待确认</span></span>{% endif %}
+    </a>
+    {% endfor %}
+  </nav>
+  {{ qq_filter() }}
+</div>
+{% endif %}
+{%- endmacro %}
+
+{# 标签右边的多选筛选，与标签共用参数 qq；一个都不勾就是全部。只有两个 QQ 时全选就是「全部」，不显示。 #}
 {% macro qq_filter() -%}
-{% if qq_board.is_filter_visible %}
-<details class="qq-filter" data-qq-menu>
-  <summary class="pk-btn" data-variant="outline" data-size="sm"><span class="qq-filter-label">来源：{{ qq_board.label }}</span>{{ icon('chevron-right', 'qq-switcher-chevron') }}</summary>
+{% if qq_board.entries | length > 2 %}
+{% set picked = qq_board.selection.seqs | length %}
+<details class="qq-filter" data-menu>
+  <summary class="pk-btn" data-variant="{{ 'secondary' if picked > 1 else 'ghost' }}" data-size="sm">{% if picked > 1 %}已选 {{ picked }} 个{% else %}多选{% endif %}{{ icon('chevron-right', 'qq-switcher-chevron') }}</summary>
   <form class="qq-menu" method="get" action="{{ qq_board.switch_path }}" aria-label="按 QQ 筛选">
     {% for key, value in qq_board.kept_params %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}
     {% for entry in qq_board.entries %}
     <label class="qq-option"><input type="checkbox" class="pk-checkbox" name="qq" value="{{ entry.account.seq }}"{% if entry.is_selected %} checked{% endif %}><span class="qq-option-text"><span class="qq-option-name">{{ entry.account.name }}</span>{% if entry.account.masked_id or entry.account.is_retired %}<span class="qq-option-meta numeric">{{ entry.account.masked_id }}{{ ' · ' if entry.account.masked_id and entry.account.is_retired }}{{ '已停用' if entry.account.is_retired }}</span>{% endif %}</span></label>
     {% endfor %}
-    <button type="submit" class="pk-btn" data-size="sm">筛选</button>
+    <div class="qq-filter-actions">
+      {% if picked %}<a class="pk-btn" data-variant="ghost" data-size="sm" href="{{ qq_board.all_href }}">清除</a>{% endif %}
+      <button type="submit" class="pk-btn" data-size="sm">合在一起看</button>
+    </div>
   </form>
 </details>
 {% endif %}

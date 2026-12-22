@@ -4,7 +4,6 @@ import json
 from collections.abc import Callable
 from dataclasses import dataclass
 from http.client import HTTPException
-from urllib.request import Request
 
 from note_cue_node.config import NodeConfig, load_config
 from note_cue_node.consts import (
@@ -12,9 +11,8 @@ from note_cue_node.consts import (
     COMMAND_TIMEOUT_SECONDS,
     HUB_HEALTH_PATH,
     HUB_TIMEOUT_SECONDS,
-    MAX_HUB_RESPONSE_BYTES,
     MAX_STATUS_BYTES,
-    MILLIS_PER_HOUR,
+    MILLIS_PER_MINUTE,
     MIN_FREE_DISK_GB,
     NODE_SLOT_LIMIT,
     PRIVATE_FILE_MODE,
@@ -31,13 +29,13 @@ from note_cue_node.errors import NodeError
 from note_cue_node.exchange import STATUS_FILE_NAME
 from note_cue_node.files import read_limited
 from note_cue_node.setup import DOMAIN_VARIABLE, SiteChecks
+from note_cue_node.site import fetch_health
 from note_cue_node.state import NodeState
 from note_cue_release.errors import ReleaseError
-from note_cue_release.fetch import create_opener, fetch_file
+from note_cue_release.fetch import fetch_file
 
 _PERMISSION_BITS = 0o777
-_MINUTES_PER_HOUR = 60
-_STALE_MILLIS = STATUS_STALE_MINUTES * MILLIS_PER_HOUR // _MINUTES_PER_HOUR
+_STALE_MILLIS = STATUS_STALE_MINUTES * MILLIS_PER_MINUTE
 _HTTPS_ERRORS = (OSError, HTTPException, ValueError, RecursionError)
 
 
@@ -57,12 +55,9 @@ def is_timer_active(unit: str) -> bool:
 
 def is_hub_reachable(hub_url: str) -> bool:
     """能否打开管理后台。"""
-    opener = create_opener()
-    request = Request(f"{hub_url}{HUB_HEALTH_PATH}", headers={"User-Agent": PROGRAM_NAME})  # noqa: S310
     try:
-        with opener.open(request, timeout=HUB_TIMEOUT_SECONDS) as response:
-            return json.loads(response.read(MAX_HUB_RESPONSE_BYTES)).get("status") == "ok"
-    except (*_HTTPS_ERRORS, AttributeError):
+        return fetch_health(f"{hub_url}{HUB_HEALTH_PATH}", HUB_TIMEOUT_SECONDS)
+    except _HTTPS_ERRORS:
         return False
 
 

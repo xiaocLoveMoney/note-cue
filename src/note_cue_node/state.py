@@ -8,6 +8,7 @@ from note_cue_node.consts import (
     HISTORY_KEEP,
     MAX_STATE_BYTES,
     PRIVATE_FILE_MODE,
+    PROGRAM_NAME,
     STATE_FORMAT,
     HubStatus,
     Operation,
@@ -16,7 +17,7 @@ from note_cue_node.consts import (
     UpdatePolicy,
     UpdateResult,
 )
-from note_cue_node.errors import StateError
+from note_cue_node.errors import NodeError, StateError
 from note_cue_node.files import (
     dump_json,
     parse_object,
@@ -27,8 +28,8 @@ from note_cue_node.files import (
     require_text,
     write_atomic,
 )
-from note_cue_node.patterns import COMMIT_PATTERN, VERSION_PATTERN
 from note_cue_release.consts import MAX_NOTES_LENGTH, MAX_SEQUENCE
+from note_cue_release.patterns import COMMIT_PATTERN, VERSION_PATTERN
 
 _MAX_MILLIS = 253_402_300_799_999
 """公元 9999 年末。"""
@@ -147,6 +148,17 @@ class NodeState:
 
 
 _STATE_KEYS = ("format", *NodeState.__dataclass_fields__)
+
+
+def require_installed(state: NodeState) -> InstalledRelease:
+    """返回正在运行的版本。
+
+    Raises:
+        NodeError: 前台还没有装好。
+    """
+    if state.current is None:
+        raise NodeError(f"还没有装好，请先运行：sudo {PROGRAM_NAME} setup")
+    return state.current
 
 
 def load_state(path: Path) -> NodeState:

@@ -4,9 +4,12 @@ import logging
 import traceback
 
 from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi.exception_handlers import http_exception_handler
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from starlette.exceptions import HTTPException
 from starlette.middleware.body_limit import RequestBodyLimitMiddleware
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.sessions import SessionMiddleware
@@ -19,7 +22,17 @@ from note_cue.api.security import (
     PermissionDeniedError,
     csrf_token,
 )
-from note_cue.api.web_common import HTTP_FORBIDDEN, HTTP_INTERNAL_SERVER_ERROR, HTTP_SEE_OTHER, PageRenderer
+from note_cue.api.web_common import (
+    HTTP_FORBIDDEN,
+    HTTP_INTERNAL_SERVER_ERROR,
+    HTTP_METHOD_NOT_ALLOWED,
+    HTTP_NOT_FOUND,
+    HTTP_SEE_OTHER,
+    HTTP_UNPROCESSABLE_ENTITY,
+    PAGE_NOT_FOUND_MESSAGE,
+    PageRenderer,
+    render_page,
+)
 from note_cue.api.web_context import WebContext
 from note_cue.config_base import MissingConfigError, WebSettings
 from note_cue.consts.web_consts import (
@@ -33,6 +46,7 @@ from note_cue.consts.web_consts import (
     LOGIN_PATH,
     MAX_REQUEST_BODY_BYTES,
     MIN_SECRET_LENGTH,
+    NO_STORE,
     PERMISSIONS_POLICY,
     PERMISSIONS_POLICY_HEADER,
     SECURITY_HEADERS,
@@ -46,6 +60,17 @@ CONTENT_TYPE_HEADER = "content-type"
 UNMATCHED_ROUTE = "<unmatched>"
 INTERNAL_ERROR_MESSAGE = "服务器出了点问题，请稍后再试"
 FORBIDDEN_MESSAGE = "没有权限访问这个页面"
+INVALID_REQUEST_MESSAGE = "提交的内容不正确，请返回检查后再试"
+PAGE_ERROR_MESSAGES = {
+    HTTP_NOT_FOUND: PAGE_NOT_FOUND_MESSAGE,
+    HTTP_METHOD_NOT_ALLOWED: "这个网址不能直接打开，请返回后从页面上的按钮操作",
+}
+"""用友好错误页回应的状态码 → 说明；其余的（轮询的 409、带地址的跳转等）按框架默认处理。"""
+API_PATH_PREFIX = "/api/"
+NON_PAGE_PATH_PREFIXES = (API_PATH_PREFIX, "/static/")
+"""这些路径不是给人看的页面，404 与 405 保持 JSON。"""
+VALIDATION_ERROR_FIELDS = ("type", "loc", "msg")
+"""JSON 响应里保留的几项；框架默认还带 ``input`` 与 ``ctx``，前者就是提交的原值，可能是口令。"""
 
 
 class CachedStaticFiles(StaticFiles):
@@ -179,6 +204,30 @@ def configure_web_app(
         return templates.TemplateResponse(
             request, "error.html", {"message": "页面已过期，请刷新后重试"}, status_code=HTTP_FORBIDDEN
         )
+
+    @app.exception_handler(RequestValidationError)
+    async def on_invalid_request(request: Request, exc: RequestValidationError) -> Response:
+        """参数或表单字段不合要求：422。页面请求给友好错误页，``/api/`` 下给 JSON，都不带提交的原值。"""
+        if request.url.path.startswith(API_PATH_PREFIX):
+            detail = [{name: item[name] for name in VALIDATION_ERROR_FIELDS} for item in exc.errors()]
+            headers = {CACHE_CONTROL_HEADER: NO_STORE}
+            return JSONResponse({"detail": detail}, HTTP_UNPROCESSABLE_ENTITY, headers)
+        return templates.TemplateResponse(
+            request, "error.html", {"message": INVALID_REQUEST_MESSAGE}, status_code=HTTP_UNPROCESSABLE_ENTITY
+        )
+
+    @app.exception_handler(HTTPException)
+    async def on_http_error(request: Request, exc: HTTPException) -> Response:
+        """网址不存在（404）或方法不对（405）：友好错误页，``/api/`` 与静态文件仍是 JSON。
+
+        路由对别人的数据抛出的 404 也走这里，与网址不存在的完全相同。
+        """
+        message = PAGE_ERROR_MESSAGES.get(exc.status_code)
+        if message is None or request.url.path.startswith(NON_PAGE_PATH_PREFIXES):
+            return await http_exception_handler(request, exc)
+        response = await render_page(request, "error.html", {"message": message}, exc.status_code)
+        response.headers.update(exc.headers or {})
+        return response
 
     @app.exception_handler(Exception)
     async def on_unhandled_error(request: Request, exc: Exception) -> HTMLResponse:

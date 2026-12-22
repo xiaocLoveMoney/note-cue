@@ -4,9 +4,12 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import event
+from sqlalchemy import event, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
+
+from note_cue.dao.dialect import SQLITE_DIALECT, dialect_name
+from note_cue.dao.errors import wrap_dao_errors
 
 SQLITE_BACKEND = "sqlite"
 POSTGRESQL_BACKEND = "postgresql"
@@ -21,6 +24,13 @@ IN_MEMORY_DATABASE = ":memory:"
 SQLITE_BUSY_TIMEOUT_MILLIS = 30_000
 """拿不到写锁时等待的毫秒数；sqlite3 默认只等 5 秒，补漏与实时消息并发写库时不够。"""
 SQLITE_JOURNAL_MODE_WAL = "wal"
+SQLITE_OPTIMIZE_MASK = 0x10012
+"""``PRAGMA optimize`` 的选项：执行 ANALYZE（0x02）、限制单次分析的行数（0x10）、检查全部表（0x10000）。
+
+连接池里的连接不一定查过每张表，缺省选项只看本连接用过的表，在这里会漏掉。
+"""
+STATISTICS_REFRESH_HOURS = 24
+"""刷新 SQLite 统计信息的间隔。"""
 DRIVER_LOGGER_NAME = "aiosqlite"
 """aiosqlite 在 DEBUG 级别会把每条语句连同参数（消息原文、QQ 号、昵称）打进日志。"""
 
@@ -74,3 +84,18 @@ def create_engine(database_url: str) -> AsyncEngine:
 def create_session_factory(engine: AsyncEngine) -> SessionFactory:
     """创建会话工厂；提交后对象不过期，便于在会话外读取已加载字段。"""
     return async_sessionmaker(engine, expire_on_commit=False)
+
+
+@wrap_dao_errors
+async def refresh_statistics(session: AsyncSession) -> None:
+    """SQLite：让规划器的统计信息跟上数据量，选对连接顺序；表没有明显变化时几乎不做事。
+
+    PostgreSQL 由 autovacuum 维护统计信息，这里什么也不做。
+
+    Raises:
+        DAOError: 执行失败，例如一直拿不到写锁。
+    """
+    if dialect_name(session) != SQLITE_DIALECT:
+        return
+    await session.execute(text(f"PRAGMA optimize={SQLITE_OPTIMIZE_MASK:d}"))
+    await session.commit()

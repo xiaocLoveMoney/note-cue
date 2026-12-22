@@ -46,6 +46,7 @@ from note_cue.consts.auth_consts import (
     OWNER_PLACEHOLDER_EMAIL,
     USERNAME_PATTERN,
 )
+from note_cue.consts.node_update_consts import SETUP_CODE_HASH_ENV_VAR
 from note_cue.consts.web_consts import MIN_SECRET_LENGTH
 from note_cue.dao.database import POSTGRESQL_BACKEND, SQLITE_BACKEND
 from note_cue.dao.migration import ALEMBIC_INI_PATH
@@ -57,9 +58,6 @@ KEEP_BACKUPS = 5
 """保留最近几份自动备份；只在需要迁移时才备份，所以是最近 5 次改动表结构的部署。"""
 BACKUP_NAME_PATTERN = re.compile(r"auto-\d{8}T\d{6}Z-[0-9a-f]{7,40}\.(?:db|dump)")
 BACKUP_GLOB = "auto-*"
-SETUP_CODE_HASH_VAR = "SETUP_CODE_HASH"
-SETUP_CODE_HASH_PATTERN = re.compile(r"[0-9a-f]{64}")
-"""开通码的 SHA-256，小写十六进制。"""
 REPLACED_NAME = "replaced.db"
 PARTIAL_SUFFIX = ".partial"
 SQLITE_SIDE_SUFFIXES = ("-wal", "-shm")
@@ -104,12 +102,12 @@ def owner_problems(settings: Settings) -> list[str]:
 
 
 def node_problems(settings: Settings) -> list[str]:
-    """节点特有的要求：打开了节点模式，且有创建管理员用的开通码。"""
+    """节点特有的要求：打开了节点模式，且有创建管理员用的开通码；开通码的格式由 ``Settings`` 校验。"""
     problems = []
     if not settings.node_mode:
         problems.append("NODE_MODE 不是 true")
-    if not SETUP_CODE_HASH_PATTERN.fullmatch(os.environ.get(SETUP_CODE_HASH_VAR, "")):
-        problems.append(f"{SETUP_CODE_HASH_VAR} 须为 64 位小写十六进制，请运行 sudo note-cue-node setup-code 重新生成")
+    if not settings.setup_code_hash.get_secret_value():
+        problems.append(f"{SETUP_CODE_HASH_ENV_VAR} 未设置，请运行 sudo note-cue-node setup-code 重新生成")
     return problems
 
 

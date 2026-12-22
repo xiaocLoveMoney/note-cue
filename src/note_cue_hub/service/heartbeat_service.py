@@ -34,6 +34,9 @@ class Recommendation:
 def _node_values(report: NodeReport, now: int) -> dict[str, Any]:
     """上报内容对应的列。节点说没有更新记录时一并清空：重装过的服务器不该留着旧结果。"""
     last = report.last_update
+    last_at = None
+    if last is not None:
+        last_at = node_token_dao.recorded_update_time(last.sequence, last.result.value, last.finished_at, now)
     return {
         "arch": report.arch.value,
         "version": report.version,
@@ -46,7 +49,7 @@ def _node_values(report: NodeReport, now: int) -> dict[str, Any]:
         "last_update_sequence": last.sequence if last is not None else None,
         "last_update_result": last.result.value if last is not None else "",
         "last_update_error": str(last.error_code) if last is not None else "",
-        "last_update_at": last.finished_at if last is not None else None,
+        "last_update_at": last_at,
         "last_seen_at": now,
         "gmt_modified": now,
     }

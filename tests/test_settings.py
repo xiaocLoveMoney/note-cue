@@ -1,6 +1,7 @@
 """按用户的设置：密钥按用户加密、环境变量只对 owner 生效、个人 SMTP 覆盖系统 SMTP、出站地址校验、
 出口代理脱敏、日历订阅 token 重置、设置页不回显密钥、输入校验与 CSRF。"""
 
+import html
 import logging
 import re
 import secrets
@@ -456,7 +457,17 @@ async def test_settings_validation(
 ) -> None:
     web = settings_web
     response = await web.member.post(path, data={"csrf_token": web.member_csrf, **fields})
-    assert response.headers["location"] == f"/settings?tab={tab.value}&notice=invalid"
+    assert response.status_code == 400
+    # 说明写在出错的那一栏旁边，其余已填内容留着
+    (invalid,) = re.findall(r'aria-invalid="true" aria-describedby="([a-z_]+)-error"', response.text)
+    assert invalid in fields and f'id="{invalid}-error"' in response.text
+    assert f'href="/settings?tab={tab.value}" aria-current="page"' in response.text
+    shown = dict(re.findall(r'<input [^>]*?name="([a-z_]+)"[^>]*? value="([^"]*)"', response.text))
+    for name, value in fields.items():
+        if name == "api_key":
+            assert name not in shown and f'"{value}"' not in response.text
+        elif name != "smtp_security":
+            assert html.unescape(shown[name]) == value
     assert (await web.context.user_settings.get_llm_config(web.member_user.id)).base_url == DEFAULT_LLM_BASE_URL
 
 

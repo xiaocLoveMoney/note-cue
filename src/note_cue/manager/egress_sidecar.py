@@ -29,6 +29,7 @@ from note_cue.consts.slot_consts import (
 )
 from note_cue.consts.time_consts import MILLIS_PER_SECOND
 from note_cue.manager.egress import InvalidProxyError, ProxyConfig, parse_proxy_url
+from note_cue.manager.safe_file import read_regular_file
 
 logger = logging.getLogger(__name__)
 
@@ -44,7 +45,6 @@ FIRST_PRINTABLE_CODE = 0x20
 DELETE_CODE = 0x7F
 IPV6_SEPARATOR = ":"
 OPEN_TEMP_FLAGS = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
-OPEN_STATUS_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
 
 IPV6_UNSUPPORTED_MESSAGE = "QQ 槽位的出口不支持 IPv6 代理地址，请改用 IPv4 地址或主机名"
 HOST_UNSUPPORTED_MESSAGE = "QQ 槽位的出口只支持由字母、数字、点和连字符组成的代理主机名"
@@ -199,17 +199,12 @@ def read_config(egress_dir: Path) -> bytes | None:
     没有文件、不是普通文件、过大或读不了时返回 None。
     """
     try:
-        descriptor = os.open(egress_dir / EGRESS_CONFIG_NAME, OPEN_STATUS_FLAGS)
-        with os.fdopen(descriptor, "rb") as file:
-            if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
-                return None
-            content = file.read(MAX_EGRESS_CONFIG_BYTES + 1)
-    except FileNotFoundError:
+        return read_regular_file(egress_dir / EGRESS_CONFIG_NAME, MAX_EGRESS_CONFIG_BYTES)
+    except (FileNotFoundError, ValueError):
         return None
     except OSError as e:
         logger.warning("cannot read egress config, error=%s", type(e).__name__)
         return None
-    return content if len(content) <= MAX_EGRESS_CONFIG_BYTES else None
 
 
 def _secure_dir(egress_dir: Path) -> None:
@@ -256,19 +251,11 @@ def remove_config(egress_dir: Path) -> None:
 def read_status(egress_dir: Path) -> SidecarStatus | None:
     """读 ``status.json``；不存在、读不了、过大或不是合法 JSON 对象时返回 None。"""
     try:
-        descriptor = os.open(egress_dir / SIDECAR_STATUS_NAME, OPEN_STATUS_FLAGS)
-        with os.fdopen(descriptor, "rb") as file:
-            if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
-                logger.warning("sidecar status is not a regular file")
-                return None
-            raw = file.read(MAX_SIDECAR_STATUS_BYTES + 1)
+        raw = read_regular_file(egress_dir / SIDECAR_STATUS_NAME, MAX_SIDECAR_STATUS_BYTES)
     except FileNotFoundError:
         return None
-    except OSError as e:
-        logger.warning("cannot read sidecar status, error=%s", type(e).__name__)
-        return None
-    if len(raw) > MAX_SIDECAR_STATUS_BYTES:
-        logger.warning("sidecar status is too large")
+    except (OSError, ValueError) as e:
+        logger.warning("cannot read sidecar status, error=%s", e if isinstance(e, ValueError) else type(e).__name__)
         return None
     try:
         document = json.loads(raw)

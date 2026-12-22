@@ -19,6 +19,7 @@ SHARED_MODULES = frozenset(
         "note_cue",
         "note_cue.clock",
         "note_cue.config_base",
+        "note_cue.strict_json",
         *(f"note_cue.{name}" for name in ("api", "consts", "dao", "manager", "model", "service")),
         *(
             f"note_cue.api.{name}"

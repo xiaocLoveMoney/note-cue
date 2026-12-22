@@ -1,5 +1,6 @@
 {# 设置页（当前用户）。变量：tab (SettingsTab)、tabs、ui (UiPreferences)、overview、notice、error (FormError | None)、limits；
    外观标签另有 layouts、homes；邮件标签另有 mail_logs、mail_template、is_custom_template、template_error、smtp_securities；
+   保存失败时 error.fields 是「输入框名 → 说明」，drafts 是要留在输入框里的内容；
    画像标签另有 profile（字段名 → 每行一项的文本）；日历标签另有 calendar_url（只在重置那次响应里非空）；
    网络标签另有 slot_egresses（各槽位的 SlotEgressView，按位置升序）、qq_accounts（位置 → QqAccountView）、is_http_proxy。 #}
 {% extends "base.html" %}
@@ -8,7 +9,6 @@
 {% block styles %}<link rel="stylesheet" href="/static/css/settings.css">{% endblock %}
 {% set NOTICES = {
   'saved': ('success', '已保存', '新的设置立即生效，不需要重启。'),
-  'invalid': ('destructive', '内容不合法，没有保存', '请检查地址、端口和账号的格式。'),
   'cooldown': ('warning', '操作太频繁', '同一项测试两次之间需要间隔一分钟。'),
   'mail_test_sent': ('success', '测试邮件已发出', '请到收件箱确认；没收到的话看看垃圾邮件。'),
   'mail_test_skipped': ('warning', '没有发送', '需要打开发送开关，并且：用自己的发件服务器时填好收件邮箱；用系统发件服务器时先验证注册邮箱。'),
@@ -31,6 +31,14 @@
 {% macro csrf_field() -%}
 <input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
 {%- endmacro %}
+{% set field_errors = error.fields if error else {} %}
+{# 出错的栏：输入框标成无效并指向说明；说明写在输入框下面 #}
+{% macro invalid_attrs(name) -%}
+{% if name in field_errors %}aria-invalid="true" aria-describedby="{{ name }}-error"{% endif %}
+{%- endmacro %}
+{% macro field_error(name) -%}
+{% if name in field_errors %}<p class="field-error" id="{{ name }}-error">{{ field_errors[name] }}</p>{% endif %}
+{%- endmacro %}
 {# 一行一个设置项：左边标签（和可选说明），右边控件。 #}
 {% macro secret_input(name, label_text, source, clear_name, clear_label) -%}
 <div class="setting-row">
@@ -39,7 +47,8 @@
     <span>{{ badge(source) }}</span>
   </div>
   <div class="setting-control">
-    <input class="pk-input" id="{{ name }}" type="password" name="{{ name }}" maxlength="{{ limits.secret }}" autocomplete="new-password" placeholder="{{ '留空则保持不变' if source in ('dashboard', 'env') else '尚未设置' }}">
+    <input class="pk-input" id="{{ name }}" type="password" name="{{ name }}" maxlength="{{ limits.secret }}" autocomplete="new-password" placeholder="{{ '留空则保持不变' if source in ('dashboard', 'env') else '尚未设置' }}" {{ invalid_attrs(name) }}>
+    {{ field_error(name) }}
     {% if source in ('dashboard', 'env') %}
     <label class="setting-check"><input class="pk-checkbox" type="checkbox" name="{{ clear_name }}"> {{ clear_label }}</label>
     {% endif %}
@@ -182,23 +191,23 @@
     {{ secret_input('api_key', 'API Key', overview.llm_api_key_source, 'clear_api_key', '清除 Key' ~ ENV_CLEAR_HINT) }}
     <div class="setting-row">
       <div class="setting-label"><label for="base_url">接口地址</label></div>
-      <div class="setting-control"><input class="pk-input mono" id="base_url" name="base_url" value="{{ overview.llm_base_url }}" required maxlength="{{ limits.url }}"></div>
+      <div class="setting-control"><input class="pk-input mono" id="base_url" name="base_url" value="{{ drafts.get('base_url', overview.llm_base_url) }}" required maxlength="{{ limits.url }}" {{ invalid_attrs('base_url') }}>{{ field_error('base_url') }}</div>
     </div>
     <div class="setting-row">
       <div class="setting-label"><label for="model">模型名</label></div>
-      <div class="setting-control"><input class="pk-input mono" id="model" name="model" value="{{ overview.llm_model }}" required maxlength="{{ limits.model }}"></div>
+      <div class="setting-control"><input class="pk-input mono" id="model" name="model" value="{{ drafts.get('model', overview.llm_model) }}" required maxlength="{{ limits.model }}" {{ invalid_attrs('model') }}>{{ field_error('model') }}</div>
     </div>
     <div class="setting-row">
       <div class="setting-label"><label for="daily_budget_usd">每日费用上限</label><span class="form-hint">美元</span></div>
       <div class="setting-control">
-        <input class="pk-input numeric setting-narrow" id="daily_budget_usd" name="daily_budget_usd" type="number" min="0" max="1000" step="0.01" value="{{ overview.llm_daily_budget_usd }}" required>
+        <input class="pk-input numeric setting-narrow" id="daily_budget_usd" name="daily_budget_usd" type="number" min="0" max="1000" step="0.01" value="{{ drafts.get('daily_budget_usd', overview.llm_daily_budget_usd) }}" required {{ invalid_attrs('daily_budget_usd') }}>{{ field_error('daily_budget_usd') }}
         <p class="form-hint">当天估算费用达到上限后不再调用模型，消息仍会入库，标为待确认。</p>
       </div>
     </div>
   </form>
   <div class="settings-actions">
     <button type="submit" class="pk-btn" form="llm-form">保存</button>
-    <form method="post" action="/settings/llm/test">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">{{ icon('zap') }} 测试连接</button></form>
+    <form method="post" action="/settings/llm/test" data-busy-text="正在连接…">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">{{ icon('zap') }} 测试连接</button></form>
   </div>
 </section>
 {% endif %}
@@ -214,7 +223,7 @@
     <div class="setting-row">
       <div class="setting-label"><label for="mail_to">收件邮箱</label></div>
       <div class="setting-control">
-        <input class="pk-input" id="mail_to" type="email" name="mail_to" value="{{ overview.mail.mail_to }}" maxlength="{{ limits.email }}" placeholder="you@example.com" autocomplete="email">
+        <input class="pk-input" id="mail_to" type="email" name="mail_to" value="{{ drafts.get('mail_to', overview.mail.mail_to) }}" maxlength="{{ limits.email }}" placeholder="you@example.com" autocomplete="email" {{ invalid_attrs('mail_to') }}>{{ field_error('mail_to') }}
         {% if current_user.is_owner %}
         <p class="form-hint">留空则不发送邮件。</p>
         {% else %}
@@ -224,12 +233,12 @@
     </div>
     <div class="setting-row">
       <div class="setting-label"><span>发送</span></div>
-      <div class="setting-control"><label class="setting-switch"><span>发送邮件</span><input class="pk-switch" type="checkbox" name="enabled" {{ 'checked' if overview.mail.is_enabled }}></label></div>
+      <div class="setting-control"><label class="setting-switch"><span>发送邮件</span><input class="pk-switch" type="checkbox" name="enabled" {{ 'checked' if (drafts.enabled if 'enabled' in drafts else overview.mail.is_enabled) }}></label></div>
     </div>
   </form>
   <div class="settings-actions">
     <button type="submit" class="pk-btn" form="mail-form">保存</button>
-    <form method="post" action="/settings/mail/test">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">{{ icon('send') }} 发送测试邮件</button></form>
+    <form method="post" action="/settings/mail/test" data-busy-text="正在发送…">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">{{ icon('send') }} 发送测试邮件</button></form>
   </div>
 </section>
 
@@ -244,23 +253,24 @@
     {{ csrf_field() }}
     <div class="setting-row">
       <div class="setting-label"><label for="smtp_host">服务器</label></div>
-      <div class="setting-control"><input class="pk-input mono" id="smtp_host" name="smtp_host" value="{{ overview.smtp_host }}" maxlength="{{ limits.hostname }}" placeholder="smtp.example.com"></div>
+      <div class="setting-control"><input class="pk-input mono" id="smtp_host" name="smtp_host" value="{{ drafts.get('smtp_host', overview.smtp_host) }}" maxlength="{{ limits.hostname }}" placeholder="smtp.example.com" {{ invalid_attrs('smtp_host') }}>{{ field_error('smtp_host') }}</div>
     </div>
     <div class="setting-row">
       <div class="setting-label"><label for="smtp_port">端口</label></div>
-      <div class="setting-control"><input class="pk-input numeric setting-narrow" id="smtp_port" name="smtp_port" type="number" min="1" max="65535" value="{{ overview.smtp_port }}" required></div>
+      <div class="setting-control"><input class="pk-input numeric setting-narrow" id="smtp_port" name="smtp_port" type="number" min="1" max="65535" value="{{ drafts.get('smtp_port', overview.smtp_port) }}" required {{ invalid_attrs('smtp_port') }}>{{ field_error('smtp_port') }}</div>
     </div>
     <div class="setting-row">
       <div class="setting-label"><label for="smtp_security">加密方式</label></div>
       <div class="setting-control">
-        <select class="pk-select setting-narrow" id="smtp_security" name="smtp_security">
-          {% for security in smtp_securities %}<option value="{{ security }}" {{ 'selected' if overview.smtp_security == security }}>{{ security | label }}</option>{% endfor %}
+        <select class="pk-select setting-narrow" id="smtp_security" name="smtp_security" {{ invalid_attrs('smtp_security') }}>
+          {% for security in smtp_securities %}<option value="{{ security }}" {{ 'selected' if drafts.get('smtp_security', overview.smtp_security) == security }}>{{ security | label }}</option>{% endfor %}
         </select>
+        {{ field_error('smtp_security') }}
       </div>
     </div>
     <div class="setting-row">
       <div class="setting-label"><label for="smtp_user">发件账号</label></div>
-      <div class="setting-control"><input class="pk-input mono" id="smtp_user" name="smtp_user" value="{{ overview.smtp_user }}" maxlength="{{ limits.email }}" placeholder="you@example.com" autocomplete="off"></div>
+      <div class="setting-control"><input class="pk-input mono" id="smtp_user" name="smtp_user" value="{{ drafts.get('smtp_user', overview.smtp_user) }}" maxlength="{{ limits.email }}" placeholder="you@example.com" autocomplete="off" {{ invalid_attrs('smtp_user') }}>{{ field_error('smtp_user') }}</div>
     </div>
     {{ secret_input('smtp_password', '授权码', overview.smtp_auth_code_origin, 'clear_smtp_password', '清除授权码') }}
   </form>
@@ -316,12 +326,12 @@
   <div class="pk-alert" data-variant="destructive" role="alert">
     {{ icon('alert') }}
     <div class="pk-alert-title">模板错误</div>
-    <div class="pk-alert-description">{{ template_error }}</div>
+    <div class="pk-alert-description" id="template-error">{{ template_error }}</div>
   </div>
   {% endif %}
   <form method="post" action="/settings/mail/template" id="template-form" class="form-grid">
     {{ csrf_field() }}
-    <textarea class="pk-textarea template-editor" name="template" maxlength="{{ limits.template }}" spellcheck="false" aria-label="邮件模板">{{ mail_template }}</textarea>
+    <textarea class="pk-textarea template-editor" name="template" maxlength="{{ limits.template }}" spellcheck="false" aria-label="邮件模板" {% if template_error %}aria-invalid="true" aria-describedby="template-error"{% endif %}>{{ mail_template }}</textarea>
   </form>
   <details class="disclosure">
     <summary>可用变量</summary>
@@ -340,7 +350,7 @@ items              事务列表（即时邮件 1 条，每日摘要多条），�
   <div class="settings-actions">
     <button type="submit" class="pk-btn" form="template-form">保存</button>
     <button type="submit" class="pk-btn" data-variant="outline" form="template-form" formaction="/settings/mail/template/preview" formtarget="_blank">{{ icon('eye') }} 在新标签页预览</button>
-    <form method="post" action="/settings/mail/template/reset">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="ghost">恢复默认</button></form>
+    <form method="post" action="/settings/mail/template/reset" data-confirm-title="恢复默认模板？" data-confirm-text="你自己写的模板会被删掉，找不回来。需要的话先把编辑框里的内容复制一份。" data-confirm-action="恢复默认">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="ghost">恢复默认</button></form>
   </div>
 </section>
 {% endif %}
@@ -356,12 +366,12 @@ items              事务列表（即时邮件 1 条，每日摘要多条），�
     {{ secret_input('bark_key', '设备 key', overview.bark_key_source, 'clear_bark_key', '清除 key，停用 Bark' ~ ENV_CLEAR_HINT) }}
     <div class="setting-row">
       <div class="setting-label"><label for="bark_server">服务地址</label></div>
-      <div class="setting-control"><input class="pk-input mono" id="bark_server" name="bark_server" value="{{ overview.bark_server }}" required maxlength="{{ limits.url }}"></div>
+      <div class="setting-control"><input class="pk-input mono" id="bark_server" name="bark_server" value="{{ drafts.get('bark_server', overview.bark_server) }}" required maxlength="{{ limits.url }}" {{ invalid_attrs('bark_server') }}>{{ field_error('bark_server') }}</div>
     </div>
   </form>
   <div class="settings-actions">
     <button type="submit" class="pk-btn" form="bark-form">保存</button>
-    <form method="post" action="/settings/bark/test">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">{{ icon('bell') }} 发送测试推送</button></form>
+    <form method="post" action="/settings/bark/test" data-busy-text="正在发送…">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">{{ icon('bell') }} 发送测试推送</button></form>
   </div>
 </section>
 {% endif %}
@@ -402,13 +412,16 @@ items              事务列表（即时邮件 1 条，每日摘要多条），�
   <div class="setting-row">
     <div class="setting-label"><label for="calendar-url">订阅地址</label></div>
     <div class="setting-control">
-      <input class="pk-input mono calendar-url" id="calendar-url" value="{{ calendar_url }}" readonly autocomplete="off" spellcheck="false">
+      <div class="copy-row">
+        <input class="pk-input mono calendar-url" id="calendar-url" value="{{ calendar_url }}" readonly autocomplete="off" spellcheck="false">
+        <button type="button" class="pk-btn" data-variant="outline" data-copy="calendar-url" hidden>复制</button>
+      </div>
       <p class="form-hint">只显示这一次。离开或刷新本页后就看不到了，请现在复制到日历应用的「添加订阅」里。</p>
     </div>
   </div>
   {% endif %}
   <div class="settings-actions">
-    <form method="post" action="/settings/calendar/reset">{{ csrf_field() }}<button type="submit" class="pk-btn" {% if overview.has_calendar_token %}data-variant="outline"{% endif %}>{{ icon('calendar') }} {{ '重新生成订阅地址' if overview.has_calendar_token else '生成订阅地址' }}</button></form>
+    <form method="post" action="/settings/calendar/reset" {% if overview.has_calendar_token %}data-confirm-title="重新生成订阅地址？" data-confirm-text="旧地址马上失效，已经添加过的日历都会停止更新，要用新地址重新添加。" data-confirm-action="重新生成"{% endif %}>{{ csrf_field() }}<button type="submit" class="pk-btn" {% if overview.has_calendar_token %}data-variant="outline"{% endif %}>{{ icon('calendar') }} {{ '重新生成订阅地址' if overview.has_calendar_token else '生成订阅地址' }}</button></form>
     {% if overview.has_calendar_token %}<span class="form-hint">重新生成后，之前添加过的订阅会停止更新。</span>{% endif %}
   </div>
 </section>
@@ -457,16 +470,16 @@ items              事务列表（即时邮件 1 条，每日摘要多条），�
     <div class="setting-row">
       <div class="setting-label"><label for="proxy_url">{{ '更换代理' if overview.proxy_masked else '代理地址' }}</label></div>
       <div class="setting-control">
-        <input class="pk-input mono" id="proxy_url" type="password" name="proxy_url" maxlength="{{ limits.proxy }}" autocomplete="off" spellcheck="false" placeholder="socks5://主机:端口" required>
+        <input class="pk-input mono" id="proxy_url" type="password" name="proxy_url" maxlength="{{ limits.proxy }}" autocomplete="off" spellcheck="false" placeholder="socks5://主机:端口" required {{ invalid_attrs('proxy_url') }}>{{ field_error('proxy_url') }}
         <p class="form-hint">支持 http://、socks5://、socks5h://（由代理解析域名），端口必须写明；需要认证时写成 socks5://账号:口令@主机:端口。整条地址加密保存，页面上只显示协议、主机和端口。{% if not overview.is_trusted %}代理不能指向内网或本机地址。{% endif %}</p>
       </div>
     </div>
   </form>
   <div class="settings-actions">
     <button type="submit" class="pk-btn" form="proxy-form">保存</button>
-    <form method="post" action="/settings/proxy/test">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">{{ icon('zap') }} 测试出口连接</button></form>
+    <form method="post" action="/settings/proxy/test" data-busy-text="正在连接…">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">{{ icon('zap') }} 测试出口连接</button></form>
     {% if overview.proxy_masked %}
-    <form method="post" action="/settings/proxy/clear">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="ghost">清除代理</button></form>
+    <form method="post" action="/settings/proxy/clear" data-confirm-title="清除代理？" data-confirm-text="之后会用服务器自己的网络直接连接，QQ 会断开重连一次。代理地址删掉后要重新填写。" data-confirm-action="清除代理">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="ghost">清除代理</button></form>
     {% endif %}
   </div>
   <p class="form-hint">测试会用当前的出站设置访问一个固定的探测地址：配了代理就经代理，没配就直接连接。</p>

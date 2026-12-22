@@ -7,6 +7,7 @@
 
 import asyncio
 import hmac
+import logging
 import secrets
 import time
 from collections import OrderedDict, deque
@@ -46,6 +47,9 @@ from note_cue.consts.web_consts import (
     TOTP_REQUIRED_ALLOWED_PATHS,
 )
 from note_cue.dao import user_dao
+from note_cue.service.user_admin_service import ReauthFailedError
+
+logger = logging.getLogger(__name__)
 
 CURRENT_USER_STATE_KEY = "current_user"
 """``request.state`` 上缓存当前用户的属性名：每个请求只查一次库。"""
@@ -71,6 +75,10 @@ class GateRedirectError(Exception):
     def __init__(self, location: str) -> None:
         super().__init__(location)
         self.location = location
+
+
+class ReauthLockedError(Exception):
+    """二次验证连续失败太多次，暂时锁定；没有执行动作。"""
 
 
 class CsrfError(Exception):
@@ -307,6 +315,52 @@ class LoginRateLimiter:
     def reset(self, client: str) -> None:
         """登录成功后清除记录。"""
         self._failures.pop(client, None)
+
+
+def _always(_result: object) -> bool:
+    return True
+
+
+async def run_with_reauth[ResultT](
+    limiter: LoginRateLimiter,
+    request: Request,
+    user: CurrentUser,
+    action: Callable[[], Awaitable[ResultT]],
+    *,
+    is_success: Callable[[ResultT], bool] = _always,
+) -> ResultT:
+    """执行要求二次验证的动作：同一个人的逐个进行，先查锁定，验证失败计一次，成功才清零。
+
+    前台与管理后台所有要二次验证的动作都走这里；自己再写一遍、漏掉一步，就多出一个猜口令的入口。
+
+    Args:
+        limiter: 失败计数；同一个应用里的各个页面共用一份，换个页面不能多得几次机会。
+        request: 当前请求，日志里记来源地址。
+        user: 操作者，失败按他的 id 计。
+        action: 动作本身，二次验证没通过时抛 ``ReauthFailedError``。
+        is_success: 动作正常返回时，按返回值判断要不要清零；缺省都清零。没验证就返回的结果必须判为假。
+
+    Returns:
+        动作的返回值。
+
+    Raises:
+        ReauthLockedError: 正在锁定，没有执行动作。
+        ReauthFailedError: 二次验证没通过，已计一次失败。
+    """
+    key = str(user.id)
+    async with limiter.exclusive(key):
+        if limiter.is_locked(key):
+            raise ReauthLockedError(key)
+        try:
+            result = await action()
+        except ReauthFailedError:
+            limiter.record_failure(key)
+            logger.warning("reauth failed: actor=%s ip=%s", user.id, client_ip(request))
+            raise
+        # 动作抛出的其他异常直接传给调用方，不清零
+        if is_success(result):
+            limiter.reset(key)
+        return result
 
 
 class WindowRateLimiter:

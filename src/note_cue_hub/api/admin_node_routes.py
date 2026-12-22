@@ -7,25 +7,23 @@ from fastapi import APIRouter, Depends, Path, Query, Request
 from fastapi.responses import HTMLResponse, Response
 
 from note_cue.api.security import CurrentUser, PermissionDeniedError, verify_csrf
-from note_cue.api.web_common import CsrfField, redirect, render_page
+from note_cue.api.web_common import CsrfField, ReauthPasswordField, TotpField, redirect, render_page
 from note_cue.clock import now_millis
 from note_cue.consts.auth_consts import ADMIN_PAGE_SIZE
-from note_cue.consts.time_consts import MILLIS_PER_MINUTE
 from note_cue.consts.web_consts import MAX_PAGE_NUMBER
 from note_cue.dao import user_dao
 from note_cue.service.user_admin_service import AdminForbiddenError
-from note_cue_hub.api.admin_reauth import ActionResult, ReauthPasswordField, TotpField, run_sensitive_action
-from note_cue_hub.api.admin_user_routes import not_found_page
+from note_cue_hub.api.admin_reauth import ActionResult, run_sensitive_action
 from note_cue_hub.api.deps import get_context
 from note_cue_hub.api.hub_security import load_hub_actor, require_hub_permission
+from note_cue_hub.api.pages import NODE_NOT_FOUND_MESSAGE, not_found_page
 from note_cue_hub.consts.auth_consts import HubPermission
 from note_cue_hub.consts.node_consts import NODE_PUBLIC_ID_LENGTH, NODE_STALE_MINUTES
 from note_cue_hub.consts.web_consts import ADMIN_NODES_PATH, HubNavKey
 from note_cue_hub.dao import node_dao
+from note_cue_hub.service.node_state import node_status
 
 router = APIRouter()
-
-NODE_NOT_FOUND_MESSAGE = "服务器不存在"
 
 NodeViewer = Annotated[CurrentUser, Depends(require_hub_permission(HubPermission.NODE_VIEW_ALL))]
 NodeRevoker = Annotated[CurrentUser, Depends(require_hub_permission(HubPermission.NODE_REVOKE))]
@@ -48,11 +46,6 @@ FAILURE_NOTICES = {
 }
 
 
-def _stale_before() -> int:
-    """最后一次上报早于这个时间，就算很久没有消息。"""
-    return now_millis() - NODE_STALE_MINUTES * MILLIS_PER_MINUTE
-
-
 async def _recheck_viewer(request: Request, user: CurrentUser) -> None:
     """第二层权限校验：按库里现在的角色再判断一次。"""
     try:
@@ -70,11 +63,12 @@ async def nodes_page(
     async with get_context(request).session_factory() as session:
         listing = await node_dao.list_page(session, page=page, size=ADMIN_PAGE_SIZE)
         owners = await user_dao.list_by_ids(session, {node.user_id for node in listing.rows})
+    now = now_millis()
     values = {
         "nav": HubNavKey.ADMIN_NODES.value,
         "listing": listing,
         "owner_names": {owner.id: owner.username for owner in owners},
-        "stale_before": _stale_before(),
+        "statuses": {node.id: node_status(node, now) for node in listing.rows},
     }
     return await render_page(request, "admin/nodes.html", values)
 
@@ -94,7 +88,7 @@ async def node_detail_page(
         "nav": HubNavKey.ADMIN_NODES.value,
         "node": node,
         "owner": owner,
-        "stale_before": _stale_before(),
+        "status": node_status(node, now_millis()),
         "stale_minutes": NODE_STALE_MINUTES,
         "can_revoke": await get_context(request).node_admin.can_revoke(user, owner),
         "notice": notice,

@@ -1,17 +1,15 @@
 """管理后台的配置：公共部分见 ``note_cue.config_base.WebSettings``，只有数据库地址用自己的变量名。"""
 
-from urllib.parse import urlsplit
-
 from pydantic import Field, field_validator
 from pydantic_settings import SettingsConfigDict
 
-from note_cue.config_base import WebSettings
+from note_cue.config_base import WebSettings, normalize_url
 
 HUB_ENV_FILE = ".env.hub"
 HUB_DATABASE_URL_ENV_VAR = "HUB_DATABASE_URL"
 DEFAULT_HUB_DATABASE_URL = "sqlite+aiosqlite:///data/hub.db"
 DEFAULT_RELEASE_BASE_URL = "https://github.com/xiaocLoveMoney/note-cue/releases"
-RELEASE_URL_SCHEME = "https"
+RELEASE_URL_SCHEMES = frozenset({"https"})
 MAX_RELEASE_BASE_URL_LENGTH = 512
 
 
@@ -38,17 +36,7 @@ class HubSettings(WebSettings):
         Raises:
             ValueError: 地址不合规。
         """
-        text = value.strip()
         hint = "RELEASE_BASE_URL 需形如 https://github.com/<账号>/<仓库>/releases"
-        if len(text) > MAX_RELEASE_BASE_URL_LENGTH:
-            raise ValueError(hint)
-        try:
-            parts = urlsplit(text)
-            _ = parts.port  # 端口非数字或越界时在这里抛 ValueError
-        except ValueError as e:
-            raise ValueError(hint) from e
-        has_userinfo = parts.username is not None or parts.password is not None
-        has_extra = "?" in text or "#" in text
-        if parts.scheme != RELEASE_URL_SCHEME or not parts.hostname or has_userinfo or has_extra:
-            raise ValueError(hint)
-        return text.rstrip("/")
+        return normalize_url(
+            value.strip(), schemes=RELEASE_URL_SCHEMES, max_length=MAX_RELEASE_BASE_URL_LENGTH, hint=hint
+        )

@@ -33,7 +33,7 @@
   'state_conflict': ('warning', '没有执行', '账号当前的状态或角色不允许这个操作，可能已被别人处理过。'),
   'reauth_failed': ('destructive', '验证没通过', '当前口令或验证码不正确，没有执行任何操作。'),
   'reauth_locked': ('destructive', '验证失败次数过多', '请稍后再试。'),
-  'invalid': ('destructive', '内容不合法，没有保存', '请检查填写的内容。'),
+  'invalid': ('destructive', '填的内容不对，没有保存', '请检查有没有漏填、超出范围或带了空格。'),
   'invite_revoked': ('success', '邀请码已吊销', '之后不能再用它注册。'),
   'saved': ('success', '已保存', '新的设置立即生效。'),
   'smtp_test_sent': ('success', '测试邮件已发出', '已发到你自己的邮箱，请确认是否收到。'),
@@ -86,9 +86,9 @@
   'owner.setup': '首次创建所有者', 'system.update_approve': '同意系统更新', 'system.update_policy': '修改更新方式',
 }) %}
 {% set _ = NOTICES.update({
-  'update_checking': ('success', '已请求检查', '更新程序会很快开始检查，稍后刷新本页查看结果。'),
-  'update_approved': ('success', '已同意更新', '更新很快开始，期间页面会短暂打不开，几分钟后刷新即可。'),
-  'update_policy_changed': ('success', '已提交更新方式', '更新程序处理之后生效，稍后刷新本页查看。'),
+  'update_checking': ('success', '已请求检查', '更新程序会很快开始检查，完成后本页会自动刷新。'),
+  'update_approved': ('success', '已同意更新', '更新很快开始，期间页面会短暂打不开，有进展时本页会自动刷新。'),
+  'update_policy_changed': ('success', '已提交更新方式', '更新程序处理之后生效，到时本页会自动刷新。'),
   'update_not_offered': ('warning', '没有执行', '你同意的版本和现在提供的不是同一个。请按本页现在显示的版本重新确认。'),
   'update_running': ('warning', '没有执行', '正在更新，请等它结束。'),
   'update_pending': ('warning', '没有执行', '上一个请求还没有处理完，请稍等片刻再试。'),

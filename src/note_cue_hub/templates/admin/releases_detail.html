@@ -3,32 +3,29 @@
 {% from "_icons.html" import icon %}
 {% from "_macros.html" import csrf_field with context %}
 {% import "admin/_admin.html" as admin with context %}
+{% import "_ui.html" as hub with context %}
 {% import "admin/releases_labels.html" as labels %}
 {% macro sensitive_form(action, title, hint, variant) -%}
-<form class="admin-sensitive{% if variant == 'destructive' %} admin-danger{% endif %}" method="post" action="/admin/releases/{{ release.sequence }}/{{ action }}">
-  {{ csrf_field() }}
-  <h3 class="admin-sensitive-title">{{ title }}</h3>
+{% call admin.sensitive(action, '/admin/releases/%d/%s' % (release.sequence, action), title, title ~ ' ' ~ release.version, variant) %}
   <p class="form-hint">{{ hint }}</p>
-  {{ admin.reauth_fields(action) }}
-  <button type="submit" class="pk-btn" data-variant="{{ variant }}">{{ title }}</button>
-</form>
+{% endcall %}
 {%- endmacro %}
 {% block title %}{{ release.version }} · 版本发布 · note-cue 管理后台{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/admin.css">{% endblock %}
 {% block content %}
 {{ admin.header(release.version) }}
-<p><a class="link admin-back" href="/admin/releases">{{ icon('arrow-left') }} 返回全部版本</a></p>
+<p><a class="link admin-back" data-back href="/admin/releases">{{ icon('arrow-left') }} 返回全部版本</a></p>
 {{ admin.notice_bar(notice) }}
 <section class="admin-card">
-  <header class="admin-card-head"><h2 class="admin-card-title">版本信息</h2>{{ admin.pair_badge(labels.COMPLETED_WITH_FAILURES if release.state == 'completed' and detail.results.failed else labels.STATES[release.state]) }}</header>
+  <header class="admin-card-head"><h2 class="admin-card-title">版本信息</h2>{{ labels.state_badge(release, detail.results) }}</header>
   <dl class="admin-meta">
     <dt>序号</dt><dd class="numeric">{{ release.sequence }}</dd>
     {% if release.pause_reason %}<dt>暂停原因</dt><dd>{{ labels.PAUSE_REASONS[release.pause_reason] }}</dd>{% endif %}
     <dt>最低可升级序号</dt><dd class="numeric">{{ release.min_sequence or '不限' }}</dd>
     <dt>最近安全更新</dt><dd class="numeric">{{ '序号 %d' % release.security_sequence if release.security_sequence else '无' }}</dd>
-    <dt>发布时间</dt><dd class="numeric">{{ release.created_at | display_time }}</dd>
-    <dt>开始灰度</dt><dd class="numeric">{{ release.canary_started_at | display_time }}</dd>
-    <dt>开始分批推荐</dt><dd class="numeric">{{ release.rollout_started_at | display_time }}</dd>
+    <dt>发布时间</dt><dd>{{ hub.when_full(release.created_at) }}</dd>
+    <dt>开始灰度</dt><dd>{{ hub.when_full(release.canary_started_at) }}</dd>
+    <dt>开始分批推荐</dt><dd>{{ hub.when_full(release.rollout_started_at) }}</dd>
     <dt>更新说明</dt><dd class="admin-notes">{{ release.notes or '—' }}</dd>
   </dl>
 </section>

@@ -5,7 +5,6 @@
 重置链接的明文只在生成它的那次响应里显示，不放进重定向地址。
 """
 
-import logging
 from collections.abc import Awaitable, Callable
 from enum import StrEnum
 from typing import Annotated, Any, Literal
@@ -15,20 +14,18 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from note_cue.api.security import (
     CurrentUser,
-    LoginRateLimiter,
     PermissionDeniedError,
-    client_ip,
+    ReauthLockedError,
     require_permission,
+    run_with_reauth,
     start_session,
     verify_csrf,
 )
-from note_cue.api.web_common import HTTP_NOT_FOUND, CsrfField, redirect, render_page
+from note_cue.api.web_common import CsrfField, ReauthPasswordField, TotpField, redirect, render_page
 from note_cue.consts.auth_consts import (
     ADMIN_PAGE_SIZE,
     ADMIN_RESET_TOKEN_HOURS,
     MAX_ADMIN_SEARCH_LENGTH,
-    MAX_PASSWORD_LENGTH,
-    MAX_TOTP_CODE_LENGTH,
     Permission,
     Role,
     UserStatus,
@@ -44,11 +41,11 @@ from note_cue.service.user_admin_service import (
     ResetLinkDelivery,
     ResetMailUnavailableError,
 )
+from note_cue_hub.api import admin_reauth
 from note_cue_hub.api.deps import get_context
+from note_cue_hub.api.pages import not_found_page
 from note_cue_hub.consts.web_consts import ADMIN_USERS_PATH, HubNavKey
 from note_cue_hub.service.user_action_policy import build_user_action_view
-
-logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -61,9 +58,6 @@ DETAIL_AUDIT_LIMIT = 10
 USER_NOT_FOUND_MESSAGE = "账号不存在"
 MAX_RECORD_ID = 2**31 - 1
 """数据库 Integer 主键的上限；更大的值在 PostgreSQL 上会报错。"""
-
-reauth_limiter = LoginRateLimiter()
-"""二次验证失败的计数，按操作者 id；连续失败达到上限后锁定一段时间。"""
 
 
 class UserNotice(StrEnum):
@@ -85,6 +79,19 @@ class UserNotice(StrEnum):
     RESET_LINK_MAILED = "reset_link_mailed"
     RESET_MAIL_FAILED = "reset_mail_failed"
     RESET_MAIL_UNAVAILABLE = "reset_mail_unavailable"
+
+
+class ReviewReturn(StrEnum):
+    """在列表里直接审批后回到哪个列表；详情页的表单不带它，留在详情页。"""
+
+    PENDING = "pending"
+    ALL = "all"
+
+
+REVIEW_RETURN_QUERIES = {
+    ReviewReturn.PENDING: f"?status={UserStatus.PENDING.value}&notice=",
+    ReviewReturn.ALL: "?notice=",
+}
 
 
 class ResetMode(StrEnum):
@@ -115,8 +122,6 @@ EmptyFilter = Literal[""]
 UserId = Annotated[int, Path(ge=1, le=MAX_RECORD_ID)]
 PageParam = Annotated[int, Query(ge=1, le=MAX_PAGE_NUMBER)]
 NoticeParam = Annotated[UserNotice | None, Query()]
-ReauthPasswordField = Annotated[str, Form(alias="current_password", max_length=MAX_PASSWORD_LENGTH)]
-TotpField = Annotated[str, Form(max_length=MAX_TOTP_CODE_LENGTH)]
 
 ViewMetaUser = Annotated[CurrentUser, Depends(require_permission(Permission.USER_VIEW_META))]
 ApproveUser = Annotated[CurrentUser, Depends(require_permission(Permission.USER_APPROVE))]
@@ -128,16 +133,6 @@ DeleteUser = Annotated[CurrentUser, Depends(require_permission(Permission.USER_D
 TransferUser = Annotated[CurrentUser, Depends(require_permission(Permission.OWNER_TRANSFER))]
 
 AdminAction = Callable[[], Awaitable[Any]]
-
-
-async def not_found_page(request: Request, message: str) -> HTMLResponse:
-    """404 友好错误页，管理端各路由共用。
-
-    Args:
-        request: 当前请求。
-        message: 显示给操作者的说明，由代码写定。
-    """
-    return await render_page(request, "error.html", {"message": message}, HTTP_NOT_FOUND)
 
 
 def _user_redirect(user_id: int, notice: UserNotice) -> RedirectResponse:
@@ -235,7 +230,9 @@ async def _simple_action(request: Request, user_id: int, action: AdminAction, su
     return failure or _user_redirect(user_id, success)
 
 
-async def _review(request: Request, user: CurrentUser, user_id: int, *, is_approved: bool) -> Response:
+async def _review(
+    request: Request, user: CurrentUser, user_id: int, *, is_approved: bool, return_to: ReviewReturn | None = None
+) -> Response:
     context = get_context(request)
     review = context.user_admin.approve if is_approved else context.user_admin.reject
     failure = await _run_user_action(request, user_id, lambda: review(user, user_id, request))
@@ -243,14 +240,23 @@ async def _review(request: Request, user: CurrentUser, user_id: int, *, is_appro
         return failure
     # 审批已经提交；发信失败只影响提示，不回滚审批
     is_mailed = await context.auth.send_review_result_mail(user_id, is_approved=is_approved)
-    return _user_redirect(user_id, REVIEW_NOTICES[(is_approved, bool(is_mailed))])
+    notice = REVIEW_NOTICES[(is_approved, bool(is_mailed))]
+    if return_to is not None:
+        return redirect(f"{ADMIN_USERS_PATH}{REVIEW_RETURN_QUERIES[return_to]}{notice.value}")
+    return _user_redirect(user_id, notice)
 
 
 @router.post(ADMIN_USERS_PATH + "/{user_id}/approve")
-async def approve_user(request: Request, user: ApproveUser, user_id: UserId, csrf: CsrfField) -> Response:
-    """审批通过，并给对方发审批结果邮件。"""
+async def approve_user(
+    request: Request,
+    user: ApproveUser,
+    user_id: UserId,
+    csrf: CsrfField,
+    return_to: Annotated[ReviewReturn | None, Form()] = None,
+) -> Response:
+    """审批通过，并给对方发审批结果邮件。在列表里点的回到列表，可以接着处理下一个。"""
     verify_csrf(request, csrf)
-    return await _review(request, user, user_id, is_approved=True)
+    return await _review(request, user, user_id, is_approved=True, return_to=return_to)
 
 
 @router.post(ADMIN_USERS_PATH + "/{user_id}/reject")
@@ -312,19 +318,18 @@ async def reset_link_user(request: Request, user: ResetLinkUser, user_id: UserId
 
 async def _run_sensitive(request: Request, user: CurrentUser, user_id: int, action: AdminAction) -> Response | None:
     """执行要求二次验证的动作；连续验证失败时按操作者锁定一段时间。成功返回 None。"""
-    limiter_key = str(user.id)
-    async with reauth_limiter.exclusive(limiter_key):
-        if reauth_limiter.is_locked(limiter_key):
-            return _user_redirect(user_id, UserNotice.REAUTH_LOCKED)
-        try:
-            failure = await _run_user_action(request, user_id, action)
-        except ReauthFailedError:
-            reauth_limiter.record_failure(limiter_key)
-            logger.warning("admin reauth failed: actor=%s ip=%s", user.id, client_ip(request))
-            return _user_redirect(user_id, UserNotice.REAUTH_FAILED)
-        if failure is None:
-            reauth_limiter.reset(limiter_key)
-        return failure
+    try:
+        return await run_with_reauth(
+            admin_reauth.reauth_limiter,
+            request,
+            user,
+            lambda: _run_user_action(request, user_id, action),
+            is_success=lambda failure: failure is None,
+        )
+    except ReauthLockedError:
+        return _user_redirect(user_id, UserNotice.REAUTH_LOCKED)
+    except ReauthFailedError:
+        return _user_redirect(user_id, UserNotice.REAUTH_FAILED)
 
 
 @router.post(ADMIN_USERS_PATH + "/{user_id}/role")

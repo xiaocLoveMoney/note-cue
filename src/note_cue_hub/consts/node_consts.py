@@ -65,6 +65,11 @@ HEARTBEAT_MAX_PER_HOUR = 30
 """上报状态：每个令牌每小时的上限；正常约 6 次。"""
 INVALID_TOKEN_MAX_PER_HOUR = 60
 """拿无效令牌来试：每个来源每小时的上限。"""
+HEARTBEAT_MAX_PER_SOURCE_PER_HOUR = 3600
+"""上报状态：每个来源每小时的总上限，不分令牌对不对，在查库之前就挡下。
+
+同一出口地址后面可能有几十台正常的服务器，每台每小时约 6 次，离这个数很远；它只用来挡住不停查库的来源。
+"""
 NODE_REQUEST_MAX_BYTES = 4096
 NODE_STALE_MINUTES = 60
 """超过这么久没有消息，页面显示「很久没有消息」。"""
@@ -84,8 +89,6 @@ NODE_API_PROTOCOL = 1
 NODE_TOKEN_REGEX = r"[A-Za-z0-9_-]{43}"  # noqa: S105 -- 格式，不是令牌
 """安装令牌与节点令牌明文的格式，即 ``secrets.token_urlsafe(NODE_TOKEN_BYTES)`` 的输出。"""
 MAX_REPORTED_SLOTS = 999
-NODE_REPORT_VERSION_REGEX = r"v(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})"
-"""节点上报的版本号，与发布清单的 ``version`` 同一格式。"""
 
 # ---------- 接入向导与「我的服务器」 ----------
 NODE_PUBLIC_ID_REGEX = rf"[0-9a-f]{{{NODE_PUBLIC_ID_LENGTH}}}"

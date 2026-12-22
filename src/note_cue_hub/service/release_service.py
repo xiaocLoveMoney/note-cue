@@ -23,7 +23,7 @@ from note_cue.dao.database import SessionFactory
 from note_cue.manager.password_hasher import PasswordHasher
 from note_cue.model.account_orm import AppUser
 from note_cue.service.audit_service import AuditService
-from note_cue.service.errors import InvalidInputError
+from note_cue.service.errors import InvalidInputError, ServiceError
 from note_cue.service.totp_service import TotpService
 from note_cue.service.user_admin_service import (
     AdminActor,
@@ -50,7 +50,14 @@ from note_cue_hub.dao.release_dao import ReleaseResults
 from note_cue_hub.model.orm import Node, Release
 from note_cue_hub.service.recommend import RECOMMENDABLE_STATES, is_eligible, recommend
 from note_cue_hub.service.release_source import LoadManifest, SignersUnavailableError
-from note_cue_hub.service.rollout import RolloutPlan, RolloutPolicy, has_free_slot, needs_slot, plan_rollout
+from note_cue_hub.service.rollout import (
+    RolloutPlan,
+    RolloutPolicy,
+    has_free_slot,
+    is_awaiting_result,
+    needs_slot,
+    plan_rollout,
+)
 from note_cue_release.consts import INSTALL_SCRIPT_FILE_NAME
 from note_cue_release.errors import FetchError, ManifestError, ReleaseError, SignatureError, SignatureToolError
 from note_cue_release.manifest import ReleaseManifest
@@ -80,6 +87,10 @@ TRANSITION_ACTIONS = {
 
 class ReleaseConflictError(ReleaseError):
     """清单的序号或版本号与已有版本相同，内容却不同。"""
+
+
+class RolloutReauthRequiredError(ServiceError):
+    """这次改动会让新版本更快推荐出去，要先做二次验证；什么都没有保存。"""
 
 
 @dataclass(frozen=True, slots=True)
@@ -149,6 +160,7 @@ class ReleaseService:
         self._load_latest = load_latest
         self._last_sync: SyncStatus | None = None
         self._audited_reject: RejectReason | None = None
+        self._deleted_nodes: list[Node] = []
 
     # ------------------------------------------------------------------ 推荐
 
@@ -163,12 +175,12 @@ class ReleaseService:
             now: 当前时间，毫秒时间戳。
 
         Returns:
-            推荐的版本；没有合适的返回 None。
+            推荐的版本，没有取更新说明；没有合适的返回 None。
 
         Raises:
             DAOError: 读写库失败。
         """
-        releases = await release_dao.list_by_states(session, RECOMMENDABLE_STATES)
+        releases = await _list_candidates(session, node)
         if node.update_policy != UpdatePolicy.AUTO:
             return recommend(node, releases)
         has_slot = True
@@ -176,16 +188,32 @@ class ReleaseService:
         if waiting:
             # 同一时刻最多一个版本在分批推荐；锁住之后重读，期间可能已被暂停或撤回
             await release_dao.lock_release(session, waiting[0].sequence)
-            releases = await release_dao.list_by_states(session, RECOMMENDABLE_STATES)
+            releases = await _list_candidates(session, node)
             offered = await release_dao.list_offered_nodes(session, waiting[0].sequence)
-            has_slot = has_free_slot(node, waiting[0], offered, now)
-        is_canary_owner = node.user_id == await app_setting_dao.get_initial_owner_id(session)
+            has_slot = has_free_slot(node, waiting[0], [*offered, *self._deleted_nodes], now)
+        has_canary = any(item.state == ReleaseState.CANARY for item in releases)
+        is_canary_owner = has_canary and node.user_id == await app_setting_dao.get_initial_owner_id(session)
         best = recommend(node, releases, is_canary_owner=is_canary_owner, has_rollout_slot=has_slot)
         if best is not None and (node.offered_sequence != best.sequence or _waits_for_slot(node, best)):
             node.offered_sequence = best.sequence
             node.offered_at = now
             await session.flush()
         return best
+
+    def remember_deleted(self, node: Node) -> None:
+        """记住刚删除的、还在等结果的服务器，主人不能靠删掉重建立刻再占一个名额。
+
+        只在内存里，记到那次推荐超时为止；管理后台重启后就忘了。
+
+        Args:
+            node: 已从库里删除、不再属于任何会话的服务器。
+        """
+        now = now_millis()
+        self._deleted_nodes = [
+            item
+            for item in (*self._deleted_nodes, node)
+            if item.offered_sequence is not None and is_awaiting_result(item, item.offered_sequence, now)
+        ]
 
     async def latest_installable(self, session: AsyncSession) -> Release | None:
         """新服务器的安装命令用的版本：最近一个推荐完成的；没有时返回 None。"""
@@ -383,17 +411,34 @@ class ReleaseService:
             await session.commit()
 
     async def update_settings(
-        self, actor: AdminActor, settings: RolloutSettings, request: Request | None = None
+        self,
+        actor: AdminActor,
+        settings: RolloutSettings,
+        request: Request | None = None,
+        *,
+        reauth: Reauth | None = None,
     ) -> None:
         """保存两个灰度设置，并写审计。
+
+        打开自动灰度、缩短观察小时数等于提前放行，和放行一样要二次验证；关闭或加长不要求。
+
+        Args:
+            actor: 操作者。
+            settings: 新的设置。
+            request: 用来取操作者的来源地址，写进审计。
+            reauth: 二次验证；给了就一定会验证，不管这次改动需不需要。
 
         Raises:
             AdminForbiddenError: 没有 ``release.manage``。
             InvalidInputError: 观察小时数超出范围。
+            RolloutReauthRequiredError: 这次改动要二次验证，而 ``reauth`` 为空。
+            ReauthFailedError: 二次验证没通过。
         """
         actor_row = await load_hub_actor(self._session_factory, actor.id, HubPermission.RELEASE_MANAGE)
         if not MIN_CANARY_HOURS <= settings.canary_hours <= MAX_CANARY_HOURS:
             raise InvalidInputError(HubSettingKey.CANARY_HOURS.value)
+        if reauth is not None:
+            await verify_reauth(self._hasher, self._totp, actor_row, reauth)
         now = now_millis()
         values = {
             HubSettingKey.IS_ROLLOUT_ENABLED: SETTING_TRUE if settings.is_enabled else SETTING_FALSE,
@@ -401,6 +446,8 @@ class ReleaseService:
         }
         detail = {"is_rollout_enabled": settings.is_enabled, "canary_hours": settings.canary_hours}
         async with self._session_factory() as session:
+            if reauth is None and _is_faster(settings, await _load_settings(session)):
+                raise RolloutReauthRequiredError("rollout settings need reauth")
             for key, value in values.items():
                 await app_setting_dao.upsert_value(session, key, value, now)
             await self._audit.record_in(
@@ -465,6 +512,12 @@ def _waits_for_slot(node: Node, release: Release) -> bool:
     return release.state == ReleaseState.ROLLING and is_eligible(node, release) and needs_slot(node, release)
 
 
+async def _list_candidates(session: AsyncSession, node: Node) -> list[Release]:
+    return await release_dao.list_candidates(
+        session, RECOMMENDABLE_STATES, highest_sequence=node.highest_sequence, current_sequence=node.sequence
+    )
+
+
 async def _get_existing(session: AsyncSession, sequence: int) -> Release:
     release = await release_dao.get_release(session, sequence)
     if release is None:
@@ -487,6 +540,12 @@ async def _load_settings(session: AsyncSession) -> RolloutSettings:
     hours = int(text) if text.isdecimal() else DEFAULT_CANARY_HOURS
     is_valid = MIN_CANARY_HOURS <= hours <= MAX_CANARY_HOURS
     return RolloutSettings(is_enabled, hours if is_valid else DEFAULT_CANARY_HOURS)
+
+
+def _is_faster(settings: RolloutSettings, current: RolloutSettings) -> bool:
+    """新的设置会不会让版本更早推荐给别人的服务器：打开自动灰度，或缩短观察期。"""
+    is_turned_on = settings.is_enabled and not current.is_enabled
+    return is_turned_on or settings.canary_hours < current.canary_hours
 
 
 def _to_release(manifest: ReleaseManifest, now: int) -> Release:

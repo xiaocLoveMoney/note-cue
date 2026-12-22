@@ -1,0 +1,17 @@
+{# 列表空状态：说明为什么是空的、下一步能做什么。聚焦与分诊两种板式共用，导入要带上下文。
+   筛选条件从 urgency / status 与当前的 QQ 选择判断；没有筛选又没连上 QQ 时，先引导去接入。 #}
+{% from "_macros.html" import empty_state with context %}
+{% macro list_empty(scope) -%}
+{% set picked = (urgency if urgency is defined else none) or (status if status is defined else none) %}
+{% if picked or qq_board.selection.seqs %}
+{{ empty_state('当前筛选下没有事务。', page_url(request, urgency=none, status=none, qq=none, page=none, item=none), '清除筛选，看全部') }}
+{% elif scope == 'archive' %}
+{{ empty_state('还没有归档的事务。忽略的和过了时间的事务会放在这里，可以随时恢复。') }}
+{% elif not onebot_connected %}
+{{ empty_state('QQ 没有连接，现在收不到群消息。连上之后，群里的通知会自动整理到这里。', '/qq', '去接入 QQ') }}
+{% elif scope == 'inbox' %}
+{{ empty_state('没有等你确认的事务，都处理完了。群里有新通知时会自动出现在这里。') }}
+{% else %}
+{{ empty_state('还没有事务。群里出现通知后会自动整理到这里。', '/groups', '看看哪些群在分析') }}
+{% endif %}
+{%- endmacro %}

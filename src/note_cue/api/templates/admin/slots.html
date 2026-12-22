@@ -42,7 +42,7 @@
               {% if row.can_retry %}<form method="post" action="/admin/slots/{{ row.slot_id }}/retry">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">{{ '重试回收' if row.fault == 'reclaim_failed' else '重试' }}</button></form>{% endif %}
               {% if row.can_clear_fault %}<form method="post" action="/admin/slots/{{ row.slot_id }}/clear-fault">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">清除异常</button></form>{% endif %}
               {% if row.can_enable %}<form method="post" action="/admin/slots/{{ row.slot_id }}/enable">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">启用</button></form>{% endif %}
-              {% if row.can_disable %}<form method="post" action="/admin/slots/{{ row.slot_id }}/disable">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">停用</button></form>{% endif %}
+              {% if row.can_disable %}<form method="post" action="/admin/slots/{{ row.slot_id }}/disable" data-confirm-title="停用槽位 #{{ row.slot_id }}？" data-confirm-text="停用后不会再分配给任何人，需要时可以重新启用。" data-confirm-action="停用">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">停用</button></form>{% endif %}
               {% if row.can_assign %}
               <details>
                 <summary class="link">分配</summary>

@@ -39,7 +39,7 @@ from note_cue_node.site import (
     resolve_domain,
     site_problem,
 )
-from note_cue_node.state import NodeState, ReleaseTarget, UpdateRecord
+from note_cue_node.state import NodeState, ReleaseTarget, UpdateRecord, require_installed
 from note_cue_release.consts import ARCHITECTURES
 
 DOMAIN_VARIABLE = "NOTE_CUE_DOMAIN"
@@ -272,8 +272,7 @@ def reset_setup_code(context: NodeContext, state: NodeState) -> str:
         NodeError: 还没装好，或前台没能重启。
         ConfigError: ``.env`` 改不了。
     """
-    if state.current is None:
-        raise NodeError(f"还没有装好，请先运行：sudo {PROGRAM_NAME} setup")
+    require_installed(state)
     code = new_setup_code()
     set_env_values(context.paths.env_file, {SETUP_CODE_VARIABLE: hash_setup_code(code)})
     if not context.deployment.recreate_app() or not context.deployment.wait_until_healthy():

@@ -6,6 +6,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import HTMLResponse, Response
 
+from note_cue.api.auth_routes import error_field_of
 from note_cue.api.deps import get_context
 from note_cue.api.node_common import NodePageNotFoundError
 from note_cue.api.render import (
@@ -59,6 +60,7 @@ async def _render(
 ) -> HTMLResponse:
     values = {
         "error": error,
+        "error_field": error_field_of(error),
         "username": username,
         "email": email,
         "max_code_length": MAX_SETUP_CODE_LENGTH,

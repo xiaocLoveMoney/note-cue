@@ -5,18 +5,23 @@
    没有 JS 时：「选择」菜单是 ?select= 链接，由服务端渲染勾选状态；操作栏一直显示，没勾选就提交会提示。
    有 JS 时（js/bulk.js）：即时勾选、Shift+点击连选、键盘 X / * / E / ⏎，没勾选时收起操作按钮。 #}
 {% from "_macros.html" import csrf_field, return_fields with context %}
+{% from "_icons.html" import icon %}
 
-{# 页面顶部的结果提示：刚完成的批量操作（可撤销）、刚撤销的结果、没执行的原因。 #}
+{% macro _toast_close() -%}
+<button type="button" class="icon-btn toast-close" data-toast-close aria-label="关闭提示" hidden>{{ icon('x') }}</button>
+{%- endmacro %}
+
+{# 固定在页面底部的结果提示：刚完成的批量操作（可撤销）、刚撤销的结果、没执行的原因。 #}
 {% macro bulk_notice(bulk, scope) -%}
 {% set summary = bulk.summary %}
 {% if summary %}
-<div class="bulk-notice" role="status" data-bulk-notice>
+<div class="bulk-notice" role="status" data-bulk-notice data-toast>
   {% if summary.is_undone %}
   <p>已撤销：恢复了 <span class="numeric">{{ summary.restored_count }}</span> 条{% if summary.restored_count < summary.changed_count %}，另有 <span class="numeric">{{ summary.changed_count - summary.restored_count }}</span> 条之后又被改过，保持现状{% endif %}。</p>
   {% else %}
   <p>{{ '已确认' if summary.verdict == 'relevant' else '已忽略' }} <span class="numeric">{{ summary.changed_count }}</span> 条{% if summary.remaining_count %}，还有 <span class="numeric">{{ summary.remaining_count }}</span> 条符合条件未处理（单次最多 {{ bulk.max_items }} 条），可再次「选择全部」继续{% endif %}。</p>
   {% if summary.can_undo %}
-  <form method="post" action="/items/bulk/undo" class="bulk-undo-form">
+  <form method="post" action="/items/bulk/undo" class="bulk-undo-form" data-live-form="bulk">
     {{ csrf_field() }}
     <input type="hidden" name="batch_id" value="{{ summary.batch_id }}">
     <input type="hidden" name="scope" value="{{ scope }}">
@@ -25,12 +30,14 @@
   </form>
   {% endif %}
   {% endif %}
+  {{ _toast_close() }}
 </div>
 {% elif bulk.notice %}
-<div class="bulk-notice" role="alert" data-tone="warning">
+<div class="bulk-notice" role="alert" data-tone="warning" data-toast>
   {% if bulk.notice == 'empty' %}<p>没有勾选任何事务：先勾选要处理的事务，再点操作按钮。</p>
   {% elif bulk.notice == 'too_many' %}<p>一次最多处理 {{ bulk.max_items }} 条，请少勾选一些，或改用「选择全部符合条件的事务」分批处理。</p>
   {% else %}<p>无法撤销：已过撤销时限，或已经撤销过了。</p>{% endif %}
+  {{ _toast_close() }}
 </div>
 {% endif %}
 {%- endmacro %}
@@ -40,14 +47,14 @@
 {% set selected_count = bulk.selected_ids | length %}
 {% set has_more = listing.total > bulk.page_count %}
 {% set is_archive = scope == 'archive' %}
-<form method="post" action="/items/bulk" class="bulk-bar" id="{{ bulk.form_id }}" data-bulk-form data-total="{{ listing.total }}" aria-label="批量处理">
+<form method="post" action="/items/bulk" class="bulk-bar" data-live-form="bulk" id="{{ bulk.form_id }}" data-bulk-form data-total="{{ listing.total }}" aria-label="批量处理">
   {{ csrf_field() }}
   <input type="hidden" name="scope" value="{{ scope }}">
   {{ return_fields(scope) }}
   <input type="hidden" name="select_all" value="true" data-bulk-select-all{% if not bulk.is_matching %} disabled{% endif %}>
   <div class="bulk-row">
     <input type="checkbox" class="bulk-master" data-bulk-master aria-label="全选本页" hidden>
-    <details class="bulk-select">
+    <details class="bulk-select" data-menu>
       <summary class="pk-btn" data-variant="ghost" data-size="sm">选择</summary>
       <ul class="bulk-select-menu">
         <li><a href="{{ page_url(request, select='all', bulk=none, bulk_notice=none) }}" data-bulk-select="all">全选本页</a></li>
@@ -58,9 +65,22 @@
     </details>
     <div class="bulk-actions" data-bulk-actions>
       <span class="bulk-count" aria-live="polite">已选 <span class="numeric" data-bulk-count>{{ listing.total if bulk.is_matching else selected_count }}</span> 条</span>
-      <button type="submit" name="verdict" value="relevant" class="pk-btn" data-variant="outline" data-size="sm" data-bulk-verdict="relevant">{{ '恢复（确认相关）' if is_archive else '确认相关' }}<kbd class="kbd" data-bulk-js hidden>⏎</kbd></button>
-      <button type="submit" name="verdict" value="irrelevant" class="pk-btn" data-variant="outline" data-size="sm" data-bulk-verdict="irrelevant">{{ '忽略' if is_archive else '忽略（归档）' }}<kbd class="kbd" data-bulk-js hidden>E</kbd></button>
+      <button type="submit" name="verdict" value="relevant" class="pk-btn" data-variant="outline" data-size="sm" data-bulk-verdict="relevant">{{ '恢复' if is_archive else '确认' }}<kbd class="kbd" data-bulk-js hidden>⏎</kbd></button>
+      <button type="submit" name="verdict" value="irrelevant" class="pk-btn" data-variant="outline" data-size="sm" data-bulk-verdict="irrelevant">{{ '忽略' }}<kbd class="kbd" data-bulk-js hidden>E</kbd></button>
     </div>
+    <details class="bulk-help" data-menu data-bulk-help data-bulk-js hidden>
+      <summary class="pk-btn" data-variant="ghost" data-size="sm">快捷键</summary>
+      <dl class="bulk-keys">
+        <div><dt><kbd class="kbd">J</kbd><kbd class="kbd">K</kbd></dt><dd>下一条 / 上一条</dd></div>
+        <div><dt><kbd class="kbd">E</kbd></dt><dd>忽略当前这条，有勾选时忽略勾选的</dd></div>
+        <div><dt><kbd class="kbd">⏎</kbd></dt><dd>{{ '打开当前这条' if ui.layout == 'focus' else '确认当前这条' }}，有勾选时确认勾选的</dd></div>
+        {% if ui.layout == 'focus' %}<div><dt><kbd class="kbd">Y</kbd></dt><dd>确认当前这条</dd></div>{% endif %}
+        <div><dt><kbd class="kbd">Z</kbd></dt><dd>撤销刚才的操作</dd></div>
+        <div><dt><kbd class="kbd">X</kbd></dt><dd>勾选当前这条，按住 Shift 连选</dd></div>
+        <div><dt><kbd class="kbd">*</kbd> 再按 <kbd class="kbd">A</kbd><kbd class="kbd">N</kbd><kbd class="kbd">P</kbd><kbd class="kbd">C</kbd></dt><dd>全选 / 全不选 / 待确认 / 已确认</dd></div>
+        <div><dt><kbd class="kbd">?</kbd></dt><dd>打开或收起这张表</dd></div>
+      </dl>
+    </details>
   </div>
   {% if has_more %}
   <p class="bulk-banner" data-bulk-banner{% if bulk.select not in ['all', 'matching'] %} hidden{% endif %}>
@@ -68,7 +88,6 @@
     <span data-bulk-banner-matching{% if not bulk.is_matching %} hidden{% endif %}>已选择全部 <span class="numeric">{{ listing.total }}</span> 条符合当前筛选的事务（执行时按筛选条件重新计算）。<a href="{{ page_url(request, select=none, bulk=none, bulk_notice=none) }}" data-bulk-select="none">清除选择</a></span>
   </p>
   {% endif %}
-  <p class="bulk-keys" data-bulk-js hidden aria-hidden="true"><kbd class="kbd">X</kbd>勾选当前行 <kbd class="kbd">Shift</kbd>+点击 连选 <kbd class="kbd">*</kbd><kbd class="kbd">A</kbd>/<kbd class="kbd">N</kbd>/<kbd class="kbd">P</kbd>/<kbd class="kbd">C</kbd> 全选 / 全不选 / 待确认 / 已确认 · 有勾选时 <kbd class="kbd">⏎</kbd> 确认、<kbd class="kbd">E</kbd> 忽略</p>
 </form>
 {%- endmacro %}
 

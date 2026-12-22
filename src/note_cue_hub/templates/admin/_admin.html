@@ -2,6 +2,7 @@
    {% import "admin/_admin.html" as admin with context %}
    角色与账号状态的文案用过滤器 label；这里只放管理页自己的。 #}
 {% from "_icons.html" import icon %}
+{% import "_ui.html" as hub with context %}
 {% set INVITE_STATES = {'active': ('可用', 'success'), 'used_up': ('已用完', 'secondary'), 'expired': ('已过期', 'outline'), 'revoked': ('已吊销', 'destructive')} %}
 {% set SECRET_SOURCES = {'dashboard': ('已在本页设置', 'success'), 'env': ('来自 .env.hub', 'secondary'), 'unset': ('未设置', 'outline'), 'unreadable': ('无法解密，请重填', 'destructive')} %}
 {% set SMTP_SECURITIES = {'ssl': 'SSL（通常 465 端口）', 'starttls': 'STARTTLS（通常 587 端口）', 'plain': '不加密（仅本机调试）'} %}
@@ -14,7 +15,7 @@
   'user.delete': '删除账号', 'owner.transfer': '转让所有者', 'invite.create': '生成邀请码', 'invite.revoke': '吊销邀请码',
   'system.settings_update': '修改系统设置',
   'node.create': '添加服务器', 'node.rename': '修改服务器名字', 'node.delete': '删除服务器', 'node.command_issue': '生成安装命令', 'node.register': '服务器登记',
-  'node.revoke': '吊销服务器', 'release.discover': '发现新版本', 'release.reject': '拒绝发布内容', 'release.canary': '开始灰度',
+  'node.revoke': '断开服务器', 'release.discover': '发现新版本', 'release.reject': '拒绝发布内容', 'release.canary': '开始灰度',
   'release.rollout': '推进分批推荐', 'release.pause': '暂停推荐', 'release.resume': '恢复推荐', 'release.approve': '放行版本',
   'release.withdraw': '撤回版本', 'rollout.policy_change': '修改灰度设置',
 } %}
@@ -23,8 +24,8 @@
   'approved_mail_skipped': ('warning', '已审批通过，但通知邮件没有发出', '系统发件服务器没配置或发送失败，请自己告诉对方。'),
   'rejected': ('success', '已拒绝', '已给对方发出审批结果邮件。'),
   'rejected_mail_skipped': ('warning', '已拒绝，但通知邮件没有发出', '系统发件服务器没配置或发送失败，请自己告诉对方。'),
-  'disabled': ('success', '已禁用', '对方已经下线，名下服务器的登记同时吊销；服务器本身继续运行，但收不到推荐的新版本。'),
-  'enabled': ('success', '已启用', '对方可以重新登录。禁用时吊销的服务器登记不会恢复，需要对方重新接入。'),
+  'disabled': ('success', '已禁用', '对方已经下线，名下服务器同时断开；服务器本身继续运行，但收不到推荐的新版本。'),
+  'enabled': ('success', '已启用', '对方可以重新登录。禁用时断开的服务器不会自动连回来，需要对方重新接入。'),
   'logged_out': ('success', '已强制下线', '对方所有设备上的登录都已失效。'),
   'role_changed': ('success', '角色已修改', '对方需要重新登录，新角色才会生效。'),
   'deleted': ('success', '账号已删除', '账号资料与名下服务器的登记已删除，审计记录保留。'),
@@ -37,13 +38,13 @@
   'reset_mail_unavailable': ('warning', '没有发送', '系统发件服务器或站点地址没有配置，请联系所有者。'),
   'invite_revoked': ('success', '邀请码已吊销', '之后不能再用它注册。'),
   'invite_limit': ('warning', '可用的邀请码太多', '你手里还能用的邀请码已达上限，请先吊销不用的，或等它们用完、过期。'),
-  'invalid': ('destructive', '内容不合法，没有保存', '请检查填写的内容。'),
+  'invalid': ('destructive', '没有保存', '填写的内容有问题，请检查后再试。'),
   'saved': ('success', '已保存', '新的设置立即生效。'),
   'smtp_test_sent': ('success', '测试邮件已发出', '已发到你自己的邮箱，请确认是否收到。'),
   'smtp_test_skipped': ('warning', '没有发送', '需要先填好发件服务器与发件账号。'),
   'smtp_test_failed': ('destructive', '测试邮件发送失败', '请检查服务器、端口、加密方式与授权码。'),
-  'node_revoked': ('success', '已吊销', '这台服务器不能再上报状态，也收不到推荐的版本；上面现有的版本继续运行。'),
-  'node_conflict': ('warning', '没有执行', '这台服务器已经吊销过了。'),
+  'node_revoked': ('success', '已断开', '这台服务器不能再上报状态，也收不到推荐的版本；上面现有的版本继续运行。'),
+  'node_conflict': ('warning', '没有执行', '这台服务器已经断开过了。'),
   'release_approved': ('success', '已放行', '开始分批推荐给自动更新的服务器；手动更新的由主人自己决定。'),
   'release_paused': ('success', '已暂停', '不再推荐这个版本。已经更新的服务器不会退回。'),
   'release_resumed': ('success', '已恢复', '继续分批推荐，之前的失败不再计入。'),
@@ -67,16 +68,6 @@
 <span class="pk-badge" data-variant="{{ pair[1] }}">{{ pair[0] }}</span>
 {%- endmacro %}
 
-{# 服务器的登记状态：令牌被撤下后 revoked_at 有值；重新登记时会清空。 #}
-{% macro node_state(node) -%}
-{% if node.revoked_at %}{{ pair_badge(('已吊销', 'destructive')) }}{% elif node.registered_at %}{{ pair_badge(('已登记', 'success')) }}{% else %}{{ pair_badge(('未登记', 'outline')) }}{% endif %}
-{%- endmacro %}
-
-{# 运行状态，来自服务器自己的上报。stale_before：最后一次上报早于它就算很久没有消息。 #}
-{% macro node_health(node, stale_before) -%}
-{% if not node.last_seen_at %}{{ pair_badge(('还没有上报', 'outline')) }}{% elif node.last_seen_at < stale_before %}{{ pair_badge(('很久没有消息', 'warning')) }}{% elif not node.version %}{{ pair_badge(('还没装好', 'outline')) }}{% elif node.is_healthy %}{{ pair_badge(('正常', 'success')) }}{% else %}{{ pair_badge(('不正常', 'destructive')) }}{% endif %}
-{%- endmacro %}
-
 {% macro header(title, hint='') -%}
 <header class="page-header">
   <div class="page-heading">
@@ -89,7 +80,7 @@
 {% macro notice_bar(notice) -%}
 {% if notice and notice in NOTICES %}
 {% set variant, title, text = NOTICES[notice] %}
-<div class="pk-alert admin-notice" data-variant="{{ variant }}" role="status">
+<div class="pk-alert admin-notice" data-variant="{{ variant }}" role="status" data-notice>
   {{ icon('check' if variant == 'success' else 'alert') }}
   <div class="pk-alert-title">{{ title }}</div>
   <div class="pk-alert-description">{{ text }}</div>
@@ -97,11 +88,27 @@
 {% endif %}
 {%- endmacro %}
 
-{# 敏感动作的二次验证：当前口令；操作者开了二步验证时再要验证码或恢复码。 #}
-{% macro reauth_fields(prefix) -%}
-<div class="admin-stack">
+{# 折叠起来的敏感操作：点标题才展开。调用处用 call 块给出说明与额外的输入框。
+   验证没通过时脚本会重新展开它，把错误写在口令框上面。 #}
+{% macro sensitive(prefix, action, title, button, variant='destructive') -%}
+<details class="admin-sensitive{% if variant == 'destructive' %} admin-danger{% endif %}" name="sensitive">
+  <summary class="admin-sensitive-title">{{ title }}</summary>
+  <form class="admin-stack" id="{{ prefix }}-form" method="post" action="{{ action }}" data-keep>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
+    {{ caller() }}
+    {{ reauth_fields(prefix) }}
+    <button type="submit" class="pk-btn admin-sensitive-submit" data-variant="{{ variant }}">{{ button }}</button>
+  </form>
+</details>
+{%- endmacro %}
+
+{# 敏感动作的二次验证：当前口令；操作者开了二步验证时再要验证码或恢复码。
+   text_id：页面上已经有一句说明时传它的 id，口令框指向它，并把光标放过去。 #}
+{% macro reauth_fields(prefix, text_id='') -%}
+<div class="admin-stack" data-reauth="{{ prefix }}">
+  {% if notice in ('reauth_failed', 'reauth_locked') %}<p class="field-error" id="{{ prefix }}-reauth-error" role="alert" data-reauth-error hidden>{{ NOTICES[notice][1] }}。{{ NOTICES[notice][2] }}</p>{% endif %}
   <label class="pk-label" for="{{ prefix }}-current">当前口令</label>
-  <input class="pk-input" id="{{ prefix }}-current" type="password" name="current_password" maxlength="{{ form_limits.password }}" autocomplete="current-password" required>
+  <input class="pk-input" id="{{ prefix }}-current" type="password" name="current_password" maxlength="{{ form_limits.password }}" autocomplete="current-password" required{% if text_id %} aria-describedby="{{ text_id }}" autofocus{% endif %}>
   {% if current_user.is_totp_enabled %}
   <label class="pk-label" for="{{ prefix }}-totp">验证码或恢复码</label>
   <input class="pk-input mono" id="{{ prefix }}-totp" name="totp_code" maxlength="{{ form_limits.totp_code }}" autocomplete="one-time-code" required>

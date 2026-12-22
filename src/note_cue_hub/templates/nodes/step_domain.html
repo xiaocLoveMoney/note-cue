@@ -1,10 +1,11 @@
 {# 第 4 步。state.status：waiting / starting / failed。本站不知道域名，也不检查它。 #}
 {% extends "nodes/_wizard.html" %}
-{% block step_title %}{% if state.status == 'starting' %}已经装好，正在启动…{% else %}回到终端，填你的域名{% endif %}{% endblock %}
+{% block step_title %}{% if state.status == 'starting' %}已经装好，正在启动…{% elif state.status == 'failed' %}安装停下来了，处理一下再继续{% else %}回到终端，填你的域名{% endif %}{% endblock %}
 {% block step_body %}
 {% if state.status == 'failed' %}
 {{ ui.alert('destructive', '安装没有成功', ui.install_error(state.error)) }}
-<p>再运行一次的命令是 {{ ui.cmd('sudo note-cue-node setup') }}</p>
+<p>先照上面说的处理好，再到终端运行下面这条命令。它会接着上次的地方继续，不用从头来。</p>
+{{ ui.copy_box('node-setup', '继续安装的命令', 'sudo note-cue-node setup') }}
 {% elif state.status == 'starting' %}
 <p>服务器说已经装好了，还在等网站正常打开。通常几分钟内就好，这里会自动进入下一步。</p>
 {% else %}
@@ -12,7 +13,7 @@
 {% endif %}
 <div class="node-waiting" role="status">
   <span class="node-pulse" aria-hidden="true"></span>
-  <span>装好以后，这里会自动进入下一步</span>
+  <span>{% if state.status == 'failed' %}正在等你重新运行，{% endif %}装好以后，这里会自动进入下一步</span>
 </div>
 {% if state.status != 'starting' %}
 <div class="node-tip">

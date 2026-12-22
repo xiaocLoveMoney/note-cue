@@ -10,7 +10,7 @@ from fastapi import Request
 from fastapi.responses import HTMLResponse
 
 from note_cue.api.deps import get_context
-from note_cue.api.qq_board import board_page_url, current_selection, load_qq_board
+from note_cue.api.qq_board import BOARD_PATHS, board_page_url, current_selection, load_qq_board
 from note_cue.api.security import current_user
 from note_cue.api.web_common import HTTP_BAD_REQUEST as HTTP_BAD_REQUEST
 from note_cue.api.web_common import HTTP_CONFLICT as HTTP_CONFLICT
@@ -63,7 +63,8 @@ async def render_page(
     每个页面都有：``current_user``（未登录为 None）、``announcements``（生效中的公告；只给已登录用户，未登录的
     登录、注册、找回口令等页面为空列表，公告可能含站内信息）、``onebot_connected``
     （当前用户自己的 QQ 运行时是否在线）、``return_query``。已登录时另有外观偏好 ``ui``、导航计数 ``nav_counts`` 与
-    QQ 切换和来源标注用的 ``qq_board``，并把 ``page_url`` 换成认得多个 ``qq`` 值的版本。
+    QQ 切换和来源标注用的 ``qq_board``、内容上方是否有 QQ 标签 ``has_qq_tabs``，
+    并把 ``page_url`` 换成认得多个 ``qq`` 值的版本。
 
     Args:
         name: 模板名。
@@ -93,6 +94,8 @@ async def render_page(
             snapshot.nav_counts() if snapshot else await app_context.dashboard.nav_counts(user.id, selection.filter)
         )
         values["qq_board"] = await load_qq_board(request, user.id, qq_switch_path)
+        # 列表类页面的内容上方有一排 QQ 标签，侧栏就不再放切换器
+        values["has_qq_tabs"] = qq_switch_path is None and request.url.path in BOARD_PATHS
         values["page_url"] = board_page_url(request, selection)
     values.update(context or {})
     return request.app.state.templates.TemplateResponse(request, name, values, status_code=status_code)

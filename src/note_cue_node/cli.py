@@ -23,6 +23,7 @@ from note_cue_node.consts import (
     LOG_BACKUPS,
     MAX_LOG_BYTES,
     PROGRAM_NAME,
+    SELF_TEST_OPTION,
     HubStatus,
     UpdateResult,
 )
@@ -32,12 +33,12 @@ from note_cue_node.doctor import Doctor, self_test
 from note_cue_node.errors import BusyError, ConfigError, NodeError, UsageError
 from note_cue_node.exchange import take_request
 from note_cue_node.files import operation_lock
-from note_cue_node.patterns import VERSION_PATTERN
 from note_cue_node.runner import Runner
 from note_cue_node.setup import SetupWizard, SiteChecks, describe_failure, enroll, reset_setup_code
-from note_cue_node.state import NodeState, ReleaseTarget, UpdateRecord
+from note_cue_node.state import NodeState, ReleaseTarget, UpdateRecord, require_installed
 from note_cue_release.consts import MAX_SEQUENCE
 from note_cue_release.errors import ReleaseError
+from note_cue_release.patterns import VERSION_PATTERN
 
 _LOG_FILE_NAME = "node.log"
 _LOG_FORMAT = "%(asctime)s %(levelname)s %(message)s"
@@ -107,11 +108,12 @@ class Application:
 
     def update(self, arguments: argparse.Namespace) -> None:
         """安装推荐的版本，或发布页上最新的版本。"""
-        with self._runner() as (runner, state):
+        with self._locked() as descriptor:
+            config, state = self._load()
+            runner = Runner(self.context, config, state, descriptor)
             runner.recover()
-            if state.current is None:
-                raise NodeError(f"还没有装好，请先运行：sudo {PROGRAM_NAME} setup")
-            target = self._latest_target() if arguments.latest else self._recommended_target(runner, state)
+            require_installed(state)
+            target = self._latest_target(config) if arguments.latest else self._recommended_target(runner, state)
             if target is None or target.sequence <= state.highest_sequence:
                 self.say(_describe_no_update(state))
                 return
@@ -137,8 +139,7 @@ class Application:
         """重启前台。"""
         with self._locked():
             state = self.context.load_state()
-            if state.current is None:
-                raise NodeError(f"还没有装好，请先运行：sudo {PROGRAM_NAME} setup")
+            require_installed(state)
             deployment = self.context.deployment
             if not deployment.restart_app() or not deployment.wait_until_healthy():
                 raise NodeError(f"没能正常启动，请运行 sudo {PROGRAM_NAME} doctor 看看哪里不对")
@@ -202,8 +203,7 @@ class Application:
             raise ConfigError("这台服务器还没有登记，请回网页生成安装命令并运行")
         return config, self.context.load_state()
 
-    def _latest_target(self) -> ReleaseTarget:
-        config, _ = self._load()
+    def _latest_target(self, config: NodeConfig) -> ReleaseTarget:
         try:
             manifest = self.context.fetch_latest_manifest(config)
         except ReleaseError as error:
@@ -263,7 +263,7 @@ def _sequence(value: str) -> int:
 def build_parser() -> argparse.ArgumentParser:
     """命令行的结构。"""
     parser = _ArgumentParser(prog=PROGRAM_NAME, description="更新与维护本机的 note-cue，都要用 sudo 运行")
-    parser.add_argument("--self-test", action="store_true", help="检查这个程序本身能否运行")
+    parser.add_argument(SELF_TEST_OPTION, action="store_true", help="检查这个程序本身能否运行")
     commands = parser.add_subparsers(dest="command", metavar="<命令>")
     commands.add_parser("run", help="由定时器调用：上报状态，按需更新")
     commands.add_parser("check", help="立即检查有没有新版本")

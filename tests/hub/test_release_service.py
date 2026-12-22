@@ -10,6 +10,7 @@ import pytest
 from pydantic import ValidationError
 from sqlalchemy import select
 
+from note_cue.clock import now_millis
 from note_cue.consts.auth_consts import Role
 from note_cue.consts.setting_consts import SETTING_TRUE, SystemSettingKey
 from note_cue.dao import app_setting_dao
@@ -27,16 +28,22 @@ from note_cue_hub.app_context import HubContext
 from note_cue_hub.config import DEFAULT_RELEASE_BASE_URL
 from note_cue_hub.consts.auth_consts import HubAuditAction
 from note_cue_hub.consts.node_consts import UpdateResult
-from note_cue_hub.consts.release_consts import PauseReason, RejectReason, ReleaseState, SyncOutcome
+from note_cue_hub.consts.release_consts import (
+    OFFER_TIMEOUT_MINUTES,
+    PauseReason,
+    RejectReason,
+    ReleaseState,
+    SyncOutcome,
+)
 from note_cue_hub.consts.setting_consts import (
     DEFAULT_CANARY_HOURS,
     MAX_CANARY_HOURS,
     MIN_CANARY_HOURS,
     HubSettingKey,
 )
-from note_cue_hub.model.orm import Release
+from note_cue_hub.model.orm import Node, Release
 from note_cue_hub.service import release_service
-from note_cue_hub.service.release_service import ReleaseService, RolloutSettings
+from note_cue_hub.service.release_service import ReleaseService, RolloutReauthRequiredError, RolloutSettings
 from note_cue_hub.service.release_source import ReleaseSource, SignersUnavailableError
 from note_cue_release.consts import MAX_MANIFEST_BYTES, MAX_SIGNATURE_BYTES
 from note_cue_release.errors import FetchError, ManifestError, ReleaseError, SignatureError, SignatureToolError
@@ -44,7 +51,7 @@ from note_cue_release.manifest import ReleaseManifest, parse_manifest
 from note_cue_release.signature import sign_payload
 from tests.fakes import TestUser
 from tests.hub.conftest import MakeHubUser, MakeNode, make_hub_settings
-from tests.hub.release_fakes import HOUR, NOW, make_release, node_values, reported
+from tests.hub.release_fakes import HOUR, MINUTE, NOW, make_release, node_values, offered, reported
 from tests.release.conftest import SigningKey, encode, make_document
 
 BASE_URL = "https://releases.example.test/note-cue/releases"
@@ -401,6 +408,47 @@ async def test_rollout_failure_pauses_then_resume_forgets_it(
     assert (row.state, row.pause_reason, row.rollout_started_at) == (S.ROLLING, "", NOW + 1)
 
 
+async def offer(context: HubContext, node: Node, now: int) -> Release | None:
+    """一次上报里的推荐；令牌已撤下的服务器不会走到这里。"""
+    async with context.session_factory() as session:
+        row = await session.get(Node, node.id)
+        assert row is not None
+        release = await context.releases.recommend_for(session, row, now)
+        await session.commit()
+    return release
+
+
+@pytest.mark.parametrize("operation", ["revoke", "delete"])
+async def test_removing_a_node_does_not_hand_the_owner_a_new_slot(
+    hub_context: HubContext, make_node: MakeNode, make_hub_user: MakeHubUser, operation: str
+) -> None:
+    now = now_millis()
+    await save(hub_context, make_release(2, S.ROLLING, rollout_started_at=now))
+    user, other = await make_hub_user(), await make_hub_user()
+    first, second = [await make_node(user, **node_values(1)) for _ in range(2)]
+    assert await offer(hub_context, first, now) is not None
+    assert await offer(hub_context, second, now) is None
+    await getattr(hub_context.nodes, operation)(user, first.public_id, Reauth(user.password, ""))
+    rebuilt = await make_node(user, **node_values(1))
+    for node in (second, rebuilt):
+        assert await offer(hub_context, node, now) is None
+    assert await offer(hub_context, await make_node(other, **node_values(1)), now) is not None
+    later = now + OFFER_TIMEOUT_MINUTES * MINUTE
+    assert await offer(hub_context, rebuilt, later) is not None
+
+
+async def test_deleting_a_finished_node_does_not_hold_its_owner(
+    hub_context: HubContext, make_node: MakeNode, make_hub_user: MakeHubUser
+) -> None:
+    now = now_millis()
+    await save(hub_context, make_release(2, S.ROLLING, rollout_started_at=now))
+    user = await make_hub_user()
+    done = await make_node(user, **node_values(2, **offered(2, now)))
+    waiting = await make_node(user, **node_values(1))
+    await hub_context.nodes.delete(user, done.public_id, Reauth(user.password, ""))
+    assert await offer(hub_context, waiting, now) is not None
+
+
 # ---------- 管理员操作 ----------
 
 ALLOWED_FROM = {
@@ -492,7 +540,13 @@ async def test_settings_are_saved_audited_and_owner_only(
     assert await service.settings_for(admin) is None
     with pytest.raises(AdminForbiddenError):
         await service.update_settings(admin, RolloutSettings(True, 1))
-    await service.update_settings(owner, RolloutSettings(True, 48))
+    for faster in (RolloutSettings(True, 48), RolloutSettings(False, DEFAULT_CANARY_HOURS - 1)):
+        with pytest.raises(RolloutReauthRequiredError):
+            await service.update_settings(owner, faster)
+    with pytest.raises(ReauthFailedError):
+        # 给了口令就一定验证，不管这次改动需不需要
+        await service.update_settings(owner, RolloutSettings(False, 48), reauth=Reauth("", ""))
+    await service.update_settings(owner, RolloutSettings(True, 48), reauth=reauth(owner))
     assert await service.settings_for(owner) == RolloutSettings(True, 48)
     logs = await audits(hub_context, HubAuditAction.ROLLOUT_POLICY_CHANGE)
     assert [log.detail for log in logs] == [{"is_rollout_enabled": True, "canary_hours": 48}]
