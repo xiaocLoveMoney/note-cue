@@ -30,14 +30,35 @@ class UserStats:
 
 @dataclass(frozen=True, slots=True)
 class UserSlotStatus:
-    """某个用户的 QQ 槽位元数据（硬约束 25：不含 QQ 号、代理地址等）。"""
+    """某个用户的一个 QQ 槽位的元数据（硬约束 25、60：不含 QQ 号、备注名、代理地址等）。
 
-    has_slot: bool = False
-    slot_id: int | None = None
-    state: SlotState | None = None
-    has_fault: bool = False
-    is_qq_online: bool = False
-    qq_last_online_at: int | None = None
+    字段 ``has_slot``、``state``、``has_fault`` 供模板宏 ``user_slot_badge`` 用。
+    """
+
+    slot_id: int
+    ordinal: int
+    state: SlotState
+    has_fault: bool
+    is_qq_online: bool
+    qq_last_online_at: int | None
+    has_slot: bool = True
+
+
+@dataclass(frozen=True, slots=True)
+class UserSlotsStatus:
+    """某个用户的全部 QQ 槽位，按位置升序；没有槽位时为空。"""
+
+    slots: tuple[UserSlotStatus, ...] = ()
+
+    @property
+    def online_count(self) -> int:
+        """在线的 QQ 数。"""
+        return sum(slot.is_qq_online for slot in self.slots)
+
+    @property
+    def qq_last_online_at(self) -> int | None:
+        """各槽位里最近的一次在线时间；都没有在线过时为 None。"""
+        return max((slot.qq_last_online_at for slot in self.slots if slot.qq_last_online_at is not None), default=None)
 
 
 class AdminStatsService:
@@ -86,23 +107,25 @@ class AdminStatsService:
             )
         return stats
 
-    async def slots_for_users(self, actor: AdminActor, user_ids: Collection[int]) -> dict[int, UserSlotStatus]:
-        """按用户给出 QQ 槽位状态；没有槽位的用户 ``has_slot`` 为假。
+    async def slots_for_users(self, actor: AdminActor, user_ids: Collection[int]) -> dict[int, UserSlotsStatus]:
+        """按用户给出全部 QQ 槽位的状态；没有槽位的用户也在结果里，``slots`` 为空。
 
         Raises:
             AdminForbiddenError: 操作者没有 ``user.view_meta``。
         """
         await load_actor(self._session_factory, actor.id, Permission.USER_VIEW_META)
-        ids = sorted(set(user_ids))
-        meta = await self._slots.slot_meta(ids)
-        return {user_id: self._slot_status(user_id, meta.get(user_id, UserSlotMeta())) for user_id in ids}
+        metas = await self._slots.slot_metas(sorted(set(user_ids)))
+        return {
+            user_id: UserSlotsStatus(tuple(self._slot_status(meta) for meta in slots))
+            for user_id, slots in metas.items()
+        }
 
-    def _slot_status(self, user_id: int, meta: UserSlotMeta) -> UserSlotStatus:
+    def _slot_status(self, meta: UserSlotMeta) -> UserSlotStatus:
         return UserSlotStatus(
-            has_slot=meta.has_slot,
             slot_id=meta.slot_id,
+            ordinal=meta.ordinal,
             state=meta.state,
             has_fault=meta.fault is not None,
-            is_qq_online=self._registry.is_online(user_id),
+            is_qq_online=self._registry.is_slot_online(meta.slot_id),
             qq_last_online_at=meta.qq_last_online_at,
         )

@@ -40,12 +40,15 @@
 {%- endmacro %}
 
 {# 反馈表单的去向字段：return_to（ReturnTo 的值），加上当前列表页地址里白名单内的查询参数
-   （见 render.return_query，提交时服务端逐个校验后重新拼接）；return_item 给出时带上分诊板式的选中项。 #}
+   （见 render.return_query，提交时服务端逐个校验后重新拼接）与当前的 QQ 筛选 return_qq；return_item 给出时带上分诊板式的选中项。 #}
 {% macro return_fields(return_to, return_item=none) -%}
 <input type="hidden" name="return_to" value="{{ return_to }}">
 {%- for key, value in return_query(return_to).items() %}
 <input type="hidden" name="return_{{ key }}" value="{{ value }}">
 {%- endfor %}
+{%- if qq_board is defined %}{% for seq in qq_board.selection.seqs %}
+<input type="hidden" name="return_qq" value="{{ seq }}">
+{%- endfor %}{% endif %}
 {%- if return_item %}
 <input type="hidden" name="return_item" value="{{ return_item }}">
 {%- endif %}

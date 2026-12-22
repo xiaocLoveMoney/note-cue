@@ -266,6 +266,29 @@ async def test_announcement_polls_of_one_user_are_serialized(slot_env, make_slot
     assert (calls, peak) == (2, 1)
 
 
+async def test_group_lists_are_refreshed_for_every_running_qq(slot_env, make_slot_user, monkeypatch, caplog) -> None:
+    context = await slot_env(3).open_context()
+    user = await make_slot_user(context, 1, start=True)
+    await make_slot_user(context, 2, user=user, start=True)
+    await make_slot_user(context, 3, start=True)
+    refreshed = []
+
+    def record(slot_id: int):
+        async def refresh() -> int:
+            if slot_id == 1:
+                raise RuntimeError("unexpected")
+            refreshed.append(slot_id)
+            return 0
+
+        return refresh
+
+    for slot_id in (1, 2, 3):
+        monkeypatch.setattr(context.tenants.get(slot_id).sync, "refresh_groups", record(slot_id))
+    await build_scheduler(context).get_job("refresh_groups").func()
+    # 一个失败，不影响同一个人的另一个 QQ，也不影响别人
+    assert sorted(refreshed) == [2, 3] and "job=refresh_groups" in caplog.text
+
+
 async def test_registered_jobs(web) -> None:
     scheduler = build_scheduler(web.context)
     # 任务的缺省选项在启动时才填上；暂停状态下不会真的触发
@@ -275,6 +298,7 @@ async def test_registered_jobs(web) -> None:
     assert jobs.keys() == {
         "pipeline",
         "poll_announcements",
+        "refresh_groups",
         "reminders",
         "notify_retry",
         "expire",

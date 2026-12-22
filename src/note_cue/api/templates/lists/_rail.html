@@ -6,7 +6,7 @@
     <h2 class="rail-title" id="rail-next-title">下一件事</h2>
     {% if rail.next_view %}
     {% set next_item = rail.next_view.item %}
-    <a class="rail-next-name" href="/items/{{ next_item.id }}?from={{ scope }}">{{ next_item.title }}</a>
+    <a class="rail-next-name" href="{{ qq_board.url('/items/' ~ next_item.id ~ '?from=' ~ scope) }}">{{ next_item.title }}</a>
     <p class="countdown numeric">
       {%- for part in rail.next_countdown.split(' ') -%}
       <span class="{{ 'countdown-value' if part.isdigit() else 'countdown-unit' }}">{{ part }}</span>
@@ -53,7 +53,7 @@
         <tr>
           {% for cell in week %}
           <td class="mini-day{% if not cell.is_current_month %} is-outside{% endif %}"{% if cell.is_today %} aria-current="date"{% endif %}>
-            <a class="mini-day-link" href="/calendar?date={{ cell.day.isoformat() }}">
+            <a class="mini-day-link" href="{{ qq_board.url('/calendar?date=' ~ cell.day.isoformat()) }}">
               <span class="mini-day-number numeric">{{ cell.day.day }}</span>
               <span class="mini-day-dots" aria-hidden="true">{% for category in cell.categories[:3] %}<i class="dot" data-category="{{ category }}"></i>{% endfor %}</span>
               <span class="visually-hidden">{{ cell.day.month }}月{{ cell.day.day }}日{% if cell.count %} {{ cell.count }} 件事{% endif %}</span>

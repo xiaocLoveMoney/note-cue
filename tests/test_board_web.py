@@ -28,6 +28,7 @@ from note_cue.consts.web_consts import (
     ReturnTo,
     UiLayout,
 )
+from note_cue.dao import item_dao
 from note_cue.dao.database import create_engine, create_session_factory
 from note_cue.model.orm import Feedback, GroupInfo, NoticeItem, RawMessage, UserSetting
 from note_cue.service.agenda import local_midnight
@@ -412,6 +413,24 @@ async def test_reschedule_records_previous_time(session_factory) -> None:
     assert item.previous_start_at == original and item.previous_deadline_at is None
     assert item.start_at != original and item.reschedule_count == 1
     assert to_local(item.start_at, TZ).date() - to_local(original, TZ).date() == timedelta(days=1)
+
+
+async def test_seed_demo_records_which_qq_each_message_came_from(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.chdir(PROJECT_ROOT)
+    for is_multi_qq in (False, True):
+        url = f"sqlite+aiosqlite:///{tmp_path / f'demo-{is_multi_qq}.db'}"
+        await seed_demo.seed(url, TZ, is_multi_qq=is_multi_qq)
+        engine = create_engine(url)
+        try:
+            async with create_session_factory(engine)() as session:
+                rows = (await session.execute(select(NoticeItem.id, NoticeItem.user_id))).all()
+                item_ids, user_id = [row.id for row in rows], rows[0].user_id
+                seqs = await item_dao.map_item_qq_seqs(session, user_id, item_ids)
+        finally:
+            await engine.dispose()
+        # 每条事务都有来源，按 QQ 筛选后不会是空的
+        assert set(seqs) == set(item_ids)
+        assert set(seqs.values()) == ({(1,), (2,), (1, 2), (3,)} if is_multi_qq else {(1,)})
 
 
 async def test_seed_demo_covers_every_bucket_and_refuses_twice(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

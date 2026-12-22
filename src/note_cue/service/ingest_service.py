@@ -32,7 +32,9 @@ from note_cue.dao.database import SessionFactory
 from note_cue.dao.errors import DAOError
 from note_cue.model.orm import NAME_LENGTH, GroupInfo
 from note_cue.model.schemas import ParsedMessage
+from note_cue.service.announcement_duty import IsSlotOnline, assigned_groups
 from note_cue.service.correction_service import find_correction_target
+from note_cue.service.ingest_locks import IngestLocks
 from note_cue.service.message_parser import forward_ids, parse_segments, render_forward, segment_list
 from note_cue.service.prefilter_service import prefilter
 from note_cue.service.profile_service import ProfileService
@@ -79,6 +81,21 @@ class _PreparedMessage:
     segments: list[dict[str, Any]]
     is_sender_admin: bool
     forward_ids: tuple[str, ...]
+    self_id: int | None
+    """收到它的 QQ 号；重试时可能已经换了号，来源仍记到这个号名下。"""
+
+
+@dataclass(frozen=True, slots=True)
+class _StoreScope:
+    """一个写事务里各条消息共用的上下文：同一个群，由同一个 QQ 收到。"""
+
+    alert_keywords: Collection[str]
+    user_qq_id: int
+    """实际收到消息的 QQ。"""
+    self_ids: frozenset[int]
+    """该账号全部 QQ 号，判断「@我」用，包括当时离线的。"""
+    member_ids: tuple[int, ...]
+    """现在在群里的该账号的 QQ，包括掉线、暂停的；新消息的来源要算上它们。"""
 
 
 @dataclass
@@ -95,11 +112,17 @@ def int_or_none(value: Any) -> int | None:
         return None
 
 
-def _prepare_message(message: Any, default_group_id: int | None = None) -> _PreparedMessage | None:
+def _event_self_id(event: dict[str, Any]) -> int | None:
+    """OneBot 事件由哪个 QQ 收到；没带合法的 ``self_id`` 时为 None。"""
+    return int_or_none(event.get("self_id"))
+
+
+def _prepare_message(message: Any, self_id: int | None, default_group_id: int | None = None) -> _PreparedMessage | None:
     """校验并取出落库需要的字段。
 
     Args:
         message: OneBot 消息事件或历史消息。
+        self_id: 收到它的 QQ 号。
         default_group_id: 消息里没有 ``group_id`` 时使用（历史消息）。
 
     Returns:
@@ -131,6 +154,7 @@ def _prepare_message(message: Any, default_group_id: int | None = None) -> _Prep
         segments=segments,
         is_sender_admin=isinstance(role, str) and role in ADMIN_ROLES,
         forward_ids=tuple(forward_ids(segments)),
+        self_id=self_id,
     )
 
 
@@ -149,6 +173,7 @@ class IngestService:
         follow_up_window_millis: int = 0,
         *,
         slot_id: int | None = None,
+        locks: IngestLocks | None = None,
     ) -> None:
         """
         Args:
@@ -157,19 +182,25 @@ class IngestService:
             profiles: 画像服务（落库时现取该用户的直通关键词）。
             follow_up_window_millis: 跟进窗口，与聚合窗口一致；为 0 时不识别跟进消息。
             slot_id: 消息来自哪个槽位，登录时把 QQ 档案绑到它上面；None 表示不绑定（测试与工具）。
+            locks: 落库用的锁，同一账号的几个 QQ 必须共用一份；None 表示只有这一个 QQ。
         """
         self._session_factory = session_factory
         self.user_id = user_id
         self._profiles = profiles
         self._follow_up_window_millis = follow_up_window_millis
         self._slot_id = slot_id
+        self._locks = locks or IngestLocks()
         self.self_id: int | None = None
         self._account: tuple[int | None, int] | None = None
         """（QQ 号, 档案 id），避免每条消息都查一次档案；``self_id`` 变了就重新取。"""
         self.forward_resolver: ForwardResolver | None = None
         """连上 OneBot 后由同步服务填入；为 None 时合并转发只留占位符。"""
         self._deferred_self_id: int | None = None
-        """暂缓的事件是哪个号收到的；登录的号变了就丢弃，不记到新号名下。"""
+        """没带 ``self_id`` 的暂缓事件当作由这个号收到（最近一次绑定的号）；登录的号变了就丢弃，不记到新号名下。"""
+        self._is_catching_up = False
+        """正在补漏：实时消息照常落库，但不推进同步游标，否则补漏会误以为没有缺口。"""
+        self._unfilled_group_ids: frozenset[int] = frozenset()
+        """这次连上后没补成的群：游标留在原处，下次连上再补。"""
         self._event_lock = asyncio.Lock()
         """实时事件、暂缓事件与重试按顺序处理，跟进 / 前情识别依赖先后。"""
         self._deferred: deque[dict[str, Any]] = deque()
@@ -216,8 +247,8 @@ class IngestService:
         self._account = None if duplicate_ordinal is not None else (self_id, user_qq_id)
         if duplicate_ordinal is not None or self.self_id != self_id:
             self.self_id = None
-        if self._deferred_self_id not in (None, self_id):
-            self._deferred.clear()
+        fallback_id = self_id if self._deferred_self_id is None else self._deferred_self_id
+        self._deferred = deque(event for event in self._deferred if (_event_self_id(event) or fallback_id) == self_id)
         self._deferred_self_id = self_id
         return duplicate_ordinal
 
@@ -227,22 +258,63 @@ class IngestService:
         Raises:
             DAOError: 读写库失败。
         """
-        user_qq_id = await self._user_qq_id()
+        user_qq_id = await self._user_qq_id(self.self_id)
         async with self._session_factory() as session:
             await user_qq_dao.replace_joined_groups(session, user_qq_id, group_ids, now_millis())
             await session.commit()
 
-    async def _user_qq_id(self) -> int:
-        """当前登录 QQ 的档案 id。没有经过 ``bind_account`` 时在独立的短事务里取得，不得在写事务中调用。"""
+    def begin_catch_up(self) -> None:
+        """每次连上后、补漏之前调用：到 ``finish_catch_up`` 为止，实时消息不推进同步游标。"""
+        self._is_catching_up = True
+
+    def finish_catch_up(self, unfilled_group_ids: Collection[int]) -> None:
+        """补漏结束后调用。
+
+        Args:
+            unfilled_group_ids: 没补成的群；在下次补漏之前，实时消息仍不推进它们的游标。
+        """
+        self._is_catching_up = False
+        self._unfilled_group_ids = frozenset(unfilled_group_ids)
+
+    async def list_announcement_groups(self, group_ids: Sequence[int], is_slot_online: IsSlotOnline) -> list[int]:
+        """``group_ids`` 里该由这个 QQ 轮询公告的群；没有绑定槽位时全部由它轮询。
+
+        Raises:
+            TenantNotBoundError: 没有绑定用户。
+            DAOError: 读库失败。
+        """
+        if self._slot_id is None:
+            return list(group_ids)
+        async with self._session_factory() as session:
+            members = await user_qq_dao.map_group_members(session, self._uid())
+        return assigned_groups(group_ids, members, self._slot_id, is_slot_online)
+
+    async def _user_qq_id(self, self_id: int | None) -> int:
+        """某个 QQ 号的档案 id。没有经过 ``bind_account`` 时在独立的短事务里取得，不得在写事务中调用。
+
+        Args:
+            self_id: QQ 号；None 表示还不知道号码，用最近绑定的那个。
+        """
         account = self._account
-        if account is not None and self.self_id in (account[0], None):
+        if account is not None and self_id in (account[0], None):
             return account[1]
         async with self._session_factory() as session:
-            found = await user_qq_dao.ensure_account(session, self._uid(), self.self_id, now_millis())
-            user_qq_id = found.id
+            user_qq_id = (await user_qq_dao.ensure_account(session, self._uid(), self_id, now_millis())).id
             await session.commit()
-        self._account = (self.self_id, user_qq_id)
+        if self_id == self.self_id:
+            self._account = (self_id, user_qq_id)
         return user_qq_id
+
+    async def _load_scope(
+        self, session: AsyncSession, group_id: int, user_qq_id: int, alert_keywords: Collection[str]
+    ) -> _StoreScope:
+        """取一个写事务的上下文；须在持有该群的锁之后调用，读到的才是最新的。"""
+        return _StoreScope(
+            alert_keywords=alert_keywords,
+            user_qq_id=user_qq_id,
+            self_ids=await user_qq_dao.list_self_ids(session, self._uid()),
+            member_ids=tuple(await user_qq_dao.list_group_member_ids(session, self._uid(), group_id)),
+        )
 
     async def _alert_keywords(self) -> list[str]:
         """该用户画像里的直通关键词（每次现取，画像保存后立即生效）。"""
@@ -272,7 +344,7 @@ class IngestService:
         now = now_millis()
         synced = 0
         new_group_ids: list[int] = []
-        async with self._session_factory() as session:
+        async with self._locks.for_account(self._uid()), self._session_factory() as session:
             for entry in groups:
                 group_id = int_or_none(entry.get("group_id")) if isinstance(entry, dict) else None
                 if group_id is None:
@@ -290,7 +362,8 @@ class IngestService:
     async def ingest_event(self, event: dict[str, Any]) -> int | None:
         """处理一个 OneBot 事件；只接收群消息事件。
 
-        登录账号未知（连上后的初始化还没完成）时先暂缓：此时 @我 识别不了、合并转发也展开不了。
+        登录账号未知（连上后的初始化还没完成）时先暂缓：此时来源不明、合并转发也展开不了。
+        事件自带的 ``self_id`` 与登录账号不同，说明已经换了号，也先暂缓，等重新确认登录账号，不记到旧号名下。
         落库失败（如数据库被锁）的消息进有上限的重试队列，稍后自动重试，不直接丢弃。
 
         Returns:
@@ -305,7 +378,7 @@ class IngestService:
             logger.warning("ingest service is not bound to a user, event dropped")
             return None
         async with self._event_lock:
-            if self.self_id is None:
+            if self.self_id is None or self._is_from_other_account(event):
                 self._defer(event)
                 return None
             await self._drain_deferred()
@@ -370,16 +443,21 @@ class IngestService:
 
     async def get_last_message_seq(self, group_id: int) -> int:
         """这个 QQ 在某个群已同步到的最大消息序号（同步游标）；没有记录时为 0。"""
-        user_qq_id = await self._user_qq_id()
+        user_qq_id = await self._user_qq_id(self.self_id)
         async with self._session_factory() as session:
             return await user_qq_dao.get_last_message_seq(session, user_qq_id, group_id)
 
-    async def ingest_history(self, group_id: int, messages: list[dict[str, Any]]) -> int:
+    async def ingest_history(self, group_id: int, messages: list[dict[str, Any]], *, is_gap_open: bool = False) -> int:
         """补漏：落库 ``get_group_msg_history`` 返回的消息，已存在的自动跳过。
 
         先在事务外把需要展开的合并转发取回来，再开一个短事务写库：取转发要等网络，
         不能在持有 SQLite 写锁时等。结构不对的消息跳过并计数，不让整批回滚。
         超过保留天数的消息不落库，但照常推进同步游标。
+
+        Args:
+            group_id: 群号。
+            messages: 历史消息，按先后排列。
+            is_gap_open: 往回翻页中途失败，更早的还没取到；为真时不推进同步游标，下次连上再补。
 
         Returns:
             新落库条数。
@@ -387,11 +465,12 @@ class IngestService:
         Raises:
             DAOError: 写库失败（整批回滚，可在下次补漏时重来）。
         """
+        self_id = self.self_id
         prepared_messages: list[_PreparedMessage] = []
         skipped = 0
         for message in messages:
             try:
-                prepared = _prepare_message(message, group_id)
+                prepared = _prepare_message(message, self_id, group_id)
             except MalformedMessageError:
                 prepared = None
             if prepared is None:
@@ -407,14 +486,16 @@ class IngestService:
         ]
         forward_texts = await self._resolve_forwards(prepared_messages)
         alert_keywords = await self._alert_keywords()
-        user_qq_id = await self._user_qq_id()
+        user_qq_id = await self._user_qq_id(self_id)
         inserted = 0
-        async with self._session_factory() as session:
+        async with self._locks.for_group(self._uid(), group_id), self._session_factory() as session:
+            scope = await self._load_scope(session, group_id, user_qq_id, alert_keywords)
             for prepared in prepared_messages:
                 texts = forward_texts.get((prepared.group_id, prepared.message_id), {})
-                if await self._store_prepared(session, prepared, texts, alert_keywords, user_qq_id) is not None:
+                if await self._store_prepared(session, prepared, texts, scope) is not None:
                     inserted += 1
-            await self._advance_cursor(session, user_qq_id, group_id, message_seq=max_seq)
+            if not is_gap_open:
+                await self._advance_cursor(session, user_qq_id, group_id, message_seq=max_seq)
             await session.commit()
         return inserted
 
@@ -428,10 +509,11 @@ class IngestService:
         """
         alert_keywords = await self._alert_keywords()
         cutoff = await self._retention_cutoff()
-        user_qq_id = await self._user_qq_id()
+        user_qq_id = await self._user_qq_id(self.self_id)
         inserted = 0
         latest = 0
-        async with self._session_factory() as session:
+        async with self._locks.for_group(self._uid(), group_id), self._session_factory() as session:
+            scope = await self._load_scope(session, group_id, user_qq_id, alert_keywords)
             tier = await self._tier_of(session, group_id)
             if tier == GroupTier.IGNORE:
                 # 忽略的群（含超过群数上限的新群）不落库；提交是为了留下刚建的群档案
@@ -445,7 +527,7 @@ class IngestService:
                 if not notice_id or not text or is_past_retention(published * MILLIS_PER_SECOND, cutoff):
                     continue
                 segments = [{"type": SegmentType.TEXT, "data": {"text": text}}]
-                parsed = parse_segments(segments, self.self_id)
+                parsed = parse_segments(segments, scope.self_ids)
                 values = self._row_values(
                     group_id=group_id,
                     message_id=f"{ANNOUNCEMENT_MESSAGE_ID_PREFIX}{notice_id}",
@@ -457,9 +539,9 @@ class IngestService:
                     parsed=parsed,
                     is_announcement=True,
                     tier=tier,
-                    alert_keywords=alert_keywords,
+                    alert_keywords=scope.alert_keywords,
                 )
-                if await self._insert_with_source(session, values, user_qq_id) is not None:
+                if await self._insert_with_source(session, values, scope) is not None:
                     inserted += 1
                 latest = max(latest, published * MILLIS_PER_SECOND)
             await self._advance_cursor(session, user_qq_id, group_id, notice_at=latest)
@@ -483,17 +565,24 @@ class IngestService:
         self._deferred.append(event)
 
     async def _drain_deferred(self) -> int:
-        """调用方须持有 ``_event_lock``。"""
+        """处理暂缓的事件；不是当前登录的号收到的留在队列里，等换号确认。调用方须持有 ``_event_lock``。"""
         stored = 0
-        while self._deferred:
-            if await self._ingest_live(self._deferred.popleft()) is not None:
+        for _ in range(len(self._deferred)):
+            event = self._deferred.popleft()
+            if self._is_from_other_account(event):
+                self._deferred.append(event)
+            elif await self._ingest_live(event) is not None:
                 stored += 1
         return stored
+
+    def _is_from_other_account(self, event: dict[str, Any]) -> bool:
+        event_self_id = _event_self_id(event)
+        return event_self_id is not None and event_self_id != self.self_id
 
     async def _ingest_live(self, event: dict[str, Any]) -> int | None:
         """落库一条实时消息；畸形的跳过，写库失败的进重试队列。调用方须持有 ``_event_lock``。"""
         try:
-            prepared = _prepare_message(event)
+            prepared = _prepare_message(event, self.self_id)
         except MalformedMessageError as e:
             logger.warning("skip malformed message: %s", e)
             return None
@@ -513,14 +602,16 @@ class IngestService:
             return None
 
     async def _store_live(self, prepared: _PreparedMessage) -> int | None:
-        """先在事务外展开合并转发，再用短事务写入消息并推进同步游标。"""
+        """先在事务外展开合并转发，再用短事务写入消息并推进同步游标（前面还有缺口没补上时不推进）。"""
         forward_texts = await self._resolve_forwards([prepared])
         alert_keywords = await self._alert_keywords()
-        user_qq_id = await self._user_qq_id()
-        async with self._session_factory() as session:
+        user_qq_id = await self._user_qq_id(prepared.self_id)
+        async with self._locks.for_group(self._uid(), prepared.group_id), self._session_factory() as session:
+            scope = await self._load_scope(session, prepared.group_id, user_qq_id, alert_keywords)
             texts = forward_texts.get((prepared.group_id, prepared.message_id), {})
-            raw_id = await self._store_prepared(session, prepared, texts, alert_keywords, user_qq_id)
-            if prepared.message_seq is not None:
+            raw_id = await self._store_prepared(session, prepared, texts, scope)
+            is_gap_open = self._is_catching_up or prepared.group_id in self._unfilled_group_ids
+            if prepared.message_seq is not None and not is_gap_open:
                 await self._advance_cursor(session, user_qq_id, prepared.group_id, message_seq=prepared.message_seq)
             await session.commit()
         return raw_id
@@ -585,13 +676,12 @@ class IngestService:
         session: AsyncSession,
         prepared: _PreparedMessage,
         forward_texts: dict[str, str],
-        alert_keywords: Collection[str],
-        user_qq_id: int,
+        scope: _StoreScope,
     ) -> int | None:
         tier = await self._tier_of(session, prepared.group_id)
         if tier == GroupTier.IGNORE:
             return None
-        parsed = parse_segments(prepared.segments, self.self_id, forward_texts)
+        parsed = parse_segments(prepared.segments, scope.self_ids, forward_texts)
         values = self._row_values(
             group_id=prepared.group_id,
             message_id=prepared.message_id,
@@ -603,14 +693,14 @@ class IngestService:
             parsed=parsed,
             is_announcement=False,
             tier=tier,
-            alert_keywords=alert_keywords,
+            alert_keywords=scope.alert_keywords,
             is_sender_admin=prepared.is_sender_admin,
         )
         if await self._is_follow_up(session, values):
             values["prefilter_result"] = PrefilterResult.FOLLOW_UP
         elif await self._is_correction(session, values):
             values["prefilter_result"] = PrefilterResult.CORRECTION
-        raw_id = await self._insert_with_source(session, values, user_qq_id)
+        raw_id = await self._insert_with_source(session, values, scope)
         if raw_id is not None:
             await self._promote_lead_in(session, values)
             logger.info(
@@ -621,20 +711,32 @@ class IngestService:
             )
         return raw_id
 
-    async def _insert_with_source(self, session: AsyncSession, values: dict[str, Any], user_qq_id: int) -> int | None:
-        """落库一条消息并记下来自哪个 QQ；已有的不新建，只补来源。
+    async def _insert_with_source(
+        self, session: AsyncSession, values: dict[str, Any], scope: _StoreScope
+    ) -> int | None:
+        """落库一条消息并记下来源；已有的不新建，只补来源。
+
+        新消息的来源是收到它的 QQ 加上现在在群里的其他 QQ：同群的 QQ 可能正好掉线，不应因此从它的视图里消失。
+        重复到达时只补实际收到的那个，后来才进群的 QQ 不会被算进以前的消息。
 
         Returns:
             新落库消息的 id；重复时为 None。
         """
         user_id = self._uid()
         raw_id = await raw_message_dao.insert_ignore_duplicate(session, user_id, values)
-        stored_id = raw_id
+        if raw_id is not None:
+            await raw_message_dao.add_sources(session, user_id, raw_id, {scope.user_qq_id, *scope.member_ids})
+            return raw_id
+        stored_id = await raw_message_dao.get_id(session, user_id, values["group_id"], values["message_id"])
         if stored_id is None:
-            stored_id = await raw_message_dao.get_id(session, user_id, values["group_id"], values["message_id"])
-        if stored_id is not None:
-            await raw_message_dao.add_sources(session, user_id, stored_id, (user_qq_id,))
-        return raw_id
+            return None
+        await raw_message_dao.add_sources(session, user_id, stored_id, (scope.user_qq_id,))
+        # 被 @ 的 QQ 在消息落库之后才第一次登录：那时认不出是「@我」，这里补上
+        if values["is_at_me"] and await raw_message_dao.mark_at_me(
+            session, user_id, stored_id, values["prefilter_result"], now_millis()
+        ):
+            await self._promote_lead_in(session, values)
+        return None
 
     async def _is_follow_up(self, session: AsyncSession, values: dict[str, Any]) -> bool:
         """被丢弃的消息若紧跟同一发送者的上一条待处理消息（且尚未处理），视为补充说明。

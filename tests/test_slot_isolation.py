@@ -11,10 +11,12 @@ import pytest
 from note_cue.api import qq_routes
 from note_cue.api.app import create_app
 from note_cue.api.security import CooldownLimiter
+from note_cue.clock import now_millis
+from note_cue.consts import slot_consts
 from note_cue.consts.auth_consts import Role
 from note_cue.consts.qq_device_consts import NtqqProtocol
 from note_cue.consts.slot_consts import SLOT_REQUEST_COOLDOWN_SECONDS, SlotState
-from note_cue.dao import qq_slot_dao
+from note_cue.dao import qq_slot_dao, user_qq_dao
 from tests.conftest import TEST_BASE_URL
 from tests.fakes import login_as
 from tests.test_permission_matrix import list_route_keys
@@ -22,7 +24,7 @@ from tests.test_permission_matrix import list_route_keys
 QQ_PREFIX = "/qq"
 SLOT_ADMIN_PREFIX = "/admin/slots"
 UINS = {1: "1000000001", 2: "2000000002"}
-HTTP_OK, HTTP_SEE_OTHER, HTTP_FORBIDDEN, HTTP_NOT_FOUND = 200, 303, 403, 404
+HTTP_OK, HTTP_SEE_OTHER, HTTP_FORBIDDEN, HTTP_NOT_FOUND, HTTP_UNPROCESSABLE = 200, 303, 403, 404, 422
 
 QQ_FORMS: dict[tuple[str, str], dict[str, str]] = {
     ("GET", "/qq"): {},
@@ -30,6 +32,8 @@ QQ_FORMS: dict[tuple[str, str], dict[str, str]] = {
     ("GET", "/qq/slot/status"): {},
     ("GET", "/qq/password-login/status"): {},
     ("POST", "/qq/token"): {"auth_token": secrets.token_hex(16)},
+    ("POST", "/qq/token/clear"): {},
+    ("POST", "/qq/label"): {"qq": "1", "label": "x"},
     ("POST", "/qq/qrcode/refresh"): {},
     ("POST", "/qq/quick-login"): {"index": "0"},
     ("POST", "/qq/device"): {"protocol": NtqqProtocol.LINUX.value, "confirm": "1"},
@@ -42,9 +46,13 @@ QQ_FORMS: dict[tuple[str, str], dict[str, str]] = {
     ("POST", "/qq/slot/request"): {},
     ("POST", "/qq/slot/cancel"): {},
     ("POST", "/qq/slot/resume"): {},
+    ("POST", "/qq/slot/release"): {"confirm": "on"},
     ("POST", "/qq/logout"): {},
 }
-LEGACY_ONLY_PATHS = ("/qq/password", "/qq/password/clear")
+NOT_FOUND_PATHS = ("/qq/password", "/qq/password/clear", "/qq/label", "/qq/slot/release")
+"""A 用不了的：管理口令只有 0 号槽位有；A 还没有登录过 QQ，也没有第 2 个位置。"""
+SLOT_FREE_PATHS = frozenset({"/qq/token", "/qq/token/clear", "/qq/label", "/qq/slot/request", "/qq/slot/cancel"})
+"""账号级的路由，不看 ``slot`` 参数。"""
 
 
 @pytest.fixture(autouse=True)
@@ -76,8 +84,9 @@ async def test_every_qq_route_only_reaches_the_users_own_slot(slot_env, make_slo
                 assert response.status_code == HTTP_OK, path
                 assert UINS[2] not in response.text, path
             else:
-                response = await client.post(path, data={"csrf_token": csrf, **form})
-                expected = HTTP_NOT_FOUND if path in LEGACY_ONLY_PATHS else HTTP_SEE_OTHER
+                query = {"slot": 2} if path == "/qq/slot/release" else None
+                response = await client.post(path, params=query, data={"csrf_token": csrf, **form})
+                expected = HTTP_NOT_FOUND if path in NOT_FOUND_PATHS else HTTP_SEE_OTHER
                 assert response.status_code == expected, path
     await context.slots.wait_idle()
 
@@ -87,6 +96,40 @@ async def test_every_qq_route_only_reaches_the_users_own_slot(slot_env, make_slo
     async with context.session_factory() as session:
         states = {slot.id: slot.state for slot in await qq_slot_dao.list_slots(session)}
     assert states[1] == states[2] == SlotState.ASSIGNED
+
+
+async def test_other_users_position_is_404_everywhere(
+    slot_env, make_slot_user, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """B 有第 1、2 个位置，A 只有第 1 个：A 带 ``slot=2`` 访问每条路由都是 404，与谁都没有的位置一样。"""
+    monkeypatch.setattr(slot_consts, "ACCOUNT_SLOT_LIMIT_CAP", slot_consts.MAX_ACCOUNT_SLOTS)
+    env = slot_env(3)
+    context = await env.open_context()
+    alice = await make_slot_user(context, 1, username="alice", role=Role.USER, start=True)
+    bob = await make_slot_user(context, 2, username="bob", role=Role.USER, start=True)
+    await make_slot_user(context, 3, user=bob, start=True)
+    async with context.session_factory() as session:
+        account = await user_qq_dao.ensure_account(session, bob.id, int(UINS[2]), now_millis())
+        await user_qq_dao.set_label(session, bob.id, account.seq, "小号", now_millis())
+        await session.commit()
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=create_app(context)), base_url=TEST_BASE_URL
+    ) as client:
+        csrf = await login_as(client, alice)
+        for (method, path), form in QQ_FORMS.items():
+            if path in SLOT_FREE_PATHS:
+                continue
+            for slot in (2, 3):
+                data = {"csrf_token": csrf, **form} if method == "POST" else None
+                response = await client.request(method, path, params={"slot": slot}, data=data)
+                assert response.status_code == HTTP_NOT_FOUND, (path, slot)
+        for seq in (1, 2):
+            response = await client.post("/qq/label", data={"csrf_token": csrf, "qq": seq, "label": "改名"})
+            assert response.status_code == HTTP_NOT_FOUND
+        for value in ("0", "4", "-1", "x", "99999999999"):
+            assert (await client.get("/qq", params={"slot": value})).status_code == HTTP_UNPROCESSABLE, value
+    assert all(fake.requests == [] for fake in env.llbot.slots.values())
+    assert [account.label for account in await context.user_qqs.list_accounts(bob.id)] == ["小号"]
 
 
 def _plugins(env, slot_id: int) -> list:

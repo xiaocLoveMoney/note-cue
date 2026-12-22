@@ -64,6 +64,11 @@
 .agenda-row-bulk { grid-template-columns: auto auto minmax(0, 1fr) auto; }
 .agenda-row-bulk.agenda-row-plain { grid-template-columns: auto minmax(0, 1fr) auto; }
 .row-select { display: flex; align-items: center; }
+/* 窄屏：胶囊与操作换到标题下面一行，否则标题只剩几个字宽。写在上面两条之后才盖得过 */
+@media (max-width: 640px) {
+  .agenda-row-bulk { grid-template-columns: auto auto minmax(0, 1fr); }
+  .agenda-row-bulk.agenda-row-plain { grid-template-columns: auto minmax(0, 1fr); }
+}
 .agenda-row:has(.bulk-check:checked) { background: var(--primary-softer); }
 .focus-main > .bulk-bar, .focus-main > .bulk-notice { margin-bottom: var(--space-1); }
 

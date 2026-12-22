@@ -5,6 +5,7 @@
    批量表单和每行的分级表单是兄弟关系（表单不能嵌套），行里的复选框用 form 属性挂到批量表单上。 #}
 {% extends "base.html" %}
 {% from "_icons.html" import icon %}
+{% from "_qq_board.html" import qq_filter, qq_fields, qq_sources with context %}
 {% block title %}群分级 · note-cue{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/groups.css">{% endblock %}
 {% block scripts %}<script src="/static/js/groups.js" defer></script>{% endblock %}
@@ -24,6 +25,7 @@
   {% if group_filter.query %}<input type="hidden" name="q" value="{{ group_filter.query }}">{% endif %}
   {% if group_filter.tier %}<input type="hidden" name="filter_tier" value="{{ group_filter.tier }}">{% endif %}
   <input type="hidden" name="sort" value="{{ group_filter.sort }}">
+  {{ qq_fields() }}
 {%- endmacro %}
 {% block content %}
 <div class="groups-page">
@@ -54,8 +56,11 @@
       {% endfor %}
     </ul>
 
+    {{ qq_filter() }}
+
     {% if groups %}
     <form method="get" action="/groups" class="group-filter" role="search" aria-label="筛选群">
+      {{ qq_fields() }}
       <label class="visually-hidden" for="group-search">按名称或备注搜索</label>
       <input class="pk-input group-search" id="group-search" type="search" name="q" value="{{ group_filter.query }}" maxlength="{{ max_search_length }}" placeholder="搜索群名或备注">
       <label class="visually-hidden" for="group-tier-filter">按分级筛选</label>
@@ -68,7 +73,7 @@
         {% for value in sorts %}<option value="{{ value }}" {{ 'selected' if group_filter.sort == value }}>按{{ SORT_LABELS.get(value, value) }}</option>{% endfor %}
       </select>
       <button type="submit" class="pk-btn" data-variant="outline" data-size="sm">筛选</button>
-      {% if group_filter.is_filtering %}<a class="pk-btn" data-variant="ghost" data-size="sm" href="{{ clear_url }}">清除筛选</a>{% endif %}
+      {% if group_filter.has_group_condition %}<a class="pk-btn" data-variant="ghost" data-size="sm" href="{{ clear_url }}">清除筛选</a>{% endif %}
     </form>
 
     <form method="post" action="/groups/bulk" id="bulk-form" class="bulk-bar" aria-label="批量设置分级">
@@ -105,6 +110,7 @@
         <div class="group-name" role="cell">
           <strong>{{ display_name }}</strong>
           <span class="muted">群 <span class="numeric">{{ group.group_id | mask_id }}</span>{% if group.note and group.name %} · {{ group.name }}{% endif %}</span>
+          {{ qq_sources(row.qq_seqs, '也在') }}
         </div>
         <div class="group-activity" role="cell">
           <span class="bars" aria-hidden="true">{% for level in row.bar_levels %}<i class="bar-h-{{ level }}"></i>{% endfor %}</span>

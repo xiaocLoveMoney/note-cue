@@ -407,7 +407,7 @@ async def test_rebound_proxy_stays_cut_off_without_restarts(slot_env, make_slot_
             assert status.proxy_masked == "socks5h://9.9.9.9:1080"
             assert await context.slot_egress.retry_pending() == 0
             await context.user_settings.update_proxy(user.id, PROXY)
-        view = await context.slot_egress.view_for_user(user.id)
+        [view] = await context.slot_egress.views_for_user(user.id)
     assert view.hint == "代理地址指向内网或受限地址，已断网，请更换代理" and not view.is_healthy
     assert not view.is_sync_pending
     assert env.sidecars[1].applied == [f"mode=proxy\nproxy={PROXY}\n".encode()]
@@ -499,7 +499,7 @@ async def test_user_without_slot_touches_no_slot(slot_env, make_user) -> None:
     # 没有槽位时照第一期规则，边车用不了的地址也能保存
     await context.user_settings.update_proxy(user.id, "socks5://only-user@9.9.9.9:1080")
     assert await context.slot_egress.sidecar_status(user.id) is None
-    assert await context.slot_egress.view_for_user(user.id) is None
+    assert await context.slot_egress.views_for_user(user.id) == ()
     with pytest.raises(SidecarConfigError):
         await context.slot_egress.check_user_proxy(user.id)
     await context.user_settings.update_proxy(user.id, PROXY)

@@ -9,6 +9,9 @@
 同时模拟多个 QQ 号时起多个进程，各用自己的端口、``--self-id``、``--tag`` 和环境变量 ``ONEBOT_TOKEN``
 （token 不作为命令行参数，避免出现在进程列表里）。``--tag a`` 会给消息文本与公告文本加上 ``[a] ``，
 给消息 id 与公告 id 加上 ``a-``。
+
+模拟同一账号的几个 QQ 同群时不加 ``--tag``，各进程的消息 id 就相同；再用 ``--mention-id`` 让各进程里 @ 的是同一个号，
+用 ``--group``（可重复）限定这个 QQ 在哪些群里。
 """
 
 import argparse
@@ -18,6 +21,7 @@ import logging
 import os
 import re
 import time
+from collections.abc import Collection
 from pathlib import Path
 from typing import Any
 
@@ -47,6 +51,8 @@ RETCODE_UNSUPPORTED = 1404
 STARTUP_DELAY_SECONDS = 1.0
 MIN_SELF_ID = 1
 MAX_SELF_ID = 9_999_999_999
+MIN_GROUP_ID = 1
+MAX_GROUP_ID = 9_999_999_999
 MAX_TAG_LENGTH = 16
 TAG_PATTERN = re.compile(rf"[A-Za-z0-9]{{1,{MAX_TAG_LENGTH}}}")
 
@@ -55,7 +61,14 @@ class FixtureReplay:
     """合成样例与回放状态。"""
 
     def __init__(
-        self, fixture_dir: Path, interval: float, *, self_id: int | None = None, tag: str | None = None
+        self,
+        fixture_dir: Path,
+        interval: float,
+        *,
+        self_id: int | None = None,
+        tag: str | None = None,
+        mention_id: int | None = None,
+        group_ids: Collection[int] | None = None,
     ) -> None:
         """
         Args:
@@ -63,6 +76,8 @@ class FixtureReplay:
             interval: 相邻两条事件的推送间隔（秒）。
             self_id: 模拟的登录账号；为 None 时用样例里的账号。样例中 @ 原账号的消息段一并改成 @ 这个账号。
             tag: 加在文本与消息 id 前的标记，用来区分多个进程的数据；为 None 时不加。
+            mention_id: 样例中 @ 原账号的消息段改成 @ 谁；为 None 时跟随 ``self_id``。
+            group_ids: 这个账号在哪些群里，其他群的消息、公告与群列表都去掉；为 None 时用样例里的全部群。
 
         Raises:
             OSError / json.JSONDecodeError: 样例文件缺失或格式错误。
@@ -77,20 +92,28 @@ class FixtureReplay:
         for notices in self.notices.values():
             for notice in notices:
                 notice["publish_time"] = started
-        if self_id is not None:
-            self._use_account(self_id)
+        if group_ids is not None:
+            self._keep_groups(group_ids)
+        if self_id is not None or mention_id is not None:
+            self._use_account(self_id or self.account["self_id"], mention_id)
         if tag is not None:
             self._apply_tag(tag)
 
-    def _use_account(self, self_id: int) -> None:
-        """把样例里的登录账号换成 ``self_id``。"""
+    def _keep_groups(self, group_ids: Collection[int]) -> None:
+        """只留下这些群。"""
+        self.events = [event for event in self.events if event["group_id"] in group_ids]
+        self.notices = {group_id: notices for group_id, notices in self.notices.items() if int(group_id) in group_ids}
+        self.account["groups"] = [group for group in self.account["groups"] if group["group_id"] in group_ids]
+
+    def _use_account(self, self_id: int, mention_id: int | None) -> None:
+        """把样例里的登录账号换成 ``self_id``，@ 它的消息段改成 @ ``mention_id``（缺省同 ``self_id``）。"""
         original = str(self.account["self_id"])
         self.account["self_id"] = self_id
         for event in self.events:
             event["self_id"] = self_id
             for segment in event["message"]:
                 if segment["type"] == SegmentType.AT and segment["data"]["qq"] == original:
-                    segment["data"]["qq"] = str(self_id)
+                    segment["data"]["qq"] = str(mention_id or self_id)
 
     def _apply_tag(self, tag: str) -> None:
         """给消息与公告的文本、id 加上标记。没有文本段的消息（图片、表情）只改 id。"""
@@ -194,6 +217,13 @@ def _self_id(value: str) -> int:
     return parsed
 
 
+def _group_id(value: str) -> int:
+    parsed = int(value)
+    if not MIN_GROUP_ID <= parsed <= MAX_GROUP_ID:
+        raise argparse.ArgumentTypeError(f"group must be in [{MIN_GROUP_ID}, {MAX_GROUP_ID}]")
+    return parsed
+
+
 def _tag(value: str) -> str:
     if not TAG_PATTERN.fullmatch(value):
         raise argparse.ArgumentTypeError(f"tag must be 1-{MAX_TAG_LENGTH} ASCII letters or digits")
@@ -209,13 +239,24 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--fixtures", type=Path, default=DEFAULT_FIXTURE_DIR)
     parser.add_argument("--self-id", type=_self_id, default=None, help="模拟的登录账号，缺省用样例里的账号")
     parser.add_argument("--tag", type=_tag, default=None, help="加在文本与消息 id 前的标记，用来区分多个进程")
+    parser.add_argument("--mention-id", type=_self_id, default=None, help="样例里 @ 登录账号的地方改成 @ 谁")
+    parser.add_argument(
+        "--group", type=_group_id, action="append", default=None, help="这个账号所在的群，可重复；缺省为样例里的全部群"
+    )
     return parser.parse_args(argv)
 
 
 async def main(argv: list[str] | None = None) -> None:
     """启动模拟服务端，直到进程被终止。"""
     args = parse_args(argv)
-    replay = FixtureReplay(args.fixtures, args.interval, self_id=args.self_id, tag=args.tag)
+    replay = FixtureReplay(
+        args.fixtures,
+        args.interval,
+        self_id=args.self_id,
+        tag=args.tag,
+        mention_id=args.mention_id,
+        group_ids=args.group,
+    )
     token = os.environ.get(TOKEN_ENV_NAME, "")
     async with serve(make_handler(replay, token), args.host, args.port) as server:
         logger.info("mock onebot listening on ws://%s:%d, events=%d", args.host, args.port, len(replay.events))

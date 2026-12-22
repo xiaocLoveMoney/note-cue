@@ -25,6 +25,7 @@ from note_cue.manager.llbot_client import LlbotClient
 from note_cue.manager.onebot_client import OneBotClient, OneBotConnectionError
 from note_cue.manager.secret_box import SecretBox, SecretDecryptError
 from note_cue.service.errors import ServiceError
+from note_cue.service.ingest_locks import IngestLocks
 from note_cue.service.ingest_service import IngestService
 from note_cue.service.profile_service import ProfileService
 from note_cue.service.qq_device_service import QqDeviceService
@@ -211,6 +212,8 @@ class DefaultRuntimeFactory:
         self._gateways = gateways
         self._profiles = profiles
         self._follow_up_window_millis = follow_up_window_millis
+        self._ingest_locks = IngestLocks()
+        """全部运行时共用：同一账号的几个 QQ 写同一个群时要排队。"""
 
     async def build(self, user_id: int, slot_id: int) -> TenantRuntime:
         """建一个还没开始监听的运行时。
@@ -223,7 +226,12 @@ class DefaultRuntimeFactory:
         ws_url, token = await self._onebot_endpoint(slot_id)
         llbot = await self._gateways.client_for(slot_id)
         ingest = IngestService(
-            self._session_factory, user_id, self._profiles, self._follow_up_window_millis, slot_id=slot_id
+            self._session_factory,
+            user_id,
+            self._profiles,
+            self._follow_up_window_millis,
+            slot_id=slot_id,
+            locks=self._ingest_locks,
         )
         return TenantRuntime(
             user_id=user_id,
@@ -323,6 +331,7 @@ class TenantRegistry:
             try:
                 runtime = await self._factory.build(user_id, slot_id)
                 runtime.ordinal = slot.ordinal
+                runtime.sync.is_slot_online = self.is_slot_online
                 await runtime.start()
                 self._runtimes[slot_id] = runtime
             finally:

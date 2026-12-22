@@ -41,6 +41,7 @@ def _mode(path: Path) -> int:
 def test_constants_match_application() -> None:
     assert slot_consts.MANIFEST_VERSION == gen_slots.MANIFEST_VERSION
     assert slot_consts.MAX_SLOT_ID == gen_slots.MAX_SLOT_ID
+    assert slot_consts.NODE_SLOT_LIMIT == gen_slots.NODE_SLOT_LIMIT
     assert slot_consts.LEGACY_SLOT_ID + 1 == gen_slots.MIN_SLOT_ID
     assert slot_consts.SLOT_ONEBOT_WS_PORT == gen_slots.ONEBOT_WS_PORT
     assert slot_consts.EGRESS_DIR_MODE == gen_slots.PRIVATE_DIR_MODE
@@ -199,3 +200,25 @@ def test_symlinked_slot_directory_is_rejected(deploy_root: Path) -> None:
     (deploy_root / "data/proxy-slots/1").symlink_to(target)
     assert gen_slots.main(["--count", "1"]) == gen_slots.EXIT_FAILED
     assert _mode(target) != gen_slots.PRIVATE_DIR_MODE
+
+
+# ---------------------------------------------------------------- 节点模式
+
+
+def test_node_mode_rejects_more_than_limit(deploy_root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    too_many = str(gen_slots.NODE_SLOT_LIMIT + 1)
+    assert gen_slots.main(["--node", "--count", too_many]) == gen_slots.EXIT_FAILED
+    assert "最多 3 个槽位" in capsys.readouterr().err
+    assert list(deploy_root.iterdir()) == []
+    # 不带 --node 不受限
+    assert gen_slots.main(["--count", too_many]) == gen_slots.EXIT_OK
+    assert len(gen_slots.read_manifest_ids(Path(gen_slots.DEFAULT_MANIFEST))) == gen_slots.NODE_SLOT_LIMIT + 1
+
+
+@pytest.mark.parametrize(("arguments", "ids"), [([], {1, 2, 3}), (["--count", "2"], {1, 2})])
+def test_node_mode_generates_up_to_limit(deploy_root: Path, arguments: list[str], ids: set[int]) -> None:
+    assert gen_slots.main(["--node", *arguments]) == gen_slots.EXIT_OK
+    assert gen_slots.read_manifest_ids(Path(gen_slots.DEFAULT_MANIFEST)) == ids
+    # 文件头记下参数，照着重新运行时上限仍然生效
+    header = Path(gen_slots.DEFAULT_OUTPUT).read_text(encoding="utf-8").split("services:")[0]
+    assert f"--count {len(ids)} --start 1 --node\n" in header

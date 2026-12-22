@@ -1,12 +1,14 @@
-"""管理端的槽位动作：查看、手动分配、回收、停用与启用、清除异常、重试、看实例日志。
+"""管理端的槽位动作：查看、手动分配、回收、停用与启用、清除异常、重试、看实例日志，以及托管开关。
 
-- 每个方法都用 ``load_actor(..., Permission.SLOT_MANAGE)`` 从库里重新读出操作者并校验权限（第一期硬约束 4）。
+- 每个方法都用 ``load_actor(..., Permission.SLOT_MANAGE)`` 从库里重新读出操作者并校验权限（第一期硬约束 4）；
+  托管开关在系统设置页，要的是 ``system.settings``。
 - 槽位有占用者时，改动它的动作要求占用者就是操作者本人，或等级严格低于操作者；没有占用者的槽位不受限。
 - 实例日志里有 QQ 号、昵称、消息摘要，属于用户内容：别人占用的槽位只有 owner 能看，每次查看都写审计。
 - 只出元数据（硬约束 25）：不出 QQ 号、代理地址、口令。
 """
 
 import logging
+from collections import Counter
 from dataclasses import dataclass
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -29,8 +31,10 @@ from note_cue.manager.password_hasher import PasswordHasher
 from note_cue.model.orm import AppUser, QqSlot
 from note_cue.service.audit_service import AuditService
 from note_cue.service.errors import InvalidInputError
+from note_cue.service.quota_service import QuotaService
 from note_cue.service.slot_gateways import LlbotGatewayPool
 from note_cue.service.slot_service import SlotOccupantChangedError, SlotService
+from note_cue.service.system_settings_service import SystemSettingsService
 from note_cue.service.tenant_runtime import TenantRegistry
 from note_cue.service.totp_service import TotpService
 from note_cue.service.user_admin_service import (
@@ -55,10 +59,11 @@ RETRY_ACTIONS: dict[SlotFault, AuditAction] = {
     SlotFault.RECLAIM_FAILED: AuditAction.SLOT_RECLAIM,
 }
 """可以重试的异常，以及重试时记的审计动作。"""
+HOSTED_SLOTS_AUDIT_SECTION = "hosted_slots"
 
 
 class SlotTargetError(InvalidInputError):
-    """手动分配的目标账号不存在、不是 active，或已有槽位。"""
+    """手动分配的目标账号不存在、不是 active，或已占满可用的槽位数。"""
 
 
 class SlotAssignRejectedError(InvalidInputError):
@@ -91,6 +96,10 @@ class SlotAdminRow:
     qq_last_online_at: int | None
     assigned_at: int | None
     suspended_at: int | None
+    ordinal: int | None = None
+    """占用者的第几个 QQ；没有占用者时为空。"""
+    occupant_slot_count: int = 0
+    """占用者一共占着几个槽位。"""
     can_assign: bool = False
     can_reclaim: bool = False
     can_disable: bool = False
@@ -127,6 +136,8 @@ class SlotAdminService:
         totp: TotpService,
         gateways: LlbotGatewayPool,
         legacy_instance: str,
+        quotas: QuotaService,
+        system_settings: SystemSettingsService,
     ) -> None:
         """
         Args:
@@ -138,6 +149,8 @@ class SlotAdminService:
             totp: 回收前校验操作者的验证码。
             gateways: 取槽位的 LLBot 网关（看实例日志）。
             legacy_instance: 0 号槽位的实例名（``settings.llbot_instance``）；其他槽位固定为 ``default``。
+            quotas: 取目标账号能占的槽位数。
+            system_settings: 读写托管开关。
         """
         self._session_factory = session_factory
         self._slots = slots
@@ -147,6 +160,8 @@ class SlotAdminService:
         self._totp = totp
         self._gateways = gateways
         self._legacy_instance = legacy_instance
+        self._quotas = quotas
+        self._system_settings = system_settings
 
     # ------------------------------------------------------------------ 查询
 
@@ -163,7 +178,10 @@ class SlotAdminService:
             occupants = {row.id: row for row in await user_dao.list_by_ids(session, occupant_ids)}
             queue = await qq_slot_dao.list_queue(session, MAX_QUEUE_ROWS)
             queue_length = await qq_slot_dao.queue_length(session)
-        rows = tuple(self._row(actor_row, slot, occupants.get(slot.user_id)) for slot in slots)
+        slot_counts = Counter(slot.user_id for slot in slots if slot.user_id is not None)
+        rows = tuple(
+            self._row(actor_row, slot, occupants.get(slot.user_id), slot_counts.get(slot.user_id, 0)) for slot in slots
+        )
         return SlotAdminOverview(rows, tuple(queue), queue_length)
 
     async def find_target(self, actor: AdminActor, username: str) -> int:
@@ -213,7 +231,7 @@ class SlotAdminService:
     async def assign(
         self, actor: AdminActor, slot_id: int, target_user_id: int, request: Request | None = None
     ) -> None:
-        """手动分配空闲槽位；目标须是 active 且没有槽位。
+        """手动分配空闲槽位；目标须是 active 且没有占满可用的槽位数。不看托管开关。
 
         Raises:
             AdminForbiddenError: 目标既不是操作者本人，等级也不低于操作者。
@@ -231,7 +249,9 @@ class SlotAdminService:
                 raise SlotTargetError("target")
             if not _can_operate(actor_row, target):
                 raise AdminForbiddenError("rank")
-            if target.status != UserStatus.ACTIVE or await qq_slot_dao.get_by_user(session, target.id) is not None:
+            occupied_count = len(await qq_slot_dao.list_by_user(session, target.id))
+            is_full = occupied_count >= await self._quotas.load_slot_limit(session, target.id)
+            if target.status != UserStatus.ACTIVE or is_full:
                 raise SlotTargetError("target")
             if not _can_assign(slot):
                 raise InvalidInputError("slot is not free")
@@ -329,6 +349,31 @@ class SlotAdminService:
         await self._slots.retry(slot_id)
         await self._record(action, actor_row, slot_id, slot.user_id, request, is_retry=True)
 
+    # ------------------------------------------------------------------ 托管开关
+
+    async def is_hosted_slots_enabled(self, actor: AdminActor) -> bool:
+        """是否允许用户申请托管槽位（系统设置页展示）；只反映开关本身，节点模式下它不起作用。
+
+        Raises:
+            AdminForbiddenError: 没有 ``system.settings``。
+        """
+        await load_actor(self._session_factory, actor.id, Permission.SYSTEM_SETTINGS)
+        return await self._system_settings.is_hosted_slots_enabled()
+
+    async def update_hosted_slots(self, actor: AdminActor, request: Request | None = None, *, is_enabled: bool) -> None:
+        """打开或关闭托管槽位的申请并写审计；与现在相同时什么都不做。已分配的槽位与排队记录不受影响。
+
+        Raises:
+            AdminForbiddenError: 没有 ``system.settings``。
+        """
+        actor_row = await load_actor(self._session_factory, actor.id, Permission.SYSTEM_SETTINGS)
+        if await self._system_settings.is_hosted_slots_enabled() == is_enabled:
+            return
+        await self._system_settings.set_hosted_slots_enabled(is_enabled)
+        detail = {"section": HOSTED_SLOTS_AUDIT_SECTION, "is_hosted_slots_enabled": is_enabled}
+        await self._audit.record(AuditAction.SYSTEM_SETTINGS_UPDATE, actor=actor_row, detail=detail, request=request)
+        logger.info("hosted slots switched: actor=%s is_enabled=%s", actor_row.id, is_enabled)
+
     # ------------------------------------------------------------------ 内部
 
     async def _load_actor(self, actor: AdminActor) -> AppUser:
@@ -376,7 +421,9 @@ class SlotAdminService:
         )
         logger.info("admin %s: actor=%s slot_id=%d", action.value, actor_row.id, slot_id)
 
-    def _row(self, actor_row: AppUser, slot: QqSlot, occupant: AppUser | None) -> SlotAdminRow:
+    def _row(
+        self, actor_row: AppUser, slot: QqSlot, occupant: AppUser | None, occupant_slot_count: int
+    ) -> SlotAdminRow:
         can_operate = _can_operate(actor_row, occupant)
         return SlotAdminRow(
             slot_id=slot.id,
@@ -389,10 +436,12 @@ class SlotAdminService:
             user_id=slot.user_id,
             username=occupant.username if occupant is not None else "",
             nickname=occupant.nickname if occupant is not None else "",
-            is_qq_online=slot.user_id is not None and self._registry.is_online(slot.user_id),
+            is_qq_online=slot.user_id is not None and self._registry.is_slot_online(slot.id),
             qq_last_online_at=slot.qq_last_online_at,
             assigned_at=slot.assigned_at,
             suspended_at=slot.suspended_at,
+            ordinal=slot.ordinal,
+            occupant_slot_count=occupant_slot_count,
             can_assign=_can_assign(slot),
             can_reclaim=can_operate and _can_reclaim(slot),
             can_disable=_can_disable(slot),

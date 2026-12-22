@@ -93,6 +93,9 @@ def test_default_replay_keeps_fixture_as_is(sample_events, sample_notices) -> No
         ["--self-id", "-1"],
         ["--self-id", str(MAX_SELF_ID + 1)],
         ["--self-id", "abc"],
+        ["--mention-id", "0"],
+        ["--group", "0"],
+        ["--group", "abc"],
         ["--tag", ""],
         ["--tag", "a b"],
         ["--tag", "a\n"],
@@ -114,6 +117,26 @@ def test_tag_covers_reply_reference(tmp_path: Path) -> None:
     events_file.write_text(f"{json.dumps(first)}\n{json.dumps(reply)}\n", encoding="utf-8")
     replay = FixtureReplay(tmp_path, interval=0, tag=TAG_A)
     assert replay.events[1]["message"][0]["data"]["id"] == replay.events[0]["message_id"]
+
+
+def test_two_accounts_can_share_the_same_messages() -> None:
+    """同群的两个 QQ：消息 id 与 @ 的对象相同，只有登录账号不同；``--group`` 之外的群全部去掉。"""
+    replays = []
+    for self_id in (SELF_ID_A, SELF_ID_B):
+        argv = ["--self-id", str(self_id), "--mention-id", str(SELF_ID_B), "--group", str(NOTICE_GROUP)]
+        args = parse_args(argv)
+        replays.append(
+            FixtureReplay(
+                FIXTURE_DIR, interval=0, self_id=args.self_id, mention_id=args.mention_id, group_ids=args.group
+            )
+        )
+    first, second = replays
+    assert {event["self_id"] for event in first.events} == {SELF_ID_A}
+    assert str(SELF_ID_A) not in _mentions(first.events)
+    assert [{**event, "self_id": 0} for event in first.events] == [{**event, "self_id": 0} for event in second.events]
+    assert {event["group_id"] for event in first.events} == {NOTICE_GROUP}
+    assert [group["group_id"] for group in first.account["groups"]] == [NOTICE_GROUP]
+    assert list(first.notices) == [str(NOTICE_GROUP)]
 
 
 # ---- 子进程 ----

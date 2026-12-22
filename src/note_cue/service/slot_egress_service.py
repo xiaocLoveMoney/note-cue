@@ -103,6 +103,7 @@ class SlotEgressView:
         is_sync_pending: 代理是否还没同步到槽位。
         hint: 边车状态的中文说明；不带边车时为空。
         is_healthy: 边车在运行、设置已同步，且处于直连或代理可用状态。
+        ordinal: 槽位在用户名下的位置。
     """
 
     has_egress: bool
@@ -110,6 +111,7 @@ class SlotEgressView:
     is_sync_pending: bool
     hint: str = ""
     is_healthy: bool = False
+    ordinal: int | None = None
 
 
 class SlotEgressService:
@@ -140,49 +142,81 @@ class SlotEgressService:
         self._http_clients = http_clients
 
     async def on_proxy_changed(self, user_id: int) -> None:
-        """三层一起更新；第 3 层失败时停掉实例并标待同步。没有槽位的用户只更新第 1 层。
+        """三层一起更新；第 3 层失败时停掉那个槽位的实例并标待同步。没有槽位的用户只更新第 1 层。
+
+        有几个槽位时逐个切换，不让几个 QQ 一起掉线；一个失败不影响其余的。
 
         自己取 ``slot_lock``（不可重入），调用方不得持有；槽位正在分配或回收时会等它结束。
 
         Raises:
-            SlotEgressSyncError: 没有同步到槽位；善后已经做完，调用方只需提示用户。
-            DAOError: 读写库失败。
+            SlotEgressSyncError: 有槽位没有同步成功；善后已经做完，调用方只需提示用户。
+            DAOError: 读槽位列表失败。
         """
         await self._http_clients.invalidate(user_id)
-        slot = await self._slot_of(user_id)
-        if slot is None:
-            return
-        async with self._gateways.slot_lock(slot.id):
-            slot = await self._slot_of(user_id)
-            if slot is None or slot.state not in WRITABLE_STATES:
-                return
+        failed_ids = []
+        for slot_id in await self._begin_change(user_id):
+            try:
+                is_done = await self._change_one(slot_id, user_id)
+            except Exception:
+                logger.exception("proxy not synced to slot, slot_id=%d", slot_id)
+                is_done = False
+            if not is_done:
+                failed_ids.append(slot_id)
+        if failed_ids:
+            raise SlotEgressSyncError(f"proxy not synced to slots, slot_ids={failed_ids}")
+
+    async def _begin_change(self, user_id: int) -> list[int]:
+        """出口设置变了：列出用户的槽位，按位置升序。
+
+        有几个时先全部标为待同步再逐个处理：中途进程退出，还没轮到的由 ``retry_pending`` 补上。
+        """
+        async with self._session_factory() as session:
+            slot_ids = [slot.id for slot in await qq_slot_dao.list_by_user(session, user_id)]
+            if len(slot_ids) > 1:
+                await qq_slot_dao.mark_user_proxy_pending(session, user_id, WRITABLE_STATES, now_millis())
+                await session.commit()
+        return slot_ids
+
+    async def _change_one(self, slot_id: int, user_id: int) -> bool:
+        """把新的代理设置同步到一个槽位；返回假表示失败、已善后。暂停中的留到恢复时再写。"""
+        async with self._gateways.slot_lock(slot_id):
+            slot = await self._get_slot(slot_id)
+            if slot is None or slot.user_id != user_id or slot.state not in WRITABLE_STATES:
+                return True
             if slot.state == SlotState.SUSPENDED or (slot.state == SlotState.PROVISIONING and not slot.has_egress):
-                await self._set_pending(slot.id, is_pending=True)
-                return
-            if not await self._sync(slot, user_id):
-                raise SlotEgressSyncError(f"proxy not synced to slot, slot_id={slot.id}")
+                await self._set_pending(slot_id, is_pending=True)
+                return True
+            return await self._sync(slot, user_id)
 
     async def on_role_changed(self, user_id: int) -> None:
-        """用户成为或不再是 owner：按新角色重写槽位的出口配置（只有 owner 能用内网里的代理）。
+        """用户成为或不再是 owner：按新角色重写全部槽位的出口配置（只有 owner 能用内网里的代理）。
 
-        与 ``on_proxy_changed`` 不同，暂停中的槽位也立即写。不再允许的代理会被拒绝：删掉旧配置并停掉实例。
+        与 ``on_proxy_changed`` 不同，暂停中的槽位也立即写，几个槽位同时处理：一个正被别的流程占着时，
+        其余的不能等着它继续访问内网。不再允许的代理会被拒绝：删掉旧配置并停掉实例。
         自己取 ``slot_lock``（不可重入），调用方不得持有。没有同步成功时留着待同步标记，由 ``retry_pending`` 重试。
 
         Raises:
-            DAOError: 读写库失败。
+            DAOError: 读槽位列表失败。
         """
         await self._http_clients.invalidate(user_id)
-        slot = await self._slot_of(user_id)
-        if slot is None:
-            return
-        async with self._gateways.slot_lock(slot.id):
-            slot = await self._slot_of(user_id)
-            if slot is None or slot.state not in WRITABLE_STATES:
+        slot_ids = await self._begin_change(user_id)
+        await asyncio.gather(*(self._change_role_quietly(slot_id, user_id) for slot_id in slot_ids))
+
+    async def _change_role_quietly(self, slot_id: int, user_id: int) -> None:
+        try:
+            await self._change_role_one(slot_id, user_id)
+        except Exception:
+            logger.exception("egress not rewritten after a role change, slot_id=%d", slot_id)
+
+    async def _change_role_one(self, slot_id: int, user_id: int) -> None:
+        async with self._gateways.slot_lock(slot_id):
+            slot = await self._get_slot(slot_id)
+            if slot is None or slot.user_id != user_id or slot.state not in WRITABLE_STATES:
                 return
             if slot.state == SlotState.ASSIGNED or slot.has_egress:
                 await self._sync(slot, user_id)
                 return
-            await self._set_pending(slot.id, is_pending=True)
+            await self._set_pending(slot_id, is_pending=True)
 
     async def sync_saved(self) -> int:
         """启动时把已保存的代理补写到槽位，返回写了几个；已经一致的不动。单个失败只记日志，由 ``retry_pending`` 重试。
@@ -295,15 +329,26 @@ class SlotEgressService:
             user_id: 用户。
             ordinal: 槽位的位置；None 表示位置最小的那个。
         """
-        slot = await self._slot_of(user_id, ordinal)
+        async with self._session_factory() as session:
+            slots = await qq_slot_dao.list_by_user(session, user_id)
+        slot = next((slot for slot in slots if ordinal is None or slot.ordinal == ordinal), None)
         return None if slot is None else await _read_slot_status(slot)
 
-    async def view_for_user(self, user_id: int) -> SlotEgressView | None:
-        """设置页要的槽位出口情况；没有槽位返回 None。"""
-        slot = await self._slot_of(user_id)
-        if slot is None:
-            return None
-        view = SlotEgressView(slot.has_egress, slot.state == SlotState.SUSPENDED, slot.is_proxy_sync_pending)
+    async def views_for_user(self, user_id: int) -> tuple[SlotEgressView, ...]:
+        """设置页要的各槽位出口情况，按位置升序；没有槽位时为空元组。
+
+        Raises:
+            DAOError: 读库失败。
+        """
+        async with self._session_factory() as session:
+            slots = await qq_slot_dao.list_by_user(session, user_id)
+        return tuple([await self._to_view(slot) for slot in slots])
+
+    @staticmethod
+    async def _to_view(slot: QqSlot) -> SlotEgressView:
+        view = SlotEgressView(
+            slot.has_egress, slot.state == SlotState.SUSPENDED, slot.is_proxy_sync_pending, ordinal=slot.ordinal
+        )
         if not slot.has_egress:
             return view
         status, now = await _read_slot_status(slot), now_millis()
@@ -410,12 +455,6 @@ class SlotEgressService:
     async def _get_slot(self, slot_id: int) -> QqSlot | None:
         async with self._session_factory() as session:
             return await qq_slot_dao.get_slot(session, slot_id)
-
-    async def _slot_of(self, user_id: int, ordinal: int | None = None) -> QqSlot | None:
-        async with self._session_factory() as session:
-            if ordinal is not None:
-                return await qq_slot_dao.get_by_ordinal(session, user_id, ordinal)
-            return await qq_slot_dao.get_by_user(session, user_id)
 
     async def _set_pending(self, slot_id: int, *, is_pending: bool) -> None:
         async with self._session_factory() as session:

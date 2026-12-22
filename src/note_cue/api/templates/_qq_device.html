@@ -43,7 +43,7 @@
     {% if device.is_online %}
     <p class="qq-device-hint">当前类型：{{ device.current_label }}。退出登录后才能更改。</p>
     {% endif %}
-    {% if device.can_change %}<form method="post" action="/qq/device" class="form-grid">
+    {% if device.can_change %}<form method="post" action="/qq/device{{ slot_suffix }}" class="form-grid">
       {{ csrf_field() }}{% endif %}
       <fieldset class="qq-device-options">
         <legend class="qq-visually-hidden">设备类型</legend>
@@ -66,7 +66,7 @@
       <label class="setting-check qq-device-confirm"><input class="pk-checkbox" type="checkbox" name="confirm" value="{{ device_confirm_value }}" required> 我知道切换后 LLBot 会重启协议插件，之后按新类型重新登录（扫码或账号密码）；不同类型的登录记录分开保存。</label>
       <div class="form-actions">
         <button type="submit" class="pk-btn">切换设备类型</button>
-        {% if not device.needs_choice %}<a class="pk-btn" data-variant="outline" href="/qq#qq-step-login">就用「{{ device.current_label }}」，去登录 {{ icon('arrow-right') }}</a>{% endif %}
+        {% if not device.needs_choice %}<a class="pk-btn" data-variant="outline" href="{{ qq_url }}#qq-step-login">就用「{{ device.current_label }}」，去登录 {{ icon('arrow-right') }}</a>{% endif %}
       </div>
     </form>{% endif %}
   {% endif %}

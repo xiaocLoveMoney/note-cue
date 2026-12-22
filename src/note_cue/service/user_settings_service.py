@@ -539,7 +539,7 @@ class UserSettingsService:
 
     async def _needs_sidecar_compatible(self, user_id: int) -> bool:
         async with self._session_factory() as session:
-            if await qq_slot_dao.get_by_user(session, user_id) is not None:
+            if await qq_slot_dao.list_by_user(session, user_id):
                 return True
             return await qq_slot_dao.queue_position(session, user_id) is not None
 

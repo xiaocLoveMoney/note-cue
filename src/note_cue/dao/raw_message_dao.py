@@ -66,6 +66,29 @@ async def add_sources(session: AsyncSession, user_id: int, raw_message_id: int, 
 
 
 @wrap_dao_errors
+async def mark_at_me(session: AsyncSession, user_id: int, raw_message_id: int, prefilter_result: str, now: int) -> bool:
+    """把还没处理的一条消息改记为「@我」，预筛结果一并更新（调用方负责提交）。
+
+    消息先落库、被 @ 的那个 QQ 后登录时用：落库时还不知道它是本人的号。
+
+    Returns:
+        是否改了；已经是「@我」、已处理完，或不属于该用户时为 False。
+    """
+    statement = (
+        update(RawMessage)
+        .where(
+            RawMessage.user_id == user_id,
+            RawMessage.id == raw_message_id,
+            RawMessage.is_at_me.is_(False),
+            RawMessage.is_processed.is_(False),
+        )
+        .values(is_at_me=True, prefilter_result=prefilter_result, gmt_modified=now)
+        .execution_options(synchronize_session=False)
+    )
+    return (await session.execute(statement)).rowcount > 0
+
+
+@wrap_dao_errors
 async def map_sources(
     session: AsyncSession, user_id: int, raw_message_ids: Collection[int]
 ) -> dict[int, tuple[int, ...]]:

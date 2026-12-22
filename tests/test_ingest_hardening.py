@@ -350,7 +350,7 @@ async def test_write_failure_hides_parameters(session_factory, profile, groups_c
         sender_name=SENDER_NAME,
         sent_at=now_millis(),
         segments=message["message"],
-        parsed=message_parser.parse_segments(message["message"], SELF_ID),
+        parsed=message_parser.parse_segments(message["message"], [SELF_ID]),
         is_announcement=False,
         tier=groups_config.groups[0].tier,
         alert_keywords=(),

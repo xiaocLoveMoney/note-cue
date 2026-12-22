@@ -1,7 +1,7 @@
 {# 设置页（当前用户）。变量：tab (SettingsTab)、tabs、ui (UiPreferences)、overview、notice、error (FormError | None)、limits；
    外观标签另有 layouts、homes；邮件标签另有 mail_logs、mail_template、is_custom_template、template_error、smtp_securities；
    画像标签另有 profile（字段名 → 每行一项的文本）；日历标签另有 calendar_url（只在重置那次响应里非空）；
-   网络标签另有 slot_egress (SlotEgressView | None)、is_http_proxy。 #}
+   网络标签另有 slot_egresses（各槽位的 SlotEgressView，按位置升序）、qq_accounts（位置 → QqAccountView）、is_http_proxy。 #}
 {% extends "base.html" %}
 {% from "_icons.html" import icon, badge %}
 {% block title %}设置 · note-cue{% endblock %}
@@ -415,6 +415,9 @@ items              事务列表（即时邮件 1 条，每日摘要多条），�
 {% endif %}
 
 {% if tab == 'network' %}
+{# 只有一个槽位时用 slot_egress 分支，页面与接一个 QQ 时一致；有几个时逐个列出 #}
+{% set slot_egress = slot_egresses[0] if slot_egresses | length == 1 else none %}
+{% set has_many_slots = slot_egresses | length > 1 %}
 <section class="settings-group">
   <header class="settings-group-head">
     <h2 class="settings-group-title">出口代理
@@ -434,6 +437,13 @@ items              事务列表（即时邮件 1 条，每日摘要多条），�
     {{ icon('alert') }}
     <div class="pk-alert-title">代理设置未同步到 QQ 槽位</div>
     <div class="pk-alert-description">{% if slot_egress.is_suspended %}槽位暂停中，恢复时会按新的设置启动。{% elif slot_egress.has_egress and overview.proxy_masked %}为避免经服务器 IP 直连，QQ 已停止；系统会自动重试，成功后恢复。{% else %}系统会自动重试；在那之前槽位沿用原来的出口。{% endif %}</div>
+  </div>
+  {% endif %}
+  {% if has_many_slots and slot_egresses | selectattr('is_sync_pending') | list %}
+  <div class="pk-alert" data-variant="warning" role="status">
+    {{ icon('alert') }}
+    <div class="pk-alert-title">代理设置未同步到全部 QQ</div>
+    <div class="pk-alert-description">没同步成功的见下方「QQ 连接」。{% if overview.proxy_masked %}为避免经服务器 IP 直连，走代理的 QQ 会保持停止；{% endif %}系统会自动重试，暂停中的在恢复时按新的设置启动，其余 QQ 不受影响。</div>
   </div>
   {% endif %}
   {% if overview.proxy_masked %}
@@ -466,15 +476,29 @@ items              事务列表（即时邮件 1 条，每日摘要多条），�
     <h2 class="settings-group-title">QQ 连接
       {% if slot_egress and slot_egress.has_egress %}<span class="pk-badge" data-variant="{{ 'success' if slot_egress.is_healthy else 'warning' }}">{{ slot_egress.hint }}</span>{% endif %}
     </h2>
-    {% if not slot_egress %}
+    {% if not slot_egresses %}
     <p class="settings-group-hint">{{ NO_SLOT_NOTICE }}</p>
+    {% elif has_many_slots %}
+    <p class="settings-group-hint">你的几个 QQ 共用上面的代理设置，逐个切换。{{ PROXY_SWITCH_NOTICE }}</p>
     {% elif slot_egress.has_egress %}
     <p class="settings-group-hint">你的 QQ 槽位的全部 TCP 连接（登录、收发消息、图片，以及 LLBot 插件的请求）都按上面的代理设置出网。{{ PROXY_SWITCH_NOTICE }}</p>
     {% else %}
     <p class="settings-group-hint">{{ LEGACY_SLOT_NOTICE }}</p>
     {% endif %}
   </header>
-  {% if not slot_egress or slot_egress.has_egress %}
+  {% if has_many_slots %}
+  {% for item in slot_egresses %}
+  {% set account = qq_accounts.get(item.ordinal) %}
+  <div class="setting-row" data-slot-egress>
+    <div class="setting-label"><span>{{ account.name if account else '第 %d 个位置' | format(item.ordinal) }}</span>{% if account and account.masked_id %} <span class="mono">{{ account.masked_id }}</span>{% endif %}</div>
+    <div class="setting-control">
+      {% if item.has_egress %}<span class="pk-badge" data-variant="{{ 'success' if item.is_healthy else 'warning' }}">{{ item.hint }}</span>{% else %}<span class="pk-badge" data-variant="secondary">连接不走代理</span>{% endif %}
+      {% if item.is_suspended %}<span class="pk-badge" data-variant="secondary">已暂停</span>{% endif %}
+    </div>
+  </div>
+  {% endfor %}
+  {% endif %}
+  {% if not slot_egresses or slot_egresses | selectattr('has_egress') | list %}
   <p class="form-hint">{{ PROXY_DNS_NOTICE }}</p>
   <p class="form-hint">{{ PROXY_UDP_NOTICE }}</p>
   <p class="form-hint">{{ PROXY_MULTI_ADDRESS_NOTICE }}</p>

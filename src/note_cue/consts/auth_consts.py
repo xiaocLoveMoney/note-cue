@@ -133,6 +133,8 @@ class AccountReleaseReason(StrEnum):
     USER_DELETED = "user_deleted"
     ADMIN = "admin"
     INACTIVE = "inactive"
+    USER_REQUEST = "user_request"
+    """用户主动释放。"""
 
 
 class AuditAction(StrEnum):

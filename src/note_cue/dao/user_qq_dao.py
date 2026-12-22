@@ -5,6 +5,7 @@
 """
 
 from collections.abc import Collection
+from dataclasses import dataclass
 
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -16,6 +17,15 @@ from note_cue.model.orm import QqSlot, UserQq, UserQqGroup
 
 MAX_CREATE_ATTEMPTS = 3
 """新建档案时编号被并发占用的重试次数；同一账号最多同时有三个 QQ 在登录。"""
+
+
+@dataclass(frozen=True, slots=True)
+class GroupMember:
+    """在某个群里、仍占着槽位的一个 QQ。"""
+
+    user_qq_id: int
+    slot_id: int
+
 
 # ---------------------------------------------------------------- 档案
 
@@ -175,6 +185,22 @@ async def list_group_member_ids(session: AsyncSession, user_id: int, group_id: i
         .order_by(UserQq.seq)
     )
     return list(await session.scalars(statement))
+
+
+@wrap_dao_errors
+async def map_group_members(session: AsyncSession, user_id: int) -> dict[int, tuple[GroupMember, ...]]:
+    """群号 → 现在在群里的 QQ 与所在槽位，按编号升序；口径同 ``list_group_member_ids``，用来分配公告轮询。"""
+    statement = (
+        select(UserQqGroup.group_id, UserQq.id, QqSlot.id)
+        .join(UserQq, UserQq.id == UserQqGroup.user_qq_id)
+        .join(QqSlot, QqSlot.user_qq_id == UserQq.id)
+        .where(UserQq.user_id == user_id, QqSlot.user_id == user_id, UserQqGroup.is_joined.is_(True))
+        .order_by(UserQqGroup.group_id, UserQq.seq)
+    )
+    members: dict[int, list[GroupMember]] = {}
+    for group_id, user_qq_id, slot_id in await session.execute(statement):
+        members.setdefault(group_id, []).append(GroupMember(user_qq_id, slot_id))
+    return {group_id: tuple(in_group) for group_id, in_group in members.items()}
 
 
 @wrap_dao_errors

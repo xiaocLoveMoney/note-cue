@@ -1,6 +1,7 @@
 """演示数据工具：往一个空库里写入合成的群、消息、事务、反馈、推送记录与模型用量，方便看板截图与手动验证。
 
-运行：``python -m note_cue.tools.seed_demo``。读取 ``DATABASE_URL``，先迁移到最新版本再写入；
+运行：``python -m note_cue.tools.seed_demo``；加 ``--multi-qq`` 写成接了两个 QQ、另有一个已停用的，
+用来看切换器与来源标注（缺省只有一个 QQ）。读取 ``DATABASE_URL``，先迁移到最新版本再写入；
 数据全部写在 owner 名下（迁移会建好 owner 账号）。
 库里已经有事务时拒绝写入并以非 0 退出码结束，防止把演示数据混进真实数据库。
 
@@ -8,11 +9,12 @@
 时间都相对「现在」计算，任何时候运行都能看到各个时间分组。
 """
 
+import argparse
 import asyncio
 import logging
 import random
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -26,9 +28,10 @@ from note_cue.consts.group_consts import GroupTier
 from note_cue.consts.item_consts import FeedbackVerdict, ItemCategory, ItemStatus, Urgency
 from note_cue.consts.message_consts import PrefilterResult
 from note_cue.consts.notify_consts import NotifyChannel, NotifyKind, NotifyResult
+from note_cue.consts.qq_consts import MIN_QQ_SEQ
 from note_cue.consts.time_consts import MILLIS_PER_DAY, MILLIS_PER_HOUR, MILLIS_PER_MINUTE
 from note_cue.consts.web_consts import DAYS_PER_WEEK
-from note_cue.dao import user_dao
+from note_cue.dao import user_dao, user_qq_dao
 from note_cue.dao.database import create_engine, create_session_factory
 from note_cue.dao.migration import upgrade_to_head
 from note_cue.model.orm import (
@@ -39,6 +42,9 @@ from note_cue.model.orm import (
     NoticeItem,
     NotificationLog,
     RawMessage,
+    RawMessageQq,
+    UserQq,
+    UserQqGroup,
 )
 
 logger = logging.getLogger(__name__)
@@ -79,6 +85,26 @@ STUDY_GROUP = DemoGroup(900000013, "期末复习互助", "", GroupTier.FULL, 6, 
 CHAT_GROUP = DemoGroup(900000014, "七号楼夜聊", "宿舍闲聊", GroupTier.IGNORE, 70, 140)
 MARKET_GROUP = DemoGroup(900000015, "校园跳蚤市场", "", GroupTier.IGNORE, 1, 4)
 DEMO_GROUPS = (CLASS_GROUP, NOTICE_GROUP, STUDY_GROUP, CHAT_GROUP, MARKET_GROUP)
+
+
+@dataclass(frozen=True, slots=True)
+class DemoQq:
+    """一个演示 QQ 及它所在的群。"""
+
+    self_id: int | None
+    """None 表示还不知道号码，第一次真正登录时由程序填上。"""
+    label: str | None
+    groups: tuple[DemoGroup, ...]
+    is_retired: bool = False
+
+
+SINGLE_QQ = (DemoQq(None, None, DEMO_GROUPS),)
+MULTI_QQS = (
+    DemoQq(SELF_SENDER_ID, None, (CLASS_GROUP, NOTICE_GROUP, CHAT_GROUP)),
+    DemoQq(800000002, "社团号", (NOTICE_GROUP, STUDY_GROUP)),
+    DemoQq(800000003, "旧号", (MARKET_GROUP,), is_retired=True),
+)
+"""年级通知群两个 QQ 都在：里面的事务应当标出两个来源，而不是出现两遍。"""
 
 SENDERS = (
     (800000021, "林小舟"),
@@ -471,6 +497,8 @@ class Seeder:
         self._clock = clock
         self._random = random.Random(RANDOM_SEED)  # noqa: S311 只用于造演示数据
         self._next_message_id = 1
+        self._messages: list[RawMessage] = []
+        self._qq_ids_by_group: dict[int, list[int]] = {}
 
     def _message(self, group: DemoGroup, sent_at: int, text: str, result: PrefilterResult) -> RawMessage:
         sender_id, sender_name = self._random.choice(SENDERS)
@@ -491,7 +519,39 @@ class Seeder:
         )
         self._next_message_id += 1
         self._session.add(message)
+        self._messages.append(message)
         return message
+
+    async def add_qqs(self, qqs: tuple[DemoQq, ...]) -> None:
+        """写入 QQ 档案与各自所在的群；已停用的不再算在群里，但它收到过的消息仍归它。"""
+        now = self._clock.now
+        for seq, qq in enumerate(qqs, start=MIN_QQ_SEQ):
+            # 迁移可能已给 owner 建好第一条无号码的档案，直接用它
+            account = await user_qq_dao.get_by_seq(self._session, self._user_id, seq)
+            if account is None:
+                account = UserQq(user_id=self._user_id, seq=seq, gmt_create=now)
+                self._session.add(account)
+            account.self_id, account.label, account.gmt_modified = qq.self_id, qq.label, now
+            await self._session.flush()
+            for group in qq.groups:
+                self._qq_ids_by_group.setdefault(group.group_id, []).append(account.id)
+                self._session.add(
+                    UserQqGroup(
+                        user_qq_id=account.id,
+                        group_id=group.group_id,
+                        is_joined=not qq.is_retired,
+                        gmt_modified=now,
+                    )
+                )
+
+    async def add_message_sources(self) -> None:
+        """给写入的每条消息记下来源 QQ；没有来源的消息，按 QQ 筛选时看不到。"""
+        await self._session.flush()
+        self._session.add_all(
+            RawMessageQq(raw_message_id=message.id, user_qq_id=user_qq_id)
+            for message in self._messages
+            for user_qq_id in self._qq_ids_by_group.get(message.group_id, ())
+        )
 
     def add_groups(self) -> None:
         """写入群。"""
@@ -646,13 +706,14 @@ class DemoOwnerMissingError(Exception):
     """目标库里没有 owner 账号（迁移后应当总有），无处挂演示数据。"""
 
 
-async def seed(database_url: str, tz: ZoneInfo, now: int | None = None) -> int:
+async def seed(database_url: str, tz: ZoneInfo, now: int | None = None, *, is_multi_qq: bool = False) -> int:
     """迁移数据库并写入演示数据。
 
     Args:
         database_url: 目标数据库地址。
         tz: 本地时区。
         now: 「现在」的毫秒时间戳，缺省取当前时间。
+        is_multi_qq: 写成接了多个 QQ 的样子；缺省只有一个。
 
     Returns:
         写入的事务数。
@@ -672,9 +733,11 @@ async def seed(database_url: str, tz: ZoneInfo, now: int | None = None) -> int:
                 raise DemoOwnerMissingError("no owner account to attach demo data to")
             seeder = Seeder(session, Clock(now or now_millis(), tz), owner.id)
             seeder.add_groups()
+            await seeder.add_qqs(MULTI_QQS if is_multi_qq else SINGLE_QQ)
             message_count = seeder.add_chatter()
             for index, spec in enumerate(DEMO_ITEMS):
                 await seeder.add_item(spec, index)
+            await seeder.add_message_sources()
             seeder.add_digest_logs()
             seeder.add_usage()
             await session.commit()
@@ -684,11 +747,18 @@ async def seed(database_url: str, tz: ZoneInfo, now: int | None = None) -> int:
     return len(DEMO_ITEMS)
 
 
-def main() -> int:
-    """命令行入口；返回进程退出码。"""
+def main(argv: Sequence[str] = ()) -> int:
+    """命令行入口；返回进程退出码。
+
+    Args:
+        argv: 命令行参数，不含程序名。
+    """
+    parser = argparse.ArgumentParser(description="往空库里写入演示数据")
+    parser.add_argument("--multi-qq", action="store_true", help="写成接了两个 QQ、另有一个已停用的")
+    arguments = parser.parse_args(argv)
     settings = Settings()
     try:
-        asyncio.run(seed(settings.database_url, settings.tz))
+        asyncio.run(seed(settings.database_url, settings.tz, is_multi_qq=arguments.multi_qq))
     except DemoDatabaseNotEmptyError:
         logger.error("refusing to seed: the database already has items; point DATABASE_URL at an empty database")
         return EXIT_NOT_EMPTY
@@ -700,4 +770,4 @@ def main() -> int:
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))

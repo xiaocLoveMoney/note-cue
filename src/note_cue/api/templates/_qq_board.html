@@ -1,0 +1,62 @@
+{# 按 QQ 切换、筛选与来源标注。变量 qq_board 是 qq_board.QqBoard，由 render_page 注入；导入要带上下文：
+   {% from "_qq_board.html" import qq_filter, qq_sources with context %}
+   只有一个 QQ 时三者都不输出任何内容。页面上只出现备注名、「QQ 1」与脱敏后的号码。 #}
+{% from "_icons.html" import icon %}
+
+{% macro _entry(entry) -%}
+<li><a class="qq-option" href="{{ entry.href }}"{% if entry.is_selected and qq_board.selection.is_single %} aria-current="true"{% endif %}>
+  <i class="status-dot" data-state="{{ 'on' if entry.account.is_online else ('retired' if entry.account.is_retired else 'off') }}" aria-hidden="true"></i>
+  <span class="qq-option-text">
+    <span class="qq-option-name">{{ entry.account.name }}</span>
+    <span class="qq-option-meta numeric">{% if entry.account.masked_id %}{{ entry.account.masked_id }} · {% endif %}{{ '在线' if entry.account.is_online else ('已停用' if entry.account.is_retired else '离线') }}</span>
+  </span>
+  {% if entry.pending_count %}<span class="nav-count numeric" title="待确认 {{ entry.pending_count }} 件">{{ entry.pending_count }}<span class="visually-hidden"> 件待确认</span></span>{% endif %}
+</a></li>
+{%- endmacro %}
+
+{# 侧栏顶部的切换器：<details> 加链接，没有脚本也能用。 #}
+{% macro qq_switcher() -%}
+{% if qq_board.is_visible %}
+<details class="qq-switcher" data-qq-menu>
+  <summary class="qq-switcher-button" title="切换 QQ：{{ qq_board.label }}"><span class="visually-hidden">切换 QQ，当前：</span><span class="qq-switcher-label">{{ qq_board.label }}</span>{{ icon('chevron-right', 'qq-switcher-chevron') }}</summary>
+  <div class="qq-menu">
+    <ul aria-label="选择要看的 QQ">
+      <li><a class="qq-option" href="{{ qq_board.all_href }}"{% if not qq_board.selection.seqs %} aria-current="true"{% endif %}>{{ icon('layers') }}<span class="qq-option-text"><span class="qq-option-name">全部 QQ</span></span></a></li>
+      {% for entry in qq_board.active %}{{ _entry(entry) }}{% endfor %}
+    </ul>
+    {% if qq_board.retired %}
+    <p class="qq-menu-title" id="qq-retired-title">已停用</p>
+    <ul aria-labelledby="qq-retired-title">{% for entry in qq_board.retired %}{{ _entry(entry) }}{% endfor %}</ul>
+    {% endif %}
+    <a class="qq-option qq-manage" href="/qq">{{ icon('settings') }}<span class="qq-option-text">管理 QQ</span></a>
+  </div>
+</details>
+{% endif %}
+{%- endmacro %}
+
+{# 工具栏上的多选筛选，与切换器共用参数 qq；一个都不勾就是全部。单独看某个 QQ 时不显示。 #}
+{% macro qq_filter() -%}
+{% if qq_board.is_filter_visible %}
+<details class="qq-filter" data-qq-menu>
+  <summary class="pk-btn" data-variant="outline" data-size="sm"><span class="qq-filter-label">来源：{{ qq_board.label }}</span>{{ icon('chevron-right', 'qq-switcher-chevron') }}</summary>
+  <form class="qq-menu" method="get" action="{{ qq_board.switch_path }}" aria-label="按 QQ 筛选">
+    {% for key, value in qq_board.kept_params %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}
+    {% for entry in qq_board.entries %}
+    <label class="qq-option"><input type="checkbox" class="pk-checkbox" name="qq" value="{{ entry.account.seq }}"{% if entry.is_selected %} checked{% endif %}><span class="qq-option-text"><span class="qq-option-name">{{ entry.account.name }}</span>{% if entry.account.masked_id or entry.account.is_retired %}<span class="qq-option-meta numeric">{{ entry.account.masked_id }}{{ ' · ' if entry.account.masked_id and entry.account.is_retired }}{{ '已停用' if entry.account.is_retired }}</span>{% endif %}</span></label>
+    {% endfor %}
+    <button type="submit" class="pk-btn" data-size="sm">筛选</button>
+  </form>
+</details>
+{% endif %}
+{%- endmacro %}
+
+{# 来源标注：合并视图列出全部来源；单独视图只列「也来自」的其他 QQ。seqs 是 QQ 编号，also 是单独视图下的前缀。 #}
+{% macro qq_sources(seqs, also='也来自') -%}
+{% set sources = qq_board.sources(seqs) %}
+{% if sources %}<span class="qq-sources">{% if qq_board.selection.is_single %}{{ also }} {% endif %}{% for account in sources %}<span class="qq-tag"{% if account.masked_id %} title="{{ account.masked_id }}"{% endif %}>{{ account.name }}</span>{% endfor %}</span>{% endif %}
+{%- endmacro %}
+
+{# 表单里带上当前选择：GET 表单用 qq，反馈与批量表单用 return_qq（见 _macros.return_fields）。 #}
+{% macro qq_fields(name='qq') -%}
+{% for seq in qq_board.selection.seqs %}<input type="hidden" name="{{ name }}" value="{{ seq }}">{% endfor %}
+{%- endmacro %}

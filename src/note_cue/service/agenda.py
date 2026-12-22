@@ -73,6 +73,23 @@ class ItemView:
     """已自动过期且从未处理过，在看板上显示为已逾期。"""
     is_confirmed_expired: bool = False
     """已过期、且人工确认过相关（确认已过期事务时状态保持已过期，只记相关反馈）。"""
+    qq_seqs: tuple[int, ...] = ()
+    """来自哪些 QQ（账号内编号，升序）。"""
+    source_group_id: int | None = None
+    """``group_label`` 对应的群；按 QQ 筛选时可能不是事务的首个来源群。"""
+
+
+@dataclass(frozen=True, slots=True)
+class ItemOrigins:
+    """一批事务的来源：各自来自哪些 QQ，以及按 QQ 筛选时该显示哪个群。"""
+
+    qq_seqs: Mapping[int, tuple[int, ...]]
+    """事务 id → QQ 编号（账号内，升序）。"""
+    group_ids: Mapping[int, int]
+    """事务 id → 所选 QQ 收到的那条来源所在的群；不筛选时为空。"""
+
+
+NO_ORIGINS = ItemOrigins({}, {})
 
 
 @dataclass(frozen=True, slots=True)
@@ -253,6 +270,7 @@ def build_view(
     *,
     is_overdue: bool = False,
     has_feedback: bool = False,
+    origins: ItemOrigins = NO_ORIGINS,
 ) -> ItemView:
     """把事务转成展示数据。
 
@@ -260,7 +278,9 @@ def build_view(
         labels: 群号 → 显示名。
         is_overdue: 该事务已自动过期且从未处理过；强制归入「已逾期」分组。
         has_feedback: 该事务有过人工反馈；已过期且相关时据此标出「已确认相关」。
+        origins: 来源 QQ 与按 QQ 筛选时的群；不在其中的事务用首个来源群。
     """
+    source_group_id = origins.group_ids.get(item.id, item.group_id)
     anchor_at, is_deadline = anchor_time(item, now)
     if anchor_at is None:
         time_text = UNDATED_TIME_TEXT
@@ -275,9 +295,11 @@ def build_view(
         time_text=time_text,
         relative_text=relative_text,
         tone=TimeTone.DANGER if is_overdue else tone,
-        group_label=group_label(item.group_id, labels),
+        group_label=group_label(source_group_id, labels),
         is_overdue=is_overdue,
         is_confirmed_expired=has_feedback and item.is_relevant and item.status == ItemStatus.EXPIRED,
+        qq_seqs=origins.qq_seqs.get(item.id, ()),
+        source_group_id=source_group_id,
     )
 
 

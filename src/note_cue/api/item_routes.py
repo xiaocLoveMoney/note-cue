@@ -1,7 +1,7 @@
 """事务页面：今天、收件箱、全部事务、已归档、详情与反馈、搜索。全部页面服务端渲染，全部按当前登录用户取数。
 
 四个列表页共用一份数据（``ListPage``），按「设置 › 外观」里选的板式渲染成
-``lists/focus.html``（聚焦）或 ``lists/triage.html``（分诊）。
+``lists/focus.html``（聚焦）或 ``lists/triage.html``（分诊）。所有页面都可带 ``qq`` 参数只看某几个 QQ 的事务。
 """
 
 import re
@@ -16,6 +16,14 @@ from pydantic import Field, ValidationError
 
 from note_cue.api.deps import get_context
 from note_cue.api.forms import CorrectionForm
+from note_cue.api.qq_board import (
+    DEFAULT_SWITCH_PATH,
+    QqBoardRoute,
+    QqSelection,
+    QqSelectionDep,
+    ReturnQq,
+    resolve_selection,
+)
 from note_cue.api.render import (
     HTTP_BAD_REQUEST,
     HTTP_NOT_FOUND,
@@ -81,7 +89,7 @@ from note_cue.service.errors import (
 )
 from note_cue.service.user_settings_service import UiPreferences
 
-router = APIRouter(dependencies=[Depends(require_login)])
+router = APIRouter(dependencies=[Depends(require_login)], route_class=QqBoardRoute)
 
 FOCUS_TEMPLATE = "lists/focus.html"
 TRIAGE_TEMPLATE = "lists/triage.html"
@@ -221,14 +229,14 @@ def _bulk_carry(request: Request) -> dict[str, object]:
 
 
 async def _selected_detail(
-    request: Request, user: CurrentUser, listing: ListPage, selected_id: int | None
+    request: Request, user: CurrentUser, listing: ListPage, selected_id: int | None, qq: QqSelection
 ) -> ItemDetail | None:
     """分诊板式右栏要展开的事务：地址里点名的那条，否则是列表第一条；列表为空则没有。"""
     selected = listing.find(selected_id) or next(iter(listing.views), None)
     if selected is None:
         return None
     try:
-        return await get_context(request).dashboard.item_detail(user.id, selected.item.id)
+        return await get_context(request).dashboard.item_detail(user.id, selected.item.id, qq.filter)
     except ItemNotFoundError:
         # 列表载入之后这条事务被删掉了：右栏留空，列表照常显示
         return None
@@ -239,6 +247,7 @@ async def _render_list(
     user: CurrentUser,
     listing: ListPage,
     selected_id: int | None,
+    qq: QqSelection,
     extra: dict[str, Any] | None = None,
     *,
     ui: UiPreferences | None = None,
@@ -249,6 +258,7 @@ async def _render_list(
     """按外观偏好里的板式渲染列表页。
 
     Args:
+        qq: 本次请求选了哪些 QQ；传入的快照必须按同样的条件载入。
         ui: 调用方已经读过的外观偏好。
         rail_month: 地址里的 ``month`` 原值，聚焦板式右栏月历显示哪个月；非法或缺省为本月。
         snapshot: 本次请求已载入的任意快照，导航计数直接取它的，省掉计数查询。
@@ -264,11 +274,11 @@ async def _render_list(
     }
     values.update(extra or {})
     if ui.layout == UiLayout.TRIAGE:
-        values["detail"] = await _selected_detail(request, user, listing, selected_id)
+        values["detail"] = await _selected_detail(request, user, listing, selected_id, qq)
         return await render_page(request, TRIAGE_TEMPLATE, values, ui=ui, snapshot=snapshot or rail_snapshot)
-    rail_snapshot = rail_snapshot or await context.dashboard.snapshot(user.id)
+    rail_snapshot = rail_snapshot or await context.dashboard.snapshot(user.id, qq=qq.filter)
     values["rail"] = context.dashboard.rail(rail_snapshot, _parse_month(rail_month))
-    values["stats"] = await context.dashboard.stats(user.id)
+    values["stats"] = await context.dashboard.stats(user.id, qq.filter)
     return await render_page(request, FOCUS_TEMPLATE, values, ui=ui, snapshot=rail_snapshot)
 
 
@@ -288,8 +298,8 @@ def _last_page_redirect(path: str, listing: ListPage, params: dict[str, object])
     """页码超过总页数时重定向到最后一页；查询串只由校验过的参数重新拼出。"""
     if listing.page <= listing.page_count:
         return None
-    kept = {key: str(value) for key, value in params.items() if value is not None}
-    return redirect(f"{path}?{urlencode({**kept, PAGE_PARAM: listing.page_count})}")
+    kept = {key: value for key, value in params.items() if value is not None}
+    return redirect(f"{path}?{urlencode({**kept, PAGE_PARAM: listing.page_count}, doseq=True)}")
 
 
 @router.get("/")
@@ -301,14 +311,18 @@ async def home(request: Request, user: CurrentUserDep) -> RedirectResponse:
 
 @router.get("/today", response_class=HTMLResponse)
 async def today_page(
-    request: Request, user: CurrentUserDep, selected: SelectedItem = None, month: RailMonth = None
+    request: Request,
+    user: CurrentUserDep,
+    qq: QqSelectionDep,
+    selected: SelectedItem = None,
+    month: RailMonth = None,
 ) -> HTMLResponse:
     """今天：全部活跃事务，按 已逾期 / 今天 / 明天 / 本周 / 之后 / 无日期 分组。"""
     dashboard = get_context(request).dashboard
-    snapshot = await dashboard.snapshot(user.id)
+    snapshot = await dashboard.snapshot(user.id, qq=qq.filter)
     listing = dashboard.agenda(snapshot, ListScope.TODAY)
     return await _render_list(
-        request, user, listing, _parse_item_id(selected), rail_snapshot=snapshot, rail_month=month
+        request, user, listing, _parse_item_id(selected), qq, rail_snapshot=snapshot, rail_month=month
     )
 
 
@@ -316,6 +330,7 @@ async def today_page(
 async def inbox_page(
     request: Request,
     user: CurrentUserDep,
+    qq: QqSelectionDep,
     urgency: Annotated[Urgency | None, Query()] = None,
     sort: Annotated[InboxSortField, Query()] = InboxSortField.URGENCY,
     selected: SelectedItem = None,
@@ -329,9 +344,11 @@ async def inbox_page(
     statuses = (ItemStatus.PENDING,)
     rail_snapshot = None
     if ui.layout == UiLayout.FOCUS:
-        snapshot, rail_snapshot = await dashboard.snapshot_with_full(user.id, statuses=statuses, urgency=urgency)
+        snapshot, rail_snapshot = await dashboard.snapshot_with_full(
+            user.id, statuses=statuses, urgency=urgency, qq=qq.filter
+        )
     else:
-        snapshot = await dashboard.snapshot(user.id, statuses=statuses, urgency=urgency)
+        snapshot = await dashboard.snapshot(user.id, statuses=statuses, urgency=urgency, qq=qq.filter)
     listing = dashboard.agenda(snapshot, ListScope.INBOX, urgency, sort)
     extra = {"urgency": urgency, "urgencies": list(Urgency), "inbox_sort": sort, "inbox_sorts": list(InboxSortField)}
     return await _render_list(
@@ -339,6 +356,7 @@ async def inbox_page(
         user,
         listing,
         _parse_item_id(selected),
+        qq,
         extra,
         ui=ui,
         snapshot=snapshot,
@@ -351,6 +369,7 @@ async def inbox_page(
 async def item_list(
     request: Request,
     user: CurrentUserDep,
+    qq: QqSelectionDep,
     status: Annotated[ItemStatus | None, Query()] = None,
     sort: Annotated[ItemSortField, Query()] = ItemSortField.CREATED,
     page: PageNumber = 1,
@@ -361,15 +380,15 @@ async def item_list(
     """全部事务：按状态筛选、白名单字段排序、分页。页码超过总页数时重定向到最后一页。"""
     statuses = (status,) if status is not None else ()
     listing, ui, snapshot = await _paged_list(
-        request, user, ListScope.ITEMS, ItemQuery(statuses, sort, page, page_size)
+        request, user, ListScope.ITEMS, ItemQuery(statuses, sort, page, page_size, qq.filter)
     )
-    params = {"status": status, "sort": sort, "page_size": page_size, **_bulk_carry(request)}
+    params = {"status": status, "sort": sort, "page_size": page_size, **qq.query(), **_bulk_carry(request)}
     redirect_response = _last_page_redirect(ITEMS_PATH, listing, params)
     if redirect_response is not None:
         return redirect_response
     extra = {"status": status, "sort": sort, "statuses": list(ItemStatus), "sorts": list(ItemSortField)}
     return await _render_list(
-        request, user, listing, _parse_item_id(selected), extra, ui=ui, rail_snapshot=snapshot, rail_month=month
+        request, user, listing, _parse_item_id(selected), qq, extra, ui=ui, rail_snapshot=snapshot, rail_month=month
     )
 
 
@@ -377,19 +396,21 @@ async def item_list(
 async def archive_page(
     request: Request,
     user: CurrentUserDep,
+    qq: QqSelectionDep,
     page: PageNumber = 1,
     page_size: PageSize = DEFAULT_PAGE_SIZE,
     selected: SelectedItem = None,
     month: RailMonth = None,
 ) -> HTMLResponse | RedirectResponse:
     """已归档：已忽略与已过期的事务，分页。页码超过总页数时重定向到最后一页。"""
-    query = ItemQuery((), ItemSortField.CREATED, page, page_size)
+    query = ItemQuery((), ItemSortField.CREATED, page, page_size, qq.filter)
     listing, ui, snapshot = await _paged_list(request, user, ListScope.ARCHIVE, query)
-    redirect_response = _last_page_redirect(ARCHIVE_PATH, listing, {"page_size": page_size, **_bulk_carry(request)})
+    params = {"page_size": page_size, **qq.query(), **_bulk_carry(request)}
+    redirect_response = _last_page_redirect(ARCHIVE_PATH, listing, params)
     if redirect_response is not None:
         return redirect_response
     return await _render_list(
-        request, user, listing, _parse_item_id(selected), ui=ui, rail_snapshot=snapshot, rail_month=month
+        request, user, listing, _parse_item_id(selected), qq, ui=ui, rail_snapshot=snapshot, rail_month=month
     )
 
 
@@ -397,27 +418,29 @@ async def archive_page(
 async def search_page(
     request: Request,
     user: CurrentUserDep,
+    qq: QqSelectionDep,
     keyword: Annotated[str, Query(alias="q", max_length=MAX_SEARCH_LENGTH)] = "",
     page: PageNumber = 1,
     page_size: PageSize = DEFAULT_PAGE_SIZE,
 ) -> HTMLResponse:
     """按标题或摘要搜索当前用户的事务。"""
-    listing = await get_context(request).dashboard.search(user.id, keyword, page, page_size)
+    listing = await get_context(request).dashboard.search(user.id, keyword, page, page_size, qq.filter)
     return await render_page(request, "search.html", {"listing": listing, "keyword": keyword.strip()})
 
 
 @router.get("/items/{item_id}", response_class=HTMLResponse)
 async def item_detail(
-    request: Request, user: CurrentUserDep, item_id: ItemId, origin: DetailOrigin = None
+    request: Request, user: CurrentUserDep, qq: QqSelectionDep, item_id: ItemId, origin: DetailOrigin = None
 ) -> HTMLResponse:
     """事务详情：字段、来源消息溯源、反馈表单、推送记录、ICS 同步情况。
 
     ``from`` 标明从哪个列表点进来（``ReturnTo`` 的值），返回链接回到那里；缺省或不合法时回首页。
-    别人的事务与不存在的事务一样返回 404。
+    别人的事务与不存在的事务一样返回 404。``qq`` 只记住从哪个视图来的，不限制能看哪条；
+    在这里切换 QQ 会回到来源列表：换了 QQ 之后这条事务未必还在那个视图里。
     """
     context = get_context(request)
     try:
-        detail = await context.dashboard.item_detail(user.id, item_id)
+        detail = await context.dashboard.item_detail(user.id, item_id, qq.filter)
     except ItemNotFoundError:
         return await render_page(request, "error.html", {"message": "事务不存在"}, HTTP_NOT_FOUND)
     calendar_sync = await context.calendar.sync_state(user.id, detail.item)
@@ -429,7 +452,8 @@ async def item_detail(
         "back_href": RETURN_PATHS[back_to] if back_to else DEFAULT_BACK_PATH,
         "back_label": ORIGIN_LABELS[back_to] if back_to else DEFAULT_BACK_LABEL,
     }
-    return await render_page(request, "item_detail.html", values)
+    switch_path = RETURN_PATHS[back_to] if back_to else DEFAULT_SWITCH_PATH
+    return await render_page(request, "item_detail.html", values, qq_switch_path=switch_path)
 
 
 def _is_valid_return_sort(return_to: ReturnTo, value: str) -> bool:
@@ -448,10 +472,14 @@ def _list_return_query(
     page: int | None,
     urgency: Urgency | None,
     item: int | None,
-) -> dict[str, str]:
-    """回到列表页时带回去的查询参数：只取去向白名单（``RETURN_QUERY_KEYS``）里的那几个，值都已校验过。"""
+    qq: QqSelection,
+) -> dict[str, str | list[str]]:
+    """回去时带上的查询参数：QQ 筛选总是带上，其余只取去向白名单（``RETURN_QUERY_KEYS``）里的那几个；值都已校验过。"""
     list_values: dict[str, object | None] = {"status": status, "sort": sort, "page": page, "urgency": urgency}
-    query = {key: str(list_values[key]) for key in RETURN_QUERY_KEYS.get(return_to, ()) if list_values[key]}
+    query: dict[str, str | list[str]] = {
+        key: str(list_values[key]) for key in RETURN_QUERY_KEYS.get(return_to, ()) if list_values[key]
+    }
+    query.update(qq.query())
     if item is not None and return_to in RETURN_ITEM_TARGETS:
         query[RETURN_ITEM_KEY] = str(item)
     return query
@@ -477,6 +505,7 @@ async def submit_feedback(
     return_page: ReturnPage = None,
     return_urgency: ReturnUrgency = None,
     return_item: ReturnItem = None,
+    return_qq: ReturnQq = [],  # noqa: B006 - FastAPI 每次请求都会复制默认值
 ) -> Response:
     """提交反馈：相关 / 无关 / 纠正字段。完成后回到 ``return_to`` 指定的页面（白名单）。
 
@@ -486,13 +515,21 @@ async def submit_feedback(
     回到列表页时可带 ``return_status`` ``return_sort`` ``return_page`` ``return_urgency``（按去向取
     ``RETURN_QUERY_KEYS`` 里的那几个）与 ``return_item``（分诊板式选中项），各自按类型与范围校验，
     不合法返回 422；``return_sort`` 按去向各自的排序白名单（``RETURN_SORT_FIELDS``）校验。
+    ``return_qq``（可重复）是当前的 QQ 筛选，任何去向都带回去；编号不属于当前用户时返回 404，反馈不执行。
     跳转地址只由校验后的值重新拼出，不会出现站外地址。
     """
     verify_csrf(request, csrf)
     if return_sort and not _is_valid_return_sort(return_to, return_sort):
         return await render_page(request, "error.html", {"message": "排序方式不正确"}, HTTP_UNPROCESSABLE_ENTITY)
+    qq = await resolve_selection(request, user, return_qq)
     query = _list_return_query(
-        return_to, status=return_status, sort=return_sort, page=return_page, urgency=return_urgency, item=return_item
+        return_to,
+        status=return_status,
+        sort=return_sort,
+        page=return_page,
+        urgency=return_urgency,
+        item=return_item,
+        qq=qq,
     )
     calendar_query: dict[str, str] = {}
     if return_to == ReturnTo.CALENDAR:
@@ -526,14 +563,14 @@ async def submit_feedback(
         return await render_page(request, "error.html", {"message": "事务不存在"}, HTTP_NOT_FOUND)
     target = RETURN_PATHS.get(return_to, f"/items/{item_id}")
     query.update(calendar_query)
-    return redirect(f"{target}?{urlencode(query)}" if query else target)
+    return redirect(f"{target}?{urlencode(query, doseq=True)}" if query else target)
 
 
-def _list_redirect(scope: ListScope, query: dict[str, str], extra: dict[str, str]) -> RedirectResponse:
+def _list_redirect(scope: ListScope, query: dict[str, str | list[str]], extra: dict[str, str]) -> RedirectResponse:
     """回到列表页；地址只由白名单路径与校验后的参数拼出。"""
     merged = {**query, **extra}
     target = LIST_PATHS[scope]
-    return redirect(f"{target}?{urlencode(merged)}" if merged else target)
+    return redirect(f"{target}?{urlencode(merged, doseq=True)}" if merged else target)
 
 
 @router.post("/items/bulk")
@@ -550,11 +587,12 @@ async def submit_bulk(
     return_page: ReturnPage = None,
     return_urgency: ReturnUrgency = None,
     return_item: ReturnItem = None,
+    return_qq: ReturnQq = [],  # noqa: B006 - FastAPI 每次请求都会复制默认值
 ) -> Response:
     """批量确认 / 忽略当前用户的事务：勾选的事务（``item_ids``），或全部符合当前筛选的事务（``select_all``）。
 
     ``select_all`` 时不看 ``item_ids``，由服务端按 ``scope`` 与 ``return_status`` / ``return_urgency`` /
-    ``return_sort``（与列表页同口径）重新计算集合，页面过期也不会改到别的事务。
+    ``return_sort`` / ``return_qq``（与列表页同口径）重新计算集合，页面过期也不会改到别的事务。
     完成后回到 ``scope`` 对应的列表页，带上原来的筛选 / 排序 / 页码与批次 id（显示「已忽略 N 条 · 撤销」）；
     没勾选或逐条勾选超过 ``MAX_BULK_ITEMS`` 时不执行，带 ``bulk_notice`` 回去提示。
     勾选里含别人的或不存在的事务时整批不执行，返回 404。verdict 只接受确认相关、忽略；排序不在白名单里返回 422。
@@ -565,8 +603,15 @@ async def submit_bulk(
         return await render_page(request, "error.html", {"message": "批量操作只支持确认和忽略"}, HTTP_BAD_REQUEST)
     if return_sort and not _is_valid_return_sort(return_to, return_sort):
         return await render_page(request, "error.html", {"message": "排序方式不正确"}, HTTP_UNPROCESSABLE_ENTITY)
+    qq = await resolve_selection(request, user, return_qq)
     query = _list_return_query(
-        return_to, status=return_status, sort=return_sort, page=return_page, urgency=return_urgency, item=return_item
+        return_to,
+        status=return_status,
+        sort=return_sort,
+        page=return_page,
+        urgency=return_urgency,
+        item=return_item,
+        qq=qq,
     )
     bulk = get_context(request).bulk
     try:
@@ -576,6 +621,7 @@ async def submit_bulk(
                 status=return_status if scope == ListScope.ITEMS else None,
                 urgency=return_urgency if scope == ListScope.INBOX else None,
                 sort=ItemSortField(return_sort) if scope == ListScope.ITEMS and return_sort else ItemSortField.CREATED,
+                qq=qq.filter,
             )
             summary = await bulk.apply_to_matching(user.id, verdict, criteria)
         else:
@@ -601,6 +647,7 @@ async def undo_bulk(
     return_page: ReturnPage = None,
     return_urgency: ReturnUrgency = None,
     return_item: ReturnItem = None,
+    return_qq: ReturnQq = [],  # noqa: B006 - FastAPI 每次请求都会复制默认值
 ) -> Response:
     """撤销一次批量操作：只恢复之后没再被改过的事务。
 
@@ -611,8 +658,15 @@ async def undo_bulk(
     return_to = ReturnTo(scope.value)
     if return_sort and not _is_valid_return_sort(return_to, return_sort):
         return await render_page(request, "error.html", {"message": "排序方式不正确"}, HTTP_UNPROCESSABLE_ENTITY)
+    qq = await resolve_selection(request, user, return_qq)
     query = _list_return_query(
-        return_to, status=return_status, sort=return_sort, page=return_page, urgency=return_urgency, item=return_item
+        return_to,
+        status=return_status,
+        sort=return_sort,
+        page=return_page,
+        urgency=return_urgency,
+        item=return_item,
+        qq=qq,
     )
     try:
         summary = await get_context(request).bulk.undo(user.id, batch_id)

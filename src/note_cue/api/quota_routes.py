@@ -54,13 +54,20 @@ def _required_number(raw: str) -> int:
 
 @router.post(SYSTEM_PATH + "/quota")
 async def update_default_quota(
-    request: Request, user: SystemUser, csrf: CsrfField, group_limit: QuotaField = "", retention_days: QuotaField = ""
+    request: Request,
+    user: SystemUser,
+    csrf: CsrfField,
+    group_limit: QuotaField = "",
+    retention_days: QuotaField = "",
+    slot_limit: QuotaField = "",
 ) -> Response:
-    """保存系统默认配额；0 表示不限制，两项都必填。"""
+    """保存系统默认配额。群数与保留天数必填，0 表示不限制；QQ 数量不能填 0，留空按部署模式取默认值。"""
     verify_csrf(request, csrf)
     notice = AdminNotice.SAVED
     try:
-        quota = QuotaValues(_required_number(group_limit), _required_number(retention_days))
+        quota = QuotaValues(
+            _required_number(group_limit), _required_number(retention_days), _optional_number(slot_limit)
+        )
         await get_context(request).quota_admin.update_defaults(user, quota, request)
     except InvalidInputError:
         notice = AdminNotice.INVALID
@@ -77,12 +84,15 @@ async def update_user_quota(
     csrf: CsrfField,
     group_limit: QuotaField = "",
     retention_days: QuotaField = "",
+    slot_limit: QuotaField = "",
 ) -> Response:
-    """保存某个用户的配额覆盖；留空跟随系统默认值，0 表示不限制。"""
+    """保存某个用户的配额覆盖；留空跟随系统默认值，0 表示不限制（QQ 数量不能填 0）。"""
     verify_csrf(request, csrf)
     notice = AdminNotice.SAVED
     try:
-        override = QuotaOverride(_optional_number(group_limit), _optional_number(retention_days))
+        override = QuotaOverride(
+            _optional_number(group_limit), _optional_number(retention_days), _optional_number(slot_limit)
+        )
         await get_context(request).quota_admin.update_user_quota(user, user_id, override, request)
     except InvalidInputError:
         notice = AdminNotice.INVALID

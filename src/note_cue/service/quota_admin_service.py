@@ -12,7 +12,7 @@ from starlette.requests import Request
 
 from note_cue.clock import now_millis
 from note_cue.consts.auth_consts import AuditAction, Permission, Role, outranks
-from note_cue.consts.quota_consts import QuotaKey
+from note_cue.consts.quota_consts import QUOTA_NOT_SET, QuotaKey
 from note_cue.dao import app_setting_dao, user_dao, user_setting_dao
 from note_cue.dao.database import SessionFactory
 from note_cue.model.orm import AppUser
@@ -20,6 +20,7 @@ from note_cue.service.audit_service import AuditService
 from note_cue.service.errors import InvalidInputError
 from note_cue.service.quota_service import (
     QuotaOverride,
+    QuotaService,
     QuotaValues,
     is_valid_quota,
     load_default_quota,
@@ -40,11 +41,17 @@ AUDIT_SECTION = "quota"
 
 @dataclass(frozen=True, slots=True)
 class UserQuotaView:
-    """用户详情页的配额卡片。"""
+    """用户详情页的配额卡片。
+
+    ``slot_limit`` 是用户实际能占的槽位数，``default_slot_limit`` 是没有单独设置时的取值；``effective.slot_limit``
+    可能为空，页面不直接用它。
+    """
 
     default: QuotaValues
     override: QuotaOverride
     effective: QuotaValues
+    default_slot_limit: int
+    slot_limit: int
     can_edit: bool
 
 
@@ -55,13 +62,17 @@ def _can_edit(actor: AppUser, target: AppUser) -> bool:
 
 
 def _as_items(quota: QuotaValues | QuotaOverride) -> dict[QuotaKey, int | None]:
-    return {QuotaKey.GROUP_LIMIT: quota.group_limit, QuotaKey.RETENTION_DAYS: quota.retention_days}
+    return {
+        QuotaKey.GROUP_LIMIT: quota.group_limit,
+        QuotaKey.RETENTION_DAYS: quota.retention_days,
+        QuotaKey.SLOT_LIMIT: quota.slot_limit,
+    }
 
 
 def _validate(quota: QuotaValues | QuotaOverride) -> None:
     """
     Raises:
-        InvalidInputError: 某一项既不是 0 也不在允许范围内。
+        InvalidInputError: 某一项不在允许范围内；0 只有群数与保留天数可以填。
     """
     for key, value in _as_items(quota).items():
         if value is not None and not is_valid_quota(key, value):
@@ -75,20 +86,24 @@ def _audit_detail(before: QuotaValues | QuotaOverride, after: QuotaValues | Quot
         "group_limit_to": after.group_limit,
         "retention_days_from": before.retention_days,
         "retention_days_to": after.retention_days,
+        "slot_limit_from": before.slot_limit,
+        "slot_limit_to": after.slot_limit,
     }
 
 
 class QuotaAdminService:
     """配额管理服务（单例）。"""
 
-    def __init__(self, session_factory: SessionFactory, audit: AuditService) -> None:
+    def __init__(self, session_factory: SessionFactory, audit: AuditService, quotas: QuotaService) -> None:
         """
         Args:
             session_factory: 数据库会话工厂。
             audit: 审计服务。
+            quotas: 取每个账号实际能占的槽位数。
         """
         self._session_factory = session_factory
         self._audit = audit
+        self._quotas = quotas
 
     async def get_defaults(self, actor: AdminActor) -> QuotaValues:
         """系统默认配额。
@@ -101,7 +116,9 @@ class QuotaAdminService:
             return await load_default_quota(session)
 
     async def update_defaults(self, actor: AdminActor, quota: QuotaValues, request: Request | None = None) -> None:
-        """保存系统默认配额，对没有覆盖值的用户立即生效。
+        """保存系统默认配额，对没有覆盖值的用户立即生效；槽位数为 None 时清掉保存的值，改为按部署模式。
+
+        调低槽位数不回收已经占着的槽位，只是不能再开。
 
         Raises:
             AdminForbiddenError: 没有 ``system.settings``。
@@ -113,7 +130,8 @@ class QuotaAdminService:
         async with self._session_factory() as session:
             before = await load_default_quota(session)
             for key, value in _as_items(quota).items():
-                await app_setting_dao.upsert_value(session, key, str(value), now)
+                stored = QUOTA_NOT_SET if value is None else str(value)
+                await app_setting_dao.upsert_value(session, key, stored, now)
             detail = {"section": AUDIT_SECTION, **_audit_detail(before, quota)}
             await self._audit.record_in(
                 session, AuditAction.SYSTEM_SETTINGS_UPDATE, actor=actor_row, detail=detail, request=request
@@ -131,10 +149,14 @@ class QuotaAdminService:
         actor_row = await load_actor(self._session_factory, actor.id, Permission.SYSTEM_SETTINGS)
         async with self._session_factory() as session:
             target = await _load_target(session, target_user_id)
+            default = await load_default_quota(session)
+            fallback = self._quotas.fallback_slot_limit
             return UserQuotaView(
-                default=await load_default_quota(session),
+                default=default,
                 override=await load_quota_override(session, target_user_id),
                 effective=await load_quota(session, target_user_id),
+                default_slot_limit=fallback if default.slot_limit is None else default.slot_limit,
+                slot_limit=await self._quotas.load_slot_limit(session, target_user_id),
                 can_edit=_can_edit(actor_row, target),
             )
 

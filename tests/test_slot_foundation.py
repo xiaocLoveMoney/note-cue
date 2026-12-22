@@ -138,10 +138,11 @@ async def test_slot_meta_and_runnable(slot_env, make_user, make_slot_user) -> No
     async with context.session_factory() as session:
         assert [(slot.id, user_id) for slot, user_id in await qq_slot_dao.list_runnable(session)] == [(1, active.id)]
         assert await qq_slot_dao.list_runnable(session, disabled.id) == []
-        meta = await qq_slot_dao.slot_meta_by_users(session, [active.id, faulty.id, without.id])
-        assert await qq_slot_dao.slot_meta_by_users(session, []) == {}
+        meta = await qq_slot_dao.list_slot_meta(session, [active.id, faulty.id, without.id])
+        assert await qq_slot_dao.list_slot_meta(session, []) == {}
     assert meta.keys() == {active.id, faulty.id}
-    assert meta[faulty.id].fault == SlotFault.EGRESS_REMOVED and meta[active.id].slot_id == 1
+    assert [row.fault for row in meta[faulty.id]] == [SlotFault.EGRESS_REMOVED]
+    assert [row.slot_id for row in meta[active.id]] == [1]
 
 
 # ---------- 清单同步 ----------

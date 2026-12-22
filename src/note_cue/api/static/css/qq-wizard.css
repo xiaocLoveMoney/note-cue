@@ -130,6 +130,28 @@ details.qq-subsection:not([open]), details.qq-manage:not([open]) { gap: 0; }
 }
 .qq-egress strong { color: var(--foreground); font-weight: var(--font-weight-medium); }
 
+/* ---------------- 几个 QQ 的列表与备注名 ---------------- */
+.qq-slots, .qq-accounts { display: grid; gap: var(--space-gap); margin: 0; padding: 0; list-style: none; min-width: 0; }
+.qq-slot-row {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center;
+  gap: var(--space-row) var(--space-3); padding: var(--space-gap) var(--space-card); box-shadow: none;
+}
+.qq-slot-row[data-row-status="vacant"] { background: var(--surface); border-style: dashed; }
+.qq-slot-row[data-row-status="online"] .qq-step-marker { border-color: var(--success); background: var(--success); color: var(--success-foreground); }
+.qq-slot-row .qq-step-action { flex-wrap: wrap; }
+.qq-slot-row-text { display: grid; gap: var(--space-1); min-width: 0; overflow-wrap: anywhere; }
+.qq-slot-row-more { grid-column: 2 / -1; min-width: 0; }
+.qq-slot-row-more > summary { cursor: pointer; color: var(--muted-foreground); font-size: var(--text-sm); }
+.qq-slot-row-more[open] > summary { margin-bottom: var(--space-row); }
+.qq-account {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-row) var(--space-gap);
+  padding-top: var(--space-row); border-top: 1px solid var(--border);
+}
+.qq-account-text { display: grid; gap: var(--space-1); min-width: 0; font-size: var(--text-sm); overflow-wrap: anywhere; }
+.qq-account-form { display: flex; align-items: center; gap: var(--space-2); flex: 0 1 20rem; min-width: 0; }
+.qq-account-form .pk-input { min-width: 0; flex: 1 1 auto; }
+.qq-account-form .pk-btn { flex: none; }
+
 /* ---------------- 窄屏 ---------------- */
 @media (max-width: 720px) {
   .qq-stepbar { gap: var(--space-1); }
@@ -140,6 +162,9 @@ details.qq-subsection:not([open]), details.qq-manage:not([open]) { gap: 0; }
   .qq-step-body { padding-inline: var(--space-gap); }
   .qq-step-note { margin-left: var(--space-gap); margin-right: var(--space-gap); }
   .qq-fields { grid-template-columns: 5.5rem minmax(0, 1fr); }
+  .qq-slot-row { grid-template-columns: auto minmax(0, 1fr); padding-inline: var(--space-gap); }
+  .qq-slot-row .qq-step-action { grid-column: 2; justify-content: flex-start; }
+  .qq-account-form { flex-basis: 100%; }
   .qq-next .pk-btn { width: 100%; justify-content: center; }
 }
 @media (prefers-reduced-motion: reduce) {

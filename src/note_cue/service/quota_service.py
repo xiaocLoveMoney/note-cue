@@ -19,6 +19,7 @@ from note_cue.consts.quota_consts import (
     DEFAULT_QUOTAS,
     HOSTED_DEFAULT_SLOT_LIMIT,
     NODE_DEFAULT_SLOT_LIMIT,
+    QUOTA_NOT_SET,
     QUOTA_RANGES,
     QUOTA_UNLIMITED,
     QUOTAS_WITHOUT_UNLIMITED,
@@ -45,10 +46,15 @@ class GroupLimitReachedError(ServiceError):
 
 @dataclass(frozen=True, slots=True)
 class QuotaValues:
-    """两项配额的生效值，0 表示不限制。"""
+    """配额的取值；群数与保留天数为 0 表示不限制。
+
+    ``slot_limit`` 为 None 表示管理员没设过，按部署模式取默认值；用户实际能占几个槽位以
+    ``QuotaService.load_slot_limit`` 为准。
+    """
 
     group_limit: int
     retention_days: int
+    slot_limit: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,6 +63,7 @@ class QuotaOverride:
 
     group_limit: int | None = None
     retention_days: int | None = None
+    slot_limit: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,7 +90,7 @@ def is_valid_quota(key: QuotaKey, value: int) -> bool:
 def _parse(stored: Mapping[str, str], key: QuotaKey) -> int | None:
     """解析库里的值；没有或不合法时返回 None（不合法的记告警）。"""
     raw = stored.get(key)
-    if raw is None:
+    if raw is None or raw == QUOTA_NOT_SET:
         return None
     if not raw.isdecimal() or not is_valid_quota(key, int(raw)):
         logger.warning("stored quota is invalid and ignored, key=%s", key.value)
@@ -92,17 +99,23 @@ def _parse(stored: Mapping[str, str], key: QuotaKey) -> int | None:
 
 
 async def load_default_quota(session: AsyncSession) -> QuotaValues:
-    """群数与保留天数的系统默认值；管理员没保存过时不限制。槽位数见 ``QuotaService.load_slot_limit``。"""
-    stored = await app_setting_dao.list_values(session, list(DEFAULT_QUOTAS))
+    """系统默认值。管理员没保存过时，群数与保留天数不限制，槽位数为 None（按部署模式）。"""
+    stored = await app_setting_dao.list_values(session, list(QuotaKey))
     values = {key: _parse(stored, key) for key in DEFAULT_QUOTAS}
     resolved = {key: DEFAULT_QUOTAS[key] if value is None else value for key, value in values.items()}
-    return QuotaValues(resolved[QuotaKey.GROUP_LIMIT], resolved[QuotaKey.RETENTION_DAYS])
+    return QuotaValues(
+        resolved[QuotaKey.GROUP_LIMIT], resolved[QuotaKey.RETENTION_DAYS], _parse(stored, QuotaKey.SLOT_LIMIT)
+    )
 
 
 async def load_quota_override(session: AsyncSession, user_id: int) -> QuotaOverride:
     """管理员给该用户的覆盖值。"""
-    stored = await user_setting_dao.list_values(session, user_id, list(DEFAULT_QUOTAS))
-    return QuotaOverride(_parse(stored, QuotaKey.GROUP_LIMIT), _parse(stored, QuotaKey.RETENTION_DAYS))
+    stored = await user_setting_dao.list_values(session, user_id, list(QuotaKey))
+    return QuotaOverride(
+        _parse(stored, QuotaKey.GROUP_LIMIT),
+        _parse(stored, QuotaKey.RETENTION_DAYS),
+        _parse(stored, QuotaKey.SLOT_LIMIT),
+    )
 
 
 async def load_quota(session: AsyncSession, user_id: int) -> QuotaValues:
@@ -112,6 +125,7 @@ async def load_quota(session: AsyncSession, user_id: int) -> QuotaValues:
     return QuotaValues(
         default.group_limit if override.group_limit is None else override.group_limit,
         default.retention_days if override.retention_days is None else override.retention_days,
+        default.slot_limit if override.slot_limit is None else override.slot_limit,
     )
 
 
@@ -185,6 +199,11 @@ class QuotaService:
         self._session_factory = session_factory
         self._fallback_slot_limit = NODE_DEFAULT_SLOT_LIMIT if is_node_mode else HOSTED_DEFAULT_SLOT_LIMIT
 
+    @property
+    def fallback_slot_limit(self) -> int:
+        """管理员没设过系统默认值时每个账号能占的槽位数，随部署模式变。"""
+        return self._fallback_slot_limit
+
     async def load_slot_limit(self, session: AsyncSession, user_id: int) -> int:
         """该用户最多能占几个槽位：覆盖值 → 系统默认值 → 按部署模式的默认值，再受总闸限制。
 
@@ -193,12 +212,8 @@ class QuotaService:
         Raises:
             DAOError: 读库失败。
         """
-        override = _parse(
-            await user_setting_dao.list_values(session, user_id, [QuotaKey.SLOT_LIMIT]), QuotaKey.SLOT_LIMIT
-        )
-        default = _parse(await app_setting_dao.list_values(session, [QuotaKey.SLOT_LIMIT]), QuotaKey.SLOT_LIMIT)
-        chosen = next((value for value in (override, default) if value is not None), self._fallback_slot_limit)
-        return min(chosen, slot_consts.ACCOUNT_SLOT_LIMIT_CAP)
+        chosen = (await load_quota(session, user_id)).slot_limit
+        return min(self._fallback_slot_limit if chosen is None else chosen, slot_consts.ACCOUNT_SLOT_LIMIT_CAP)
 
     async def get_usage(self, user_id: int) -> QuotaUsage:
         """该用户的生效配额与当前关注的群数。

@@ -7,7 +7,7 @@
 {% block title %}QQ 槽位 · 管理 · note-cue{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/admin.css">{% endblock %}
 {% block content %}
-{{ admin.header('管理', '每个槽位是一个独立的 LLBot 容器，只给一个人用。这里看不到 QQ 号和代理地址。') }}
+{{ admin.header('管理', '每个槽位是一个独立的 LLBot 容器，只给一个人用；一个人接了几个 QQ 就占几个。这里看不到 QQ 号和代理地址。') }}
 {{ admin.notice_bar(notice) }}
 {% if assign_error %}
 <div class="pk-alert admin-notice" data-variant="destructive" role="alert">
@@ -31,7 +31,7 @@
             {% if row.fault %}<span class="pk-badge" data-variant="destructive">{{ admin.SLOT_FAULT_LABELS.get(row.fault, row.fault) }}</span>{% if row.fault_step %} <span class="muted">步骤：{{ admin.SLOT_STEP_LABELS.get(row.fault_step, row.fault_step) }}</span>{% endif %}{% endif %}
             {% if row.is_orphaned_legacy %}<span class="muted">原占用者已删除，需人工处理</span>{% endif %}
           </td>
-          <td>{% if row.user_id %}<a class="link mono" href="/admin/users/{{ row.user_id }}">{{ row.username }}</a>{% if row.nickname %}<br><span class="muted">{{ row.nickname }}</span>{% endif %}{% else %}—{% endif %}</td>
+          <td>{% if row.user_id %}<a class="link mono" href="/admin/users/{{ row.user_id }}">{{ row.username }}</a>{% if row.nickname %}<br><span class="muted">{{ row.nickname }}</span>{% endif %}{% if row.occupant_slot_count > 1 %}<br><span class="muted">第 {{ row.ordinal }} 个 QQ，共 {{ row.occupant_slot_count }} 个</span>{% endif %}{% else %}—{% endif %}</td>
           <td>{{ '在线' if row.is_qq_online else ('离线' if row.user_id else '—') }}</td>
           <td class="numeric admin-col-optional">{{ row.qq_last_online_at | display_time }}</td>
           <td class="numeric admin-col-optional">{{ row.assigned_at | display_time }}{% if row.suspended_at %}<br><span class="muted">{{ row.suspended_at | display_time }} 暂停</span>{% endif %}</td>
@@ -60,7 +60,7 @@
                 <form class="admin-sensitive admin-danger" method="post" action="/admin/slots/{{ row.slot_id }}/reclaim">
                   {{ csrf_field() }}
                   <input type="hidden" name="expected_user_id" value="{{ row.user_id if row.user_id is not none else '' }}">
-                  <p class="form-hint">会退出 {{ row.username }} 的 QQ，并清除登录会话、Auth Token 与消息库，不能恢复。</p>
+                  <p class="form-hint">会退出 {{ row.username }} {% if row.occupant_slot_count > 1 %}在这个槽位登录{% endif %}的 QQ，并清除登录会话、Auth Token 与消息库，不能恢复。</p>
                   <label class="pk-label" for="reclaim-{{ row.slot_id }}-current">你的当前口令</label>
                   <input class="pk-input" id="reclaim-{{ row.slot_id }}-current" type="password" name="password" maxlength="{{ form_limits.password }}" autocomplete="current-password" required>
                   {% if current_user.is_totp_enabled %}

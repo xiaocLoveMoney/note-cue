@@ -11,12 +11,13 @@ from sqlalchemy import select
 from note_cue.api.app import create_app
 from note_cue.api.settings_routes import router as settings_router
 from note_cue.clock import now_millis
-from note_cue.consts import quota_consts
+from note_cue.consts import quota_consts, slot_consts
 from note_cue.consts.auth_consts import AuditAction, Role
 from note_cue.consts.group_consts import DEFAULT_GROUP_TIER, GroupTier
 from note_cue.consts.item_consts import ItemCategory, ItemStatus, Urgency
 from note_cue.consts.message_consts import PrefilterResult
 from note_cue.consts.quota_consts import (
+    HOSTED_DEFAULT_SLOT_LIMIT,
     MAX_GROUP_LIMIT,
     MAX_RETENTION_DAYS,
     MIN_RETENTION_DAYS,
@@ -24,6 +25,7 @@ from note_cue.consts.quota_consts import (
     QuotaKey,
 )
 from note_cue.consts.setting_consts import SystemSettingKey, UserSettingKey
+from note_cue.consts.slot_consts import MAX_ACCOUNT_SLOTS
 from note_cue.consts.time_consts import MILLIS_PER_DAY, MILLIS_PER_MINUTE, MILLIS_PER_SECOND
 from note_cue.dao import app_setting_dao, group_dao, item_dao, user_qq_dao, user_setting_dao
 from note_cue.model.orm import AuditLog, ItemSource, NoticeItem, RawMessage
@@ -432,6 +434,8 @@ async def test_admin_updates_defaults_with_audit(web, make_user) -> None:
         "group_limit_to": MAX_GROUP_LIMIT,
         "retention_days_from": QUOTA_UNLIMITED,
         "retention_days_to": MIN_RETENTION_DAYS,
+        "slot_limit_from": None,
+        "slot_limit_to": None,
     }
 
 
@@ -454,6 +458,8 @@ async def test_override_set_and_cleared_with_audit(web, make_user) -> None:
         QuotaOverride(-1, None),
         QuotaOverride(None, MIN_RETENTION_DAYS - 1),
         QuotaOverride(None, MAX_RETENTION_DAYS + 1),
+        QuotaOverride(None, None, QUOTA_UNLIMITED),
+        QuotaOverride(None, None, MAX_ACCOUNT_SLOTS + 1),
     ],
 )
 async def test_out_of_range_is_rejected(web, make_user, override) -> None:
@@ -531,6 +537,79 @@ async def test_staff_does_not_see_quota_card(web, make_user) -> None:
     assert page.status_code == HTTP_OK and "关注的群数上限" not in page.text
 
 
+# ---------------------------------------------------------------- 可接入的 QQ 数量
+
+
+@pytest.fixture
+def open_cap(monkeypatch) -> None:
+    """放开多 QQ 的总闸；交付时它仍是 1。"""
+    monkeypatch.setattr(slot_consts, "ACCOUNT_SLOT_LIMIT_CAP", MAX_ACCOUNT_SLOTS)
+
+
+async def slot_limit(service: QuotaService, session_factory, user_id: int) -> int:
+    async with session_factory() as session:
+        return await service.load_slot_limit(session, user_id)
+
+
+async def test_slot_limit_override_beats_default_beats_mode(web, make_user, open_cap) -> None:
+    factory, admin_service = web.context.session_factory, web.context.quota_admin
+    hosted, node = QuotaService(factory), QuotaService(factory, is_node_mode=True)
+    alice, bob = await make_user(), await make_user()
+    assert await slot_limit(hosted, factory, alice.id) == HOSTED_DEFAULT_SLOT_LIMIT == 1
+    assert await slot_limit(node, factory, alice.id) == MAX_ACCOUNT_SLOTS
+
+    await admin_service.update_defaults(web.owner, QuotaValues(QUOTA_UNLIMITED, QUOTA_UNLIMITED, 2))
+    await admin_service.update_user_quota(web.owner, alice.id, QuotaOverride(slot_limit=3))
+    for service in (hosted, node):
+        assert await slot_limit(service, factory, alice.id) == 3
+        assert await slot_limit(service, factory, bob.id) == 2
+    # 覆盖与默认都清空之后回到按部署模式；清空不记「值不合法」
+    await admin_service.update_user_quota(web.owner, alice.id, QuotaOverride())
+    await admin_service.update_defaults(web.owner, QuotaValues(QUOTA_UNLIMITED, QUOTA_UNLIMITED))
+    assert await slot_limit(hosted, factory, alice.id) == HOSTED_DEFAULT_SLOT_LIMIT
+    assert await slot_limit(node, factory, alice.id) == MAX_ACCOUNT_SLOTS
+    logs = await audit_logs(factory, AuditAction.USER_QUOTA_UPDATE)
+    assert [(log.detail["slot_limit_from"], log.detail["slot_limit_to"]) for log in logs] == [(None, 3), (3, None)]
+
+
+async def test_slot_limit_default_rejects_zero_and_overflow(web) -> None:
+    for value in (QUOTA_UNLIMITED, MAX_ACCOUNT_SLOTS + 1):
+        with pytest.raises(InvalidInputError):
+            await web.context.quota_admin.update_defaults(web.owner, QuotaValues(QUOTA_UNLIMITED, 0, value))
+    assert await audit_logs(web.context.session_factory, AuditAction.SYSTEM_SETTINGS_UPDATE) == []
+
+
+async def test_slot_limit_is_capped_until_released(web, make_user, monkeypatch) -> None:
+    factory, user = web.context.session_factory, await make_user()
+    monkeypatch.setattr(slot_consts, "ACCOUNT_SLOT_LIMIT_CAP", 1)
+    await set_override(factory, user.id, QuotaKey.SLOT_LIMIT, MAX_ACCOUNT_SLOTS)
+    view = await web.context.quota_admin.get_user_quota(web.owner, user.id)
+    assert (view.override.slot_limit, view.slot_limit) == (MAX_ACCOUNT_SLOTS, 1)
+
+
+async def test_slot_limit_forms(web, make_user, open_cap) -> None:
+    factory, user = web.context.session_factory, await make_user()
+    form = {"csrf_token": web.csrf, "group_limit": "0", "retention_days": "0"}
+    user_path = f"/admin/users/{user.id}"
+    for path in ("/admin/system", user_path):
+        for bad in ("0", "4", "-1", "abc"):
+            response = await web.client.post(f"{path}/quota", data={**form, "slot_limit": bad})
+            assert response.headers["location"].endswith("notice=invalid"), (path, bad)
+    assert await slot_limit(web.context.quotas, factory, user.id) == 1
+    system = (await web.client.get("/admin/system")).text
+    assert re.search(r'name="slot_limit" type="number" min="1" max="3" value="" placeholder="1"', system)
+
+    response = await web.client.post("/admin/system/quota", data={**form, "slot_limit": "2"})
+    assert response.headers["location"].endswith("notice=saved")
+    assert 'max="3" value="2" placeholder="1"' in (await web.client.get("/admin/system")).text
+    assert 'max="3" value="" placeholder="默认：2"' in (await web.client.get(user_path)).text
+    response = await web.client.post(f"{user_path}/quota", data={**form, "slot_limit": "3"})
+    assert response.headers["location"].endswith("notice=saved")
+    assert await slot_limit(web.context.quotas, factory, user.id) == 3
+    page = (await web.client.get(user_path)).text
+    assert re.search(r'可接入的 QQ 数量</dt><dd class="numeric">3 <span class="muted">单独设置', page)
+
+
 # ---------------------------------------------------------------- 普通用户改不了
 
 
@@ -555,6 +634,8 @@ async def test_user_cannot_write_quota_by_any_form(web, make_user, monkeypatch) 
             "csrf_token": csrf,
             "group_limit": "0",
             "retention_days": "0",
+            "slot_limit": str(MAX_ACCOUNT_SLOTS),
+            QuotaKey.SLOT_LIMIT.value: str(MAX_ACCOUNT_SLOTS),
             QuotaKey.GROUP_LIMIT.value: "0",
             QuotaKey.RETENTION_DAYS.value: "0",
         }

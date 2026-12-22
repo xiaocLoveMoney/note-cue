@@ -36,9 +36,10 @@ from note_cue.consts.notify_consts import (
     NotifyResult,
     ReminderTarget,
 )
+from note_cue.consts.qq_consts import QQ_DEFAULT_NAME
 from note_cue.consts.time_consts import MILLIS_PER_HOUR, MILLIS_PER_MINUTE
 from note_cue.consts.web_consts import DATETIME_DISPLAY_FORMAT
-from note_cue.dao import group_dao, item_dao, notification_dao
+from note_cue.dao import group_dao, item_dao, notification_dao, user_qq_dao
 from note_cue.dao.database import SessionFactory
 from note_cue.dao.notification_dao import ClaimedLog
 from note_cue.labels import label
@@ -55,7 +56,7 @@ from note_cue.service.mail_template_service import (
     sort_sources,
     source_speakers,
 )
-from note_cue.service.sanitizer import mask_text
+from note_cue.service.sanitizer import mask_id, mask_text
 
 logger = logging.getLogger(__name__)
 
@@ -92,11 +93,21 @@ LEGACY_FAILED_KEY_INFIX = ":failed:"
 LEGACY_REMINDER_KEY_FORMAT = "reminder:{item_id}:{reschedule_count}:{channel}"
 """旧版本的提醒去重键（不区分开始 / 截止）：已用这个键发过的事务不再提醒，避免升级后重复。"""
 
+QQ_SOURCE_LABEL = "来源 QQ"
+QQ_SOURCE_SEPARATOR = "、"
+QQ_SOURCE_MASKED_FORMAT = "{name}（{masked}）"
+MIN_LABELED_ACCOUNTS = 2
+"""账号登录过至少这么多个 QQ 时，推送才标明来源；只有一个时内容不变。"""
+
 MessageBuilder = Callable[[], Awaitable[NotifyMessage]]
 
 
-def format_item(item: NoticeItem, tz: ZoneInfo) -> str:
-    """把事务渲染为手机推送用的短正文；超出可显示范围的时间显示占位符。"""
+def format_item(item: NoticeItem, tz: ZoneInfo, qq_sources: str = "") -> str:
+    """把事务渲染为手机推送用的短正文；超出可显示范围的时间显示占位符。
+
+    Args:
+        qq_sources: 来自哪些 QQ 的说明，放在最后一行；空串不输出。
+    """
     lines: list[str] = []
     if item.start_at is not None:
         lines.append(f"时间：{format_local(item.start_at, tz, DATETIME_DISPLAY_FORMAT, PUSH_EMPTY_TIME)}")
@@ -108,6 +119,8 @@ def format_item(item: NoticeItem, tz: ZoneInfo) -> str:
         lines.append(f"需要：{item.action_required}")
     if item.summary:
         lines.append(item.summary)
+    if qq_sources:
+        lines.append(f"{QQ_SOURCE_LABEL}：{qq_sources}")
     return "\n".join(lines)
 
 
@@ -157,6 +170,7 @@ def format_item_mail(
     sources: Sequence[RawMessage],
     tz: ZoneInfo,
     env: AppEnv = DEFAULT_APP_ENV,
+    qq_sources: str = "",
 ) -> str:
     """把事务渲染为邮件正文：每行一个固定标签的字段，后附脱敏的来源消息原文。
 
@@ -169,6 +183,7 @@ def format_item_mail(
         sources: 来源消息，须已按 ``sort_sources`` 排序；为空则不输出来源段。
         tz: 本地时区。
         env: 运行环境，作为第一个字段「环境」输出。
+        qq_sources: 来自哪些 QQ，作为最后一个字段「来源 QQ」输出；空串（只有一个 QQ）时没有这个字段。
     """
     fields = [
         (MAIL_ENV_FIELD, APP_ENV_LABEL[env]),
@@ -186,6 +201,8 @@ def format_item_mail(
         ("改期次数", str(item.reschedule_count)),
         ("摘要", _model_field(item.summary)),
     ]
+    if qq_sources:
+        fields.append((QQ_SOURCE_LABEL, qq_sources))
     lines = [_mail_field(name, value) for name, value in fields]
     if sources:
         lines += ["", MAIL_SOURCES_HEADING]
@@ -195,6 +212,33 @@ def format_item_mail(
         mark = MAIL_ANNOUNCEMENT_MARK if source.is_announcement else f"{MAIL_MESSAGE_MARK} · {speaker}"
         lines += [to_single_line(f"[{display_time(source.sent_at, tz)}] {mark}"), *_quote_source(source.plain_text), ""]
     return "\n".join(lines).rstrip()
+
+
+def _with_qq_sources(view: dict[str, Any], qq_sources: str) -> dict[str, Any]:
+    """给邮件模板的事务视图加上来源 QQ：默认模板逐行输出 ``fields``，自定义模板也可用 ``qq_sources``。"""
+    fields = [*view["fields"], (QQ_SOURCE_LABEL, qq_sources)] if qq_sources else view["fields"]
+    return {**view, "fields": fields, "qq_sources": qq_sources}
+
+
+async def _load_qq_sources(session: AsyncSession, user_id: int, item_ids: Collection[int]) -> dict[int, str]:
+    """事务 id → 来源 QQ 的说明，如「社团号、QQ 2（*0002）」；账号只登录过一个 QQ 时为空。
+
+    号码只出脱敏后的，写了备注名的只出备注名。
+    """
+    accounts = await user_qq_dao.list_accounts(session, user_id)
+    if len(accounts) < MIN_LABELED_ACCOUNTS:
+        return {}
+    names: dict[int, str] = {}
+    for account in accounts:
+        name = account.label or QQ_DEFAULT_NAME.format(seq=account.seq)
+        if account.label is None and account.self_id is not None:
+            name = QQ_SOURCE_MASKED_FORMAT.format(name=name, masked=mask_id(account.self_id))
+        names[account.seq] = name
+    seqs_by_item = await item_dao.map_item_qq_seqs(session, user_id, item_ids)
+    return {
+        item_id: QQ_SOURCE_SEPARATOR.join(names[seq] for seq in seqs if seq in names)
+        for item_id, seqs in seqs_by_item.items()
+    }
 
 
 class NotifyService:
@@ -311,9 +355,11 @@ class NotifyService:
         async with self._session_factory() as session:
             item = await item_dao.get_item_with_sources(session, user_id, item_id)
             group_names = await group_dao.get_group_names(session, user_id)
+            qq_sources = await _load_qq_sources(session, user_id, (item_id,))
         if item is None or item.status not in ACTIVE_STATUSES:
             return 0
-        return await self._notify_loaded(user_id, item, kind, _item_key(kind, item), channels, group_names)
+        key = _item_key(kind, item)
+        return await self._notify_loaded(user_id, item, kind, key, channels, group_names, qq_sources.get(item_id, ""))
 
     async def send_reminders(self, user_id: int) -> int:
         """给该用户 ``REMINDER_LEAD_HOURS`` 小时内开始或截止的相关事务发提醒。
@@ -400,6 +446,7 @@ class NotifyService:
             items = await item_dao.list_latest_created_between(
                 session, user_id, start, now + 1, urgencies, DIGEST_MAX_ITEMS
             )
+            qq_sources = await _load_qq_sources(session, user_id, [item.id for item in items])
         if not items:
             return 0
         suffix = DIGEST_TRUNCATED_SUFFIX.format(shown=len(items)) if total > len(items) else ""
@@ -408,13 +455,16 @@ class NotifyService:
         async def build() -> NotifyMessage:
             return NotifyMessage(
                 title=title,
-                body="\n\n".join(f"· {item.title}\n{format_item(item, self._tz)}" for item in items),
+                body="\n\n".join(
+                    f"· {item.title}\n{format_item(item, self._tz, qq_sources.get(item.id, ''))}" for item in items
+                ),
                 kind=NotifyKind.DIGEST,
                 user_id=user_id,
                 mail_subject=mail_subject(NotifyKind.DIGEST, DIGEST_MAIL_TITLE.format(count=total) + suffix, self._env),
                 mail_body=with_env_heading(
                     MAIL_ITEM_SEPARATOR.join(
-                        format_item_mail(item, NotifyKind.DIGEST, (), self._tz, self._env) for item in items
+                        format_item_mail(item, NotifyKind.DIGEST, (), self._tz, self._env, qq_sources.get(item.id, ""))
+                        for item in items
                     ),
                     self._env,
                 ),
@@ -422,7 +472,13 @@ class NotifyService:
                     user_id,
                     mail_context(
                         title,
-                        [item_view(item, NotifyKind.DIGEST, label(item.urgency), (), {}, self._tz) for item in items],
+                        [
+                            _with_qq_sources(
+                                item_view(item, NotifyKind.DIGEST, label(item.urgency), (), {}, self._tz),
+                                qq_sources.get(item.id, ""),
+                            )
+                            for item in items
+                        ],
                         self._env,
                     ),
                 ),
@@ -436,16 +492,23 @@ class NotifyService:
             item_id = await item_dao.get_latest_item_id(session, user_id)
             item = await item_dao.get_item_with_sources(session, user_id, item_id) if item_id is not None else None
             group_names = await group_dao.get_group_names(session, user_id)
+            qq_sources = await _load_qq_sources(session, user_id, () if item is None else (item.id,))
         if item is None:
             return sample_context(self._tz, self._env)
         sources = sort_sources([source.raw_message for source in item.sources])
-        return self._item_context(item, NotifyKind.IMMEDIATE, sources, group_names)
+        return self._item_context(item, NotifyKind.IMMEDIATE, sources, group_names, qq_sources.get(item.id, ""))
 
     def _item_context(
-        self, item: NoticeItem, kind: NotifyKind, sources: Sequence[RawMessage], group_names: dict[int, str]
+        self,
+        item: NoticeItem,
+        kind: NotifyKind,
+        sources: Sequence[RawMessage],
+        group_names: dict[int, str],
+        qq_sources: str,
     ) -> dict[str, Any]:
         heading = MAIL_KIND_LABEL[kind]
-        return mail_context(heading, [item_view(item, kind, heading, sources, group_names, self._tz)], self._env)
+        view = _with_qq_sources(item_view(item, kind, heading, sources, group_names, self._tz), qq_sources)
+        return mail_context(heading, [view], self._env)
 
     async def send_test(self, user_id: int, channel: NotifyChannel) -> bool:
         """以该用户的配置向指定渠道发一条测试消息，并写入该用户的推送记录。
@@ -485,6 +548,7 @@ class NotifyService:
             group_names = await group_dao.get_group_names(session, user_id)
             if item is None or item.status not in ACTIVE_STATUSES:
                 return 0
+            qq_sources = await _load_qq_sources(session, user_id, (item_id,))
             channels = [
                 notifier.channel
                 for notifier in self._notifiers
@@ -493,7 +557,8 @@ class NotifyService:
         if not channels:
             return 0
         key = f"{NotifyKind.REMINDER}:{item.id}:{target}:{moment}"
-        return await self._notify_loaded(user_id, item, NotifyKind.REMINDER, key, channels, group_names)
+        sources_text = qq_sources.get(item_id, "")
+        return await self._notify_loaded(user_id, item, NotifyKind.REMINDER, key, channels, group_names, sources_text)
 
     @staticmethod
     async def _is_reminder_quiet(
@@ -533,20 +598,23 @@ class NotifyService:
         key: str,
         channels: Collection[NotifyChannel] | None,
         group_names: dict[int, str],
+        qq_sources: str,
     ) -> int:
         async def build() -> NotifyMessage:
             sources = sort_sources([source.raw_message for source in item.sources])
             return NotifyMessage(
                 title=f"{TITLE_PREFIX[kind]}{item.title}",
-                body=format_item(item, self._tz),
+                body=format_item(item, self._tz, qq_sources),
                 kind=kind,
                 user_id=user_id,
                 is_urgent=kind in URGENT_KINDS,
                 item_id=item.id,
                 mail_subject=mail_subject(kind, item.title, self._env),
-                mail_body=with_env_heading(format_item_mail(item, kind, sources, self._tz, self._env), self._env),
+                mail_body=with_env_heading(
+                    format_item_mail(item, kind, sources, self._tz, self._env, qq_sources), self._env
+                ),
                 mail_html=await self._mail_templates.render(
-                    user_id, self._item_context(item, kind, sources, group_names)
+                    user_id, self._item_context(item, kind, sources, group_names, qq_sources)
                 ),
             )
 

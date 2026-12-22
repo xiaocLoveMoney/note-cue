@@ -1,7 +1,7 @@
 """配额相关常量：每人关注的群数上限、原始消息保留天数、可占的槽位数。
 
 前两项配额用 0 表示「不限制」；升级后默认就是 0，管理员在「系统设置」里填了数才生效，不会一升级就删旧消息。
-槽位数不允许 0，默认值随部署模式变，不在 ``DEFAULT_QUOTAS`` 里，由 ``QuotaService.load_slot_limit`` 决定。
+槽位数不允许 0，默认值随部署模式变，不在 ``DEFAULT_QUOTAS`` 里：没设过时由 ``QuotaService`` 按部署模式给出。
 """
 
 from enum import StrEnum
@@ -23,6 +23,8 @@ class QuotaKey(StrEnum):
 
 QUOTA_UNLIMITED = 0
 """配额填 0 表示不限制。"""
+QUOTA_NOT_SET = ""
+"""``app_setting`` 里表示「没设过」的值：系统设置清空时存空串，不删行。"""
 DEFAULT_QUOTAS: dict[QuotaKey, int] = {
     QuotaKey.GROUP_LIMIT: QUOTA_UNLIMITED,
     QuotaKey.RETENTION_DAYS: QUOTA_UNLIMITED,

@@ -1,10 +1,11 @@
-"""管理端 QQ 槽位：页面与动作的权限、等级规则、二次验证、审计、日志可见范围、清除异常的限制，
+"""管理端 QQ 槽位（含一人多个与托管开关）：页面与动作的权限、等级规则、二次验证、审计、日志可见范围、清除异常的限制，
 用户列表与详情里的槽位元数据，删除 / 注销 / 禁用时的槽位钩子，以及不活跃策略的保存。
 
 槽位流程（L）换成只记调用的替身，这里只验证管理端调不调、什么时候调；文件末尾另有用真实流程的联动用例。
 """
 
 import logging
+import re
 import secrets
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -21,6 +22,7 @@ from note_cue.api.app import create_app
 from note_cue.api.security import LoginRateLimiter
 from note_cue.app_context import AppContext
 from note_cue.clock import now_millis
+from note_cue.consts import slot_consts
 from note_cue.consts.auth_consts import AuditAction, Role, UserStatus
 from note_cue.consts.setting_consts import UserSettingKey
 from note_cue.consts.slot_consts import (
@@ -36,11 +38,13 @@ from note_cue.consts.slot_consts import (
     SlotStep,
 )
 from note_cue.consts.web_consts import LOGIN_MAX_FAILURES
-from note_cue.dao import qq_slot_dao, user_dao, user_setting_dao
+from note_cue.dao import qq_slot_dao, user_dao, user_qq_dao, user_setting_dao
 from note_cue.model.orm import AuditLog, QqSlot
 from note_cue.service.account_data_service import DeleteRequest, DeleteResult
 from note_cue.service.errors import InvalidInputError
-from note_cue.service.user_admin_service import Reauth
+from note_cue.service.quota_service import QuotaOverride
+from note_cue.service.slot_service import SlotOperationError
+from note_cue.service.user_admin_service import AdminForbiddenError, Reauth
 from tests.conftest import TEST_BASE_URL, SlotEnv
 from tests.fakes import TestUser, login_as
 
@@ -51,7 +55,7 @@ HTTP_FORBIDDEN = 403
 HTTP_NOT_FOUND = 404
 HTTP_UNPROCESSABLE = 422
 HTTP_BAD_GATEWAY = 502
-SLOT_COUNT = 2
+SLOT_COUNT = 3
 MARKER_BYTES = 8
 QQ_NUMBER = "3141592653"
 LOGS_LINK = "/admin/slots/{}/logs"
@@ -310,6 +314,26 @@ async def test_assign_rejects_unknown_or_occupying_target(env, make_slot_user) -
     assert env.calls.calls == [] and await env.audit(AuditAction.SLOT_ASSIGN) == []
 
 
+async def test_assign_up_to_the_limit(env, make_slot_user, monkeypatch) -> None:
+    monkeypatch.setattr(slot_consts, "ACCOUNT_SLOT_LIMIT_CAP", slot_consts.MAX_ACCOUNT_SLOTS)
+    occupant = await make_slot_user(env.context, 1)
+    path, form = "/admin/slots/2/assign", {"username": occupant.username}
+    # 托管默认是 1 个
+    assert notice_of(await env.post(env.owner, path, **form)) == "slot_target_invalid"
+    await env.context.quota_admin.update_user_quota(env.owner, occupant.id, QuotaOverride(slot_limit=2))
+    assert notice_of(await env.post(env.owner, path, **form)) == "slot_assigned"
+    assert env.calls.calls == [("assign", 2, occupant.id)]
+    # 真正占满两个之后，或调低上限之后，都不能再分；已有的不动
+    await make_slot_user(env.context, 2, user=occupant)
+    await env.edit_slot(3, state=SlotState.FREE)
+    for limit in (2, 1):
+        await env.context.quota_admin.update_user_quota(env.owner, occupant.id, QuotaOverride(slot_limit=limit))
+        response = await env.post(env.owner, "/admin/slots/3/assign", **form)
+        assert notice_of(response) == "slot_target_invalid"
+    async with env.context.session_factory() as session:
+        assert len(await qq_slot_dao.list_by_user(session, occupant.id)) == 2
+
+
 async def test_assign_rejects_busy_slot(env, make_user, make_slot_user) -> None:
     await make_slot_user(env.context, 1)
     target = await make_user()
@@ -489,7 +513,7 @@ async def test_user_pages_show_slot_metadata(env, make_user, make_slot_user, mon
     occupant = await make_slot_user(env.context, 1, username="slot_holder")
     await set_proxy(env, occupant)
     await env.edit_slot(1, qq_last_online_at=now_millis())
-    monkeypatch.setattr(env.context.tenants, "is_online", lambda user_id: user_id == occupant.id)
+    monkeypatch.setattr(env.context.tenants, "is_slot_online", lambda slot_id: slot_id == 1)
     detail = await env.get(staff, f"/admin/users/{occupant.id}")
     listing = await env.get(staff, "/admin/users?q=slot_holder")
     for page in (detail, listing):
@@ -498,6 +522,34 @@ async def test_user_pages_show_slot_metadata(env, make_user, make_slot_user, mon
             assert text in page.text, text
         assert "proxy.example.com" not in page.text and occupant.password not in page.text
     assert "未开通" in (await env.get(staff, f"/admin/users/{staff.id}")).text
+    # 只有一个 QQ 时不出现「第几个」与「在线数/总数」
+    assert "第 1 个 QQ" not in detail.text and "1/1" not in detail.text + listing.text
+
+
+async def test_pages_show_every_slot_of_a_user(env, make_user, make_slot_user, monkeypatch) -> None:
+    staff = await make_user(role=Role.STAFF)
+    occupant = await make_slot_user(env.context, 1, username="slot_holder")
+    await make_slot_user(env.context, 2, user=occupant)
+    label = f"label-{secrets.token_hex(MARKER_BYTES)}"
+    now = now_millis()
+    async with env.context.session_factory() as session:
+        account = await user_qq_dao.ensure_account(session, occupant.id, int(QQ_NUMBER), now)
+        await user_qq_dao.set_label(session, occupant.id, account.seq, label, now)
+        await qq_slot_dao.bind_user_qq(session, 2, occupant.id, account.id, now)
+        await session.commit()
+    await env.edit_slot(1, state=SlotState.SUSPENDED)
+    monkeypatch.setattr(env.context.tenants, "is_slot_online", lambda slot_id: slot_id == 2)
+    detail = (await env.get(staff, f"/admin/users/{occupant.id}")).text
+    listing = (await env.get(staff, "/admin/users?q=slot_holder")).text
+    slots = (await env.get(env.owner, "/admin/slots")).text
+    for page in (detail, listing):
+        assert "1/2" in page and "已暂停" in page and "使用中" in page
+    assert "第 1 个 QQ" in detail and "第 2 个 QQ" in detail
+    # 在线状态按槽位取：只有 2 号在线，不会因为同一个人而两行都显示在线
+    assert re.findall(r"<td>(在线|离线)</td>", slots) == ["离线", "在线"]
+    assert "第 1 个 QQ，共 2 个" in slots and "第 2 个 QQ，共 2 个" in slots
+    for page in (detail, listing, slots):
+        assert QQ_NUMBER not in page and QQ_NUMBER[-4:] not in page and label not in page
 
 
 # ---------------------------------------------------------------- 账号动作的槽位钩子
@@ -595,11 +647,117 @@ async def test_policy_service_checks_permission_and_range(env, make_user) -> Non
     assert response.status_code == HTTP_FORBIDDEN
 
 
+# ---------------------------------------------------------------- 托管开关
+
+
+async def hosted_logs(env: Env) -> list[dict]:
+    logs = await env.audit(AuditAction.SYSTEM_SETTINGS_UPDATE)
+    return [log.detail for log in logs if log.detail.get("section") == "hosted_slots"]
+
+
+async def test_hosted_switch_is_saved_and_audited_once(env, make_user) -> None:
+    settings = env.context.system_settings
+    await settings.set_hosted_slots_enabled(False)
+    admin = await make_user(role=Role.ADMIN)
+    page = (await env.get(admin, "/admin/system")).text
+    assert re.search(r'name="hosted_slots_enabled"\s*>', page) and "不起作用" not in page
+    for _ in range(2):
+        assert notice_of(await env.post(admin, "/admin/system", hosted_slots_enabled="on")) == "saved"
+        assert await settings.is_hosted_slots_enabled()
+    assert re.search(r'name="hosted_slots_enabled" checked>', (await env.get(admin, "/admin/system")).text)
+    assert notice_of(await env.post(admin, "/admin/system")) == "saved"
+    assert not await settings.is_hosted_slots_enabled()
+    expected = [{"section": "hosted_slots", "is_hosted_slots_enabled": value} for value in (True, False)]
+    assert await hosted_logs(env) == expected
+
+
+async def test_hosted_switch_needs_system_settings(env, make_user) -> None:
+    service = env.context.slot_admin
+    before = await env.context.system_settings.is_hosted_slots_enabled()
+    for role in (Role.USER, Role.STAFF):
+        actor = await make_user(role=role)
+        assert (await env.post(actor, "/admin/system", hosted_slots_enabled="on")).status_code == HTTP_FORBIDDEN
+        with pytest.raises(AdminForbiddenError):
+            await service.update_hosted_slots(actor, is_enabled=not before)
+        with pytest.raises(AdminForbiddenError):
+            await service.is_hosted_slots_enabled(actor)
+    client, _ = await env.client_for(env.owner)
+    forged = {"csrf_token": "x", "hosted_slots_enabled": "on"}
+    assert (await client.post("/admin/system", data=forged)).status_code == HTTP_FORBIDDEN
+    assert await env.context.system_settings.is_hosted_slots_enabled() == before and await hosted_logs(env) == []
+
+
+async def test_invalid_policy_leaves_hosted_switch_alone(env) -> None:
+    await env.context.system_settings.set_hosted_slots_enabled(False)
+    form = {"hosted_slots_enabled": "on", "slot_idle_days": "abc", "slot_reclaim_days": "0"}
+    assert notice_of(await env.post(env.owner, "/admin/system", **form)) == "invalid"
+    assert not await env.context.system_settings.is_hosted_slots_enabled() and await hosted_logs(env) == []
+
+
+async def test_manual_assign_ignores_hosted_switch(env, make_user) -> None:
+    await env.context.system_settings.set_hosted_slots_enabled(False)
+    target = await make_user()
+    response = await env.post(env.owner, "/admin/slots/1/assign", username=target.username)
+    assert notice_of(response) == "slot_assigned" and env.calls.calls == [("assign", 1, target.id)]
+
+
+async def test_node_mode_marks_hosted_switch_as_ineffective(slot_env, owner_user) -> None:
+    context = await slot_env(1).open_context(operator_id=owner_user.id, settings_overrides={"node_mode": True})
+    transport = httpx.ASGITransport(app=create_app(context))
+    async with httpx.AsyncClient(transport=transport, base_url=TEST_BASE_URL) as client:
+        await login_as(client, owner_user)
+        page = (await client.get("/admin/system")).text
+    assert "这个开关不起作用" in page
+    # 节点上每个账号默认能接 3 个 QQ
+    assert 'max="3" value="" placeholder="3"' in page
+
+
 # ---------------------------------------------------------------- 与真实槽位流程联动
 
 
+@pytest.mark.parametrize("is_self", [False, True])
+async def test_deleting_an_account_reclaims_all_its_slots(slot_env, owner_user, make_slot_user, is_self) -> None:
+    context = await slot_env(SLOT_COUNT).open_context(operator_id=owner_user.id)
+    user = await make_slot_user(context, 1)
+    for slot_id in (2, 3):
+        await make_slot_user(context, slot_id, user=user)
+    if is_self:
+        form = DeleteRequest(user.password, "")
+        assert await context.account_data.delete_account(user, form) == DeleteResult.DELETED
+    else:
+        credential = Reauth(owner_user.password, pyotp.TOTP(owner_user.totp_seed).now())
+        await context.user_admin.delete_user(owner_user, user.id, credential)
+    await context.slots.wait_idle()
+    async with context.session_factory() as session:
+        assert await user_dao.get_user(session, user.id) is None
+        rows = [slot for slot in await qq_slot_dao.list_slots(session) if slot.id != LEGACY_SLOT_ID]
+    assert [(slot.state, slot.fault, slot.user_id) for slot in rows] == [(SlotState.FREE, None, None)] * SLOT_COUNT
+
+
+async def test_disabling_suspends_the_rest_when_one_slot_fails(
+    slot_env, owner_user, make_slot_user, monkeypatch
+) -> None:
+    context = await slot_env(SLOT_COUNT).open_context(operator_id=owner_user.id)
+    user = await make_slot_user(context, 1)
+    for slot_id in (2, 3):
+        await make_slot_user(context, slot_id, user=user)
+    suspend = context.slots.suspend
+
+    async def fail_second(slot_id: int, **kwargs) -> None:
+        if slot_id == 2:
+            raise SlotOperationError(slot_id, SlotStep.STOP_INSTANCE)
+        await suspend(slot_id, **kwargs)
+
+    monkeypatch.setattr(context.slots, "suspend", fail_second)
+    await context.user_admin.disable(owner_user, user.id)
+    async with context.session_factory() as session:
+        assert (await user_dao.get_user(session, user.id)).status == UserStatus.DISABLED
+        states = {slot.id: slot.state for slot in await qq_slot_dao.list_by_user(session, user.id)}
+    assert states == {1: SlotState.SUSPENDED, 2: SlotState.ASSIGNED, 3: SlotState.SUSPENDED}
+
+
 async def test_real_lifecycle_behind_admin_actions(slot_env, owner_user, make_slot_user) -> None:
-    slots = slot_env(SLOT_COUNT + 1)
+    slots = slot_env(SLOT_COUNT)
     context = await slots.open_context(operator_id=owner_user.id)
     reclaimed, deleted, disabled = [await make_slot_user(context, slot_id) for slot_id in (1, 2, 3)]
     credentials = [Reauth(owner_user.password, code) for code in _distinct_codes(owner_user)]

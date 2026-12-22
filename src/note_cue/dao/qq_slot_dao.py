@@ -113,16 +113,6 @@ async def get_slot(session: AsyncSession, slot_id: int) -> QqSlot | None:
 
 
 @wrap_dao_errors
-async def get_by_user(session: AsyncSession, user_id: int) -> QqSlot | None:
-    """用户占用的位置最小的一个槽位（任何状态）；没有返回 None。
-
-    只够「一个账号一个槽位」用，是迁到 ``list_by_user`` / ``get_by_ordinal`` 之前的过渡，没有调用方之后删除。
-    """
-    slots = await list_by_user(session, user_id)
-    return slots[0] if slots else None
-
-
-@wrap_dao_errors
 async def list_by_user(session: AsyncSession, user_id: int) -> list[QqSlot]:
     """用户占用的全部槽位（任何状态），按位置升序。"""
     statement = (
@@ -466,6 +456,18 @@ async def set_proxy_sync_pending(session: AsyncSession, slot_id: int, is_pending
 
 
 @wrap_dao_errors
+async def mark_user_proxy_pending(session: AsyncSession, user_id: int, states: Collection[SlotState], now: int) -> None:
+    """把用户处于这些状态的槽位全部标为「代理待同步」。"""
+    await _update(
+        session,
+        QqSlot.user_id == user_id,
+        QqSlot.state.in_(sorted(states)),
+        is_proxy_sync_pending=True,
+        gmt_modified=now,
+    )
+
+
+@wrap_dao_errors
 async def set_token_sync_pending(session: AsyncSession, slot_id: int, is_pending: bool, now: int) -> None:
     """标记或清除「Auth Token 待下发」。"""
     await _update(session, QqSlot.id == slot_id, is_token_sync_pending=is_pending, gmt_modified=now)
@@ -632,15 +634,6 @@ async def next_requests(session: AsyncSession, limit: int) -> list[int]:
 
 
 # ---------------------------------------------------------------- 管理端
-
-
-@wrap_dao_errors
-async def slot_meta_by_users(session: AsyncSession, user_ids: Collection[int]) -> dict[int, SlotMetaRow]:
-    """这些用户各自位置最小的槽位的元数据；没有槽位的用户不在结果里。
-
-    只够「一个账号一个槽位」用，是迁到 ``list_slot_meta`` 之前的过渡，没有调用方之后删除。
-    """
-    return {user_id: rows[0] for user_id, rows in (await list_slot_meta(session, user_ids)).items()}
 
 
 @wrap_dao_errors

@@ -496,7 +496,7 @@ async def test_private_message_uses_the_first_online_qq(slot_env, make_slot_user
 
 
 async def test_views_list_every_slot(slot_env, make_slot_user, make_user) -> None:
-    context = await slot_env(2).open_context()
+    context = await slot_env(2).open_context(is_hosted_open=False)
     user, newcomer = await make_slot_user(context, 2), await make_user()
     await make_slot_user(context, 1, user=user)
     views = await context.slots.views_for_user(user.id)

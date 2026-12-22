@@ -7,6 +7,7 @@
 {% extends "base.html" %}
 {% from "_macros.html" import reschedule_pill, urgency_mark, pager, empty_state with context %}
 {% from "lists/_bulk.html" import bulk_notice, bulk_bar, bulk_check with context %}
+{% from "_qq_board.html" import qq_filter, qq_fields, qq_sources with context %}
 {% block title %}{{ scope | scope_label }} · note-cue{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/detail.css"><link rel="stylesheet" href="/static/css/triage.css"><link rel="stylesheet" href="/static/css/bulk.css">{% endblock %}
 {# bulk.js 先于 triage.js 执行：有勾选时它先处理 ⏎ / E 并 preventDefault，triage.js 见到 defaultPrevented 就不再处理 #}
@@ -21,6 +22,7 @@
         <h1 class="triage-title" id="triage-title">{{ scope | scope_label }}</h1>
         <span class="triage-total numeric" title="共 {{ listing.total }} 条">{{ listing.total }}</span>
       </div>
+      {{ qq_filter() }}
       {% if urgencies is defined %}
       <div class="triage-toolbar">
         <nav class="triage-filters" aria-label="按紧急度筛选">
@@ -30,6 +32,7 @@
           {% endfor %}
         </nav>
         <form class="triage-sort" method="get" action="/inbox">
+          {{ qq_fields() }}
           {% if urgency %}<input type="hidden" name="urgency" value="{{ urgency }}">{% endif %}
           <label class="visually-hidden" for="triage-inbox-sort">排序</label>
           <select class="pk-select" id="triage-inbox-sort" name="sort" data-autosubmit>
@@ -48,6 +51,7 @@
           {% endfor %}
         </nav>
         <form class="triage-sort" method="get" action="/items">
+          {{ qq_fields() }}
           {% if status %}<input type="hidden" name="status" value="{{ status }}">{% endif %}
           <label class="visually-hidden" for="triage-sort">排序</label>
           <select class="pk-select" id="triage-sort" name="sort" data-autosubmit>
@@ -82,6 +86,7 @@
               </span>
               <span class="triage-row-line">
                 <span class="triage-row-meta">{{ item.category | label }} · {{ item.location or view.group_label }}</span>
+                {{ qq_sources(view.qq_seqs) }}
                 {{ reschedule_pill(item) }}
                 {% if view.is_confirmed_expired %}<span class="pk-badge" data-variant="outline">已确认相关</span>{% endif %}
               </span>

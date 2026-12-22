@@ -1,4 +1,4 @@
-{# 管理后台 · 用户列表。变量：listing (AdminPage[UserListRow])、slots（用户 id → UserSlotStatus）、status_counts、statuses、roles、filter_status、
+{# 管理后台 · 用户列表。变量：listing (AdminPage[UserListRow])、slots（用户 id → UserSlotsStatus）、status_counts、statuses、roles、filter_status、
    filter_role、admin_keyword、notice、section、sections。只出元数据，邮箱已脱敏。 #}
 {% extends "base.html" %}
 {% from "_macros.html" import pager, empty_state with context %}
@@ -41,6 +41,7 @@
     <thead><tr><th>用户名</th><th>角色</th><th>状态</th><th class="admin-col-optional">昵称</th><th>邮箱</th><th class="admin-col-optional">二步验证</th><th class="admin-col-optional">注册时间</th><th>最近登录</th><th>QQ 槽位</th><th>QQ 在线</th><th class="admin-col-optional">QQ 最近在线</th></tr></thead>
     <tbody>
     {% for row in listing.rows %}
+      {% set owned = slots[row.id] %}
       <tr>
         <td><a class="link mono" href="/admin/users/{{ row.id }}">{{ row.username }}</a></td>
         <td>{{ admin.role_badge(row.role) }}</td>
@@ -50,9 +51,10 @@
         <td class="admin-col-optional">{{ '已开启' if row.is_totp_enabled else '—' }}</td>
         <td class="numeric admin-col-optional">{{ row.gmt_create | display_time }}</td>
         <td class="numeric">{{ row.last_login_at | display_time }}</td>
-        <td>{{ admin.user_slot_badge(slots[row.id]) }}</td>
-        <td>{{ '在线' if slots[row.id].is_qq_online else ('离线' if slots[row.id].has_slot else '—') }}</td>
-        <td class="numeric admin-col-optional">{{ slots[row.id].qq_last_online_at | display_time }}</td>
+        <td>{% for slot in owned.slots %}{{ admin.user_slot_badge(slot) }} {% else %}未开通{% endfor %}</td>
+        {# 接了几个 QQ 的显示「在线数/总数」 #}
+        <td class="numeric">{% if owned.slots | length > 1 %}{{ owned.online_count }}/{{ owned.slots | length }}{% else %}{{ '在线' if owned.online_count else ('离线' if owned.slots else '—') }}{% endif %}</td>
+        <td class="numeric admin-col-optional">{{ owned.qq_last_online_at | display_time }}</td>
       </tr>
     {% else %}
       <tr><td colspan="11">{{ empty_state('没有符合条件的账号') }}</td></tr>

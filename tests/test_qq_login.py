@@ -1,4 +1,4 @@
-"""QQ 接入：LLBot 管理口令（来源、被拒不重试、锁定）、Auth Token 透传与更换、扫码与换号，以及看板页面。"""
+"""QQ 接入：LLBot 管理口令（来源、被拒不重试、锁定）、Auth Token 保存与更换、扫码与换号，以及看板页面。"""
 
 import hashlib
 import json
@@ -680,13 +680,18 @@ async def test_auth_token_replace_while_online_needs_confirmation(qq_web) -> Non
     assert fake.online_uin == UIN
 
 
-async def test_auth_token_replace_rejected_by_llbot(qq_web) -> None:
+async def test_auth_token_rejected_by_llbot_is_kept_for_retry(qq_web) -> None:
     client, fake = qq_web.client, qq_web.fake
     fake.auth_token, fake.validation = AUTH_TOKEN, "valid"
     fake.rejects_auth_token = True
     token = await _csrf(client, "/qq")
     response = await client.post("/qq/token", data={"csrf_token": token, "auth_token": NEW_AUTH_TOKEN})
-    assert response.headers["location"] == "/qq?notice=llbot_failed" and fake.auth_token == AUTH_TOKEN
+    # note-cue 已经存下，只是这个 LLBot 还没换上：页面写明会自动重试
+    assert response.headers["location"] == "/qq?account_notice=token_pending" and fake.auth_token == AUTH_TOKEN
+    page = (await client.get("/qq?account_notice=token_pending&step=token")).text
+    assert "note-cue 会自动重试" in page and NEW_AUTH_TOKEN not in page
+    fake.rejects_auth_token = False
+    assert await qq_web.context.qq_tokens.retry_pending() == 1 and fake.auth_token == NEW_AUTH_TOKEN
 
 
 async def test_auth_token_card_shows_invalid_state_and_escapes_message(qq_web) -> None:
@@ -711,6 +716,40 @@ async def test_auth_token_card_shows_invalid_state_and_escapes_message(qq_web) -
     assert "x" * 300 not in page and page.count('action="/qq/token"') == 1
 
 
+async def test_login_error_is_shown_masked_on_the_login_step(qq_web) -> None:
+    """Token 有效而登录被拒（例如绑定的 QQ 数已满）：原因显示在「登录」这一步，里面的 QQ 号打码。"""
+    client, fake = qq_web.client, qq_web.fake
+    fake.auth_token = AUTH_TOKEN
+    original = fake._route
+
+    def with_error(request: httpx.Request, path: str) -> httpx.Response:
+        if path == "/auth-token/status":
+            data = {
+                "online": False,
+                "hasToken": True,
+                "validation": "valid",
+                "loginError": f"{UIN} 可用 QQ 数量已达上限",
+            }
+            return httpx.Response(200, json={"success": True, "data": data})
+        return original(request, path)
+
+    fake._route = with_error
+    page = (await client.get("/qq")).text
+    assert 'data-current-step="login"' in page and "可用 QQ 数量已达上限" in page and UIN not in page
+
+
+async def test_clear_saved_auth_token(qq_web) -> None:
+    client, fake = qq_web.client, qq_web.fake
+    token = await _csrf(client, "/qq")
+    await client.post("/qq/token", data={"csrf_token": token, "auth_token": AUTH_TOKEN})
+    page = (await client.get("/qq?step=token")).text
+    assert 'action="/qq/token/clear"' in page and "已保存" in page and AUTH_TOKEN not in page
+    response = await client.post("/qq/token/clear", data={"csrf_token": token})
+    assert response.headers["location"] == "/qq?account_notice=token_cleared" and fake.auth_token == AUTH_TOKEN
+    page = (await client.get("/qq?step=token")).text
+    assert 'action="/qq/token/clear"' not in page and "note-cue 没有保存过它" in page
+
+
 async def test_token_card_hidden_when_llbot_unreachable(qq_web) -> None:
     _replace_transport(qq_web, _down)
     page = (await qq_web.client.get("/qq")).text
@@ -723,6 +762,7 @@ async def test_token_card_hidden_when_llbot_unreachable(qq_web) -> None:
     [
         ("/qq/token", {"auth_token": "has space"}, "invalid"),
         ("/qq/token", {"auth_token": ""}, "invalid"),
+        ("/qq/token", {"auth_token": "含中文"}, "invalid"),
         ("/qq/password", {"password": "has space"}, "invalid"),
         ("/qq/password", {"password": ""}, "invalid"),
         ("/qq/quick-login", {"index": "5"}, "invalid"),
@@ -744,7 +784,16 @@ async def test_qq_password_length_limit(qq_web) -> None:
 
 async def test_qq_requires_login_and_csrf(qq_web) -> None:
     client = qq_web.client
-    paths = ("/qq/token", "/qq/password", "/qq/password/clear", "/qq/qrcode/refresh", "/qq/quick-login", "/qq/logout")
+    paths = (
+        "/qq/token",
+        "/qq/token/clear",
+        "/qq/label",
+        "/qq/password",
+        "/qq/password/clear",
+        "/qq/qrcode/refresh",
+        "/qq/quick-login",
+        "/qq/logout",
+    )
     for path in paths:
         assert (await client.post(path, data={"csrf_token": "x"})).status_code in (403, 422), path
     client.cookies.clear()

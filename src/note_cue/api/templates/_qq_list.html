@@ -1,0 +1,113 @@
+{# 「QQ 接入」页的列表：能接几个 QQ 的账号先看到各个位置，点进去才是单个 QQ 的向导。
+   Auth Token 与备注名属于账号，放在这一页。rows 是 QqSlotRow，全部操作都是普通表单与链接，没有 JS 也能用。 #}
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% from "_macros.html" import csrf_field with context %}
+{% block title %}QQ 接入 · note-cue{% endblock %}
+{% block styles %}<link rel="stylesheet" href="/static/css/settings.css"><link rel="stylesheet" href="/static/css/qq-device.css"><link rel="stylesheet" href="/static/css/qq-wizard.css">{% endblock %}
+{% block scripts %}<script src="/static/js/qq-slot.js" defer></script>{% endblock %}
+{% set ROW_STATUSES = {
+  'online': ('success', '在线', '正在接收群消息。'),
+  'logged_in': ('secondary', '已登录', '等待 note-cue 连上 LLBot 接收消息。'),
+  'duplicate': ('warning', '重复登录', ''),
+  'need_login': ('warning', '待登录', 'Auth Token 有效，还没有登录 QQ。'),
+  'need_token': ('warning', '待填 Token', '先在下面填写 Auth Token。'),
+  'checking_token': ('secondary', '校验中', 'LLBot 正在校验 Auth Token。'),
+  'unreachable': ('destructive', '连不上', '暂时连不上它的 LLBot，可能正在启动。'),
+  'egress_fault': ('destructive', '网络异常', '网络出口没有响应，这期间收不到群消息。一直这样请联系管理员。'),
+  'preparing': ('secondary', '准备中', '通常不到一分钟，好了本页会自动刷新。'),
+  'starting': ('secondary', '启动中', '好了本页会自动刷新。'),
+  'suspended': ('warning', '已暂停', '因长期未使用已暂停，数据保留，点进去可以恢复。'),
+  'reclaiming': ('secondary', '回收中', '正在清理，完成后这个位置会空出来。'),
+  'maintenance': ('destructive', '维护中', '请联系管理员。'),
+} %}
+{% block content %}
+<header class="page-header">
+  <div class="page-heading">
+    <h1 class="settings-title">QQ 接入</h1>
+    <p class="page-subtitle">note-cue 借助 LuckyLilliaBot（下面简称 LLBot）登录你的 QQ，只读接收所在群的消息并整理成事务。你最多可以接入 {{ slots_view.limit }} 个 QQ，每个用自己单独的一个 LLBot，互不影响。</p>
+  </div>
+</header>
+{% include "_qq_notice.html" %}
+{% include "_qq_slot_notice.html" %}
+<div class="qq-layout qq-wizard" data-slot-panel="list" data-slot-status-url="/qq/slot/status" data-slot-page-url="/qq" data-slot-snapshot='{{ snapshot | tojson }}'{% if is_polling %} data-slot-poll-seconds="{{ poll_seconds }}"{% endif %}>
+  <ul class="qq-slots">
+    {% for row in rows %}
+    {% if row.status.value == 'vacant' %}
+    <li class="pk-card qq-slot-row" data-row-status="vacant" data-ordinal="{{ row.ordinal }}">
+      <span class="qq-step-marker" aria-hidden="true">{{ row.ordinal }}</span>
+      <div class="qq-slot-row-text">
+        <h2 class="qq-step-title"><span class="qq-visually-hidden">第 {{ row.ordinal }} 个位置：</span>空位</h2>
+        {% if slots_view.queue_position is not none and row.ordinal == first_vacant %}
+        <p class="qq-step-summary">排在第 {{ slots_view.queue_position }} 位，共 {{ slots_view.queue_length }} 人。{% if not is_request_open %}这个站点暂不提供 QQ 托管，现在不会分配，排队位置保留。{% else %}{% if node_slot_limit %}这台服务器总共最多接 {{ node_slot_limit }} 个 QQ。{% endif %}轮到你时会自动开通。{% endif %}</p>
+        {% elif not is_request_open %}
+        <p class="qq-step-summary">这个站点暂不提供 QQ 托管，已经接入的不受影响。</p>
+        {% elif row.ordinal == first_vacant %}
+        <p class="qq-step-summary">{{ '再接入一个 QQ，它的通知会和现有的合在一起，也可以分开看。' if slots_view.slots else '接入你的第一个 QQ。' }}没有空闲槽位时会自动排队。</p>
+        {% else %}
+        <p class="qq-step-summary">一次接入一个，前面的开通后再接入这个。</p>
+        {% endif %}
+      </div>
+      {% if row.ordinal == first_vacant %}
+      <div class="qq-step-action">
+        {% if slots_view.queue_position is not none %}
+        <form method="post" action="/qq/slot/cancel">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline" data-size="sm">取消排队</button></form>
+        {% elif slots_view.can_request %}
+        <form method="post" action="/qq/slot/request">{{ csrf_field() }}<button type="submit" class="pk-btn" data-size="sm">接入一个 QQ</button></form>
+        {% endif %}
+      </div>
+      {% if slots_view.can_request %}
+      <details class="qq-slot-row-more"{% if not slots_view.slots %} open{% endif %}>
+        <summary>接入前请先了解</summary>
+        {% include "_qq_risks.html" %}
+      </details>
+      {% endif %}
+      {% endif %}
+    </li>
+    {% else %}
+    {% set status = ROW_STATUSES[row.status.value] %}
+    <li class="pk-card qq-slot-row" data-row-status="{{ row.status.value }}" data-ordinal="{{ row.ordinal }}">
+      <span class="qq-step-marker" aria-hidden="true">{{ row.ordinal }}</span>
+      <div class="qq-slot-row-text">
+        <h2 class="qq-step-title"><span class="qq-visually-hidden">第 {{ row.ordinal }} 个位置：</span>{{ row.account.name if row.account else '还没有登录 QQ' }}</h2>
+        <p class="qq-step-summary">{% if row.account and row.account.masked_id %}<span class="mono">{{ row.account.masked_id }}</span> · {% endif %}{% if row.duplicate_ordinal is not none %}登录的 QQ 已在第 {{ row.duplicate_ordinal }} 个位置登录，这里不接收消息。请退出其中一个。{% else %}{{ status[2] }}{% endif %}</p>
+        {% if row.message %}<p class="qq-device-hint">LLBot 的提示：{{ row.message }}</p>{% endif %}
+      </div>
+      <div class="qq-step-action">
+        <span class="pk-badge" data-variant="{{ status[0] }}">{{ status[1] }}</span>
+        {% if row.slot.is_token_sync_pending %}<span class="pk-badge" data-variant="warning">Token 待下发</span>{% endif %}
+        <a class="pk-btn" data-variant="outline" data-size="sm" href="/qq?slot={{ row.ordinal }}">{{ '去登录' if row.status.value == 'need_login' else '查看' }}<span class="qq-visually-hidden">第 {{ row.ordinal }} 个 QQ</span></a>
+      </div>
+      {% if row.ordinal >= min_releasable_ordinal and row.status.value != 'reclaiming' and not row.slot.is_legacy %}
+      <details class="qq-slot-row-more">
+        <summary>释放这个位置</summary>
+        <form method="post" action="/qq/slot/release?slot={{ row.ordinal }}" class="form-grid">
+          {{ csrf_field() }}
+          <p class="settings-prose">释放会退出这个 QQ，并清掉服务器上它的登录会话；其他 QQ 不受影响，已经整理好的事务保留。只想换号的话，点进去退出登录就行。</p>
+          <label class="setting-check"><input class="pk-checkbox" type="checkbox" name="confirm" required> 我确认释放第 {{ row.ordinal }} 个位置</label>
+          <div class="form-actions"><button type="submit" class="pk-btn" data-variant="destructive" data-size="sm">释放</button></div>
+        </form>
+      </details>
+      {% endif %}
+    </li>
+    {% endif %}
+    {% endfor %}
+  </ul>
+  {% if first_vacant is none %}
+  <p class="muted">已达到上限：{% if slots_view.slots | length > slots_view.limit %}你现在最多可以接入 {{ slots_view.limit }} 个 QQ，已经接入的不会被收回，但不能再接入新的。{% else %}你最多可以接入 {{ slots_view.limit }} 个 QQ。{% endif %}想换号，请在对应的 QQ 里退出登录后重新登录。</p>
+  {% endif %}
+  {% if slots_view.slots or token_source != 'unset' %}
+  <section class="pk-card qq-slot-card" id="auth-token" aria-labelledby="qq-token-title">
+    <h2 class="qq-step-title" id="qq-token-title">Auth Token</h2>
+    <p class="settings-prose">LLBot 登录 QQ 时要用它访问签名服务，请到 <a class="link" href="https://auth.luckylillia.com" target="_blank" rel="noopener noreferrer">auth.luckylillia.com</a>（新标签页）自己申请。全部 QQ 共用一个：再接入 QQ 时自动填好，更换会影响你的全部 QQ。</p>
+    {% if slots_view.slots %}
+    {% with is_replacing = token_source != 'unset' or is_any_online, needs_confirm = is_any_online %}{% include "_qq_token_form.html" %}{% endwith %}
+    {% else %}
+    <p class="settings-prose">已保存一份，接入 QQ 时自动使用。</p>
+    <form method="post" action="/qq/token/clear" class="form-actions">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline" data-size="sm">删除保存的 Token</button></form>
+    {% endif %}
+  </section>
+  {% endif %}
+  {% if accounts %}{% include "_qq_accounts.html" %}{% endif %}
+</div>
+{% endblock %}

@@ -1,4 +1,4 @@
-"""两个用户各接一个 OneBot 子进程的端到端：数据互不混淆（R-1）、一方出故障不影响另一方（R-2）。"""
+"""端到端，各接 OneBot 子进程：两个用户的数据互不混淆（R-1）、一方出故障不影响另一方（R-2）；一个用户的两个 QQ 同群。"""
 
 import asyncio
 import contextlib
@@ -12,11 +12,13 @@ from sqlalchemy import select
 from note_cue import scheduler as scheduler_module
 from note_cue.consts.llbot_consts import LlbotInstancePhase
 from note_cue.consts.notify_consts import NotifyChannel, NotifyKind
+from note_cue.dao import raw_message_dao, user_qq_dao
 from note_cue.manager.llm_client import LlmCompletion
 from note_cue.model.orm import NoticeItem, NotificationLog, RawMessage
 from note_cue.scheduler import build_scheduler, for_each_active_user
 from note_cue.service.ingest_service import IngestService
 from note_cue.service.tenant_runtime import DefaultRuntimeFactory, TenantRuntime
+from tests.conftest import CLASS_GROUP, NOTICE_GROUP
 from tests.fakes import DEFAULT_JUDGEMENT, RuleCompleter, TestUser
 from tests.fakes_llbot import runtime_of
 from tests.onebot_process import MockProcess, mock_process
@@ -240,3 +242,41 @@ async def test_one_failed_start_does_not_block_start_all(slot_env, make_slot_use
     assert runtime_of(context, a.id) is None and runtime_of(context, b.id) is not None
     assert f"tenant runtime failed to start, user_id={a.id}" in caplog.text
     assert env.llbot[2].instances["default"].phase == LlbotInstancePhase.RUNNING
+
+
+async def test_two_qqs_of_one_user_share_a_group(slot_env, make_slot_user, allow_loopback_port, groups_config) -> None:
+    """同一个用户的两个 QQ 都在班级群，只有 QQ 2 在通知群：QQ 1 中途掉线期间由 QQ 2 收到，各条来源仍正确。"""
+    shared = ("--mention-id", str(SELF_ID_B), "--group", str(CLASS_GROUP))
+    args_1 = ("--self-id", str(SELF_ID_A), *shared)
+    args_2 = ("--self-id", str(SELF_ID_B), *shared, "--group", str(NOTICE_GROUP))
+    async with (
+        mock_process(allow_loopback_port, *args_1, interval=SLOW_INTERVAL_SECONDS) as mock_1,
+        mock_process(allow_loopback_port, *args_2, interval=SLOW_INTERVAL_SECONDS) as mock_2,
+    ):
+        context = await slot_env(2, onebot_ws_urls={1: mock_1.url, 2: mock_2.url}).open_context()
+        user = await make_slot_user(context, 1, onebot_token=mock_1.token)
+        await make_slot_user(context, 2, user=user, onebot_token=mock_2.token)
+        await seed_groups(context.session_factory, user.id, groups_config)
+        tenants = context.tenants
+        assert await tenants.start_all() == 2
+        await wait_until(lambda: tenants.presence(user.id).online == 2)
+        await mock_1.kill()
+        await wait_until(lambda: tenants.presence(user.id).online == 1)
+
+        async def stored() -> list[RawMessage]:
+            async with context.session_factory() as session:
+                return list(await session.scalars(select(RawMessage).where(RawMessage.user_id == user.id)))
+
+        async with asyncio.timeout(WAIT_SECONDS):
+            while len(await stored()) < STORED_MESSAGES:
+                await asyncio.sleep(POLL_SECONDS)
+        rows = await stored()
+        async with context.session_factory() as session:
+            sources = await raw_message_dao.map_sources(session, user.id, [row.id for row in rows])
+            seqs = {account.self_id: account.seq for account in await user_qq_dao.list_accounts(session, user.id)}
+    both, only_second = tuple(sorted(seqs.values())), (seqs[SELF_ID_B],)
+    assert len(rows) == STORED_MESSAGES
+    assert {row.group_id for row in rows} == {CLASS_GROUP, NOTICE_GROUP}
+    for row in rows:
+        assert sources[row.id] == (both if row.group_id == CLASS_GROUP else only_second)
+    assert any(row.is_at_me for row in rows)

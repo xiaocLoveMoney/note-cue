@@ -2,6 +2,7 @@
    names（前若干个群的显示名）、back_url（取消时回到的筛选视图）。
    确认按钮提交的是筛选条件而不是群号，服务端执行时按条件重新算出集合。 #}
 {% extends "base.html" %}
+{% from "_qq_board.html" import qq_fields with context %}
 {% block title %}确认批量设置 · note-cue{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/groups.css">{% endblock %}
 {% block content %}
@@ -9,7 +10,7 @@
   <h1 class="groups-title" id="bulk-confirm-title">确认批量设置分级</h1>
   <p class="bulk-confirm-lead">将把<strong>{% if group_filter.is_filtering %}当前筛选出的{% endif %}全部 <span class="numeric">{{ total }}</span> 个群</strong>设为「<strong>{{ target_tier | label }}</strong>」。</p>
   {% if group_filter.is_filtering %}
-  <p class="muted">筛选条件：{% if group_filter.query %}名称或备注包含「{{ group_filter.query }}」{% endif %}{% if group_filter.query and group_filter.tier %}，{% endif %}{% if group_filter.tier %}当前分级为「{{ group_filter.tier | label }}」{% endif %}</p>
+  <p class="muted">筛选条件：{% if group_filter.query %}名称或备注包含「{{ group_filter.query }}」{% endif %}{% if group_filter.query and group_filter.tier %}，{% endif %}{% if group_filter.tier %}当前分级为「{{ group_filter.tier | label }}」{% endif %}{% if group_filter.qq_seqs %}{% if group_filter.has_group_condition %}，{% endif %}{{ qq_board.label }} 所在的群{% endif %}</p>
   {% endif %}
   <ul class="bulk-confirm-names" aria-label="将受影响的群（前 {{ names | length }} 个）">
     {% for name in names %}<li>{{ name }}</li>{% endfor %}
@@ -21,6 +22,7 @@
     {% if group_filter.query %}<input type="hidden" name="q" value="{{ group_filter.query }}">{% endif %}
     {% if group_filter.tier %}<input type="hidden" name="filter_tier" value="{{ group_filter.tier }}">{% endif %}
     <input type="hidden" name="sort" value="{{ group_filter.sort }}">
+    {{ qq_fields() }}
     <input type="hidden" name="target_tier" value="{{ target_tier }}">
     <button type="submit" class="pk-btn">确认设置 {{ total }} 个群</button>
     <a class="pk-btn" data-variant="outline" href="{{ back_url }}">取消</a>

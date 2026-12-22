@@ -6,6 +6,7 @@
 {% from "_macros.html" import csrf_field, category_pill, time_chip, reschedule_pill, return_fields with context %}
 {% from "_icons.html" import icon, badge %}
 {% from "lists/_bulk.html" import bulk_check with context %}
+{% from "_qq_board.html" import qq_sources with context %}
 
 {# 文字按钮式的反馈表单（行尾悬停出现的「确认」「忽略」）。 #}
 {% macro row_action(item, verdict, return_to, text) -%}
@@ -37,11 +38,12 @@
   </div>
   {% endif %}
   <div class="row-main">
-    <a class="row-title" href="/items/{{ item.id }}?from={{ origin or return_to }}">{{ item.title }}</a>
+    <a class="row-title" href="{{ qq_board.url('/items/' ~ item.id ~ '?from=' ~ (origin or return_to)) }}">{{ item.title }}</a>
     <p class="row-meta numeric">
       <span>{{ view.time_text }}</span>
       {% if item.location %}<span>{{ item.location }}</span>{% endif %}
       <span>{{ view.group_label }}</span>
+      {{ qq_sources(view.qq_seqs) }}
     </p>
   </div>
   <div class="row-side">

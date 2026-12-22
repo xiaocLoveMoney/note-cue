@@ -1,19 +1,21 @@
 """账号数据：导出自己的数据、自助注销账号。
 
-导出只含自己的事务、反馈、群分级、画像与账号资料，不含任何密钥、口令哈希、令牌摘要、TOTP 密钥。
+导出只含自己的事务、反馈、群分级、画像、QQ 档案（号码脱敏）与账号资料，不含任何密钥、口令哈希、令牌摘要、TOTP 密钥、
+LLBot Auth Token。
 注销靠外键 ON DELETE CASCADE（``user_dao.delete_user``）删掉全部业务数据；owner 不可注销。
 """
 
+from itertools import batched
 from typing import Any
 
 from starlette.requests import Request
 
 from note_cue.clock import now_millis
 from note_cue.consts.auth_consts import AccountReleaseReason, AuditAction
-from note_cue.dao import feedback_dao, group_dao, item_dao, user_dao
+from note_cue.dao import feedback_dao, group_dao, item_dao, user_dao, user_qq_dao
 from note_cue.dao.database import SessionFactory
 from note_cue.manager.password_hasher import PasswordHasher
-from note_cue.model.orm import Feedback, GroupInfo, NoticeItem
+from note_cue.model.orm import Feedback, GroupInfo, NoticeItem, UserQq
 from note_cue.service.account_ports import (
     AccountLifecycleHooks,
     account_section,
@@ -24,10 +26,13 @@ from note_cue.service.account_ports import DeleteRequest as DeleteRequest
 from note_cue.service.account_ports import DeleteResult as DeleteResult
 from note_cue.service.audit_service import AuditActor, AuditService
 from note_cue.service.profile_service import ProfileService
+from note_cue.service.sanitizer import mask_id
 from note_cue.service.totp_service import TotpService
 
-EXPORT_FORMAT_VERSION = 1
-"""导出 JSON 的格式版本，结构变了就加一。"""
+EXPORT_FORMAT_VERSION = 2
+"""导出 JSON 的格式版本，结构变了就加一。版本 2 加了 ``qqs``，以及事务与群的 ``qq_seqs``。"""
+EXPORT_SOURCE_BATCH_SIZE = 1000
+"""每次查多少条事务的来源 QQ：编号逐个作为绑定参数传入，数据库对参数个数有上限。"""
 MAX_EXPORT_ITEMS = 50_000
 """一次导出的事务条数上限（防无界查询；个人使用远到不了）。"""
 MAX_EXPORT_FEEDBACK = 50_000
@@ -63,6 +68,15 @@ def _pick(row: Any, fields: tuple[str, ...]) -> dict[str, Any]:
     return {name: getattr(row, name) for name in fields}
 
 
+def _qq_section(account: UserQq) -> dict[str, Any]:
+    """QQ 档案：只给账号内编号、备注名与脱敏号码；还不知道号码时 ``masked_id`` 为 None。"""
+    return {
+        "seq": account.seq,
+        "label": account.label,
+        "masked_id": None if account.self_id is None else mask_id(account.self_id),
+    }
+
+
 class AccountDataService:
     """事务前台的账号数据服务（单例），实现 ``AccountDataPort``。"""
 
@@ -83,7 +97,7 @@ class AccountDataService:
             audit: 审计服务。
             profiles: 画像服务（导出画像）。
             totp: TOTP 服务（开了 TOTP 的账号注销时要验证码）。
-            account_hooks: 注销时释放自己的 QQ 槽位；为空时跳过。
+            account_hooks: 注销时释放自己的全部 QQ 槽位；为空时跳过。
         """
         self._session_factory = session_factory
         self._hasher = hasher
@@ -100,7 +114,9 @@ class AccountDataService:
             request: 用来取来源 IP 写审计。
 
         Returns:
-            ``{format_version, exported_at, account, profile, groups, items, feedback}``。
+            ``{format_version, exported_at, account, profile, qqs, groups, items, feedback}``。``qqs`` 是用过的 QQ
+            （含已停用的）；事务的 ``qq_seqs`` 是收到它的 QQ，群的 ``qq_seqs`` 是现在在群里的 QQ，都是账号内编号，
+            可为空。
 
         Raises:
             DAOError: 读写库失败。
@@ -111,6 +127,11 @@ class AccountDataService:
             items: list[NoticeItem] = await item_dao.list_all_for_export(session, user_id, MAX_EXPORT_ITEMS)
             feedback: list[Feedback] = await feedback_dao.list_for_export(session, user_id, MAX_EXPORT_FEEDBACK)
             groups: list[GroupInfo] = await group_dao.list_groups(session, user_id)
+            accounts = await user_qq_dao.list_accounts(session, user_id)
+            group_seqs = await user_qq_dao.map_group_seqs(session, user_id)
+            item_seqs: dict[int, tuple[int, ...]] = {}
+            for item_ids in batched((item.id for item in items), EXPORT_SOURCE_BATCH_SIZE):
+                item_seqs |= await item_dao.map_item_qq_seqs(session, user_id, item_ids)
             await self._audit.record_in(session, AuditAction.ACCOUNT_EXPORT, actor=actor, request=request)
             await session.commit()
         profile = await self._profiles.get_profile(user_id)
@@ -119,15 +140,21 @@ class AccountDataService:
             "exported_at": now_millis(),
             "account": account_section(user) if user is not None else {},
             "profile": profile.model_dump(mode="json"),
-            "groups": [_pick(group, EXPORT_GROUP_FIELDS) for group in groups],
-            "items": [_pick(item, EXPORT_ITEM_FIELDS) for item in items],
+            "qqs": [_qq_section(account) for account in accounts],
+            "groups": [
+                {**_pick(group, EXPORT_GROUP_FIELDS), "qq_seqs": list(group_seqs.get(group.group_id, ()))}
+                for group in groups
+            ],
+            "items": [
+                {**_pick(item, EXPORT_ITEM_FIELDS), "qq_seqs": list(item_seqs.get(item.id, ()))} for item in items
+            ],
             "feedback": [_pick(entry, EXPORT_FEEDBACK_FIELDS) for entry in feedback],
         }
 
     async def delete_account(
         self, actor: AuditActor, form: DeleteRequest, request: Request | None = None
     ) -> DeleteResult:
-        """自助注销：校验当前口令（开了 TOTP 的再校验验证码）后释放 QQ 槽位，再删除账号与全部数据。
+        """自助注销：校验当前口令（开了 TOTP 的再校验验证码）后释放全部 QQ 槽位，再删除账号与全部数据。
 
         审计 ``account.delete`` 与删除在同一事务里；记录里的操作者 id 随账号删除被置空，名字快照保留。
 

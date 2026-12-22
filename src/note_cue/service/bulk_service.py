@@ -18,7 +18,7 @@ from note_cue.consts.time_consts import MILLIS_PER_DAY, MILLIS_PER_SECOND
 from note_cue.consts.web_consts import OVERDUE_LOOKBACK_DAYS, ItemSortField, ListScope
 from note_cue.dao import bulk_dao, feedback_dao, item_dao
 from note_cue.dao.database import SessionFactory
-from note_cue.dao.item_dao import ItemQuery, ItemState
+from note_cue.dao.item_dao import ALL_QQ, ItemQuery, ItemState, QqFilter
 from note_cue.model.orm import BulkBatch, BulkBatchItem, Feedback
 from note_cue.service.dashboard_service import ARCHIVED_STATUSES
 from note_cue.service.errors import (
@@ -47,6 +47,8 @@ class BulkCriteria:
     """只对「收件箱」有效。"""
     sort: ItemSortField = ItemSortField.CREATED
     """只对「全部事务」有效：超过单次上限时按这个顺序取前面的。"""
+    qq: QqFilter = ALL_QQ
+    """只处理来自这些 QQ 的事务；已确认属于当前用户。漏掉它会误伤页面上看不见的事务。"""
 
 
 @dataclass(frozen=True, slots=True)
@@ -178,19 +180,21 @@ class BulkService:
             urgency = criteria.urgency if scope == ListScope.INBOX else None
             overdue_after = now - OVERDUE_LOOKBACK_DAYS * MILLIS_PER_DAY
             overdue = await item_dao.list_recent_expired_unhandled_ids(
-                session, user_id, overdue_after, MAX_BULK_ITEMS, urgency=urgency
+                session, user_id, overdue_after, MAX_BULK_ITEMS, urgency=urgency, qq=criteria.qq
             )
             active = await item_dao.list_active_ids(
-                session, user_id, MAX_BULK_ITEMS, statuses=statuses, urgency=urgency
+                session, user_id, MAX_BULK_ITEMS, statuses=statuses, urgency=urgency, qq=criteria.qq
             )
-            total = await item_dao.count_active(session, user_id, statuses=statuses, urgency=urgency)
-            total += await item_dao.count_recent_expired_unhandled(session, user_id, overdue_after, urgency=urgency)
+            total = await item_dao.count_active(session, user_id, statuses=statuses, urgency=urgency, qq=criteria.qq)
+            total += await item_dao.count_recent_expired_unhandled(
+                session, user_id, overdue_after, urgency=urgency, qq=criteria.qq
+            )
             return [*overdue, *active][:MAX_BULK_ITEMS], total
         if scope == ListScope.ARCHIVE:
-            query = ItemQuery(ARCHIVED_STATUSES, ItemSortField.CREATED, FIRST_PAGE, MAX_BULK_ITEMS)
+            query = ItemQuery(ARCHIVED_STATUSES, ItemSortField.CREATED, FIRST_PAGE, MAX_BULK_ITEMS, criteria.qq)
         else:
             statuses = (criteria.status,) if criteria.status is not None else ()
-            query = ItemQuery(statuses, criteria.sort, FIRST_PAGE, MAX_BULK_ITEMS)
+            query = ItemQuery(statuses, criteria.sort, FIRST_PAGE, MAX_BULK_ITEMS, criteria.qq)
         return await item_dao.list_filtered_ids(session, user_id, query, MAX_BULK_ITEMS)
 
     async def _apply(

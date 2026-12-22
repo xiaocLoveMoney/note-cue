@@ -1,4 +1,4 @@
-{# 管理后台 · 系统设置。变量：overview (SystemSettingsOverview)、slot_policy (SlotPolicy)、slot_day_limits、quota、quota_ranges、can_manage_smtp、notice、secret_error、smtp_securities、
+{# 管理后台 · 系统设置。变量：overview (SystemSettingsOverview)、slot_policy (SlotPolicy)、slot_day_limits、is_hosted_slots_enabled、is_node_mode、quota、quota_ranges、slot_limit_fallback、can_manage_smtp、notice、secret_error、smtp_securities、
    limits、section、sections。系统 SMTP 区只给 owner（system.smtp）看；授权码只显示来源，不回显内容。 #}
 {% extends "base.html" %}
 {% from "_icons.html" import icon, badge %}
@@ -61,6 +61,8 @@
   </section>
   <section class="admin-card">
     <header class="admin-card-head"><h2 class="admin-card-title">QQ 槽位</h2></header>
+    <label class="admin-switch"><span>允许用户申请托管槽位</span><input class="pk-switch" type="checkbox" name="hosted_slots_enabled" {{ 'checked' if is_hosted_slots_enabled }}></label>
+    <p class="form-hint">{% if is_node_mode %}这是自带服务器节点，这个开关不起作用：用户总是可以接入 QQ。{% else %}关闭后用户不能再申请，已在排队的保留但不分配；已分配的槽位不受影响，你仍可以在「QQ 槽位」页手动分配。{% endif %}</p>
     <p class="muted">长期不用的槽位先暂停、再回收，让给排队的人。所有者原有的 0 号槽位不受影响。</p>
     <div class="admin-form-grid">
       <label class="pk-label" for="slot_idle_days">不活跃多少天后暂停</label>

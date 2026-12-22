@@ -1,0 +1,21 @@
+{# 登录过的 QQ 与备注名。accounts 是 QqAccountView 列表；表单只提交账号内编号 seq，不出现 QQ 号。 #}
+<section class="pk-card qq-slot-card" id="qq-accounts" aria-labelledby="qq-accounts-title">
+  <h2 class="qq-step-title" id="qq-accounts-title">备注名</h2>
+  <p class="settings-prose">看板用备注名区分通知来自哪个 QQ，只有你自己看得到。留空时显示「QQ 1」这样的编号。</p>
+  <ul class="qq-accounts">
+    {% for item in accounts %}
+    <li class="qq-account">
+      <div class="qq-account-text">
+        <strong>{{ item.name }}</strong>
+        <span class="muted"><span class="mono">{{ item.masked_id or '还没有登录过' }}</span>{% if item.is_retired %} · 已停用，只保留历史{% elif is_multi %} · 第 {{ item.ordinal }} 个位置{% endif %}</span>
+      </div>
+      <form method="post" action="/qq/label" class="qq-account-form">
+        {{ csrf_field() }}
+        <input type="hidden" name="qq" value="{{ item.seq }}">
+        <input class="pk-input" type="text" name="label" value="{{ item.label or '' }}" maxlength="{{ max_label_length }}" autocomplete="off" aria-label="{{ item.name }} 的备注名" placeholder="QQ {{ item.seq }}">
+        <button type="submit" class="pk-btn" data-variant="outline" data-size="sm">保存</button>
+      </form>
+    </li>
+    {% endfor %}
+  </ul>
+</section>

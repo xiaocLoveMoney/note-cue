@@ -10,6 +10,7 @@ from fastapi import Request
 from fastapi.responses import HTMLResponse
 
 from note_cue.api.deps import get_context
+from note_cue.api.qq_board import board_page_url, current_selection, load_qq_board
 from note_cue.api.security import current_user
 from note_cue.api.web_common import HTTP_BAD_REQUEST as HTTP_BAD_REQUEST
 from note_cue.api.web_common import HTTP_CONFLICT as HTTP_CONFLICT
@@ -55,12 +56,14 @@ async def render_page(
     *,
     ui: UiPreferences | None = None,
     snapshot: BoardSnapshot | None = None,
+    qq_switch_path: str | None = None,
 ) -> HTMLResponse:
     """渲染页面，并注入外壳要用的变量。
 
     每个页面都有：``current_user``（未登录为 None）、``announcements``（生效中的公告；只给已登录用户，未登录的
     登录、注册、找回口令等页面为空列表，公告可能含站内信息）、``onebot_connected``
-    （当前用户自己的 QQ 运行时是否在线）、``return_query``。已登录时另有外观偏好 ``ui`` 与导航计数 ``nav_counts``。
+    （当前用户自己的 QQ 运行时是否在线）、``return_query``。已登录时另有外观偏好 ``ui``、导航计数 ``nav_counts`` 与
+    QQ 切换和来源标注用的 ``qq_board``，并把 ``page_url`` 换成认得多个 ``qq`` 值的版本。
 
     Args:
         name: 模板名。
@@ -68,9 +71,11 @@ async def render_page(
         status_code: HTTP 状态码。
         ui: 调用方已经读过的外观偏好，传入可省一次查询。
         snapshot: 调用方已经载入的看板快照，导航计数直接取它的，省掉计数查询。
+            必须按本次请求的 QQ 筛选载入。
+        qq_switch_path: 切换 QQ 后去的列表页；缺省留在当前页（见 ``qq_board.load_qq_board``）。
 
     Raises:
-        DAOError: 读取当前用户、公告、外观偏好或导航计数失败。
+        DAOError: 读取当前用户、公告、外观偏好、导航计数或 QQ 列表失败。
     """
     app_context = get_context(request)
     user = await current_user(request)
@@ -83,6 +88,11 @@ async def render_page(
     if user is not None:
         values["ui"] = ui or await app_context.user_settings.get_ui_preferences(user.id)
         # 有快照时直接用它带的计数；没有时只跑几条 COUNT，不为侧栏两个数字载入事务列表
-        values["nav_counts"] = snapshot.nav_counts() if snapshot else await app_context.dashboard.nav_counts(user.id)
+        selection = current_selection(request)
+        values["nav_counts"] = (
+            snapshot.nav_counts() if snapshot else await app_context.dashboard.nav_counts(user.id, selection.filter)
+        )
+        values["qq_board"] = await load_qq_board(request, user.id, qq_switch_path)
+        values["page_url"] = board_page_url(request, selection)
     values.update(context or {})
     return request.app.state.templates.TemplateResponse(request, name, values, status_code=status_code)

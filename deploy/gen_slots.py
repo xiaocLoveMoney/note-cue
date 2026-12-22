@@ -6,6 +6,8 @@
     python3 deploy/gen_slots.py --count 10
     docker compose -f compose.yaml -f deploy/compose.slots.yaml --profile llbot up -d
 
+自带服务器节点（``NODE_MODE=true``）上加 ``--node``：数量默认且最多为 3，与 note-cue 启动时的检查一致。
+
 一个槽位是一个 LLBot 容器 ``slotN-llbot`` 加一个出口边车 ``slotN-egress``，设计见
 ``docs/design/multi-user/CONTRACT-P2.md``「槽位是什么」与 ``proxy-slot.md``。
 
@@ -30,6 +32,8 @@ MIN_SLOT_ID = 1
 """0 号是 owner 原有的 llbot 服务，由 note-cue 用环境变量合成，不进清单。"""
 MAX_SLOT_ID = 999
 DEFAULT_SLOT_COUNT = 10
+NODE_SLOT_LIMIT = 3
+"""节点模式下整台服务器的槽位总数上限，与 ``slot_consts.NODE_SLOT_LIMIT`` 相同。"""
 DEFAULT_OUTPUT = "deploy/compose.slots.yaml"
 DEFAULT_MANIFEST = "data/llbot-slots/slots.json"
 SLOT_DATA_ROOT = "data/llbot-slots"
@@ -202,26 +206,36 @@ def egress_service_name(slot_id: int) -> str:
     return f"slot{slot_id}-egress"
 
 
-def plan_slots(count: int, start: int = MIN_SLOT_ID, *, has_egress: bool = True) -> list[SlotPlan]:
+def plan_slots(
+    count: int, start: int = MIN_SLOT_ID, *, has_egress: bool = True, is_node: bool = False
+) -> list[SlotPlan]:
     """从 ``start`` 起连续规划 ``count`` 个槽位。
 
     Raises:
-        SlotGenerationError: 数量小于 1，或编号超出 ``MIN_SLOT_ID``–``MAX_SLOT_ID``。
+        SlotGenerationError: 数量小于 1，节点模式下大于 ``NODE_SLOT_LIMIT``，
+            或编号超出 ``MIN_SLOT_ID``–``MAX_SLOT_ID``。
     """
     if count < 1:
         raise SlotGenerationError("--count 至少为 1")
+    if is_node and count > NODE_SLOT_LIMIT:
+        raise SlotGenerationError(f"节点模式（--node）下每台服务器最多 {NODE_SLOT_LIMIT} 个槽位，本次为 {count}")
     last = start + count - 1
     if start < MIN_SLOT_ID or last > MAX_SLOT_ID:
         raise SlotGenerationError(f"槽位编号必须在 {MIN_SLOT_ID}–{MAX_SLOT_ID} 之间，本次为 {start}–{last}")
     return [SlotPlan(slot_id, has_egress) for slot_id in range(start, last + 1)]
 
 
-def render_compose(plans: Sequence[SlotPlan]) -> str:
-    """渲染 compose 覆盖文件全文。``plans`` 来自 :func:`plan_slots`：非空、编号连续、是否带边车一致。"""
+def render_compose(plans: Sequence[SlotPlan], *, is_node: bool = False) -> str:
+    """渲染 compose 覆盖文件全文。``plans`` 来自 :func:`plan_slots`：非空、编号连续、是否带边车一致。
+
+    ``is_node`` 只影响文件头记下的生成参数。
+    """
     has_egress = plans[0].has_egress
     arguments = f"--count {len(plans)} --start {plans[0].id}"
     if not has_egress:
         arguments += " --no-egress"
+    if is_node:
+        arguments += " --node"
     template = SLOT_WITH_EGRESS_TEMPLATE if has_egress else SLOT_WITHOUT_EGRESS_TEMPLATE
     parts = [COMPOSE_HEADER.format(arguments=arguments)]
     if has_egress:
@@ -311,7 +325,9 @@ def write_generated_file(path: Path, content: str) -> None:
     os.replace(temporary, path)
 
 
-def generate(plans: Sequence[SlotPlan], output: Path, manifest: Path, base_dir: Path) -> set[int]:
+def generate(
+    plans: Sequence[SlotPlan], output: Path, manifest: Path, base_dir: Path, *, is_node: bool = False
+) -> set[int]:
     """建目录、写 compose 覆盖文件与清单。所有检查都在写第一个文件之前完成。
 
     Args:
@@ -319,6 +335,7 @@ def generate(plans: Sequence[SlotPlan], output: Path, manifest: Path, base_dir: 
         output: compose 覆盖文件路径。
         manifest: 槽位清单路径。
         base_dir: 部署目录，槽位数据目录建在它下面。
+        is_node: 是否节点模式，记进 compose 文件头。
 
     Returns:
         旧清单里有、这次没有生成的槽位编号。
@@ -333,7 +350,7 @@ def generate(plans: Sequence[SlotPlan], output: Path, manifest: Path, base_dir: 
         ensure_private_dir(base_dir / plan.data_dir)
         if plan.egress_dir is not None:
             ensure_private_dir(base_dir / plan.egress_dir)
-    write_generated_file(output, render_compose(plans))
+    write_generated_file(output, render_compose(plans, is_node=is_node))
     write_generated_file(manifest, render_manifest(plans))
     return dropped
 
@@ -349,20 +366,26 @@ def chown_command(plans: Sequence[SlotPlan]) -> str:
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     """解析命令行参数。"""
     parser = argparse.ArgumentParser(description="生成 LLBot 槽位的 compose 覆盖文件与槽位清单")
-    parser.add_argument("--count", type=int, default=DEFAULT_SLOT_COUNT, help="槽位数量（默认 %(default)s）")
+    parser.add_argument(
+        "--count", type=int, help=f"槽位数量（默认 {DEFAULT_SLOT_COUNT}，带 --node 时默认 {NODE_SLOT_LIMIT}）"
+    )
     parser.add_argument("--start", type=int, default=MIN_SLOT_ID, help="起始编号（默认 %(default)s）")
     parser.add_argument("--no-egress", action="store_true", help="不带出口边车，仅供测试")
+    parser.add_argument("--node", action="store_true", help=f"自带服务器节点：最多 {NODE_SLOT_LIMIT} 个槽位")
     parser.add_argument("--output", type=Path, default=Path(DEFAULT_OUTPUT), help="compose 输出（默认 %(default)s）")
     parser.add_argument("--manifest", type=Path, default=Path(DEFAULT_MANIFEST), help="清单输出（默认 %(default)s）")
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if args.count is None:
+        args.count = NODE_SLOT_LIMIT if args.node else DEFAULT_SLOT_COUNT
+    return args
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     """命令行入口，返回退出码。"""
     args = parse_args(argv)
     try:
-        plans = plan_slots(args.count, args.start, has_egress=not args.no_egress)
-        dropped = generate(plans, args.output, args.manifest, Path.cwd())
+        plans = plan_slots(args.count, args.start, has_egress=not args.no_egress, is_node=args.node)
+        dropped = generate(plans, args.output, args.manifest, Path.cwd(), is_node=args.node)
     except SlotGenerationError as error:
         print(f"gen_slots: {error}", file=sys.stderr)
         return EXIT_FAILED

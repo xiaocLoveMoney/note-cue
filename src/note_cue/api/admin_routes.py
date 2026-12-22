@@ -324,7 +324,7 @@ async def _render_user_detail(
     values = {
         "detail": detail,
         "stats": stats.get(detail.id),
-        "slot": slots[detail.id],
+        "owned": slots[detail.id],
         "quota": await context.quota_admin.get_user_quota(user, detail.id) if can_view_quota else None,
         "quota_ranges": QUOTA_RANGES,
         "history": history,
@@ -665,7 +665,10 @@ async def _render_system(
         "overview": overview,
         "slot_policy": await get_context(request).user_admin.get_slot_policy(user),
         "slot_day_limits": {"idle_min": MIN_SLOT_IDLE_DAYS, "max": MAX_SLOT_DAYS},
+        "is_hosted_slots_enabled": await get_context(request).slot_admin.is_hosted_slots_enabled(user),
+        "is_node_mode": get_context(request).settings.node_mode,
         "quota": await get_context(request).quota_admin.get_defaults(user),
+        "slot_limit_fallback": get_context(request).quotas.fallback_slot_limit,
         "quota_ranges": QUOTA_RANGES,
         "can_manage_smtp": user.can(Permission.SYSTEM_SMTP),
         "notice": notice,
@@ -684,9 +687,9 @@ async def _render_system(
 
 @router.get(SYSTEM_PATH, response_class=HTMLResponse)
 async def system_page(request: Request, user: SystemUser, notice: NoticeParam = None) -> HTMLResponse:
-    """系统设置：注册开关、QQ 槽位的不活跃策略；owner 另有系统 SMTP（账号邮件只用它）与发件人显示名。
+    """系统设置：注册开关、托管开关、QQ 槽位的不活跃策略与默认配额；owner 另有系统 SMTP 与发件人显示名。
 
-    授权码只显示来源。
+    账号邮件只用系统 SMTP；授权码只显示来源。
     """
     return await _render_system(request, user, notice=notice)
 
@@ -716,10 +719,11 @@ async def update_system(
     user: SystemUser,
     csrf: CsrfField,
     registration_open: CheckboxField = "",
+    hosted_slots_enabled: CheckboxField = "",
     slot_idle_days: SlotDaysField = "",
     slot_reclaim_days: SlotDaysField = "",
 ) -> Response:
-    """保存系统设置里 SMTP 以外的部分：注册开关，以及 QQ 槽位的不活跃策略（两项都没提交时不改策略）。
+    """保存系统设置里 SMTP 以外的部分：注册开关、托管开关，以及 QQ 槽位的不活跃策略（两项都没提交时不改策略）。
 
     策略不合法时整个表单都不保存。
     """
@@ -730,6 +734,9 @@ async def update_system(
             await service.update_slot_policy(
                 user, _parse_slot_days(slot_idle_days), _parse_slot_days(slot_reclaim_days), request
             )
+        await get_context(request).slot_admin.update_hosted_slots(
+            user, request, is_enabled=hosted_slots_enabled == CHECKBOX_ON
+        )
         await service.update_system_settings(user, registration_open == CHECKBOX_ON, request)
     except InvalidInputError:
         return redirect(f"{SYSTEM_PATH}?notice={AdminNotice.INVALID.value}")

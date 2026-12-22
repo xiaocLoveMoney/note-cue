@@ -1,7 +1,7 @@
 """定时任务：流水线、公告轮询、开始前提醒、推送重试、过期扫描、过期原始消息清理、每日摘要，以及 QQ 槽位的维护。
 
 按用户的任务用 ``for_each_active_user`` 包一层，各 active 用户并发执行，有并发上限，每个用户有总时限；
-单个用户抛异常或超时只记日志，不影响其他用户。公告轮询对每个运行中的 QQ 运行时各跑一次，约束相同。
+单个用户抛异常或超时只记日志，不影响其他用户。公告轮询与群列表刷新对每个运行中的 QQ 运行时各跑一次，约束相同。
 """
 
 import asyncio
@@ -24,6 +24,7 @@ from note_cue.consts.notify_consts import (
 )
 from note_cue.consts.quota_consts import RETENTION_CLEANUP_MINUTES
 from note_cue.consts.slot_consts import (
+    QQ_GROUP_REFRESH_MINUTES,
     QQ_PRESENCE_MINUTES,
     SLOT_CONVERGE_MINUTES,
     SLOT_INACTIVITY_HOUR,
@@ -38,6 +39,7 @@ from note_cue.service.tenant_runtime import run_tenant_job
 logger = logging.getLogger(__name__)
 
 POLL_ANNOUNCEMENTS_JOB = "poll_announcements"
+REFRESH_GROUPS_JOB = "refresh_groups"
 JOB_DEFAULTS = {"max_instances": 1, "coalesce": True}
 PIPELINE_MAX_INSTANCES = TENANT_JOB_TIMEOUT_SECONDS // PIPELINE_INTERVAL_SECONDS + 1
 """流水线的间隔比单个用户的时限短得多：一个用户卡住时，允许后面的轮次照常为其他用户执行（卡住的用户会被跳过）。"""
@@ -115,6 +117,14 @@ def build_scheduler(context: AppContext) -> AsyncIOScheduler:
         )
 
     scheduler.add_job(poll_announcements, IntervalTrigger(minutes=NOTICE_POLL_MINUTES), id=POLL_ANNOUNCEMENTS_JOB)
+
+    async def refresh_groups() -> None:
+        # 群列表平时在连上时刷新；长期不断线的靠这里发现退群与新进的群
+        await context.tenants.for_each_running(
+            lambda runtime: runtime.sync.refresh_groups(), job_name=REFRESH_GROUPS_JOB
+        )
+
+    scheduler.add_job(refresh_groups, IntervalTrigger(minutes=QQ_GROUP_REFRESH_MINUTES), id=REFRESH_GROUPS_JOB)
     add_user_job(context.notify.send_reminders, IntervalTrigger(minutes=REMINDER_SCAN_MINUTES), "reminders")
     add_user_job(context.notify.retry_failed, IntervalTrigger(minutes=NOTIFY_RETRY_MINUTES), "notify_retry")
     add_user_job(context.items.expire_items, IntervalTrigger(minutes=EXPIRE_SCAN_MINUTES), "expire")

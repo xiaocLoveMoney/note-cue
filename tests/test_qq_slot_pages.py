@@ -20,6 +20,7 @@ from note_cue.api.security import CooldownLimiter
 from note_cue.app_context import AppContext
 from note_cue.clock import now_millis
 from note_cue.consts.auth_consts import Role
+from note_cue.consts.qq_consts import QqAccountNotice
 from note_cue.consts.qq_device_consts import (
     DEVICE_CHANGE_PATH,
     PASSWORD_CANCEL_ROUTE,
@@ -51,7 +52,13 @@ from note_cue.manager.egress_sidecar import SidecarConfigError, SidecarStatus
 from note_cue.manager.llbot_client import LlbotUnreachableError
 from note_cue.service.errors import InvalidInputError
 from note_cue.service.slot_egress_service import SIDECAR_STATE_HINTS
-from note_cue.service.slot_service import SlotBusyError, SlotOperationError, UserSlotView
+from note_cue.service.slot_service import (
+    HostedSlotsClosedError,
+    SlotBusyError,
+    SlotOperationError,
+    UserSlotsView,
+    UserSlotView,
+)
 from tests.conftest import TEST_BASE_URL
 from tests.fakes import TestUser, login_as
 from tests.fakes_llbot import FAKE_QRCODE, bind_legacy_slot
@@ -65,10 +72,11 @@ WIZARD_MARKER = "data-current-step"
 EGRESS_MARKER = "data-qq-egress"
 LEGACY_EGRESS_TEXT = "QQ 连接不走代理"
 MAINTENANCE_TEXT = "槽位维护中，请联系管理员"
+HOSTED_CLOSED_TEXT = "这个站点暂不提供 QQ 托管"
 EGRESS_FAULT_TEXT = "出口边车异常，等待运维处理"
-ASSIGNED = UserSlotView(slot_id=1, state=SlotState.ASSIGNED, has_egress=True)
-SUSPENDED = UserSlotView(slot_id=1, state=SlotState.SUSPENDED, has_egress=True)
-LEGACY = UserSlotView(slot_id=0, state=SlotState.ASSIGNED)
+ASSIGNED = UserSlotView(slot_id=1, ordinal=1, state=SlotState.ASSIGNED, has_egress=True)
+SUSPENDED = UserSlotView(slot_id=1, ordinal=1, state=SlotState.SUSPENDED, has_egress=True)
+LEGACY = UserSlotView(slot_id=0, ordinal=1, state=SlotState.ASSIGNED)
 PASSWORD_ROUTES = ("/qq/password", "/qq/password/clear")
 RUNTIME_POST_ROUTES = (
     "/qq/token",
@@ -97,12 +105,20 @@ class SlotStub:
     sidecar: SidecarStatus | None = field(default_factory=_sidecar)
     outcome: SlotRequestOutcome = SlotRequestOutcome.ASSIGNED
     is_cancelled: bool = True
+    is_request_open: bool = True
     request_error: Exception | None = None
     resume_error: Exception | None = None
     calls: list[tuple[str, int]] = field(default_factory=list)
 
-    async def view_for_user(self, user_id: int) -> UserSlotView:
-        return self.views.get(user_id, UserSlotView())
+    async def views_for_user(self, user_id: int) -> UserSlotsView:
+        view = self.views.get(user_id, UserSlotView())
+        return UserSlotsView(
+            slots=(view,) if view.has_slot else (),
+            limit=1,
+            is_request_open=self.is_request_open,
+            queue_position=view.queue_position,
+            queue_length=view.queue_length,
+        )
 
     async def request_slot(self, user_id: int) -> SlotRequestOutcome:
         self.calls.append(("request", user_id))
@@ -114,7 +130,7 @@ class SlotStub:
         self.calls.append(("cancel", user_id))
         return self.is_cancelled
 
-    async def resume(self, user_id: int) -> None:
+    async def resume(self, user_id: int, ordinal: int | None = None) -> None:
         self.calls.append(("resume", user_id))
         if self.resume_error is not None:
             raise self.resume_error
@@ -123,7 +139,7 @@ class SlotStub:
         return self.sidecar
 
     def install(self, context: AppContext, monkeypatch: pytest.MonkeyPatch) -> None:
-        for name in ("view_for_user", "request_slot", "cancel_request", "resume"):
+        for name in ("views_for_user", "request_slot", "cancel_request", "resume"):
             monkeypatch.setattr(context.slots, name, getattr(self, name))
         monkeypatch.setattr(context.slot_egress, "sidecar_status", self.sidecar_status)
 
@@ -204,7 +220,7 @@ async def test_queued_page(env: PageEnv) -> None:
 
 
 async def test_provisioning_page_polls_and_snapshot_matches_status(env: PageEnv) -> None:
-    page = await env.page(UserSlotView(slot_id=1, state=SlotState.PROVISIONING, has_egress=True))
+    page = await env.page(UserSlotView(slot_id=1, ordinal=1, state=SlotState.PROVISIONING, has_egress=True))
     assert _panel(page) == QqSlotPanel.PREPARING and "正在准备你的 QQ 槽位" in page
     assert FORM_ACTION_PATTERN.findall(page) == [] and "data-slot-poll-seconds" in page
     response = await env.client.get(SLOT_STATUS_ROUTE)
@@ -221,21 +237,21 @@ async def test_provisioning_page_polls_and_snapshot_matches_status(env: PageEnv)
 
 
 async def test_suspended_page_and_reclaim_date(env: PageEnv) -> None:
-    page = await env.page(UserSlotView(slot_id=1, state=SlotState.SUSPENDED, has_egress=True))
+    page = await env.page(UserSlotView(slot_id=1, ordinal=1, state=SlotState.SUSPENDED, has_egress=True))
     assert _panel(page) == QqSlotPanel.SUSPENDED and "因长期未使用已暂停，数据保留" in page
     assert FORM_ACTION_PATTERN.findall(page) == [SLOT_RESUME_ROUTE] and "之后回收" not in page
-    view = UserSlotView(slot_id=1, state=SlotState.SUSPENDED, has_egress=True, reclaim_at=1_800_000_000_000)
+    view = UserSlotView(slot_id=1, ordinal=1, state=SlotState.SUSPENDED, has_egress=True, reclaim_at=1_800_000_000_000)
     assert re.search(r"将在 2027-01-15 \d\d:\d\d 之后回收", await env.page(view))
 
 
 @pytest.mark.parametrize(
     "view",
     [
-        UserSlotView(slot_id=1, state=SlotState.RECLAIMING, has_egress=True),
-        UserSlotView(slot_id=1, state=SlotState.ASSIGNED, has_egress=True, has_fault=True),
-        UserSlotView(slot_id=1, state=SlotState.PROVISIONING, has_egress=True, has_fault=True),
-        UserSlotView(slot_id=1, state=SlotState.SUSPENDED, has_egress=True, has_fault=True),
-        UserSlotView(slot_id=0, state=SlotState.DISABLED),
+        UserSlotView(slot_id=1, ordinal=1, state=SlotState.RECLAIMING, has_egress=True),
+        UserSlotView(slot_id=1, ordinal=1, state=SlotState.ASSIGNED, has_egress=True, has_fault=True),
+        UserSlotView(slot_id=1, ordinal=1, state=SlotState.PROVISIONING, has_egress=True, has_fault=True),
+        UserSlotView(slot_id=1, ordinal=1, state=SlotState.SUSPENDED, has_egress=True, has_fault=True),
+        UserSlotView(slot_id=0, ordinal=1, state=SlotState.DISABLED),
     ],
 )
 async def test_maintenance_page(env: PageEnv, view: UserSlotView) -> None:
@@ -283,7 +299,7 @@ async def test_healthy_sidecar_but_unreachable_llbot_shows_fault(env: PageEnv) -
     page = await env.page(ASSIGNED)
     assert _panel(page) == QqSlotPanel.EGRESS_FAULT and EGRESS_FAULT_TEXT in page and "docker compose" not in page
     # 不带边车的槽位谈不上边车异常
-    page = await env.page(UserSlotView(slot_id=1, state=SlotState.ASSIGNED))
+    page = await env.page(UserSlotView(slot_id=1, ordinal=1, state=SlotState.ASSIGNED))
     assert _panel(page) == QqSlotPanel.LLBOT_NOT_READY and LEGACY_EGRESS_TEXT in page
 
 
@@ -368,13 +384,39 @@ async def test_resume(env: PageEnv, error: Exception | None, notice: str) -> Non
     assert env.stub.calls == [("resume", env.user.id)]
 
 
-async def test_resume_shares_the_request_cooldown(env: PageEnv) -> None:
-    """失败的恢复不能连着重试：每次都会启停实例，还要占住槽位锁。"""
+async def test_resume_has_its_own_cooldown(env: PageEnv) -> None:
+    """失败的恢复不能连着重试：每次都会启停实例，还要占住槽位锁。冷却按位置计，不挡住开通。"""
+    env.stub.views[env.user.id] = SUSPENDED
     env.stub.resume_error = TimeoutError()
     await env.post(SLOT_RESUME_ROUTE)
-    for route in (SLOT_RESUME_ROUTE, SLOT_REQUEST_ROUTE):
-        assert (await env.post(route)).headers["location"] == f"/qq?slot_notice={QqSlotNotice.TOO_FREQUENT.value}"
-    assert env.stub.calls == [("resume", env.user.id)]
+    location = (await env.post(SLOT_RESUME_ROUTE)).headers["location"]
+    assert location == f"/qq?slot_notice={QqSlotNotice.TOO_FREQUENT.value}"
+    assert (await env.post(SLOT_REQUEST_ROUTE)).headers["location"].endswith(QqSlotNotice.ASSIGNED.value)
+    assert env.stub.calls == [("resume", env.user.id), ("request", env.user.id)]
+
+
+async def test_hosted_slots_closed(env: PageEnv) -> None:
+    """托管开关关着：不给申请按钮；直接提交也只得到说明。已排队的保留，已接入的照常。"""
+    env.stub.is_request_open = False
+    page = await env.page(UserSlotView())
+    assert HOSTED_CLOSED_TEXT in page and FORM_ACTION_PATTERN.findall(page) == []
+    page = await env.page(UserSlotView(queue_position=1, queue_length=3))
+    assert HOSTED_CLOSED_TEXT in page and "排队位置保留着" in page
+    assert FORM_ACTION_PATTERN.findall(page) == [SLOT_CANCEL_ROUTE]
+    page = await env.page(ASSIGNED)
+    assert WIZARD_MARKER in page and HOSTED_CLOSED_TEXT not in page
+    env.stub.request_error = HostedSlotsClosedError("closed")
+    location = (await env.post(SLOT_REQUEST_ROUTE)).headers["location"]
+    assert location == "/qq?account_notice=hosted_closed"
+    assert HOSTED_CLOSED_TEXT in await env.page(ASSIGNED, location.removeprefix("/qq"))
+
+
+async def test_every_account_notice_renders(env: PageEnv) -> None:
+    for notice in QqAccountNotice:
+        for view in (UserSlotView(), ASSIGNED):
+            page = await env.page(view, f"?account_notice={notice.value}")
+            assert 'class="pk-alert-title"' in page, notice
+    assert (await env.client.get("/qq?account_notice=nope")).status_code == 422
 
 
 async def test_incompatible_proxy_reason_is_shown(env: PageEnv, caplog) -> None:
@@ -426,7 +468,10 @@ async def test_plain_user_walks_through_own_slot_only(
     alice = await make_slot_user(context, 1, username="alice", role=Role.USER, start=True)
     bob = await make_slot_user(context, 2, username="bob", role=Role.USER, start=True)
     stub.install(context, monkeypatch)
-    stub.views = {alice.id: ASSIGNED, bob.id: UserSlotView(slot_id=2, state=SlotState.ASSIGNED, has_egress=True)}
+    stub.views = {
+        alice.id: ASSIGNED,
+        bob.id: UserSlotView(slot_id=2, ordinal=1, state=SlotState.ASSIGNED, has_egress=True),
+    }
     fake, auth_token = slots.llbot[1], secrets.token_hex(16)
     async with _browser(context, alice) as (client, csrf):
 
@@ -506,7 +551,7 @@ async def test_views_and_queue_with_real_slot_service(slot_env, make_slot_user, 
         assert _panel((await client.get("/qq")).text) == QqSlotPanel.APPLY
 
 
-async def test_open_then_suspend_and_resume_with_real_slot_service(slot_env, make_user, monkeypatch) -> None:
+async def test_open_then_suspend_and_resume_with_real_slot_service(slot_env, make_user) -> None:
     slots = slot_env(1)
     context = await slots.open_context()
     user = await make_user(username="alice", role=Role.USER)
@@ -517,10 +562,6 @@ async def test_open_then_suspend_and_resume_with_real_slot_service(slot_env, mak
         assert 'data-current-step="token"' in (await client.get("/qq")).text
         await context.slots.suspend(1)
         assert _panel((await client.get("/qq")).text) == QqSlotPanel.SUSPENDED
-        # 恢复与开通共用冷却：失败后连点会反复启停实例
-        response = await client.post(SLOT_RESUME_ROUTE, data={"csrf_token": csrf})
-        assert response.headers["location"] == "/qq?slot_notice=too_frequent"
-        monkeypatch.setattr(qq_routes, "slot_request_limiter", CooldownLimiter(SLOT_REQUEST_COOLDOWN_SECONDS))
         response = await client.post(SLOT_RESUME_ROUTE, data={"csrf_token": csrf})
         assert response.headers["location"] == "/qq?slot_notice=resumed"
         await context.slots.wait_idle()

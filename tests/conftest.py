@@ -178,10 +178,11 @@ class SlotEnv:
     tmp_path: Path
     contexts: list[AppContext] = field(default_factory=list)
 
-    async def open_context(self, **kwargs: Any) -> AppContext:
+    async def open_context(self, *, is_hosted_open: bool = True, **kwargs: Any) -> AppContext:
         """建应用上下文并同步清单（不启动运行时）；可多次调用来模拟进程重启。夹具结束时自动关闭。
 
         Args:
+            is_hosted_open: 是否打开「允许用户申请托管槽位」。产品默认是关的；多数用例要能开通，所以这里默认打开。
             kwargs: 传给 ``build_context``，如 ``operator_id``、``notifiers``；缺省是假模型、无推送。
                 ``settings_overrides`` 可再覆盖配置。
         """
@@ -190,6 +191,7 @@ class SlotEnv:
         options = {"completer": ScriptedCompleter(["{}"]), "notifiers": [], **kwargs}
         context = build_context(settings, llbot_http_client=self.llbot.http_client(), **options)
         self.contexts.append(context)
+        await context.system_settings.set_hosted_slots_enabled(is_hosted_open)
         await context.slots.sync_manifest([legacy_slot_spec(settings), *self.specs])
         return context
 

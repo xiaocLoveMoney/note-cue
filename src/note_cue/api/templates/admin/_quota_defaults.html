@@ -1,12 +1,13 @@
-{# 系统设置页 · 默认配额。变量：quota (QuotaValues)、quota_ranges（键名到 (最小, 最大)）。 #}
+{# 系统设置页 · 默认配额。变量：quota (QuotaValues)、quota_ranges（键名到 (最小, 最大)）、slot_limit_fallback（没设过时每个账号的 QQ 数量）。 #}
 {% from "_macros.html" import csrf_field with context %}
 {% set group_min, group_max = quota_ranges['quota_group_limit'] %}
 {% set days_min, days_max = quota_ranges['quota_message_retention_days'] %}
+{% set slot_min, slot_max = quota_ranges['quota_slot_limit'] %}
 <form method="post" action="/admin/system/quota" id="quota-form">
   {{ csrf_field() }}
   <section class="admin-card">
     <header class="admin-card-head"><h2 class="admin-card-title">默认配额</h2></header>
-    <p class="muted">对没有单独设置配额的用户生效，包括所有者；单个用户的配额在用户详情页修改。填 0 表示不限制。</p>
+    <p class="muted">对没有单独设置配额的用户生效，包括所有者；单个用户的配额在用户详情页修改。群数与天数填 0 表示不限制。</p>
     <div class="admin-form-grid">
       <label class="pk-label" for="quota_group_limit">每人关注的群数上限</label>
       <div class="admin-field">
@@ -17,6 +18,11 @@
       <div class="admin-field">
         <input class="pk-input numeric" id="quota_retention_days" name="retention_days" type="number" min="0" max="{{ days_max }}" value="{{ quota.retention_days }}" required>
         <p class="form-hint">0 或 {{ days_min }}–{{ days_max }}。更早的原始消息每小时分批删除，<strong>不能恢复</strong>；已生成的事务和它们引用的消息保留。</p>
+      </div>
+      <label class="pk-label" for="quota_slot_limit">每人可接入的 QQ 数量</label>
+      <div class="admin-field">
+        <input class="pk-input numeric" id="quota_slot_limit" name="slot_limit" type="number" min="{{ slot_min }}" max="{{ slot_max }}" value="{{ '' if quota.slot_limit is none else quota.slot_limit }}" placeholder="{{ slot_limit_fallback }}">
+        <p class="form-hint">{{ slot_min }}–{{ slot_max }}，留空为 {{ slot_limit_fallback }}。每个 QQ 占一个槽位；调低后已接入的不受影响，只是不能再增加。</p>
       </div>
     </div>
   </section>

@@ -8,13 +8,16 @@
    已确认的事务没有「确认」按钮、已忽略的没有「忽略」按钮，对应热键随之不存在。 #}
 {% from "_icons.html" import icon, badge %}
 {% from "_macros.html" import csrf_field, category_pill, time_chip, reschedule_pill, reschedule_compare, feedback_button, return_fields with context %}
+{% from "_qq_board.html" import qq_sources with context %}
 {% set item = detail.item %}
 {% set is_wide = detail_wide is defined and detail_wide %}
 {% set anchor_at = detail.view.anchor_at %}
 {% set is_deadline_anchor = detail.view.is_deadline_anchor %}
 {# 在分诊板式右栏里（return_to 是列表页）反馈后仍选中这一条；它离开列表时页面自动回落到第一条 #}
 {% set return_item = item.id if return_to != 'detail' else none %}
-{% set group_text = detail.group_names.get(item.group_id) or ('群 ' ~ (item.group_id | mask_id)) %}
+{# 按 QQ 筛选时是所选 QQ 收到的那条来源所在的群，否则是首个来源的群 #}
+{% set group_id = detail.view.source_group_id or item.group_id %}
+{% set group_text = detail.group_names.get(group_id) or ('群 ' ~ (group_id | mask_id)) %}
 
 {% set header_html %}
 <header class="detail-header">
@@ -91,7 +94,7 @@
   <div><dt>需要做</dt><dd>{{ item.action_required or '—' }}</dd></div>
   <div><dt>摘要</dt><dd>{{ item.summary or '—' }}</dd></div>
   <div><dt>判断理由</dt><dd>{{ item.reason or '—' }}</dd></div>
-  <div><dt>来源群</dt><dd>{{ group_text }}</dd></div>
+  <div><dt>来源群</dt><dd>{{ group_text }} {{ qq_sources(detail.view.qq_seqs) }}</dd></div>
 </dl>
 {% endset %}
 
@@ -108,6 +111,7 @@
         <span>{{ detail.group_names.get(message.group_id) or ('群 ' ~ (message.group_id | mask_id)) }}</span>
         <span>{{ message.sender_name or ('发送者 ' ~ (message.sender_id | mask_id)) }}</span>
         {% if message.is_announcement %}<span class="pill" data-kind="announcement">群公告</span>{% endif %}
+        {{ qq_sources(detail.message_qq_seqs.get(message.id, ())) }}
       </div>
       <p class="detail-quote">{{ message.plain_text }}</p>
     </li>

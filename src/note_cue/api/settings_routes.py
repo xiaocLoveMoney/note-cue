@@ -213,7 +213,12 @@ async def _render_settings(
     if tab == SettingsTab.CALENDAR:
         page["calendar_url"] = calendar_url
     if tab == SettingsTab.NETWORK:
-        page["slot_egress"] = await context.slot_egress.view_for_user(user.id)
+        page["slot_egresses"] = await context.slot_egress.views_for_user(user.id)
+        page["qq_accounts"] = {
+            account.ordinal: account
+            for account in await context.user_qqs.list_accounts(user.id)
+            if account.ordinal is not None
+        }
         page["is_http_proxy"] = overview.proxy_masked.startswith(HTTP_PROXY_PREFIX)
     response = await render_page(request, "settings.html", page, status_code, ui=overview.ui)
     if calendar_url:

@@ -1,4 +1,5 @@
 {% from "_icons.html" import icon %}
+{% from "_qq_board.html" import qq_switcher, qq_fields with context %}
 {# 当前用户由 render_page 注入（未登录为 none）；不经 render_page 的错误页按未登录渲染外壳。 #}
 {% set user = current_user if current_user is defined else none %}
 {% set is_logged_in = user is not none %}
@@ -7,6 +8,12 @@
 {# 外壳要用的数据由 render_page 注入；错误页等少数情况下没有，这里兜底。 #}
 {% set layout = ui.layout if ui is defined else 'focus' %}
 {% set counts = nav_counts if nav_counts is defined else none %}
+{# 直接渲染的错误页没有 qq_board；有两个以上 QQ 时才加载切换器，导航带上当前选择 #}
+{% set has_qq_board = qq_board is defined %}
+{% set has_qq_switcher = has_qq_board and qq_board.is_visible %}
+{% macro board_link(key, path, icon_name, text, count=none) -%}
+{{ nav_link(key, qq_board.url(path) if has_qq_board else path, icon_name, text, count) }}
+{%- endmacro %}
 {% set DENSITY_CHOICES = [('compact', '紧', '紧凑'), ('comfortable', '中', '适中'), ('spacious', '宽', '宽敞')] %}
 {% macro nav_link(key, href, icon_name, text, count=none) -%}
 <a class="nav-item" href="{{ href }}" {% if nav == key %}aria-current="page"{% endif %}>{{ icon(icon_name) }}<span class="nav-text">{{ text }}</span>{% if count %}<span class="nav-count numeric">{{ count }}</span>{% endif %}</a>
@@ -23,8 +30,10 @@
   <link rel="stylesheet" href="/static/css/app-tokens.css">
   <link rel="stylesheet" href="/static/css/shell.css">
   <link rel="stylesheet" href="/static/css/components.css">
+  {% if has_qq_switcher %}<link rel="stylesheet" href="/static/css/qq-board.css">{% endif %}
   {% block styles %}{% endblock %}
   <script src="/static/app.js" defer></script>
+  {% if has_qq_switcher %}<script src="/static/js/qq-menu.js" defer></script>{% endif %}
   {% block scripts %}{% endblock %}
 </head>
 <body>
@@ -33,22 +42,24 @@
     {% if is_logged_in %}
     <aside class="sidebar">
       <a class="brand" href="/"><span class="brand-mark">N</span><span class="brand-name">note-cue</span></a>
+      {% if has_qq_switcher %}{{ qq_switcher() }}{% endif %}
       <form class="sidebar-search" method="get" action="/search" role="search">
         {{ icon('search') }}
         <label class="visually-hidden" for="global-search">搜索事务</label>
         <input id="global-search" type="search" name="q" maxlength="{{ form_limits.search }}" placeholder="搜索…" value="{{ keyword if keyword is defined else '' }}" autocomplete="off">
         <kbd class="kbd" aria-hidden="true">⌘K</kbd>
+        {% if has_qq_board %}{{ qq_fields() }}{% endif %}
       </form>
       <nav class="nav" aria-label="事务">
-        {{ nav_link('today', '/today', 'sun', '今天', counts.today if counts else none) }}
-        {{ nav_link('inbox', '/inbox', 'inbox', '收件箱', counts.inbox if counts else none) }}
-        {{ nav_link('calendar', '/calendar', 'calendar', '日历') }}
-        {{ nav_link('items', '/items', 'layers', '全部事务') }}
-        {{ nav_link('archive', '/archive', 'archive', '已归档') }}
+        {{ board_link('today', '/today', 'sun', '今天', counts.today if counts else none) }}
+        {{ board_link('inbox', '/inbox', 'inbox', '收件箱', counts.inbox if counts else none) }}
+        {{ board_link('calendar', '/calendar', 'calendar', '日历') }}
+        {{ board_link('items', '/items', 'layers', '全部事务') }}
+        {{ board_link('archive', '/archive', 'archive', '已归档') }}
       </nav>
       <hr class="pk-separator">
       <nav class="nav" aria-label="配置">
-        {{ nav_link('groups', '/groups', 'users', '群分级') }}
+        {{ board_link('groups', '/groups', 'users', '群分级') }}
         {{ nav_link('qq', '/qq', 'qr', 'QQ 接入') }}
         {{ nav_link('settings', '/settings', 'settings', '设置') }}
         {{ nav_link('account', '/account', 'user', '账号') }}
@@ -56,7 +67,11 @@
       </nav>
       <div class="sidebar-foot">
         <a class="sidebar-user" href="/account" title="账号">{{ icon('user') }}<span class="sidebar-user-name">{{ user.display_name }}</span></a>
+        {% if has_qq_board and qq_board.online_text %}
+        <a class="status" href="/qq"><span class="status-dot" data-state="{{ qq_board.online_state }}"></span>{{ qq_board.online_text }}</a>
+        {% else %}
         <a class="status" href="/qq"><span class="status-dot" data-state="{{ 'on' if onebot_connected else 'off' }}"></span>{{ 'QQ 已连接' if onebot_connected else 'QQ 未连接' }}</a>
+        {% endif %}
         <div class="sidebar-actions">
           <div class="density-switch" role="group" aria-label="排列密度">
             {% for value, short, text in DENSITY_CHOICES %}<button type="button" data-density-choice="{{ value }}" aria-pressed="false" aria-label="排列密度：{{ text }}" title="排列密度：{{ text }}">{{ short }}</button>{% endfor %}

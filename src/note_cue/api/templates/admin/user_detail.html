@@ -1,4 +1,4 @@
-{# 管理后台 · 用户详情。变量：detail (UserDetail)、stats (UserStats | None)、slot (UserSlotStatus)、quota (UserQuotaView | None)、quota_ranges、history (list[AuditLog])、can_operate、
+{# 管理后台 · 用户详情。变量：detail (UserDetail)、stats (UserStats | None)、owned (UserSlotsStatus)、quota (UserQuotaView | None)、quota_ranges、history (list[AuditLog])、can_operate、
    can_transfer、assignable_roles、notice、reset_link、is_reset_link_relative、reset_mode（mail / show / unavailable）、
    reset_valid_hours、section、sections。
    只出契约「管理端可见字段」里的元数据；操作按钮按权限与等级显示，服务端另有校验。 #}
@@ -39,9 +39,16 @@
     <dt>审批人</dt><dd>{{ detail.approver_name or '—' }}{% if detail.approved_at %} <span class="muted numeric">{{ detail.approved_at | display_time }}</span>{% endif %}</dd>
     <dt>注册时间</dt><dd class="numeric">{{ detail.gmt_create | display_time }}</dd>
     <dt>最近登录</dt><dd class="numeric">{{ detail.last_login_at | display_time }}</dd>
-    <dt>QQ 槽位</dt><dd>{% if slot.has_slot %}<span class="mono">#{{ slot.slot_id }}</span> {% endif %}{{ admin.user_slot_badge(slot) }}</dd>
-    <dt>QQ 在线</dt><dd>{{ '在线' if slot.is_qq_online else ('离线' if slot.has_slot else '—') }}</dd>
-    <dt>QQ 最近在线</dt><dd class="numeric">{{ slot.qq_last_online_at | display_time }}</dd>
+    {% if owned.slots | length > 1 %}
+    <dt>QQ 在线</dt><dd class="numeric">{{ owned.online_count }}/{{ owned.slots | length }}</dd>
+    {% for slot in owned.slots %}
+    <dt>第 {{ slot.ordinal }} 个 QQ</dt><dd><span class="mono">#{{ slot.slot_id }}</span> {{ admin.user_slot_badge(slot) }} {{ '在线' if slot.is_qq_online else '离线' }} <span class="muted numeric">最近在线 {{ slot.qq_last_online_at | display_time }}</span></dd>
+    {% endfor %}
+    {% else %}
+    <dt>QQ 槽位</dt><dd>{% for slot in owned.slots %}<span class="mono">#{{ slot.slot_id }}</span> {{ admin.user_slot_badge(slot) }}{% else %}未开通{% endfor %}</dd>
+    <dt>QQ 在线</dt><dd>{{ '在线' if owned.online_count else ('离线' if owned.slots else '—') }}</dd>
+    <dt>QQ 最近在线</dt><dd class="numeric">{{ owned.qq_last_online_at | display_time }}</dd>
+    {% endif %}
   </dl>
 </section>
 
@@ -108,7 +115,7 @@
   <form class="admin-sensitive admin-danger" method="post" action="/admin/users/{{ detail.id }}/delete">
     {{ csrf_field() }}
     <h3 class="admin-sensitive-title">删除账号</h3>
-    <p class="form-hint">删除后该账号的事务、消息、画像、设置全部删除，QQ 槽位随之回收，不能恢复；审计记录保留。</p>
+    <p class="form-hint">删除后该账号的事务、消息、画像、设置全部删除，名下的 QQ 槽位全部回收，不能恢复；审计记录保留。</p>
     {{ admin.reauth_fields('delete') }}
     <button type="submit" class="pk-btn" data-variant="destructive">删除账号</button>
   </form>

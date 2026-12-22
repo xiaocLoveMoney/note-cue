@@ -7,6 +7,7 @@
 {% from "_icons.html" import icon %}
 {% from "lists/_focus_row.html" import focus_row with context %}
 {% from "lists/_bulk.html" import bulk_notice, bulk_bar with context %}
+{% from "_qq_board.html" import qq_filter, qq_fields with context %}
 {% block title %}{{ scope | scope_label }} · note-cue{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/focus.css"><link rel="stylesheet" href="/static/css/bulk.css">{% endblock %}
 {% block scripts %}<script src="/static/js/bulk.js" defer></script>{% endblock %}
@@ -35,7 +36,7 @@
       {% if listing.is_agenda %}
       <nav class="pk-tabs-list" aria-label="视图">
         <a class="pk-tabs-trigger" href="{{ page_url(request) }}" data-state="active" aria-current="page">列表</a>
-        <a class="pk-tabs-trigger" href="/calendar" data-state="inactive">日历</a>
+        <a class="pk-tabs-trigger" href="{{ qq_board.url('/calendar') }}" data-state="inactive">日历</a>
       </nav>
       {% endif %}
     </header>
@@ -48,7 +49,9 @@
         <a class="pk-tabs-trigger" href="{{ page_url(request, urgency=value) }}" data-state="{{ 'active' if urgency == value else 'inactive' }}">{{ value | label }}</a>
         {% endfor %}
       </nav>
+      {{ qq_filter() }}
       <form method="get" action="/inbox" class="focus-sort">
+        {{ qq_fields() }}
         {% if urgency %}<input type="hidden" name="urgency" value="{{ urgency }}">{% endif %}
         <label class="visually-hidden" for="inbox-sort">排序</label>
         <select class="pk-select" id="inbox-sort" name="sort" data-autosubmit>
@@ -65,7 +68,9 @@
         <a class="pk-tabs-trigger" href="{{ page_url(request, status=value, page=none) }}" data-state="{{ 'active' if status == value else 'inactive' }}">{{ value | label }}</a>
         {% endfor %}
       </nav>
+      {{ qq_filter() }}
       <form method="get" action="/items" class="focus-sort">
+        {{ qq_fields() }}
         {% if status %}<input type="hidden" name="status" value="{{ status }}">{% endif %}
         <label class="visually-hidden" for="sort">排序</label>
         <select class="pk-select" id="sort" name="sort" data-autosubmit>
@@ -74,6 +79,8 @@
         <button type="submit" class="pk-btn" data-variant="outline" data-size="sm" data-js-hidden>排序</button>
       </form>
     </div>
+    {% elif qq_board.is_filter_visible %}
+    <div class="focus-toolbar">{{ qq_filter() }}</div>
     {% endif %}
 
     {{ bulk_notice(bulk, scope) }}
@@ -87,7 +94,7 @@
     <ol class="week-strip" aria-label="本周">
       {% for cell in rail.week %}
       <li>
-        <a class="week-day" href="/calendar?date={{ cell.day.isoformat() }}"{% if cell.is_today %} aria-current="date"{% endif %}>
+        <a class="week-day" href="{{ qq_board.url('/calendar?date=' ~ cell.day.isoformat()) }}"{% if cell.is_today %} aria-current="date"{% endif %}>
           <span class="week-day-name">{{ cell.weekday_text }}</span>
           <span class="week-day-number numeric">{{ cell.day.day }}</span>
           <span class="week-day-dots" aria-hidden="true">{% for category in cell.categories[:3] %}<i class="dot" data-category="{{ category }}"></i>{% endfor %}</span>

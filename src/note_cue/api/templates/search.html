@@ -2,6 +2,7 @@
 {% extends "base.html" %}
 {% from "_macros.html" import pager, empty_state with context %}
 {% from "lists/_focus_row.html" import focus_row with context %}
+{% from "_qq_board.html" import qq_filter with context %}
 {% block title %}{% if keyword %}{{ keyword }} · {% endif %}搜索 · note-cue{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/focus.css">{% endblock %}
 {% block content %}
@@ -13,6 +14,7 @@
         <p class="page-subtitle focus-subtitle numeric">{% if keyword %}搜索结果共 {{ listing.total }} 条{% else %}按标题和摘要查找事务{% endif %}</p>
       </div>
     </header>
+    {% if qq_board.is_filter_visible %}<div class="focus-toolbar">{{ qq_filter() }}</div>{% endif %}
     <div class="agenda">
       <section class="agenda-section">
         {% if listing.views %}

@@ -1,0 +1,32 @@
+{# 「QQ 接入」页操作后的提示：notice（登录、Token、管理口令）与 account_notice（账号级操作）。
+   由 qq.html、_qq_slot.html、_qq_list.html 引入，都为空时不输出。 #}
+{% from "_icons.html" import icon %}
+{% set NOTICES = {
+  'token_submitted': ('success', 'Auth Token 已保存', '已交给 LLBot 校验，结果会显示在对应的 QQ 上。'),
+  'password_saved': ('success', '管理口令已保存', '已改用看板保存的口令；LLBot 锁定期间会等解锁后再发送。'),
+  'password_cleared': ('success', '已清除看板保存的口令', '改用自动读取 LLBot 的口令文件。'),
+  'confirm_required': ('destructive', '需要确认', '有 QQ 正登录着，更换 Auth Token 前请勾选确认。'),
+  'qrcode_refreshed': ('success', '已换新二维码', '请用手机 QQ 扫码。'),
+  'quick_login_started': ('success', '正在登录', '登录成功后页面会自动刷新。'),
+  'logged_out': ('success', '已退出', '可以重新登录，或换一个账号。'),
+  'invalid': ('destructive', '内容不合法', '请检查后重新填写，不要包含空格或换行。'),
+  'llbot_failed': ('destructive', 'LLBot 没有完成操作', '请稍后再试；下方步骤里可能有具体原因。'),
+} %}
+{% set ACCOUNT_NOTICES = {
+  'token_pending': ('warning', 'Auth Token 已保存，还有 QQ 没换上', '没换上的标着「Token 待下发」，note-cue 会自动重试，不用重新填写。'),
+  'token_cleared': ('success', '已删除保存的 Auth Token', '已经登录过的 QQ 照常使用：LLBot 自己的数据里还留着一份。再接入 QQ 时要重新填写。'),
+  'label_saved': ('success', '备注名已保存', '看板上会用它区分各个 QQ。'),
+  'label_invalid': ('destructive', '备注名不合法', '不能包含换行或不可见字符。'),
+  'released': ('success', '正在释放', '清理完成后这个位置会空出来。已经整理好的事务不受影响。'),
+  'release_confirm_required': ('destructive', '需要确认', '释放前请先勾选确认。'),
+  'release_refused': ('warning', '没有释放', '这个位置可能已经在处理中，以本页显示的状态为准。'),
+  'hosted_closed': ('warning', '这个站点暂不提供 QQ 托管', '管理员没有开放申请。已经接入的 QQ 不受影响。'),
+  'slot_required': ('warning', '操作没有执行', '你接入了几个 QQ，请先在下面选择要操作的那一个。'),
+} %}
+{% for item in (NOTICES[notice] if notice else none, ACCOUNT_NOTICES[account_notice.value] if account_notice else none) if item %}
+<div class="pk-alert" data-variant="{{ item[0] }}" role="status">
+  {{ icon('alert') }}
+  <div class="pk-alert-title">{{ item[1] }}</div>
+  <div class="pk-alert-description">{{ item[2] }}</div>
+</div>
+{% endfor %}

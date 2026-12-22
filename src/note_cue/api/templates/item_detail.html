@@ -6,7 +6,7 @@
 {% block title %}{{ detail.item.title }} · note-cue{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/detail.css">{% endblock %}
 {% block content %}
-<a class="back-link detail-back" href="{{ back_href }}">{{ icon('chevron-left') }} {{ back_label }}</a>
+<a class="back-link detail-back" href="{{ qq_board.url(back_href) if back_href != '/' else back_href }}">{{ icon('chevron-left') }} {{ back_label }}</a>
 {% set return_to = 'detail' %}
 {% set detail_wide = true %}
 {% include "_item_detail.html" %}

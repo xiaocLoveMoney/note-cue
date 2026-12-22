@@ -1,0 +1,29 @@
+{# 填写或更换 Auth Token 的表单，以及「删除保存的副本」。Token 属于账号，地址不带 slot；输入框从不回填。
+   变量：is_replacing（已经有 Token）、needs_confirm（有 QQ 登录着，要勾选确认）、token_source、is_multi。 #}
+<div class="form-grid">
+  {% if token_source == 'dashboard' %}
+  <p class="settings-prose"><span class="pk-badge" data-variant="success">已保存</span> 加密保存在 note-cue 里，不显示内容。</p>
+  {% elif token_source == 'unreadable' %}
+  <p class="qq-device-hint">保存的 Auth Token 无法解密（SESSION_SECRET 变过），请重新填写。</p>
+  {% elif is_replacing %}
+  <p class="settings-prose">LLBot 里已经有 Token，但 note-cue 没有保存过它。现在的 QQ 照常使用；再接入 QQ 前请在这里重新填一次。</p>
+  {% endif %}
+  <form method="post" action="/qq/token" class="form-grid">
+    {{ csrf_field() }}
+    <div class="form-field">
+      <label class="pk-label" for="auth_token">{{ '新的 Auth Token' if is_replacing else 'Auth Token' }}</label>
+      <input class="pk-input mono" id="auth_token" type="password" name="auth_token" required maxlength="{{ max_token_length }}" autocomplete="off" placeholder="粘贴 Auth Token">
+    </div>
+    {% if needs_confirm %}
+    <label class="setting-check"><input class="pk-checkbox" type="checkbox" name="confirm_replace" required> 我已了解：{{ '更换会影响我的全部 QQ' if is_multi else '当前账号已登录' }}，确认更换 Auth Token</label>
+    {% endif %}
+    <div class="form-actions"><button type="submit" class="pk-btn"{% if needs_confirm %} data-variant="outline"{% endif %}>{{ '更换 Token' if is_replacing else '验证并保存' }}</button></div>
+  </form>
+  {% if token_source != 'unset' %}
+  <form method="post" action="/qq/token/clear" class="form-grid">
+    {{ csrf_field() }}
+    <p class="settings-prose">删除只去掉 note-cue 里的这一份：已经登录过的 QQ，LLBot 的数据里仍有 Token 文件。</p>
+    <div class="form-actions"><button type="submit" class="pk-btn" data-variant="outline" data-size="sm">删除保存的 Token</button></div>
+  </form>
+  {% endif %}
+</div>

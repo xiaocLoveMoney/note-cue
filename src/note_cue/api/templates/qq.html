@@ -5,17 +5,6 @@
 {% block title %}QQ 接入 · note-cue{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/settings.css"><link rel="stylesheet" href="/static/css/qq-device.css"><link rel="stylesheet" href="/static/css/qq-wizard.css">{% endblock %}
 {% block scripts %}<script src="/static/js/qq-device.js" defer></script>{% endblock %}
-{% set NOTICES = {
-  'token_submitted': ('success', 'Auth Token 已提交', 'LLBot 正在校验，结果会显示在「填写 Auth Token」这一步。'),
-  'password_saved': ('success', '管理口令已保存', '已改用看板保存的口令；LLBot 锁定期间会等解锁后再发送。'),
-  'password_cleared': ('success', '已清除看板保存的口令', '改用自动读取 LLBot 的口令文件。'),
-  'confirm_required': ('destructive', '需要确认', '当前已登录，更换 Auth Token 前请勾选确认。'),
-  'qrcode_refreshed': ('success', '已换新二维码', '请用手机 QQ 扫码。'),
-  'quick_login_started': ('success', '正在登录', '登录成功后页面会自动刷新。'),
-  'logged_out': ('success', '已退出', '可以重新登录，或换一个账号。'),
-  'invalid': ('destructive', '内容不合法', '请检查后重新填写，不要包含空格或换行。'),
-  'llbot_failed': ('destructive', 'LLBot 没有完成操作', '请稍后再试；下方步骤里可能有具体原因。'),
-} %}
 {% set STEP_TITLES = {
   'connect': '连接 LLBot',
   'token': '填写 Auth Token',
@@ -32,22 +21,33 @@
 {% macro csrf_field() -%}
 <input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
 {%- endmacro %}
+{% macro llbot_message(text) -%}
+{% if text %}
+        <div class="pk-alert" data-variant="warning" role="status">
+          {{ icon('alert') }}
+          <div class="pk-alert-title">LLBot 的提示</div>
+          <div class="pk-alert-description">{{ text }}</div>
+        </div>
+{% endif %}
+{%- endmacro %}
 {% block content %}
 <header class="page-header">
   <div class="page-heading">
-    <h1 class="settings-title">QQ 接入</h1>
+    {% if is_multi %}<a class="link" href="/qq">{{ icon('arrow-left') }} 全部 QQ</a>{% endif %}
+    <h1 class="settings-title">QQ 接入{% if is_multi %} · 第 {{ slot.ordinal }} 个{% if account %}（{{ account.name }}）{% endif %}{% endif %}</h1>
     <p class="page-subtitle">note-cue 借助 LuckyLilliaBot（下面简称 LLBot）登录一个 QQ 号，只读接收它所在群的消息。按下面的步骤一步步来，做完一步会自动进入下一步。QQ 号和 Auth Token 都不写进配置文件，可以随时退出换号。</p>
   </div>
 </header>
-{% if notice %}
-<div class="pk-alert" data-variant="{{ NOTICES[notice][0] }}" role="status">
+{% include "_qq_notice.html" %}
+{% include "_qq_slot_notice.html" %}
+{% if duplicate_ordinal is not none %}
+<div class="pk-alert" data-variant="warning" role="status">
   {{ icon('alert') }}
-  <div class="pk-alert-title">{{ NOTICES[notice][1] }}</div>
-  <div class="pk-alert-description">{{ NOTICES[notice][2] }}</div>
+  <div class="pk-alert-title">这个 QQ 已在第 {{ duplicate_ordinal }} 个位置登录</div>
+  <div class="pk-alert-description">同一个 QQ 只由一个位置接收消息，这里不会接收。请在这里或第 {{ duplicate_ordinal }} 个位置退出登录，再换一个 QQ。</div>
 </div>
 {% endif %}
-{% include "_qq_slot_notice.html" %}
-<div class="qq-layout qq-wizard" data-current-step="{{ wizard.current.value }}"{% if view.stage in POLLING_STAGES %} data-qq-poll data-stage="{{ view.stage }}" data-poll-seconds="{{ poll_seconds }}" data-qrcode-expire="{{ view.qrcode_expire_seconds }}"{% endif %}>
+<div class="qq-layout qq-wizard" data-current-step="{{ wizard.current.value }}"{% if view.stage in POLLING_STAGES %} data-qq-poll-url="/qq/status{{ slot_suffix }}" data-stage="{{ view.stage }}" data-poll-seconds="{{ poll_seconds }}" data-qrcode-expire="{{ view.qrcode_expire_seconds }}"{% endif %}>
   <ol class="qq-stepbar" aria-label="接入进度">
     {% for item in wizard.steps %}
     {% set is_finished = item.status.value == 'done' or (item.step.value == 'done' and item.status.value == 'current') %}
@@ -99,7 +99,7 @@
             {%- else -%}用手机 QQ 扫码登录
             {%- endif -%}
           {%- elif step == 'done' -%}
-            {%- if status == 'current' -%}已登录{{ '，正在接收群消息' if onebot_connected else '，等待 note-cue 连上 LLBot 接收消息' }}
+            {%- if status == 'current' -%}已登录{{ '，正在接收群消息' if is_receiving else '，等待 note-cue 连上 LLBot 接收消息' }}
             {%- else -%}登录后就能开始接收群消息
             {%- endif -%}
           {%- endif -%}
@@ -108,14 +108,14 @@
       <div class="qq-step-action">
         {% if status == 'done' and not item.is_expanded and step != 'login' and (step != 'connect' or slot.is_legacy) %}
           {% if wizard.current.value == 'done' and step in ('token', 'device') %}
-          <a class="pk-btn" data-variant="ghost" data-size="sm" href="/qq?step={{ step }}#qq-manage">{{ '更换' if step == 'token' else '查看' }}</a>
+          <a class="pk-btn" data-variant="ghost" data-size="sm" href="/qq?{{ slot_prefix }}step={{ step }}#qq-manage">{{ '更换' if step == 'token' else '查看' }}</a>
           {% else %}
-          <a class="pk-btn" data-variant="ghost" data-size="sm" href="/qq?step={{ step }}#qq-step-{{ step }}">修改</a>
+          <a class="pk-btn" data-variant="ghost" data-size="sm" href="/qq?{{ slot_prefix }}step={{ step }}#qq-step-{{ step }}">修改</a>
           {% endif %}
         {% elif status == 'done' and item.is_expanded %}
-          <a class="pk-btn" data-variant="ghost" data-size="sm" href="/qq#qq-step-{{ wizard.current.value }}">收起</a>
+          <a class="pk-btn" data-variant="ghost" data-size="sm" href="{{ qq_url }}#qq-step-{{ wizard.current.value }}">收起</a>
         {% elif status == 'current' and not item.is_expanded %}
-          <a class="pk-btn" data-size="sm" href="/qq#qq-step-{{ step }}">继续这一步</a>
+          <a class="pk-btn" data-size="sm" href="{{ qq_url }}#qq-step-{{ step }}">继续这一步</a>
         {% elif status == 'current' and step == 'done' %}
           <span class="pk-badge" data-variant="success">已登录</span>
         {% elif status == 'current' %}
@@ -124,7 +124,7 @@
       </div>
     </div>
     {% if step == 'connect' and status == 'done' and not item.is_expanded and has_password_warning and slot.is_legacy %}
-    <p class="qq-step-note">管理口令有需要处理的提示，<a class="link" href="/qq?step=connect#qq-step-connect">点这里查看</a>。</p>
+    <p class="qq-step-note">管理口令有需要处理的提示，<a class="link" href="/qq?{{ slot_prefix }}step=connect#qq-step-connect">点这里查看</a>。</p>
     {% endif %}
 
     {% if item.is_expanded %}
@@ -184,7 +184,7 @@
           <summary class="qq-subsection-title">LLBot 管理口令 <span class="pk-badge" data-variant="{{ 'secondary' if view.password.source != 'llbot_password_unset' else 'warning' }}">{{ password_source_label }}</span></summary>
           <div class="form-grid">
             <p class="settings-prose">看板上填写的口令优先；没填写时自动读取 LLBot 数据目录里的 <code class="mono">webui_token.txt</code>。LLBot 第一次启动、还没有口令时，note-cue 会生成一个并替它设置好。当前使用：{{ password_source_label }}。</p>
-            <form method="post" action="/qq/password" class="form-grid">
+            <form method="post" action="/qq/password{{ slot_suffix }}" class="form-grid">
               {{ csrf_field() }}
               <div class="form-field">
                 <label class="pk-label" for="password">{{ '更换管理口令' if view.password.has_stored else '填写管理口令' }}</label>
@@ -193,14 +193,14 @@
               <div class="form-actions"><button type="submit" class="pk-btn"{% if view.stage not in PASSWORD_PROBLEM_STAGES %} data-variant="outline"{% endif %}>保存</button></div>
             </form>
             {% if view.password.has_stored %}
-            <form method="post" action="/qq/password/clear" class="form-actions">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">清除看板保存的口令，改用自动读取</button></form>
+            <form method="post" action="/qq/password/clear{{ slot_suffix }}" class="form-actions">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">清除看板保存的口令，改用自动读取</button></form>
             {% endif %}
           </div>
         </details>
 
       {# ---------------- 第 2 步：Auth Token ---------------- #}
       {% elif step == 'token' %}
-        <p class="qq-step-intro">LLBot 登录 QQ 时要用到一个签名服务，Auth Token 就是访问它的凭据，需要你自己申请。填好后 LLBot 会保存并校验它，通过后自动进入下一步。note-cue 只负责转交，不保存，页面上也不会显示。</p>
+        <p class="qq-step-intro">LLBot 登录 QQ 时要用到一个签名服务，Auth Token 就是访问它的凭据，需要你自己申请。note-cue 加密保存一份并交给 LLBot 校验，通过后自动进入下一步；页面上不会显示它。</p>
         <ol class="qq-howto">
           <li>打开 <a class="link" href="https://auth.luckylillia.com" target="_blank" rel="noopener noreferrer">auth.luckylillia.com</a>（新标签页），按页面提示获取 Auth Token。</li>
           <li>复制它，粘贴到下面的输入框，点「验证并保存」。</li>
@@ -208,27 +208,22 @@
         {% if view.stage == 'checking_auth_token' %}
         <p>LLBot 正在校验 Auth Token，通常几秒钟，完成后本页会自动刷新。</p>
         {% endif %}
-        {% if view.message %}
-        <div class="pk-alert" data-variant="warning" role="status">
-          {{ icon('alert') }}
-          <div class="pk-alert-title">LLBot 的提示</div>
-          <div class="pk-alert-description">{{ view.message }}</div>
-        </div>
+        {% if slot.is_token_sync_pending %}
+        <p class="qq-device-hint">保存的 Auth Token 还没交给这个 QQ 的 LLBot，note-cue 会自动重试。</p>
         {% endif %}
+        {{ llbot_message(view.message) }}
         {% if view.has_auth_token and view.token_validation in ('invalid', 'error') %}
         <p class="qq-device-hint">LLBot 校验结果：{{ token_validation_label or '无效' }}。请到 auth.luckylillia.com 检查这个 Token，或换一个新的。</p>
         {% endif %}
         {% if view.has_auth_token and status == 'done' %}
         <p class="settings-prose">更换后 LLBot 会保存新 Token 并重新校验。新 Token 如果无效，会回到这一步重新填写。</p>
         {% endif %}
-        <form method="post" action="/qq/token" class="form-grid" id="auth-token">
-          {{ csrf_field() }}
-          <div class="form-field">
-            <label class="pk-label" for="auth_token">{{ '新的 Auth Token' if view.has_auth_token else 'Auth Token' }}</label>
-            <input class="pk-input mono" id="auth_token" type="password" name="auth_token" required maxlength="{{ max_token_length }}" autocomplete="off" placeholder="粘贴 Auth Token">
-          </div>
-          <div class="form-actions"><button type="submit" class="pk-btn">{{ '更换 Token' if view.has_auth_token else '验证并保存' }}</button></div>
-        </form>
+        {% if is_multi %}
+        <p>Auth Token 属于你的账号，全部 QQ 共用一个，在 QQ 列表页填写或更换。</p>
+        <div class="form-actions"><a class="pk-btn" href="/qq#auth-token">去{{ '更换' if view.has_auth_token else '填写' }} Auth Token {{ icon('arrow-right') }}</a></div>
+        {% else %}
+        <div id="auth-token">{% with is_replacing = view.has_auth_token, needs_confirm = false %}{% include "_qq_token_form.html" %}{% endwith %}</div>
+        {% endif %}
 
       {# ---------------- 第 3 步：选择登录设备 ---------------- #}
       {% elif step == 'device' %}
@@ -238,7 +233,8 @@
       {# ---------------- 第 4 步：登录 QQ ---------------- #}
       {% elif step == 'login' %}
         <p class="qq-step-intro">{% if view.is_password_device %}用要接入的 QQ 号（可以先用小号）和它的密码登录。{% else %}用要接入的 QQ 号（可以先用小号）在手机 QQ 里扫下面的二维码，并在手机上确认登录。{% endif %}登录成功后本页会自动跳到「完成」。</p>
-        <p class="qq-step-meta">登录身份：{{ device.current_label if device else 'LLBot 当前设置' }} · {{ login_method_label }}。<a class="link" href="/qq?step=device#qq-step-device">换一种设备类型</a></p>
+        <p class="qq-step-meta">登录身份：{{ device.current_label if device else 'LLBot 当前设置' }} · {{ login_method_label }}。<a class="link" href="/qq?{{ slot_prefix }}step=device#qq-step-device">换一种设备类型</a></p>
+        {{ llbot_message(view.message) }}
         {% if password_login %}
           {% include "_qq_password_login.html" %}
         {% elif not view.is_password_device %}
@@ -256,11 +252,11 @@
             </div>
             {% endif %}
             {% if view.is_sign_rejected_suspected %}
-            <p class="qq-device-hint">Auth Token 校验通过，但 LLBot 的签名服务拒绝了请求，可能是 Token 的权限、有效期或设备绑定问题，请到 <a class="link" href="https://auth.luckylillia.com" target="_blank" rel="noopener noreferrer">auth.luckylillia.com</a> 检查或重新获取；拿到新 Token 后可以在 <a class="link" href="/qq?step=token#qq-step-token">第 2 步</a>更换。</p>
+            <p class="qq-device-hint">Auth Token 校验通过，但 LLBot 的签名服务拒绝了请求，可能是 Token 的权限、有效期或设备绑定问题，请到 <a class="link" href="https://auth.luckylillia.com" target="_blank" rel="noopener noreferrer">auth.luckylillia.com</a> 检查或重新获取；拿到新 Token 后可以在 <a class="link" href="/qq?{{ slot_prefix }}step=token#qq-step-token">第 2 步</a>更换。</p>
             {% endif %}
             <p class="muted">{% if slot.is_legacy %}具体原因在 LLBot 的日志里：<code class="mono">docker compose --profile llbot logs --tail 50 llbot</code>。{% else %}具体原因在 LLBot 的日志里，需要时请管理员查看。{% endif %}取码失败后本页不会自动反复重试，需要时点「换一张」。</p>
           {% endif %}
-          <form method="post" action="/qq/qrcode/refresh" class="form-actions qq-qrcode-actions">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">{{ icon('refresh') }} 换一张</button></form>
+          <form method="post" action="/qq/qrcode/refresh{{ slot_suffix }}" class="form-actions qq-qrcode-actions">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">{{ icon('refresh') }} 换一张</button></form>
         </div>
         {% endif %}
         {% if view.quick_accounts %}
@@ -275,7 +271,7 @@
                 <tr>
                   <td class="mono">{{ account.uin | mask_id }}</td>
                   <td>{{ account.nick or '—' }}</td>
-                  <td><form method="post" action="/qq/quick-login">{{ csrf_field() }}<input type="hidden" name="index" value="{{ loop.index0 }}"><button type="submit" class="pk-btn" data-size="sm">登录</button></form></td>
+                  <td><form method="post" action="/qq/quick-login{{ slot_suffix }}">{{ csrf_field() }}<input type="hidden" name="index" value="{{ loop.index0 }}"><button type="submit" class="pk-btn" data-size="sm">登录</button></form></td>
                 </tr>
               {% endfor %}
               </tbody>
@@ -291,7 +287,7 @@
           <dt>账号</dt><dd class="mono">{{ view.uin | mask_id if view.uin else '—' }}</dd>
           <dt>昵称</dt><dd>{{ view.nick or '—' }}</dd>
           <dt>设备类型</dt><dd>{{ device.current_label if device and device.is_available else '—' }}</dd>
-          <dt>消息接收</dt><dd>{{ '已连接' if onebot_connected else '等待 note-cue 连上 LLBot' }}</dd>
+          <dt>消息接收</dt><dd>{{ '已连接' if is_receiving else '等待 note-cue 连上 LLBot' }}</dd>
           <dt>群</dt><dd>{% if group_count %}已发现 {{ group_count }} 个群，其中 {{ full_group_count }} 个全量分析{% else %}还没有发现群，收到群消息后会出现在「群分级」页{% endif %}</dd>
         </dl>
         <div class="qq-next">
@@ -307,20 +303,16 @@
             <div class="qq-manage-item">
               <h3 class="qq-manage-title">退出登录</h3>
               <p class="settings-prose">退出后 note-cue 收不到群消息，直到重新登录。想换号或换设备类型时先退出。</p>
-              <form method="post" action="/qq/logout">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">{{ icon('log-out') }} 退出并换号</button></form>
+              <form method="post" action="/qq/logout{{ slot_suffix }}">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">{{ icon('log-out') }} 退出并换号</button></form>
             </div>
             <div class="qq-manage-item" id="auth-token">
               <h3 class="qq-manage-title">更换 Auth Token <span class="pk-badge" data-variant="{{ 'success' if view.token_validation == 'valid' else 'secondary' }}">{{ token_validation_label or '有效' }}</span></h3>
               <p class="settings-prose">更换后 LLBot 会保存新 Token 并重新校验。已登录时不会断开当前登录，也不需要重新扫码；新 Token 在下次登录或断线重连时才用上。新 Token 如果无效，当前登录暂时不受影响，但之后断线重连可能失败，需要再换一个有效的 Token。</p>
-              <form method="post" action="/qq/token" class="form-grid">
-                {{ csrf_field() }}
-                <div class="form-field">
-                  <label class="pk-label" for="auth_token">新的 Auth Token</label>
-                  <input class="pk-input mono" id="auth_token" type="password" name="auth_token" required maxlength="{{ max_token_length }}" autocomplete="off" placeholder="粘贴 Auth Token">
-                </div>
-                <label class="setting-check"><input class="pk-checkbox" type="checkbox" name="confirm_replace" required> 我已了解：当前账号已登录，确认更换 Auth Token</label>
-                <div class="form-actions"><button type="submit" class="pk-btn" data-variant="outline">更换 Token</button></div>
-              </form>
+              {% if is_multi %}
+              <p class="settings-prose">全部 QQ 共用一个 Auth Token，<a class="link" href="/qq#auth-token">在 QQ 列表页更换</a>。</p>
+              {% else %}
+              {% with is_replacing = true, needs_confirm = true %}{% include "_qq_token_form.html" %}{% endwith %}
+              {% endif %}
             </div>
             <div class="qq-manage-item">
               <h3 class="qq-manage-title">设备类型</h3>
@@ -335,7 +327,7 @@
             {% if slot.is_legacy %}
             <div class="qq-manage-item">
               <h3 class="qq-manage-title">LLBot 管理口令</h3>
-              <p class="settings-prose">当前使用：{{ password_source_label }}。<a class="link" href="/qq?step=connect#qq-step-connect">查看或更换</a></p>
+              <p class="settings-prose">当前使用：{{ password_source_label }}。<a class="link" href="/qq?{{ slot_prefix }}step=connect#qq-step-connect">查看或更换</a></p>
             </div>
             {% endif %}
           </div>
@@ -345,5 +337,6 @@
     {% endif %}
   </section>
   {% endfor %}
+  {% if accounts | length > 1 %}{% include "_qq_accounts.html" %}{% endif %}
 </div>
 {% endblock %}
