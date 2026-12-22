@@ -74,6 +74,7 @@ CONTRACT_MATRIX: dict[Permission, frozenset[Role]] = {
     Permission.SLOT_MANAGE: ADMIN_AND_UP,
     Permission.USER_GRANT_ADMIN: OWNER_ONLY,
     Permission.OWNER_TRANSFER: OWNER_ONLY,
+    Permission.SYSTEM_UPDATE: OWNER_ONLY,
 }
 """CONTRACT.md「角色与权限」表，原样抄写；普通用户没有任何权限点。
 

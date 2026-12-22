@@ -2,6 +2,7 @@
 
 import importlib
 import json
+import os
 import secrets
 import sys
 from collections.abc import Sequence
@@ -187,6 +188,26 @@ def test_broken_manifest_is_an_error(tmp_path: Path, content: str | None) -> Non
         (tmp_path / "slots.json").write_text(content, encoding="utf-8")
     docker = FakeDocker({})
     assert _run(tmp_path, docker, "--manifest", "slots.json") == slot_watchdog.EXIT_ERROR
+    assert docker.commands == []
+
+
+@pytest.mark.parametrize("kind", ["pipe", "link", "large", "nested"])
+def test_manifest_replaced_by_the_container(project_dir: Path, kind: str) -> None:
+    """清单在容器能写的目录里：不等待管道、不跟随链接、不读进太大的文件。"""
+    path = project_dir / gen_slots.DEFAULT_MANIFEST
+    content = path.read_bytes()
+    path.unlink()
+    if kind == "pipe":
+        os.mkfifo(path)
+    elif kind == "link":
+        (project_dir / "copy.json").write_bytes(content)
+        path.symlink_to(project_dir / "copy.json")
+    elif kind == "large":
+        path.write_bytes(content + b" " * gen_slots.MAX_GENERATED_BYTES)
+    else:
+        path.write_bytes(b"[" * 100_000)
+    docker = FakeDocker({})
+    assert _run(project_dir, docker) == slot_watchdog.EXIT_ERROR
     assert docker.commands == []
 
 

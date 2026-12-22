@@ -1,0 +1,362 @@
+name: release
+
+# 发布一个版本：构建并推送镜像、生成发布包与清单、人工批准后签名、放到发布页。使用说明见 docs/release.md，
+# 格式约定见 docs/design/multi-user/CONTRACT-P4.md「发布物」。tests/test_release_workflow.py 核对这里的安全要求：
+# 只能手动触发；每个任务只给用得到的权限；只有 sign 能读签名私钥；第三方 action 固定到提交哈希；
+# 表达式一律经 env 传给脚本，不写进 run。
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 版本号，如 v1.4.0
+        type: string
+        required: true
+      notes:
+        description: 给用户看的更新说明，纯文本，最多 2000 字
+        type: string
+        required: true
+      min_sequence:
+        description: 最低可升级版本的序号；留空沿用上一版的，0 表示不限
+        type: string
+        default: ""
+      is_security_update:
+        description: 包含安全更新
+        type: boolean
+        default: false
+      is_first_release:
+        description: 这是第一次发布（发布页上还没有任何版本）
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+defaults:
+  run:
+    # 显式指定 bash 才带 pipefail
+    shell: bash
+
+env:
+  IMAGE_PREFIX: ghcr.io/xiaoclovemoney
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read # 查 CI 的结果
+    outputs:
+      sequence: ${{ steps.plan.outputs.sequence }}
+      min_sequence: ${{ steps.plan.outputs.min_sequence }}
+      security_sequence: ${{ steps.plan.outputs.security_sequence }}
+      created_at: ${{ steps.plan.outputs.created_at }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check version, branch and CI result
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          if [[ ! "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::版本号要写成 v1.4.0 这样"
+            exit 1
+          fi
+          if [[ "$GITHUB_REF" != refs/heads/main ]]; then
+            echo "::error::只能从 main 分支发布"
+            exit 1
+          fi
+          passed="$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
+            -f head_sha="$GITHUB_SHA" -f branch=main -f event=push -f status=success --jq .total_count)"
+          if [[ ! "$passed" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::这个提交的 CI 还没有全部通过"
+            exit 1
+          fi
+          # 退出码 2 表示没有这个标签；0 表示已存在；其他是没查成
+          status=0
+          git ls-remote --exit-code --tags origin "refs/tags/$VERSION" >/dev/null || status=$?
+          if [[ "$status" != 2 ]]; then
+            echo "::error::标签 $VERSION 已经存在，或查询失败（$status）"
+            exit 1
+          fi
+
+      - name: Fetch previous manifest
+        id: previous
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IS_FIRST_RELEASE: ${{ inputs.is_first_release }}
+        # 取最近发布的一版，包括标成预发布的（撤回的版本）：它的序号已经用掉了，不能再用一次
+        run: |
+          releases="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | select(.draft | not) | select(.tag_name | test("^v[0-9]+[.][0-9]+[.][0-9]+$")) | "\(.published_at) \(.tag_name)"')"
+          latest="$(sort <<<"$releases" | tail -n 1)"
+          if [[ "$IS_FIRST_RELEASE" == true ]]; then
+            if [[ -n "$latest" ]]; then
+              echo "::error::发布页上已经有版本（${latest#* }），不能当作第一次发布"
+              exit 1
+            fi
+            exit 0
+          fi
+          if [[ -z "$latest" ]]; then
+            echo "::error::找不到上一版；如果确实是第一次发布，请勾选对应的选项"
+            exit 1
+          fi
+          gh release download "${latest#* }" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/previous" \
+            --pattern manifest.json --pattern manifest.json.sig
+          echo "directory=$RUNNER_TEMP/previous" >>"$GITHUB_OUTPUT"
+
+      - name: Plan sequence numbers
+        id: plan
+        env:
+          PREVIOUS: ${{ steps.previous.outputs.directory }}
+          MIN_SEQUENCE: ${{ inputs.min_sequence }}
+          IS_SECURITY_UPDATE: ${{ inputs.is_security_update }}
+        run: |
+          python3 tools/build_release.py plan ${PREVIOUS:+--previous "$PREVIOUS"} \
+            --min-sequence="$MIN_SEQUENCE" --security "$IS_SECURITY_UPDATE" | tee -a "$GITHUB_OUTPUT"
+          date -u +created_at=%Y-%m-%dT%H:%M:%SZ >>"$GITHUB_OUTPUT"
+
+  build:
+    needs: check
+    strategy:
+      matrix:
+        image: [note-cue, llbot-slot, proxy-slot]
+        arch: [amd64, arm64]
+        include:
+          - image: note-cue
+            context: .
+          - image: llbot-slot
+            context: deploy/llbot-slot
+          - image: proxy-slot
+            context: deploy/proxy-slot
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to registry
+        env:
+          REGISTRY_TOKEN: ${{ github.token }}
+        run: printf '%s' "$REGISTRY_TOKEN" | docker login "${IMAGE_PREFIX%%/*}" --username "$GITHUB_ACTOR" --password-stdin
+
+      - name: Build and push by digest
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ matrix.context }}
+          platforms: linux/${{ matrix.arch }}
+          outputs: type=image,name=${{ env.IMAGE_PREFIX }}/${{ matrix.image }},push-by-digest=true,name-canonical=true,push=true
+          # 带来源证明时推送的是索引，摘要就不是镜像本身的了
+          provenance: false
+          sbom: false
+
+      - name: Record digest
+        env:
+          IMAGE: ${{ matrix.image }}
+          ARCH: ${{ matrix.arch }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          mkdir digests
+          jq -n --arg image "$IMAGE" --arg arch "$ARCH" --arg digest "$DIGEST" \
+            '{($image): {($arch): $digest}}' | tee "digests/$IMAGE-$ARCH.json"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: digest-${{ matrix.image }}-${{ matrix.arch }}
+          path: digests/
+          if-no-files-found: error
+          overwrite: true
+
+  mirror:
+    # 国内服务器通常访问不了 Docker Hub，把 compose 文件里固定了摘要的官方镜像原样复制一份
+    needs: check
+    strategy:
+      matrix:
+        image: [caddy, postgres]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Log in to registry
+        env:
+          REGISTRY_TOKEN: ${{ github.token }}
+        run: printf '%s' "$REGISTRY_TOKEN" | docker login "${IMAGE_PREFIX%%/*}" --username "$GITHUB_ACTOR" --password-stdin
+
+      - name: Read pinned image
+        id: upstream
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: python3 tools/build_release.py upstream-image "$IMAGE" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Copy image and record digests
+        env:
+          IMAGE: ${{ matrix.image }}
+          REFERENCE: ${{ steps.upstream.outputs.reference }}
+          TAG: ${{ steps.upstream.outputs.tag }}
+        run: |
+          mkdir digests
+          target="$IMAGE_PREFIX/$IMAGE"
+          docker buildx imagetools create --prefer-index=false --tag "$target:$TAG" "$REFERENCE"
+          # 按原来的摘要能取到，说明内容没有变
+          docker buildx imagetools inspect --raw "$target@${REFERENCE##*@}" \
+            | python3 tools/build_release.py platform-digests "$IMAGE" | tee "digests/$IMAGE.json"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: digest-${{ matrix.image }}
+          path: digests/
+          if-no-files-found: error
+          overwrite: true
+
+  package:
+    # 单独成一个任务，不放进 sign：批准签名之前就能下载 release-unsigned 查看要签的内容，持有私钥的任务也更简单
+    needs: [check, build, mirror]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: digest-*
+          merge-multiple: true
+          path: digests
+
+      - name: Build release files
+        env:
+          VERSION: ${{ inputs.version }}
+          NOTES: ${{ inputs.notes }}
+          SEQUENCE: ${{ needs.check.outputs.sequence }}
+          MIN_SEQUENCE: ${{ needs.check.outputs.min_sequence }}
+          SECURITY_SEQUENCE: ${{ needs.check.outputs.security_sequence }}
+          CREATED_AT: ${{ needs.check.outputs.created_at }}
+        run: |
+          python3 tools/build_release.py build --output release --images digests/*.json \
+            --version="$VERSION" --sequence "$SEQUENCE" --min-sequence "$MIN_SEQUENCE" \
+            --security-sequence "$SECURITY_SEQUENCE" --commit "$GITHUB_SHA" --created-at "$CREATED_AT" \
+            --notes="$NOTES" --image-prefix "$IMAGE_PREFIX" \
+            --release-base-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases" | tee -a "$GITHUB_STEP_SUMMARY"
+          bash -n release/install.sh
+
+      - name: Check images can be pulled anonymously
+        # 这个任务没有登录镜像仓库，和用户的服务器一样匿名访问；仓库里新建的镜像可能默认是私有的
+        run: |
+          for arch in amd64 arm64; do
+            references="$(python3 -I deploy/node/image_refs.py release/manifest.json \
+              --commit "$GITHUB_SHA" --arch "$arch" --prefix "$IMAGE_PREFIX")"
+            while read -r name reference; do
+              if ! docker buildx imagetools inspect --raw "$reference" >/dev/null; then
+                echo "::error::匿名取不到 $name（$arch）。请按 docs/release.md 把它设为公开，再重跑失败的任务"
+                exit 1
+              fi
+            done <<<"$references"
+          done
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-unsigned
+          path: release/
+          if-no-files-found: error
+          overwrite: true
+
+  sign:
+    needs: [check, package]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # 这个环境要求人工批准，私钥也只存在这里
+    environment: release
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-unsigned
+          path: release
+
+      - name: Sign manifest and verify signature
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+          VERSION: ${{ inputs.version }}
+          SEQUENCE: ${{ needs.check.outputs.sequence }}
+        run: |
+          umask 077
+          key="$RUNNER_TEMP/release-signing-key"
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$RELEASE_SIGNING_KEY" >"$key"
+          unset RELEASE_SIGNING_KEY
+          python3 tools/build_release.py sign release --key "$key" \
+            --version="$VERSION" --sequence "$SEQUENCE" --commit "$GITHUB_SHA"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-signed
+          path: release/
+          if-no-files-found: error
+          overwrite: true
+
+  publish:
+    needs: [check, sign]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write # 建标签与发布页
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-signed
+          path: release
+
+      - name: Verify and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          NOTES: ${{ inputs.notes }}
+          SEQUENCE: ${{ needs.check.outputs.sequence }}
+        run: |
+          python3 tools/build_release.py verify release \
+            --version="$VERSION" --sequence "$SEQUENCE" --commit "$GITHUB_SHA"
+          # 等待批准期间可能有人推了同名标签；标签已存在时 gh 会直接用它，不管 --target
+          status=0
+          git ls-remote --exit-code --tags origin "refs/tags/$VERSION" >/dev/null || status=$?
+          if [[ "$status" != 2 ]]; then
+            echo "::error::标签 $VERSION 已经存在，或查询失败（$status）"
+            exit 1
+          fi
+          printf '%s\n' "$NOTES" >"$RUNNER_TEMP/notes.txt"
+          gh release create "$VERSION" release/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "$VERSION" --notes-file "$RUNNER_TEMP/notes.txt" --latest

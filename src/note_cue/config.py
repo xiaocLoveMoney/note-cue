@@ -14,6 +14,12 @@ from note_cue.consts.llbot_consts import (
     DEFAULT_LLBOT_WEBUI_URL,
 )
 from note_cue.consts.llm_consts import DEFAULT_DAILY_BUDGET_USD, DEFAULT_LLM_BASE_URL, DEFAULT_LLM_MODEL
+from note_cue.consts.node_update_consts import (
+    DEFAULT_NODE_REQUEST_DIR,
+    DEFAULT_NODE_STATUS_DIR,
+    SETUP_CODE_HASH_ENV_VAR,
+    SETUP_CODE_HASH_PATTERN,
+)
 from note_cue.consts.notify_consts import DEFAULT_BARK_SERVER, DEFAULT_DIGEST_HOUR
 from note_cue.consts.slot_consts import NODE_MODE_ENV_VAR
 
@@ -42,6 +48,8 @@ class Settings(WebSettings):
         LLBot 管理口令所在的文件（字段 llbot_webui_password_file），看板上没有保存口令时自动读取它。
         slot_manifest_path: 槽位清单（``deploy/gen_slots.py`` 生成的 JSON）；空串表示只有 0 号槽位。
         node_mode: 节点模式（用户自己的服务器）：整台最多 ``NODE_SLOT_LIMIT`` 个槽位，不用 0 号槽位，忽略托管开关。
+        setup_code_hash: 节点首次建管理员用的开通码的 SHA-256（小写十六进制）；空串表示不启用 ``/setup``。
+        node_status_dir / node_request_dir: 节点更新程序写状态、收请求的目录，「系统更新」页用。
         slot_data_root / egress_data_root: 清单里各槽位的 LLBot 数据目录、边车配置目录必须在它们之下。
         record_dir: M0 原始事件录制目录（含隐私数据，已被 .gitignore 忽略）。
         profile_path / groups_path: 个人画像与群分级配置文件。
@@ -61,6 +69,9 @@ class Settings(WebSettings):
     llbot_webui_password_file: Path = Path(DEFAULT_LLBOT_WEBUI_PASSWORD_FILE)
     slot_manifest_path: str = ""
     node_mode: bool = False
+    setup_code_hash: SecretStr = SecretStr("")
+    node_status_dir: Path = DEFAULT_NODE_STATUS_DIR
+    node_request_dir: Path = DEFAULT_NODE_REQUEST_DIR
     slot_data_root: Path = DEFAULT_SLOT_DATA_ROOT
     egress_data_root: Path = DEFAULT_EGRESS_DATA_ROOT
     record_dir: Path = DEFAULT_RECORD_DIR
@@ -110,6 +121,19 @@ class Settings(WebSettings):
         if parsed is None:
             raise ValueError(f"{NODE_MODE_ENV_VAR} 只能是 true 或 false，当前值：{value!r}")
         return parsed
+
+    @field_validator("setup_code_hash")
+    @classmethod
+    def _check_setup_code_hash(cls, value: SecretStr) -> SecretStr:
+        """留空，或 64 位小写十六进制。写错时没有任何开通码能通过，启动时就指出。
+
+        Raises:
+            ValueError: 格式不对；错误信息不含取值。
+        """
+        text = value.get_secret_value().strip()
+        if text and not SETUP_CODE_HASH_PATTERN.fullmatch(text):
+            raise ValueError(f"{SETUP_CODE_HASH_ENV_VAR} 只能留空，或填 64 位小写十六进制的 SHA-256")
+        return SecretStr(text)
 
     @field_validator("qq_push_user_id", mode="before")
     @classmethod

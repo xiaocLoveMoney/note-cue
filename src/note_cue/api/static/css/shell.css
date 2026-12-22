@@ -155,9 +155,15 @@ button { font: inherit; }
   }
   .brand { padding: 0 var(--space-2) 0 0; }
   .brand-name, .sidebar-search, .sidebar .pk-separator, .status { display: none; }
-  .nav { flex-direction: row; }
-  .nav-item { width: auto; white-space: nowrap; }
-  .sidebar-foot { margin-top: 0; margin-left: auto; }
+  .nav { flex: none; flex-direction: row; }
+  .nav-item { flex: none; width: auto; white-space: nowrap; }
+  /* 导航放不下时整条横向滚动，账号、主题与退出贴在右边，始终露在外面 */
+  .sidebar-foot {
+    position: sticky; right: calc(-1 * var(--space-4)); z-index: 1; flex: none; flex-wrap: nowrap; align-self: stretch;
+    margin-top: 0; margin-left: auto; padding: 0 var(--space-3); background: var(--surface);
+  }
+  .sidebar-user { flex-basis: auto; }
+  .sidebar-user-name { display: none; }
   .content { padding: var(--space-section); }
   .content.content-fill { height: auto; overflow: visible; }
 }

@@ -5,6 +5,7 @@
 """
 
 import ast
+import asyncio
 import secrets
 from dataclasses import dataclass
 from email.message import EmailMessage
@@ -29,8 +30,13 @@ from note_cue.model.account_orm import AppUser, InviteCode
 from note_cue.service import user_admin_service
 from note_cue_hub.api import admin_system_routes, admin_user_routes
 from note_cue_hub.consts.auth_consts import HubPermission
+from note_cue_hub.consts.node_consts import NODE_PUBLIC_ID_BYTES
+from note_cue_hub.consts.release_consts import ReleaseState
+from note_cue_hub.dao import node_dao
+from note_cue_hub.model.orm import Release
 from tests.fakes import TEST_SECRET_BYTES, TestUser
 from tests.hub.conftest import HubWebEnv, MakeHubUser, MakeNode, hub_login
+from tests.hub.release_fakes import make_release
 
 HTTP_OK = 200
 HTTP_SEE_OTHER = 303
@@ -47,6 +53,8 @@ FAILURE_NOTICES = {
     "smtp_test_skipped",
     "smtp_test_failed",
     "rate_limited",
+    "node_conflict",
+    "release_conflict",
 }
 """允许的请求不该带的提示：带了说明动作没有真的执行，用例就失去了意义。"""
 
@@ -67,6 +75,10 @@ PERMISSION_ROLES: dict[Permission | HubPermission, frozenset[Role]] = {
     Permission.AUDIT_VIEW: ADMIN_AND_UP,
     Permission.SYSTEM_SETTINGS: ADMIN_AND_UP,
     HubPermission.NODE_VIEW_ALL: ADMIN_AND_UP,
+    HubPermission.NODE_REVOKE: ADMIN_AND_UP,
+    HubPermission.RELEASE_VIEW: ADMIN_AND_UP,
+    HubPermission.RELEASE_PAUSE: ADMIN_AND_UP,
+    HubPermission.RELEASE_MANAGE: OWNER_ONLY,
     Permission.SYSTEM_SMTP: OWNER_ONLY,
     Permission.OWNER_TRANSFER: OWNER_ONLY,
 }
@@ -93,6 +105,14 @@ ROUTE_PERMISSIONS: dict[RouteKey, Permission | HubPermission] = {
     ("POST", "/admin/system/smtp/test"): Permission.SYSTEM_SMTP,
     ("GET", "/admin/nodes"): HubPermission.NODE_VIEW_ALL,
     ("GET", "/admin/nodes/{public_id}"): HubPermission.NODE_VIEW_ALL,
+    ("POST", "/admin/nodes/{public_id}/revoke"): HubPermission.NODE_REVOKE,
+    ("POST", "/admin/system/rollout"): HubPermission.RELEASE_MANAGE,
+    ("GET", "/admin/releases"): HubPermission.RELEASE_VIEW,
+    ("GET", "/admin/releases/{sequence}"): HubPermission.RELEASE_VIEW,
+    ("POST", "/admin/releases/{sequence}/pause"): HubPermission.RELEASE_PAUSE,
+    ("POST", "/admin/releases/{sequence}/approve"): HubPermission.RELEASE_MANAGE,
+    ("POST", "/admin/releases/{sequence}/resume"): HubPermission.RELEASE_MANAGE,
+    ("POST", "/admin/releases/{sequence}/withdraw"): HubPermission.RELEASE_MANAGE,
 }
 TARGET_STATUS: dict[RouteKey, UserStatus] = {
     ("POST", "/admin/users/{user_id}/approve"): UserStatus.PENDING,
@@ -100,6 +120,12 @@ TARGET_STATUS: dict[RouteKey, UserStatus] = {
     ("POST", "/admin/users/{user_id}/enable"): UserStatus.DISABLED,
 }
 """动作对象的初始状态，让允许的请求真的走通；没列出的用 active。"""
+RELEASE_SEQUENCE = 7
+RELEASE_STATES: dict[RouteKey, ReleaseState] = {
+    ("POST", "/admin/releases/{sequence}/pause"): ReleaseState.ROLLING,
+    ("POST", "/admin/releases/{sequence}/resume"): ReleaseState.PAUSED,
+}
+"""版本的初始状态；没列出的用 ``AVAILABLE``。"""
 
 
 class Principal(StrEnum):
@@ -229,14 +255,35 @@ def test_every_admin_route_is_registered(hub_web: HubWebEnv) -> None:
     assert routes == set(ROUTE_PERMISSIONS)
 
 
+SENSITIVE_SUFFIXES = ("/role", "/delete", "/transfer", "}/revoke", "/approve", "/resume", "/withdraw")
+
+
+async def insert_release(env: HubWebEnv, route: RouteKey) -> Release:
+    """放一个处于合适状态的版本。"""
+    release = make_release(RELEASE_SEQUENCE, RELEASE_STATES.get(route, ReleaseState.AVAILABLE))
+    async with env.context.session_factory() as session:
+        session.add(release)
+        await session.commit()
+    return release
+
+
+async def release_state(env: HubWebEnv) -> str:
+    async with env.context.session_factory() as session:
+        release = await session.get(Release, RELEASE_SEQUENCE)
+    assert release is not None
+    return release.state
+
+
 def matrix_form(route: RouteKey, actor: TestUser | None, target: TestUser) -> dict[str, str]:
     """让允许的请求真的执行成功的表单。"""
     path = route[1]
-    form = reauth(actor) if path.endswith(("/role", "/delete", "/transfer")) else {}
+    form = reauth(actor) if path.endswith(SENSITIVE_SUFFIXES) else {}
     if path.endswith("/role"):
         form["role"] = Role.STAFF.value
     if path.endswith("/transfer"):
         form["target_user_id"] = str(target.id)
+    if path.endswith("/rollout"):
+        form["canary_hours"] = "24"
     if path.endswith("/smtp"):
         form |= {"smtp_port": "465", "smtp_security": "ssl", "mail_from_name": "note-cue"}
     return form
@@ -259,8 +306,9 @@ async def test_route_matrix(
     # 协管只能吊销自己生成的，邀请码记在请求者名下，允许的请求才能走通
     invite_id = await insert_invite(hub_web, session.actor.id if session.actor else hub_web.owner.id)
     node = await make_node(target)
+    release = await insert_release(hub_web, route)
     method, template = route
-    path = template.format(user_id=target.id, invite_id=invite_id, public_id=node.public_id)
+    path = template.format(user_id=target.id, invite_id=invite_id, public_id=node.public_id, sequence=release.sequence)
     if method == "GET":
         response = await session.client.get(path)
     else:
@@ -277,6 +325,10 @@ async def test_route_matrix(
         assert response.status_code == HTTP_FORBIDDEN
     row = await load(hub_web, target.id)
     assert row is not None and (row.status, row.role) == (status, Role.USER)
+    assert await release_state(hub_web) == release.state
+    async with hub_web.context.session_factory() as db:
+        kept = await node_dao.get_by_public_id(db, node.public_id)
+    assert kept is not None and kept.token_hash == node.token_hash
 
 
 POST_ROUTES = sorted(key for key in ROUTE_PERMISSIONS if key[0] == "POST")
@@ -286,7 +338,8 @@ POST_ROUTES = sorted(key for key in ROUTE_PERMISSIONS if key[0] == "POST")
 async def test_every_post_requires_csrf_token(hub_web: HubWebEnv, make_hub_user: MakeHubUser, route: RouteKey) -> None:
     target = await make_hub_user(status=TARGET_STATUS.get(route, UserStatus.ACTIVE))
     invite_id = await insert_invite(hub_web, hub_web.owner.id)
-    path = route[1].format(user_id=target.id, invite_id=invite_id)
+    public_id = secrets.token_hex(NODE_PUBLIC_ID_BYTES)
+    path = route[1].format(user_id=target.id, invite_id=invite_id, public_id=public_id, sequence=RELEASE_SEQUENCE)
     form = {"csrf_token": secrets.token_urlsafe(), **matrix_form(route, hub_web.owner, target)}
     response = await hub_web.client.post(path, data=form)
     assert response.status_code == HTTP_FORBIDDEN
@@ -376,7 +429,7 @@ async def test_role_is_read_from_the_database_each_time(hub_web: HubWebEnv, make
         assert row is not None
         row.role = Role.USER
         await db.commit()
-    for path in ("/admin/users", "/admin/nodes", "/admin/audit"):
+    for path in ("/admin/users", "/admin/nodes", "/admin/releases", "/admin/audit"):
         assert (await session.client.get(path)).status_code == HTTP_FORBIDDEN, path
 
 
@@ -400,6 +453,17 @@ async def test_sensitive_actions_need_password_and_code(
         assert notice_of(response) == "reauth_failed"
     row = await load(hub_web, target.id)
     assert row is not None and (row.role, row.status) == (Role.USER, UserStatus.ACTIVE)
+
+
+async def test_concurrent_reauth_does_not_add_guesses(hub_web: HubWebEnv, make_hub_user: MakeHubUser) -> None:
+    """用户管理、服务器吊销两处同时提交，合计也只能猜这么多次。"""
+    target = await make_hub_user()
+    owner = Session(hub_web.client, hub_web.csrf, hub_web.owner)
+    paths = [f"/admin/users/{target.id}/delete", f"/admin/nodes/{secrets.token_hex(16)}/revoke"]
+    attempts = [owner.post(paths[0], current_password=secrets.token_hex(4)) for _ in range(LOGIN_MAX_FAILURES * 2)]
+    notices = [notice_of(reply) for reply in await asyncio.gather(*attempts)]
+    assert (notices.count("reauth_failed"), notices.count("reauth_locked")) == (LOGIN_MAX_FAILURES, LOGIN_MAX_FAILURES)
+    assert notice_of(await owner.post(paths[1], **reauth(hub_web.owner))) == "reauth_locked"
 
 
 async def test_repeated_reauth_failures_lock_the_actor(hub_web: HubWebEnv, make_hub_user: MakeHubUser) -> None:

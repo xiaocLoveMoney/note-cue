@@ -1,7 +1,8 @@
 """owner 账号的启动初始化（幂等），事务前台与管理后台共用：
 
 - owner 的用户名、邮箱仍是占位值时，用 ``OWNER_USERNAME`` / ``OWNER_EMAIL`` 覆盖；
-- owner 没有口令哈希时，用 ``DASHBOARD_PASSWORD`` 生成，``must_change_password`` 保持为真；
+- owner 没有口令哈希时，用 ``DASHBOARD_PASSWORD`` 生成，``must_change_password`` 保持为真；它也为空时口令留空，
+  谁也登录不了：普通部署要补上它，节点改由 ``/setup`` 用开通码写入（``service/node_setup_service.py``）；
 - 第一次启动时把当前 owner 记为「初始 owner」（``app_setting.initial_owner_id``），之后不再改。
 """
 
@@ -116,7 +117,8 @@ class OwnerBootstrap:
         if not plain:
             # 没有口令的 owner 谁也登录不了，首次部署漏填时要在日志里说清楚怎么办
             logger.warning(
-                "owner has no password and DASHBOARD_PASSWORD is empty; set it in .env and restart to log in"
+                "owner has no password and DASHBOARD_PASSWORD is empty; set it in .env and restart to log in, "
+                "or on a self-hosted node open /setup with the setup code"
             )
             return
         digest = await self._hasher.hash_async(plain)

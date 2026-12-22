@@ -29,6 +29,7 @@ from note_cue_hub.consts.web_consts import (
     ADMIN_AUDIT_PATH,
     ADMIN_INVITES_PATH,
     ADMIN_NODES_PATH,
+    ADMIN_RELEASES_PATH,
     ADMIN_SYSTEM_PATH,
     ADMIN_USERS_PATH,
     NODES_PATH,
@@ -86,6 +87,7 @@ ADMIN_NAV = (
     NavEntry(HubNavKey.ADMIN_USERS, ADMIN_USERS_PATH, "users", "用户", Permission.USER_VIEW_META),
     NavEntry(HubNavKey.ADMIN_INVITES, ADMIN_INVITES_PATH, "mail", "邀请码", Permission.INVITE_MANAGE),
     NavEntry(HubNavKey.ADMIN_NODES, ADMIN_NODES_PATH, "archive", "全部服务器", HubPermission.NODE_VIEW_ALL),
+    NavEntry(HubNavKey.ADMIN_RELEASES, ADMIN_RELEASES_PATH, "refresh", "版本发布", HubPermission.RELEASE_VIEW),
     NavEntry(HubNavKey.ADMIN_AUDIT, ADMIN_AUDIT_PATH, "clock", "审计日志", Permission.AUDIT_VIEW),
     NavEntry(HubNavKey.ADMIN_SYSTEM, ADMIN_SYSTEM_PATH, "settings", "系统设置", Permission.SYSTEM_SETTINGS),
 )

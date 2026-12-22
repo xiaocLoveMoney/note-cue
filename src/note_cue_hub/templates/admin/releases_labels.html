@@ -1,0 +1,12 @@
+{# 版本页共用的文案。 #}
+{% set STATES = {'available': ('待放行', 'outline'), 'canary': ('灰度中', 'warning'), 'rolling': ('分批推荐中', 'warning'), 'paused': ('已暂停', 'destructive'), 'completed': ('已完成', 'success'), 'withdrawn': ('已撤回', 'destructive'), 'superseded': ('已被取代', 'secondary')} %}
+{% set COMPLETED_WITH_FAILURES = ('已完成，有失败', 'warning') %}
+{% set PAUSE_REASONS = {'manual': '管理员手动暂停', 'canary_failed': '灰度服务器更新失败', 'rollout_failed': '更新失败的用户太多'} %}
+{% set SYNC_OUTCOMES = {'discovered': ('发现新版本', 'success'), 'unchanged': ('没有新版本', 'success'), 'rejected': ('拒绝了发布内容', 'destructive'), 'unreachable': ('访问不了发布页', 'warning'), 'not_configured': ('还没放好验签公钥', 'warning')} %}
+{% set REJECT_REASONS = {'signature_invalid': '签名不对', 'signature_tool': '验签工具不可用', 'manifest_invalid': '清单格式不对', 'conflict': '序号或版本号与已有版本重复，内容却不同', 'other': '内容不可用'} %}
+{% set HOLDS = {
+  'no_node': '没有可用的灰度服务器：初始所有者名下要有一台更新方式为「自动」、最近一小时上报过的服务器。改好后会自动继续，也可以直接放行。',
+  'updating': '正在等灰度服务器更新成功。',
+  'observing': '灰度服务器都已更新成功，正在观察。',
+  'unhealthy': '观察期已满，但有灰度服务器不正常或很久没有消息，所以没有继续。',
+} %}

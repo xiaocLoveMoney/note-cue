@@ -36,6 +36,7 @@ from gen_slots import (
     MIN_SLOT_ID,
     egress_service_name,
     llbot_service_name,
+    read_regular_file,
 )
 
 DEFAULT_COMPOSE_FILES = ("compose.yaml", DEFAULT_OUTPUT)
@@ -129,9 +130,13 @@ def load_slots(path: Path) -> list[SlotServices]:
         WatchdogError: 文件读不了，或内容不是 ``gen_slots.py`` 生成的格式。
     """
     try:
-        manifest = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as error:
+        # 清单在容器能写的目录里，而这里常以 root 运行：不跟随链接、不等待管道、限长
+        content = read_regular_file(path)
+        manifest = None if content is None else json.loads(content.decode("utf-8"))
+    except (OSError, ValueError, RecursionError) as error:
         raise WatchdogError(f"读不了槽位清单 {path}：{type(error).__name__}") from error
+    if content is None:
+        raise WatchdogError(f"没有槽位清单 {path}")
     if not isinstance(manifest, dict) or manifest.get("version") != MANIFEST_VERSION:
         raise WatchdogError(f"槽位清单 {path} 的 version 必须是 {MANIFEST_VERSION}")
     entries = manifest.get("slots")

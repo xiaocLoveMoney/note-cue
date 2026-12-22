@@ -1,0 +1,113 @@
+/* 「我的服务器」与接入向导。只引用 ProtoKit 与 css/app-tokens.css 的变量。 */
+
+.node-wizard { display: grid; gap: var(--space-section); max-width: 44rem; min-width: 0; }
+.node-notice { max-width: 44rem; }
+
+/* ---------------- 进度 ---------------- */
+.node-steps { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--space-2); }
+.node-step {
+  position: relative; display: grid; justify-items: center; gap: var(--space-1-5); min-width: 0;
+  color: var(--muted-foreground); font-size: var(--text-sm); text-align: center;
+}
+.node-step + .node-step::before {
+  content: ""; position: absolute; top: 0.875rem; right: calc(50% + 1.125rem); left: calc(-50% + 1.125rem);
+  height: 2px; background: var(--border);
+}
+.node-step[data-position="done"]::before, .node-step[data-position="current"]::before { background: var(--primary); }
+.node-step-dot {
+  display: grid; place-items: center; width: 1.75rem; height: 1.75rem;
+  border: 1.5px solid var(--border); border-radius: var(--radius-full); background: var(--card);
+  font-size: var(--text-xs); font-weight: var(--font-weight-semibold);
+}
+.node-step[data-position="done"] .node-step-dot { border-color: var(--primary); background: var(--primary); color: var(--primary-foreground); }
+.node-step[data-position="current"] { color: var(--primary); font-weight: var(--font-weight-semibold); }
+.node-step[data-position="current"] .node-step-dot { border-color: var(--primary); background: var(--primary-soft); }
+
+/* ---------------- 卡片 ---------------- */
+.node-card {
+  display: grid; gap: var(--space-4); max-width: 44rem; min-width: 0; padding: var(--space-card);
+  border: 1px solid var(--border); border-radius: var(--radius-xl); background: var(--card); line-height: 1.7;
+}
+.node-card > * { min-width: 0; }
+.node-card-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.node-card-title { font-size: var(--text-lg); font-weight: var(--font-weight-semibold); line-height: 1.4; }
+.node-empty { justify-items: start; }
+.node-primary { min-height: 2.5rem; padding-inline: var(--space-4); }
+.node-form { display: grid; gap: var(--space-2); justify-items: start; max-width: 28rem; }
+.node-form > .pk-input, .node-form > .admin-stack { width: 100%; }
+.node-form > button { margin-top: var(--space-2); }
+.node-inline-form { display: flex; gap: var(--space-2); max-width: 28rem; }
+.node-inline-form .pk-input { flex: 1; min-width: 0; }
+.node-inline-form .pk-btn { flex: none; }
+.node-danger { display: block; }
+.node-danger > summary { cursor: pointer; font-size: var(--text-base); }
+.node-danger[open] > :not(summary) { margin-top: var(--space-gap); }
+
+.node-tip { display: grid; gap: var(--space-2); padding: var(--space-3) var(--space-4); border-radius: var(--radius-lg); background: var(--muted); font-size: var(--text-sm); }
+.node-tip[data-tip="warning"] { background: color-mix(in oklab, var(--warning) 16%, var(--card)); }
+.node-tip-title { font-weight: var(--font-weight-semibold); }
+.node-list { display: grid; gap: var(--space-2); padding-left: 1.25rem; list-style: disc; }
+.node-list-numbered { list-style: decimal; }
+.node-list .node-list { margin-top: var(--space-1); gap: var(--space-1); list-style: circle; }
+.node-cmd {
+  padding: 0.125rem var(--space-1-5); border-radius: var(--radius-sm); background: var(--muted);
+  font-family: var(--font-mono); font-size: 0.8125rem; font-weight: inherit; overflow-wrap: anywhere;
+}
+.node-tip .node-cmd { background: var(--card); }
+
+/* ---------------- 图示：三个动作 ---------------- */
+.node-picture { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-gap); counter-reset: picture; }
+.node-picture li {
+  display: grid; justify-items: center; align-content: start; gap: var(--space-2); padding: var(--space-3);
+  border: 1px dashed var(--border); border-radius: var(--radius-lg); font-size: var(--text-sm); text-align: center;
+}
+.node-picture-icon {
+  display: grid; place-items: center; width: 2.25rem; height: 2.25rem;
+  border-radius: var(--radius-full); background: var(--primary-soft); color: var(--primary);
+}
+
+/* ---------------- 可复制的内容 ---------------- */
+.node-copy { border: 1px solid var(--border); border-radius: var(--radius-lg); overflow: hidden; }
+.node-copy-head {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--space-2);
+  min-height: 2.75rem; padding: var(--space-1-5) var(--space-3); border-bottom: 1px solid var(--border);
+}
+.node-copy-title { font-size: var(--text-sm); font-weight: var(--font-weight-semibold); }
+.node-copy-text {
+  display: block; padding: var(--space-3); background: var(--muted); user-select: all; outline: none;
+  font: 0.8125rem/1.6 var(--font-mono); overflow-wrap: anywhere; white-space: pre-wrap;
+}
+.node-copy-text:focus-visible { box-shadow: inset 0 0 0 2px var(--ring); }
+
+/* ---------------- 等待 ---------------- */
+.node-waiting { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); }
+.node-waiting [data-waited] { margin-left: auto; font-size: var(--text-sm); }
+.node-pulse { width: 0.625rem; height: 0.625rem; border-radius: var(--radius-full); background: var(--primary); animation: node-pulse 1.4s ease-in-out infinite; }
+@keyframes node-pulse { 50% { opacity: 0.25; } }
+
+/* ---------------- 卡住了？ ---------------- */
+.node-help { font-size: var(--text-sm); line-height: 1.7; }
+.node-help > summary { width: fit-content; color: var(--primary); cursor: pointer; }
+.node-help-body { display: grid; gap: var(--space-gap); padding-top: var(--space-gap); }
+.node-help-body > * { min-width: 0; }
+
+/* ---------------- 列表 ---------------- */
+.node-rows { display: grid; gap: var(--space-gap); max-width: 60rem; }
+.node-row {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-gap); padding: var(--space-3) var(--space-card);
+  border: 1px solid var(--border); border-radius: var(--radius-xl); background: var(--card);
+}
+.node-row-text { display: grid; flex: 1 1 14rem; min-width: 0; font-size: var(--text-sm); overflow-wrap: anywhere; }
+.node-row-name { font-size: var(--text-base); font-weight: var(--font-weight-semibold); }
+.node-row-name:hover { color: var(--primary); }
+
+@media (max-width: 720px) {
+  .node-step:not([data-position="current"]) .node-step-label { visibility: hidden; }
+  .node-step-label { font-size: var(--text-xs); white-space: nowrap; }
+  .node-picture { grid-template-columns: minmax(0, 1fr); }
+  .node-picture li { grid-template-columns: auto minmax(0, 1fr); align-items: center; justify-items: start; text-align: left; }
+  .node-card { padding: var(--space-4); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .node-pulse { animation: none; }
+}

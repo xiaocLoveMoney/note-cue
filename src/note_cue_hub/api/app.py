@@ -13,8 +13,10 @@ from note_cue_hub.api import (
     admin_audit_routes,
     admin_invite_routes,
     admin_node_routes,
+    admin_release_routes,
     admin_system_routes,
     admin_user_routes,
+    node_api_routes,
     node_routes,
 )
 from note_cue_hub.api.render import HubStaticFiles, build_templates, render_page
@@ -69,9 +71,12 @@ def create_app(context: HubContext) -> FastAPI:
     app.include_router(auth_routes.router)
     app.include_router(account_routes.router)
     app.include_router(node_routes.router)
+    app.state.node_api_limiters = node_api_routes.NodeApiLimiters()
+    app.include_router(node_api_routes.router)
     app.include_router(admin_user_routes.router)
     app.include_router(admin_invite_routes.router)
     app.include_router(admin_node_routes.router)
+    app.include_router(admin_release_routes.router)
     app.include_router(admin_audit_routes.router)
     app.include_router(admin_system_routes.router)
     return app

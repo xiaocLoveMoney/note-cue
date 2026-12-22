@@ -5,13 +5,16 @@
 升级前签发、只有 ``logged_in`` 标记的旧 Cookie 一律失效。
 """
 
+import asyncio
 import hmac
 import secrets
 import time
 from collections import OrderedDict, deque
-from collections.abc import Awaitable, Callable, Collection
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Annotated, Protocol
+from weakref import WeakValueDictionary
 
 from fastapi import Depends, Request
 
@@ -271,6 +274,17 @@ class LoginRateLimiter:
         self._lock_seconds = lock_seconds
         self._capacity = capacity
         self._failures: OrderedDict[str, tuple[int, float]] = OrderedDict()
+        self._locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
+
+    @asynccontextmanager
+    async def exclusive(self, client: str) -> AsyncIterator[None]:
+        """让同一个键的验证逐个进行。
+
+        查锁定、验证、记失败之间要等数据库，不排队的话，同时提交很多次就能多猜几次。锁没人用时自动回收。
+        """
+        lock = self._locks.setdefault(client, asyncio.Lock())
+        async with lock:
+            yield
 
     def is_locked(self, client: str) -> bool:
         """该键当前是否被锁定。"""

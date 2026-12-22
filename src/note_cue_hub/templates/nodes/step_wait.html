@@ -1,0 +1,40 @@
+{# 第 3 步。state.status：waiting / slow / connected / expired。 #}
+{% extends "nodes/_wizard.html" %}
+{% set is_expired = state.status == 'expired' %}
+{% block step_title %}{% if is_expired %}安装码过期了{% else %}正在等你的服务器…{% endif %}{% endblock %}
+{% block step_body %}
+{% if is_expired %}
+{{ ui.alert('destructive', '安装码过期了，请回上一步重新生成') }}
+<p><a class="pk-btn node-primary" href="/nodes/{{ node.public_id }}/setup?step=2">{{ icon('arrow-left') }} 回上一步</a></p>
+{% else %}
+<div class="node-waiting" role="status">
+  <span class="node-pulse" aria-hidden="true"></span>
+  <span>{% if state.status == 'connected' %}服务器已经连上，马上就好{% else %}服务器一报到，这里会自动进入下一步{% endif %}</span>
+  <span class="muted numeric" data-waited="{{ state.waited_seconds }}" aria-live="off">已等待 {{ state.waited_seconds // 60 }} 分 {{ state.waited_seconds % 60 }} 秒</span>
+</div>
+{% if state.status == 'slow' %}
+{{ ui.alert('warning', '还没有收到你的服务器的消息', '请看终端最后一行：写着「失败」就照它说的做；还在滚动就再等等。') }}
+{% endif %}
+{% if not node.version %}
+<div class="node-tip">
+  <p class="node-tip-title">终端里会依次做这几件事，每做完一件会显示「完成」</p>
+  <p>终端里也写着「第几步」，和这个页面的步数不是一回事，不用对应。</p>
+  <ol class="node-list node-list-numbered">
+    <li>检查服务器</li>
+    <li>安装需要的软件（最慢，可能要几分钟）</li>
+    <li>下载并核对 note-cue</li>
+    <li>基本设置：问你数据库选哪种，不懂就直接按回车</li>
+    <li>向管理后台登记：问你要安装码，粘贴后按回车，服务器就会来报到</li>
+  </ol>
+</div>
+{% endif %}
+{% include "nodes/_poll.html" %}
+{% endif %}
+{% endblock %}
+{% block step_help %}
+<ul class="node-list">
+  <li><strong>终端里写着「失败」：</strong>同一行后面写了原因和下一步，照着做，然后把第 2 步的命令再运行一次。重复运行不会弄坏东西。</li>
+  <li><strong>终端不小心关掉了：</strong>重新打开网页终端，把第 2 步的命令再运行一次。</li>
+  <li><strong>命令或安装码找不到了，或者提示安装码不能用：</strong><a class="link" href="/nodes/{{ node.public_id }}/setup?step=2">回上一步重新生成</a>。</li>
+</ul>
+{% endblock %}

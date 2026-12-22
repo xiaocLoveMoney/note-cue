@@ -50,6 +50,8 @@ class AdminSection(StrEnum):
     SYSTEM = "system"
     ANNOUNCEMENTS = "announcements"
     SLOTS = "slots"
+    UPDATE = "update"
+    """系统更新，只在节点模式出现。"""
 
 
 class UiLayout(StrEnum):

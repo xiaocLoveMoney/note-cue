@@ -57,6 +57,8 @@ class Permission(StrEnum):
     ANNOUNCEMENT_MANAGE = "announcement.manage"
     SLOT_MANAGE = "slot.manage"
     """QQ 槽位的分配、回收、停用与查看实例日志。"""
+    SYSTEM_UPDATE = "system.update"
+    """「系统更新」页（只有 owner，且只在节点模式）：节点上的 owner 就是服务器的主人。"""
     USER_GRANT_ADMIN = "user.grant_admin"
     OWNER_TRANSFER = "owner.transfer"
 
@@ -84,6 +86,7 @@ _OWNER_PERMISSIONS = _ADMIN_PERMISSIONS | {
     Permission.OWNER_TRANSFER,
     Permission.SYSTEM_SMTP,
     Permission.USER_RESET_LINK_VIEW,
+    Permission.SYSTEM_UPDATE,
 }
 
 ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
@@ -178,6 +181,10 @@ class AuditAction(StrEnum):
     SLOT_FAULT = "slot.fault"
     SLOT_FAULT_CLEAR = "slot.fault_clear"
     SLOT_LOGS_VIEW = "slot.logs_view"
+    OWNER_SETUP = "owner.setup"
+    """节点首次建管理员。"""
+    SYSTEM_UPDATE_APPROVE = "system.update_approve"
+    SYSTEM_UPDATE_POLICY = "system.update_policy"
 
 
 class AccountTab(StrEnum):

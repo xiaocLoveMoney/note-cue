@@ -1,0 +1,33 @@
+{# 第 1 步。变量：name（填过的名字）、max_name_length。 #}
+{% extends "nodes/_wizard.html" %}
+{% from "_macros.html" import csrf_field with context %}
+{% block step_title %}给你的服务器起个名字{% endblock %}
+{% block step_body %}
+<p>名字只是方便你自己认，比如「书房」「学校那台」，以后可以改。</p>
+{% if error != 'node_limit' %}
+<form method="post" action="/nodes" class="node-form">
+  {{ csrf_field() }}
+  <label class="pk-label" for="node-name">名字</label>
+  <input class="pk-input" id="node-name" name="name" value="{{ name }}" maxlength="{{ max_name_length }}" required autofocus autocomplete="off">
+  <button type="submit" class="pk-btn node-primary">保存，下一步 {{ icon('arrow-right') }}</button>
+</form>
+{% else %}
+<p>想接入新的，先到<a class="link" href="/nodes">我的服务器</a>里删掉一台不用的。</p>
+{% endif %}
+<div class="node-tip">
+  <p class="node-tip-title">开始之前，请准备好这三样</p>
+  <ul class="node-list">
+    <li>一台装了 Ubuntu 或 Debian 的服务器</li>
+    <li>一个域名</li>
+    <li>大约半小时</li>
+  </ul>
+  <p>服务器在国内的，域名要先备案，否则打不开。</p>
+</div>
+{% endblock %}
+{% block step_help %}
+<ul class="node-list">
+  <li>还没有服务器：在任意一家云厂商买一台最便宜的「轻量应用服务器」或「云服务器」，系统选 Ubuntu 24.04 或 Debian 12。</li>
+  <li>还没有域名：可以在同一家云厂商买，便宜的一年十几块钱。</li>
+  <li>国内服务器不想备案：买服务器时地区选中国香港或国外。</li>
+</ul>
+{% endblock %}

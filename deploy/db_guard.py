@@ -7,11 +7,15 @@
 
 子命令：
 
-- ``check``：校验配置、读数据库版本，不改数据库。stdout 每行一个 ``键=值``，供 ``deploy.sh`` 读取。
+- ``check``：校验配置、读数据库版本，不改数据库。stdout 每行一个 ``键=值``，供 ``deploy.sh`` 读取。加 ``--node`` 时按
+  自带服务器节点检查：管理员在网页上用开通码创建，所以要求 ``SETUP_CODE_HASH``，不要求 ``OWNER_*`` 与
+  ``DASHBOARD_PASSWORD``。
 - ``backup <名字>``：用 SQLite 备份接口做一致快照并核对完整性，再清理旧备份。
 - ``restore <名字>``：用备份换掉当前 SQLite 库，被换下的库留作 ``data/backups/replaced.db``。
 - ``receive <名字>`` / ``finalize <名字>`` / ``send <名字>``：PostgreSQL 的转储经 stdin / stdout 传递。先收成
   ``.partial``，``pg_dump`` 确认成功后才改成正式文件名，残缺的转储不会被当成备份。
+
+``backup`` 与 ``finalize`` 可以加 ``--keep <名字>``（可重复）：清理旧备份时不删它，节点回滚要用。
 
 任何输出都不含配置的取值：里面有口令与密钥。
 """
@@ -23,7 +27,7 @@ import re
 import shutil
 import sqlite3
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Collection, Sequence
 from contextlib import closing
 from pathlib import Path
 
@@ -53,6 +57,9 @@ KEEP_BACKUPS = 5
 """保留最近几份自动备份；只在需要迁移时才备份，所以是最近 5 次改动表结构的部署。"""
 BACKUP_NAME_PATTERN = re.compile(r"auto-\d{8}T\d{6}Z-[0-9a-f]{7,40}\.(?:db|dump)")
 BACKUP_GLOB = "auto-*"
+SETUP_CODE_HASH_VAR = "SETUP_CODE_HASH"
+SETUP_CODE_HASH_PATTERN = re.compile(r"[0-9a-f]{64}")
+"""开通码的 SHA-256，小写十六进制。"""
 REPLACED_NAME = "replaced.db"
 PARTIAL_SUFFIX = ".partial"
 SQLITE_SIDE_SUFFIXES = ("-wal", "-shm")
@@ -85,7 +92,28 @@ class GuardError(Exception):
     """检查或备份失败；``str(e)`` 可以直接给部署者看，不含密钥。"""
 
 
-def config_problems(settings: Settings) -> list[str]:
+def owner_problems(settings: Settings) -> list[str]:
+    """owner 账号的启动配置是否可用；节点不检查这些，管理员在网页上创建。"""
+    problems = []
+    if not USERNAME_PATTERN.fullmatch(settings.owner_username.strip().lower()):
+        problems.append("OWNER_USERNAME 须为 3-32 位小写字母、数字、下划线")
+    email = settings.owner_email.strip().lower()
+    if email == OWNER_PLACEHOLDER_EMAIL or len(email) > MAX_EMAIL_LENGTH or not EMAIL_PATTERN.fullmatch(email):
+        problems.append("OWNER_EMAIL 不是可用的邮箱地址")
+    return problems
+
+
+def node_problems(settings: Settings) -> list[str]:
+    """节点特有的要求：打开了节点模式，且有创建管理员用的开通码。"""
+    problems = []
+    if not settings.node_mode:
+        problems.append("NODE_MODE 不是 true")
+    if not SETUP_CODE_HASH_PATTERN.fullmatch(os.environ.get(SETUP_CODE_HASH_VAR, "")):
+        problems.append(f"{SETUP_CODE_HASH_VAR} 须为 64 位小写十六进制，请运行 sudo note-cue-node setup-code 重新生成")
+    return problems
+
+
+def config_problems(settings: Settings, *, is_node: bool = False) -> list[str]:
     """列出不能带着上线的配置；取值是容器里实际生效的（compose 覆盖文件优先于 ``.env``）。"""
     problems = []
     if len(settings.session_secret.get_secret_value()) < MIN_SECRET_LENGTH:
@@ -97,11 +125,7 @@ def config_problems(settings: Settings) -> list[str]:
     for name, secret in optional_secrets.items():
         if 0 < len(secret.get_secret_value()) < MIN_SECRET_LENGTH:
             problems.append(f"{name} 要么留空，要么至少 {MIN_SECRET_LENGTH} 位")
-    if not USERNAME_PATTERN.fullmatch(settings.owner_username.strip().lower()):
-        problems.append("OWNER_USERNAME 须为 3-32 位小写字母、数字、下划线")
-    email = settings.owner_email.strip().lower()
-    if email == OWNER_PLACEHOLDER_EMAIL or len(email) > MAX_EMAIL_LENGTH or not EMAIL_PATTERN.fullmatch(email):
-        problems.append("OWNER_EMAIL 不是可用的邮箱地址")
+    problems.extend(node_problems(settings) if is_node else owner_problems(settings))
     if not settings.public_base_url:
         problems.append("PUBLIC_BASE_URL 未设置")
     if not settings.client_ip_header or not settings.trusted_proxy_networks:
@@ -168,8 +192,11 @@ def decide_state(revision: str, *, is_multi_user: bool) -> str:
     return STATE_UPGRADE if is_multi_user else STATE_SINGLE_USER
 
 
-def check() -> None:
+def check(*, is_node: bool = False) -> None:
     """校验配置与数据库版本，打印 ``deploy.sh`` 需要的事实。
+
+    Args:
+        is_node: 是否按自带服务器节点的要求检查。
 
     Raises:
         GuardError: 配置不合格或数据库不能由这份代码接手；一次列出全部配置问题。
@@ -183,10 +210,10 @@ def check() -> None:
             for item in error.errors(include_input=False, include_url=False, include_context=False)
         ]
         raise GuardError("配置不合法：\n  - " + "\n  - ".join(details)) from error
-    problems = config_problems(settings)
+    problems = config_problems(settings, is_node=is_node)
     url = make_url(settings.database_url)
     revision, is_multi_user, has_password = asyncio.run(read_database(url))
-    if not has_password and not settings.dashboard_password.get_secret_value():
+    if not is_node and not has_password and not settings.dashboard_password.get_secret_value():
         problems.append("DASHBOARD_PASSWORD 未设置，而库里没有 owner 的口令，上线后谁也登录不了")
     is_postgres = url.get_backend_name() == POSTGRESQL_BACKEND
     if is_postgres and not revision and DEFAULT_SQLITE_PATH.exists():
@@ -249,22 +276,23 @@ def _check_integrity(path: Path) -> None:
         raise GuardError(f"{path.name} 没有通过完整性检查")
 
 
-def rotate(directory: Path = BACKUP_DIR, keep: int = KEEP_BACKUPS) -> list[str]:
+def rotate(directory: Path = BACKUP_DIR, keep: int = KEEP_BACKUPS, protected: Collection[str] = ()) -> list[str]:
     """只留最近 ``keep`` 份自动备份（文件名里是 UTC 时间，按名字排序即按时间），返回删掉的文件名。
 
-    只碰本工具命名的文件，手工放进去的备份不删；残缺的 ``.partial`` 一并清掉。
+    只碰本工具命名的文件，手工放进去的备份不删；``protected`` 里的不删；残缺的 ``.partial`` 一并清掉。
     """
     names = [path.name for path in directory.glob(BACKUP_GLOB)]
     complete = sorted((name for name in names if BACKUP_NAME_PATTERN.fullmatch(name)), reverse=True)
     partial = [name for name in names if BACKUP_NAME_PATTERN.fullmatch(name.removesuffix(PARTIAL_SUFFIX))]
-    expired = complete[keep:] + [name for name in partial if name.endswith(PARTIAL_SUFFIX)]
+    expired = [name for name in complete[keep:] if name not in protected]
+    expired += [name for name in partial if name.endswith(PARTIAL_SUFFIX)]
     for name in expired:
         (directory / name).unlink()
     return expired
 
 
-def backup_sqlite(name: str) -> None:
-    """备份当前 SQLite 库并清理旧备份。
+def backup_sqlite(name: str, protected: Collection[str] = ()) -> None:
+    """备份当前 SQLite 库并清理旧备份，``protected`` 里的不清理。
 
     Raises:
         GuardError: 库文件不存在，或快照没有通过完整性检查。
@@ -281,7 +309,7 @@ def backup_sqlite(name: str) -> None:
         copy.execute("PRAGMA journal_mode=DELETE")
     _check_integrity(partial)
     os.replace(partial, target)
-    rotate()
+    rotate(protected=protected)
 
 
 def restore_sqlite(name: str) -> None:
@@ -314,8 +342,8 @@ def receive(name: str) -> None:
         shutil.copyfileobj(sys.stdin.buffer, output)
 
 
-def finalize(name: str) -> None:
-    """``pg_dump`` 成功退出后，把收到的转储改成正式文件名并清理旧备份。
+def finalize(name: str, protected: Collection[str] = ()) -> None:
+    """``pg_dump`` 成功退出后，把收到的转储改成正式文件名并清理旧备份，``protected`` 里的不清理。
 
     Raises:
         GuardError: 内容不是 ``pg_dump`` 的自定义格式。
@@ -326,7 +354,7 @@ def finalize(name: str) -> None:
         if dump.read(len(PG_DUMP_MAGIC)) != PG_DUMP_MAGIC:
             raise GuardError("收到的内容不是 pg_dump 的自定义格式")
     os.replace(partial, target)
-    rotate()
+    rotate(protected=protected)
 
 
 def send(name: str) -> None:
@@ -335,26 +363,27 @@ def send(name: str) -> None:
         shutil.copyfileobj(dump, sys.stdout.buffer)
 
 
-FILE_COMMANDS = {
-    "backup": backup_sqlite,
-    "restore": restore_sqlite,
-    "receive": receive,
-    "finalize": finalize,
-    "send": send,
-}
+ROTATING_COMMANDS: dict[str, Callable[[str, Collection[str]], None]] = {"backup": backup_sqlite, "finalize": finalize}
+FILE_COMMANDS: dict[str, Callable[[str], None]] = {"restore": restore_sqlite, "receive": receive, "send": send}
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     """命令行入口，返回退出码：0 成功；1 备份、恢复或读库失败；3 配置或数据库版本不合格。"""
     parser = argparse.ArgumentParser(prog="db_guard", description="部署时的配置检查与数据库备份")
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("check")
+    commands.add_parser("check").add_argument("--node", action="store_true", help="按自带服务器节点检查")
+    for command in ROTATING_COMMANDS:
+        rotating = commands.add_parser(command)
+        rotating.add_argument("name")
+        rotating.add_argument("--keep", action="append", default=[], metavar="名字", help="清理旧备份时不删它")
     for command in FILE_COMMANDS:
         commands.add_parser(command).add_argument("name")
     args = parser.parse_args(argv)
     try:
         if args.command == "check":
-            check()
+            check(is_node=args.node)
+        elif args.command in ROTATING_COMMANDS:
+            ROTATING_COMMANDS[args.command](args.name, args.keep)
         else:
             FILE_COMMANDS[args.command](args.name)
     except GuardError as error:

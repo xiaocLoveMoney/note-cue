@@ -36,6 +36,8 @@ from note_cue.service.feedback_service import FeedbackService
 from note_cue.service.invite_service import InviteService
 from note_cue.service.item_service import ItemService
 from note_cue.service.mail_template_service import MailTemplateService
+from note_cue.service.node_setup_service import NodeSetupService
+from note_cue.service.node_update_service import NodeUpdateService
 from note_cue.service.notify_service import NotifyService
 from note_cue.service.pipeline import Pipeline
 from note_cue.service.profile_service import ProfileService
@@ -93,6 +95,8 @@ class AppContext:
     slot_egress: SlotEgressService
     user_qqs: UserQqService
     qq_tokens: QqTokenService
+    node_setup: NodeSetupService
+    node_updates: NodeUpdateService
     classify: ClassifyService
     items: ItemService
     notify: NotifyService
@@ -254,6 +258,8 @@ def build_context(
         slot_egress=slot_egress,
         user_qqs=UserQqService(session_factory, tenants),
         qq_tokens=qq_tokens,
+        node_setup=NodeSetupService(session_factory, settings, hasher, audit),
+        node_updates=NodeUpdateService(session_factory, settings, hasher, totp, audit),
         classify=classify,
         items=items,
         notify=notify,

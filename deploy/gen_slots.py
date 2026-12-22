@@ -21,8 +21,11 @@
 import argparse
 import json
 import os
+import secrets
+import stat
 import sys
 from collections.abc import Sequence
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -44,6 +47,10 @@ SLOT_UID = 1000
 PRIVATE_DIR_MODE = 0o700
 GENERATED_FILE_MODE = 0o644
 """两个输出都不含密钥；用 sudo 生成时，uid 1000 的 note-cue 也要能读清单。"""
+MAX_GENERATED_BYTES = 8 * 1024 * 1024
+"""读已有输出的上限，放得下最多槽位时的 compose 文件。"""
+TEMPORARY_NAME_BYTES = 8
+DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY
 
 WEBUI_PORT = 3080
 ONEBOT_WS_PORT = 3001
@@ -278,18 +285,76 @@ def render_manifest(plans: Sequence[SlotPlan]) -> str:
     return json.dumps(build_manifest(plans), ensure_ascii=False, indent=2) + "\n"
 
 
+def open_directory(path: Path, *, is_created: bool = False) -> int:
+    """逐级打开目录，返回描述符，由调用方关闭。
+
+    ``data/`` 归容器的用户所有，而本脚本常以 root 运行：路径中间被换成符号链接时，按路径读写会落到部署目录以外。
+    所以从第二级起都不跟随链接；第一级允许是链接，方便把 ``data`` 放到别的硬盘。绝对路径由操作者指定，直接打开。
+
+    Args:
+        path: 目录；相对路径以当前目录为准。
+        is_created: 不存在时是否创建。
+
+    Raises:
+        OSError: 不存在、没有权限，或其中一级是链接或普通文件。
+    """
+    if path.is_absolute():
+        if is_created:
+            path.mkdir(parents=True, exist_ok=True)
+        return os.open(path, DIRECTORY_FLAGS)
+    descriptor = os.open(".", DIRECTORY_FLAGS)
+    for level, name in enumerate(path.parts):
+        parent = descriptor
+        try:
+            if is_created:
+                # 已经有了也继续；是不是目录由下一步打开时判断
+                with suppress(FileExistsError):
+                    os.mkdir(name, dir_fd=parent)
+            descriptor = os.open(name, DIRECTORY_FLAGS | (os.O_NOFOLLOW if level else 0), dir_fd=parent)
+        finally:
+            os.close(parent)
+    return descriptor
+
+
+def read_regular_file(path: Path) -> bytes | None:
+    """读普通文件，不跟随链接、不等待管道、限长；不存在时返回 ``None``。
+
+    Raises:
+        OSError: 打不开，例如是符号链接。
+        ValueError: 不是普通文件，或太大。
+    """
+    try:
+        directory = open_directory(path.parent)
+    except FileNotFoundError:
+        return None
+    try:
+        descriptor = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+    except FileNotFoundError:
+        return None
+    finally:
+        os.close(directory)
+    with open(descriptor, "rb") as source:
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            raise ValueError("不是普通文件")
+        content = source.read(MAX_GENERATED_BYTES + 1)
+    if len(content) > MAX_GENERATED_BYTES:
+        raise ValueError("文件太大")
+    return content
+
+
 def read_manifest_ids(path: Path) -> set[int]:
     """读已有清单里的槽位编号；文件不存在时返回空集。
 
     Raises:
         SlotGenerationError: 文件存在但不是槽位清单，不能当作可以覆盖的旧输出。
     """
-    if not path.exists():
-        return set()
     try:
-        slots = json.loads(path.read_text(encoding="utf-8"))["slots"]
+        content = read_regular_file(path)
+        if content is None:
+            return set()
+        slots = json.loads(content.decode("utf-8"))["slots"]
         return {int(slot["id"]) for slot in slots}
-    except (ValueError, KeyError, TypeError) as error:
+    except (OSError, ValueError, KeyError, TypeError, RecursionError) as error:
         raise SlotGenerationError(f"{path} 已存在但不是槽位清单，请确认后移走再运行") from error
 
 
@@ -299,7 +364,11 @@ def ensure_overwritable(path: Path) -> None:
     Raises:
         SlotGenerationError: 该位置已有别的文件。
     """
-    if path.exists() and not path.read_bytes().startswith(GENERATED_MARKER.encode()):
+    try:
+        content = read_regular_file(path)
+    except (OSError, ValueError) as error:
+        raise SlotGenerationError(f"{path} 不是普通文件，拒绝覆盖") from error
+    if content is not None and not content.startswith(GENERATED_MARKER.encode()):
         raise SlotGenerationError(f"{path} 已存在且不是本脚本生成的，拒绝覆盖")
 
 
@@ -307,34 +376,47 @@ def ensure_private_dir(path: Path) -> None:
     """建目录并把权限收紧到 0700（里面是 QQ 登录会话或代理口令）；已经是 0700 的不动。
 
     Raises:
-        SlotGenerationError: 该路径是符号链接。
+        SlotGenerationError: 路径中有一级是符号链接或普通文件。
     """
-    if path.is_symlink():
-        raise SlotGenerationError(f"{path} 是符号链接，拒绝使用")
-    path.mkdir(parents=True, exist_ok=True)
-    if path.stat().st_mode & 0o777 != PRIVATE_DIR_MODE:
-        path.chmod(PRIVATE_DIR_MODE)
+    try:
+        descriptor = open_directory(path, is_created=True)
+    except PermissionError:
+        raise
+    except OSError as error:
+        raise SlotGenerationError(f"{path} 不能用：路径里有符号链接或普通文件，请移走后再运行") from error
+    try:
+        if stat.S_IMODE(os.fstat(descriptor).st_mode) != PRIVATE_DIR_MODE:
+            os.fchmod(descriptor, PRIVATE_DIR_MODE)
+    finally:
+        os.close(descriptor)
 
 
 def write_generated_file(path: Path, content: str) -> None:
-    """先写同目录临时文件再替换，中途失败不会留下半截文件。"""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(f"{path.name}.tmp")
-    temporary.write_text(content, encoding="utf-8")
-    temporary.chmod(GENERATED_FILE_MODE)
-    os.replace(temporary, path)
+    """先写同目录的随机名临时文件再替换：中途失败不会留下半截文件，也不会写进别人预先放好的链接。"""
+    directory = open_directory(path.parent, is_created=True)
+    temporary = f".{path.name}.{secrets.token_hex(TEMPORARY_NAME_BYTES)}.tmp"
+    try:
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+        descriptor = os.open(temporary, flags, GENERATED_FILE_MODE, dir_fd=directory)
+        try:
+            with open(descriptor, "w", encoding="utf-8") as output:
+                os.fchmod(descriptor, GENERATED_FILE_MODE)
+                output.write(content)
+            os.replace(temporary, path.name, src_dir_fd=directory, dst_dir_fd=directory)
+        except BaseException:
+            os.unlink(temporary, dir_fd=directory)
+            raise
+    finally:
+        os.close(directory)
 
 
-def generate(
-    plans: Sequence[SlotPlan], output: Path, manifest: Path, base_dir: Path, *, is_node: bool = False
-) -> set[int]:
-    """建目录、写 compose 覆盖文件与清单。所有检查都在写第一个文件之前完成。
+def generate(plans: Sequence[SlotPlan], output: Path, manifest: Path, *, is_node: bool = False) -> set[int]:
+    """在当前目录（部署目录）里建目录、写 compose 覆盖文件与清单。所有检查都在写第一个文件之前完成。
 
     Args:
         plans: 要生成的槽位。
         output: compose 覆盖文件路径。
         manifest: 槽位清单路径。
-        base_dir: 部署目录，槽位数据目录建在它下面。
         is_node: 是否节点模式，记进 compose 文件头。
 
     Returns:
@@ -347,9 +429,9 @@ def generate(
     ensure_overwritable(output)
     dropped = read_manifest_ids(manifest) - {plan.id for plan in plans}
     for plan in plans:
-        ensure_private_dir(base_dir / plan.data_dir)
+        ensure_private_dir(Path(plan.data_dir))
         if plan.egress_dir is not None:
-            ensure_private_dir(base_dir / plan.egress_dir)
+            ensure_private_dir(Path(plan.egress_dir))
     write_generated_file(output, render_compose(plans, is_node=is_node))
     write_generated_file(manifest, render_manifest(plans))
     return dropped
@@ -385,7 +467,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
     try:
         plans = plan_slots(args.count, args.start, has_egress=not args.no_egress, is_node=args.node)
-        dropped = generate(plans, args.output, args.manifest, Path.cwd(), is_node=args.node)
+        dropped = generate(plans, args.output, args.manifest, is_node=args.node)
     except SlotGenerationError as error:
         print(f"gen_slots: {error}", file=sys.stderr)
         return EXIT_FAILED

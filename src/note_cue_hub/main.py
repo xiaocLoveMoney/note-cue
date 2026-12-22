@@ -18,6 +18,7 @@ from note_cue.service.owner_bootstrap import OwnerBootstrap
 from note_cue_hub.api.app import create_app
 from note_cue_hub.app_context import HubContext, build_context
 from note_cue_hub.config import HubSettings
+from note_cue_hub.scheduler import build_scheduler
 
 logger = logging.getLogger(__name__)
 
@@ -66,7 +67,12 @@ async def run(settings: HubSettings) -> None:
             proxy_headers=False,
         )
         logger.info("hub listening on http://%s:%d", settings.web_host, settings.web_port)
-        await uvicorn.Server(config).serve()
+        scheduler = build_scheduler(context)
+        scheduler.start()
+        try:
+            await uvicorn.Server(config).serve()
+        finally:
+            scheduler.shutdown(wait=False)
     finally:
         # 正常退出时应用的 lifespan 已经关过一次，重复关闭没有副作用；启动阶段出错时靠这里
         await context.close()

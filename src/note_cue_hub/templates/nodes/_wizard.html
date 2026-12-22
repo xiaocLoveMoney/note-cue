@@ -1,0 +1,37 @@
+{# 接入向导的外壳：标题、进度、当前这一步、「卡住了？」。每一步的模板只填 step_title、step_body、step_help。
+   变量：step（1–5）、node（第 1 步为空）、state (WizardState)、command、error (SetupError)。 #}
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% import "nodes/_nodes.html" as ui with context %}
+{% set STEP_LABELS = ['起个名字', '复制命令', '等它报到', '填域名', '创建账号'] %}
+{% block title %}第 {{ step }} 步 · 接入服务器 · note-cue 管理后台{% endblock %}
+{% block styles %}<link rel="stylesheet" href="/static/css/nodes.css">{% endblock %}
+{% block scripts %}<script src="/static/js/node-wizard.js" defer></script>{% endblock %}
+{% block content %}
+<header class="page-header">
+  <div class="page-heading">
+    <h1 class="page-title">接入服务器{% if node %}：{{ node.name }}{% endif %}</h1>
+    <p class="page-subtitle">第 {{ step }} 步，共 {{ STEP_LABELS | length }} 步{% if node %}。中途可以关掉这个页面，回来会接着做{% endif %}</p>
+  </div>
+</header>
+<div class="node-wizard">
+  <ol class="node-steps" aria-label="进度">
+    {% for text in STEP_LABELS %}
+    {% set position = 'done' if loop.index < step else ('current' if loop.index == step else 'later') %}
+    <li class="node-step" data-position="{{ position }}" {% if position == 'current' %}aria-current="step"{% endif %}>
+      <span class="node-step-dot">{% if position == 'done' %}{{ icon('check') }}{% else %}{{ loop.index }}{% endif %}</span>
+      <span class="node-step-label">{{ text }}</span>
+    </li>
+    {% endfor %}
+  </ol>
+  <section class="node-card" data-testid="wizard-step-{{ step }}">
+    <h2 class="node-card-title">{% block step_title %}{% endblock %}</h2>
+    {% if error %}{{ ui.alert('destructive', ui.SETUP_ERRORS[error]) }}{% endif %}
+    {% block step_body %}{% endblock %}
+  </section>
+  <details class="node-help">
+    <summary>卡住了？</summary>
+    <div class="node-help-body">{% block step_help %}{% endblock %}</div>
+  </details>
+</div>
+{% endblock %}

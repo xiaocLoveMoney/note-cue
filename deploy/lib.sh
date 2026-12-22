@@ -6,16 +6,21 @@
 #   deploy/compose.slots.yaml 存在（由 gen_slots.py 生成）  带上全部槽位
 #   .env 里 DEPLOY_PG=true                               带上 postgres（profile pg）
 #   .env 里 DEPLOY_PUBLIC=true                           带上 Caddy 公网入口
+# 自带服务器节点（IS_NODE=true）用 deploy/compose.node.yaml 代替 deploy/compose.deploy.yaml，说明见 docs/node.md。
 # 兼容 bash 3.2（本机 macOS 上跑测试用），不使用关联数组与 mapfile。
 
 readonly ENV_FILE=".env"
 readonly SLOTS_COMPOSE="deploy/compose.slots.yaml"
 readonly PUBLIC_COMPOSE="deploy/compose.public.yaml"
 readonly DEPLOY_COMPOSE="deploy/compose.deploy.yaml"
+readonly NODE_COMPOSE="deploy/compose.node.yaml"
 readonly BASE_COMPOSE="compose.yaml"
 readonly PROJECT_NAME="${COMPOSE_PROJECT_NAME:-note-cue}"
 readonly APP_IMAGE_REPO="note-cue"
 readonly TAG_PATTERN='^[0-9a-f]{7,40}$'
+
+# 是否节点：deploy.sh 由 --node 决定；compose.sh 看部署目录里有没有 NODE_COMPOSE（只有节点分支会放进去）
+IS_NODE=false
 
 log() { echo "deploy: $*"; }
 warn() { echo "deploy: 警告：$*" >&2; }
@@ -69,9 +74,12 @@ load_options() {
 # 槽位文件由服务器自己生成，总是取部署目录里的那份；项目目录固定为部署目录，数据卷的相对路径不受文件位置影响。
 build_compose() {
   local base="$1"
-  COMPOSE=(docker compose --project-directory . -f "$base/$BASE_COMPOSE" -f "$base/$DEPLOY_COMPOSE")
+  COMPOSE=(docker compose --project-directory . -f "$base/$BASE_COMPOSE")
+  if [[ "$IS_NODE" == false ]]; then COMPOSE+=(-f "$base/$DEPLOY_COMPOSE"); fi
   # 回退到还没有公网入口文件的旧版本时跳过它
   if [[ "$HAS_PUBLIC" == true && -f "$base/$PUBLIC_COMPOSE" ]]; then COMPOSE+=(-f "$base/$PUBLIC_COMPOSE"); fi
+  # 放在公网入口之后：节点上 Caddy 的镜像由它覆盖
+  if [[ "$IS_NODE" == true ]]; then COMPOSE+=(-f "$base/$NODE_COMPOSE"); fi
   if [[ "$HAS_SLOTS" == true ]]; then COMPOSE+=(-f "$SLOTS_COMPOSE"); fi
   COMPOSE+=(--profile llbot)
   if [[ "$HAS_PG" == true ]]; then COMPOSE+=(--profile pg); fi
@@ -84,7 +92,7 @@ current_tag() {
   container="$(docker ps --all --filter "label=com.docker.compose.project=$PROJECT_NAME" \
     --filter "label=com.docker.compose.service=app" --filter "label=com.docker.compose.oneoff=False" \
     --format '{{.ID}}' | head -n 1)"
-  if [[ -z "$container" ]]; then return; fi
+  if [[ -z "$container" ]]; then return 0; fi
   image="$(docker inspect --format '{{.Config.Image}}' "$container")"
   tag="${image#"$APP_IMAGE_REPO:"}"
   if [[ "$image" == "$APP_IMAGE_REPO:"* && "$tag" =~ $TAG_PATTERN ]]; then printf '%s' "$tag"; fi

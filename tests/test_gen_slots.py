@@ -202,6 +202,49 @@ def test_symlinked_slot_directory_is_rejected(deploy_root: Path) -> None:
     assert _mode(target) != gen_slots.PRIVATE_DIR_MODE
 
 
+def _snapshot(directory: Path) -> dict[str, tuple[int, bytes]]:
+    return {
+        str(path): (_mode(path), path.read_bytes() if path.is_file() else b"") for path in sorted(directory.rglob("*"))
+    }
+
+
+@pytest.mark.parametrize(
+    "link",
+    ["data/llbot-slots/slots.json", "data/llbot-slots/slots.json.tmp", "data/llbot-slots", "data/proxy-slots"],
+)
+@pytest.mark.parametrize("is_target_directory", [False, True], ids=["to-file", "to-directory"])
+def test_planted_links_do_not_lead_outside(deploy_root: Path, link: str, is_target_directory: bool) -> None:
+    """``data`` 归容器的用户所有，脚本以 root 运行：预先放好的链接不能让它写到别处。"""
+    outside = deploy_root / "outside"
+    outside.mkdir()
+    (outside / "victim").write_text("keep", encoding="utf-8")
+    (outside / "victim").chmod(0o600)
+    before = _snapshot(outside)
+    path = deploy_root / link
+    path.parent.mkdir(parents=True)
+    path.symlink_to(outside if is_target_directory else outside / "victim")
+    # 旧版本用过的临时文件名没有特殊含义；其余位置是链接时直接拒绝
+    expected = gen_slots.EXIT_OK if link.endswith(".tmp") else gen_slots.EXIT_FAILED
+    assert gen_slots.main(["--node"]) == expected
+    assert _snapshot(outside) == before
+
+
+def test_data_may_live_on_another_disk(deploy_root: Path) -> None:
+    (deploy_root / "disk").mkdir()
+    (deploy_root / "data").symlink_to(deploy_root / "disk")
+    assert gen_slots.main(["--count", "1"]) == gen_slots.EXIT_OK
+    assert (deploy_root / "disk/llbot-slots/slots.json").is_file()
+
+
+def test_no_temporary_file_is_left(deploy_root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse(*_: object, **__: object) -> None:
+        raise PermissionError
+
+    monkeypatch.setattr(gen_slots.os, "replace", refuse)
+    assert gen_slots.main(["--count", "1"]) == gen_slots.EXIT_FAILED
+    assert [path for path in deploy_root.rglob("*") if path.is_file()] == []
+
+
 # ---------------------------------------------------------------- 节点模式
 
 

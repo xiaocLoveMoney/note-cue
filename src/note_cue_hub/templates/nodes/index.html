@@ -1,13 +1,38 @@
-{# 我的服务器。变量：nodes（当前用户名下的 Node 列表）。第一段还不能接入，列表总是空的。 #}
+{# 我的服务器。变量：entries（(Node, NodeStatus) 列表）、can_add、max_nodes、notice。 #}
 {% extends "base.html" %}
-{% from "_macros.html" import empty_state with context %}
+{% from "_icons.html" import icon %}
+{% import "nodes/_nodes.html" as ui with context %}
 {% block title %}我的服务器 · note-cue 管理后台{% endblock %}
+{% block styles %}<link rel="stylesheet" href="/static/css/nodes.css">{% endblock %}
 {% block content %}
 <header class="page-header">
   <div class="page-heading">
     <h1 class="page-title">我的服务器</h1>
     <p class="page-subtitle">在自己的服务器上运行 note-cue，在这里查看版本与运行状态。</p>
   </div>
+  {% if entries and can_add %}<div class="page-actions"><a class="pk-btn" href="/nodes/new">接入新服务器</a></div>{% endif %}
 </header>
-{% if not nodes %}{{ empty_state('接入功能还在准备中') }}{% endif %}
+{{ ui.notice_bar(notice) }}
+{% if entries %}
+<ul class="node-rows">
+  {% for node, status in entries %}
+  <li class="node-row">
+    <div class="node-row-text">
+      <a class="node-row-name" href="/nodes/{{ node.public_id }}">{{ node.name }}</a>
+      <span class="muted numeric">{% if node.version %}{{ node.version }} · {% endif %}{% if node.last_seen_at %}最近消息 {{ node.last_seen_at | display_time }}{% else %}还没有收到过消息{% endif %}</span>
+    </div>
+    {{ ui.status_badge(status) }}
+    {% if status == 'not_ready' %}<a class="pk-btn" data-size="sm" href="/nodes/{{ node.public_id }}/setup">继续接入</a>
+    {% else %}<a class="pk-btn" data-variant="outline" data-size="sm" href="/nodes/{{ node.public_id }}">查看</a>{% endif %}
+  </li>
+  {% endfor %}
+</ul>
+{% if not can_add %}<p class="muted">每人最多登记 {{ max_nodes }} 台。</p>{% endif %}
+{% else %}
+<section class="node-card node-empty">
+  <h2 class="node-card-title">还没有接入服务器</h2>
+  <p>跟着步骤一步一步来，不需要懂服务器，大约半小时。</p>
+  <p><a class="pk-btn node-primary" href="/nodes/new">开始接入 {{ icon('arrow-right') }}</a></p>
+</section>
+{% endif %}
 {% endblock %}

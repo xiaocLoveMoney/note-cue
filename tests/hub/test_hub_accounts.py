@@ -85,7 +85,7 @@ async def test_register_approve_and_login(hub_web: HubWebEnv, hub_mails: list[Em
     assert (response.status_code, response.headers["location"]) == (303, "/")
     home = await visitor.get("/", follow_redirects=True)
     assert home.url.path == "/nodes"
-    assert "接入功能还在准备中" in home.text
+    assert "还没有接入服务器" in home.text
 
 
 async def test_registration_needs_a_valid_invite(hub_web: HubWebEnv) -> None:

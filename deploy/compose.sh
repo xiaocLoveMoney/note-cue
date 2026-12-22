@@ -17,6 +17,7 @@ cd "$script_dir/.."
 NOTE_CUE_TAG="${NOTE_CUE_TAG:-$(current_tag)}"
 [[ -n "$NOTE_CUE_TAG" ]] || fail "找不到 app 容器，无法得知当前版本；请设置环境变量 NOTE_CUE_TAG=<提交哈希>"
 export NOTE_CUE_TAG
+if [[ -f "$NODE_COMPOSE" ]]; then IS_NODE=true; fi
 load_options
 build_compose .
 exec "${COMPOSE[@]}" "$@"

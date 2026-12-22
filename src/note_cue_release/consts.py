@@ -23,3 +23,6 @@ VERIFY_TIMEOUT_SECONDS = 10
 DOWNLOAD_TIMEOUT_SECONDS = 60
 MAX_REDIRECTS = 3
 REDIRECT_HOSTS = ("github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com")
+
+MAX_UNPACKED_BYTES = 64 * 1024 * 1024
+MAX_BUNDLE_MEMBERS = 500

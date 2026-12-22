@@ -23,7 +23,14 @@ from note_cue.dao import user_dao
 from note_cue.manager import mailer
 from note_cue.model.account_orm import AppUser, AuditLog, InviteCode
 from note_cue.service import user_admin_service
-from note_cue_hub.api import admin_audit_routes, admin_invite_routes, admin_system_routes, admin_user_routes
+from note_cue_hub.api import (
+    admin_audit_routes,
+    admin_invite_routes,
+    admin_node_routes,
+    admin_release_routes,
+    admin_system_routes,
+    admin_user_routes,
+)
 from note_cue_hub.api.render import HUB_TEMPLATE_DIR
 from note_cue_hub.consts.auth_consts import HubAuditAction
 from note_cue_hub.model.orm import Node
@@ -319,7 +326,13 @@ def test_every_label_exists(hub_web: HubWebEnv) -> None:
     assert set(module.ACTION_LABELS) == {action.value for action in admin_audit_routes.FILTER_ACTIONS}
     notices = {
         item.value
-        for enum in (admin_user_routes.UserNotice, admin_invite_routes.InviteNotice, admin_system_routes.SystemNotice)
+        for enum in (
+            admin_user_routes.UserNotice,
+            admin_invite_routes.InviteNotice,
+            admin_system_routes.SystemNotice,
+            admin_node_routes.NodeNotice,
+            admin_release_routes.ReleaseNotice,
+        )
         for item in enum
     }
     assert set(module.NOTICES) == notices
@@ -330,9 +343,13 @@ def test_every_label_exists(hub_web: HubWebEnv) -> None:
 def test_audit_filter_covers_every_shared_action() -> None:
     """共享动作加了新值时，要决定管理后台显示不显示。"""
     front_only = {item for item in AuditAction if item.value.startswith(("slot.", "announcement."))}
-    front_only.add(AuditAction.USER_QUOTA_UPDATE)
-    assert set(admin_audit_routes.FILTER_ACTIONS) == set(AuditAction) - front_only
-    assert {item.value for item in HubAuditAction}.isdisjoint(admin_audit_routes.FILTER_ACTIONS)
+    front_only |= {
+        AuditAction.USER_QUOTA_UPDATE,
+        AuditAction.OWNER_SETUP,
+        AuditAction.SYSTEM_UPDATE_APPROVE,
+        AuditAction.SYSTEM_UPDATE_POLICY,
+    }
+    assert set(admin_audit_routes.FILTER_ACTIONS) == (set(AuditAction) - front_only) | set(HubAuditAction)
 
 
 # ---------- 系统设置 ----------
@@ -415,7 +432,7 @@ async def test_smtp_test_mail_and_its_limit(hub_web: HubWebEnv, monkeypatch: pyt
 # ---------- 服务器 ----------
 
 
-async def test_nodes_list_and_detail_show_registration_only(
+async def test_nodes_list_and_detail_show_registration(
     hub_web: HubWebEnv, make_hub_user: MakeHubUser, make_node: MakeNode
 ) -> None:
     assert "还没有服务器接入" in (await hub_web.client.get("/admin/nodes")).text
@@ -466,7 +483,7 @@ async def test_admin_pages_have_no_front_entries(
 ) -> None:
     user = await make_hub_user()
     node = await make_node(user)
-    paths = ("users", f"users/{user.id}", "invites", "audit", "system", "nodes", f"nodes/{node.public_id}")
+    paths = ("users", f"users/{user.id}", "invites", "audit", "system", "releases", "nodes", f"nodes/{node.public_id}")
     for path in paths:
         response = await hub_web.client.get(f"/admin/{path}")
         assert response.status_code == HTTP_OK, path

@@ -4,6 +4,7 @@
 A 的 ``TotpService.verify`` 与 ``AuthService.send_review_result_mail`` 用替身代替，只验证 M 的调用与处理。
 """
 
+import asyncio
 import re
 import secrets
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -272,6 +273,15 @@ async def test_reauth_failures_lock_the_actor(web, make_user) -> None:
     response = await web.client.post(f"/admin/users/{user.id}/delete", data=reauth_form(web.owner, web.csrf))
     assert response.headers["location"].endswith("notice=reauth_locked")
     assert await load(web, user.id) is not None
+
+
+async def test_concurrent_reauth_does_not_add_guesses(web, make_user) -> None:
+    user = await make_user(role=Role.USER)
+    bad = {"csrf_token": web.csrf, "current_password": secrets.token_urlsafe(MARKER_BYTES), "totp_code": "000000"}
+    path = f"/admin/users/{user.id}/delete"
+    replies = await asyncio.gather(*(web.client.post(path, data=bad) for _ in range(LOGIN_MAX_FAILURES * 2)))
+    notices = [reply.headers["location"].rpartition("notice=")[2] for reply in replies]
+    assert (notices.count("reauth_failed"), notices.count("reauth_locked")) == (LOGIN_MAX_FAILURES, LOGIN_MAX_FAILURES)
 
 
 async def test_role_change_and_delete_with_reauth(web, make_user) -> None:

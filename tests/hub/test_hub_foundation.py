@@ -46,8 +46,8 @@ ADMIN_PERMISSIONS = {
 NAV_BY_ROLE = {
     Role.USER: set(),
     Role.STAFF: {"/admin/users", "/admin/invites"},
-    Role.ADMIN: {"/admin/users", "/admin/invites", "/admin/nodes", "/admin/audit", "/admin/system"},
-    Role.OWNER: {"/admin/users", "/admin/invites", "/admin/nodes", "/admin/audit", "/admin/system"},
+    Role.ADMIN: {"/admin/users", "/admin/invites", "/admin/nodes", "/admin/releases", "/admin/audit", "/admin/system"},
+    Role.OWNER: {"/admin/users", "/admin/invites", "/admin/nodes", "/admin/releases", "/admin/audit", "/admin/system"},
 }
 
 

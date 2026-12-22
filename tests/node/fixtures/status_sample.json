@@ -1,0 +1,54 @@
+{
+  "protocol": 1,
+  "checked_at": 1799654400000,
+  "version": "v1.5.0",
+  "sequence": 5,
+  "update_policy": "manual",
+  "available": {
+    "version": "v1.7.0",
+    "sequence": 7,
+    "notes": "修复若干问题。\n包含安全更新。",
+    "is_security": true,
+    "created_at": 1799568000000
+  },
+  "is_blocked": true,
+  "running_step": "",
+  "last_update": {
+    "version": "v1.7.0",
+    "sequence": 7,
+    "result": "rolled_back",
+    "error_code": "health_failed",
+    "finished_at": 1799654340000
+  },
+  "notices": [
+    {"code": "withheld", "version": "v1.9.0", "days": 20},
+    {"code": "release_unreachable", "version": "", "days": 15},
+    {"code": "hub_rejected", "version": "", "days": 0}
+  ],
+  "history": [
+    {
+      "operation": "update",
+      "version": "v1.7.0",
+      "sequence": 7,
+      "result": "rolled_back",
+      "error_code": "health_failed",
+      "finished_at": 1799654340000
+    },
+    {
+      "operation": "rollback",
+      "version": "v1.5.0",
+      "sequence": 5,
+      "result": "succeeded",
+      "error_code": "",
+      "finished_at": 1799650800000
+    },
+    {
+      "operation": "update",
+      "version": "v1.6.0",
+      "sequence": 6,
+      "result": "succeeded",
+      "error_code": "",
+      "finished_at": 1799647200000
+    }
+  ]
+}

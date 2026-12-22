@@ -1,0 +1,94 @@
+{# 「我的服务器」共用：文案、状态徽章、提示条、可复制的内容。导入时带上下文：
+   {% import "nodes/_nodes.html" as ui with context %} #}
+{% from "_icons.html" import icon %}
+
+{# NodeStatus →（文案, 徽章样式, 一句说明）。 #}
+{% set STATUSES = {
+  'healthy': ('正常', 'success', '服务器在正常运行。'),
+  'unhealthy': ('不正常', 'destructive', '服务器还在联系我们，但上面的 note-cue 没有正常运行。'),
+  'stale': ('很久没有消息', 'warning', '超过 1 小时没有收到这台服务器的消息。'),
+  'not_ready': ('还没装好', 'outline', '接着上次的步骤做完就能用了。'),
+  'revoked': ('已断开', 'secondary', '这里不再接收它的消息。服务器上的 note-cue 不受影响，照常运行。'),
+} %}
+
+{# SetupError → 文案。 #}
+{% set SETUP_ERRORS = {
+  'name_length': '名字要在 1 到 32 个字之间',
+  'name_character': '名字里有看不见的特殊字符，请删掉重新输入',
+  'node_limit': '每人最多登记 3 台',
+  'command_limited': '生成得太频繁了，请过一会儿再试',
+  'no_release': '还没有准备好可安装的版本，请联系管理员',
+  'no_address': '本站的网址还没有设置好，暂时不能生成命令，请联系管理员',
+} %}
+
+{# NodeNotice →（样式, 标题, 说明）。 #}
+{% set NOTICES = {
+  'renamed': ('success', '名字已修改', ''),
+  'name_length': ('destructive', '名字没有修改', '名字要在 1 到 32 个字之间。'),
+  'name_character': ('destructive', '名字没有修改', '名字里有看不见的特殊字符，请删掉重新输入。'),
+  'revoked': ('success', '已断开', '服务器上的 note-cue 照常运行。想重新连上，点下面的「重新接入」。'),
+  'deleted': ('success', '已删除', '服务器上的 note-cue 不受影响，照常运行。'),
+  'reauth_failed': ('destructive', '没有执行', '当前口令或验证码不正确。'),
+  'reauth_locked': ('destructive', '输错太多次了', '请过一会儿再试。'),
+} %}
+
+{# UpdateErrorCode →（安装时怎么说, 更新时怎么说）。 #}
+{% set NETWORK = ('多半是网络不稳定，请再运行一次', '多半是网络不稳定，过一会儿再试') %}
+{% set CHECK = ('收到的文件核对不通过，已经停止安装，请联系管理员', '收到的文件核对不通过，已经停止更新，请联系管理员') %}
+{% set START = ('没能正常启动，请再运行一次，仍不行就联系管理员', '新版本没能正常启动，请联系管理员') %}
+{% set ERRORS = {
+  'download_failed': NETWORK,
+  'pull_failed': NETWORK,
+  'disk_full': ('服务器硬盘不够了，请清理出至少 10 GB', '服务器硬盘不够了，请清理出至少 10 GB'),
+  'signature_invalid': CHECK,
+  'manifest_invalid': CHECK,
+  'bundle_invalid': CHECK,
+  'downgrade_refused': ('服务器上装过更新的版本，不能再装旧的，请联系管理员', '服务器上装过更新的版本，不能再装旧的'),
+  'version_too_old': ('服务器上的版本太旧，不能直接装这一版，请联系管理员', '服务器上的版本太旧，不能直接装这一版，请联系管理员'),
+  'arch_unsupported': ('这台服务器的处理器型号不支持，请换一台', '新版本不支持这台服务器的处理器型号，请联系管理员'),
+  'backup_failed': ('安装前的备份没有做成，请看看硬盘是不是满了，再运行一次', '更新前的备份没有做成，请看看服务器硬盘是不是满了'),
+  'migrate_failed': START,
+  'start_failed': START,
+  'health_failed': START,
+  'restore_failed': ('没能恢复到安装之前的样子，请联系管理员', '更新没成功，也没能恢复原来的版本，请马上联系管理员'),
+  'interrupted': ('安装中途被打断了，请再运行一次', '更新中途被打断了，服务器会自己处理好'),
+  'internal': ('出了意外的问题，请再运行一次，仍不行就联系管理员', '出了意外的问题，请联系管理员'),
+} %}
+
+{% macro install_error(code) -%}
+{{ (ERRORS[code] if code in ERRORS else ERRORS['internal'])[0] }}
+{%- endmacro %}
+
+{% macro update_error(code) -%}
+{{ (ERRORS[code] if code in ERRORS else ERRORS['internal'])[1] }}
+{%- endmacro %}
+
+{% macro status_badge(status) -%}
+<span class="pk-badge" data-variant="{{ STATUSES[status][1] }}">{{ STATUSES[status][0] }}</span>
+{%- endmacro %}
+
+{% macro alert(variant, title, text='') -%}
+<div class="pk-alert node-notice" data-variant="{{ variant }}" role="{{ 'alert' if variant == 'destructive' else 'status' }}">
+  {{ icon('check' if variant == 'success' else 'alert') }}
+  <div class="pk-alert-title">{{ title }}</div>
+  {% if text %}<div class="pk-alert-description">{{ text }}</div>{% endif %}
+</div>
+{%- endmacro %}
+
+{% macro notice_bar(notice) -%}
+{% if notice and notice in NOTICES %}{{ alert(*NOTICES[notice]) }}{% endif %}
+{%- endmacro %}
+
+{# 一段可以复制的内容。复制按钮要脚本才能用，没有脚本时不显示。 #}
+{% macro copy_box(id, title, text) -%}
+<div class="node-copy">
+  <div class="node-copy-head">
+    <span class="node-copy-title">{{ title }}</span>
+    <button type="button" class="pk-btn" data-size="sm" data-copy="{{ id }}" aria-label="复制{{ title }}" hidden>复制</button>
+  </div>
+  <code class="node-copy-text" id="{{ id }}" tabindex="0">{{ text }}</code>
+</div>
+{%- endmacro %}
+
+{# 只有一条固定命令的行内写法。 #}
+{% macro cmd(text) -%}<code class="node-cmd">{{ text }}</code>{%- endmacro %}

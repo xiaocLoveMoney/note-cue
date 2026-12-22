@@ -1,11 +1,13 @@
-{# 服务器详情（骨架）。变量：node (Node)、owner (AppUser)。只显示登记信息；不输出令牌摘要。 #}
+{# 服务器详情。变量：node (Node)、owner (AppUser)、stale_before、stale_minutes、can_revoke、notice。不输出令牌摘要。 #}
 {% extends "base.html" %}
 {% from "_icons.html" import icon %}
+{% from "_macros.html" import csrf_field with context %}
 {% import "admin/_admin.html" as admin with context %}
 {% block title %}{{ node.name }} · 全部服务器 · note-cue 管理后台{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/admin.css">{% endblock %}
 {% block content %}
 {{ admin.header(node.name) }}
+{{ admin.notice_bar(notice) }}
 <p><a class="link admin-back" href="/admin/nodes">{{ icon('arrow-left') }} 返回全部服务器</a></p>
 <section class="admin-card">
   <header class="admin-card-head"><h2 class="admin-card-title">登记信息</h2>{{ admin.node_state(node) }}</header>
@@ -18,4 +20,41 @@
     {% if node.revoked_at %}<dt>吊销时间</dt><dd class="numeric">{{ node.revoked_at | display_time }}</dd>{% endif %}
   </dl>
 </section>
+
+<section class="admin-card">
+  <header class="admin-card-head"><h2 class="admin-card-title">运行状态</h2>{{ admin.node_health(node, stale_before) }}</header>
+  {% if node.last_seen_at and node.last_seen_at < stale_before %}
+  <p class="form-hint">超过 {{ stale_minutes }} 分钟没有收到上报，下面是最后一次的内容。</p>
+  {% endif %}
+  <dl class="admin-meta">
+    <dt>最近上报</dt><dd class="numeric">{{ node.last_seen_at | display_time }}</dd>
+    <dt>版本</dt><dd class="mono">{{ node.version or '还没装好' }}{% if node.sequence %} <span class="muted">（序号 {{ node.sequence }}，装过的最高序号 {{ node.highest_sequence }}）</span>{% endif %}</dd>
+    <dt>更新方式</dt><dd>{{ admin.UPDATE_POLICIES.get(node.update_policy, node.update_policy) }} <span class="muted">由主人在服务器上选择</span></dd>
+    <dt>接入账号</dt><dd class="numeric">{% if node.slots_total is not none %}{{ node.slots_used if node.slots_used is not none else '—' }} / {{ node.slots_total }}{% else %}—{% endif %}</dd>
+  </dl>
+</section>
+<section class="admin-card">
+  <header class="admin-card-head"><h2 class="admin-card-title">最近一次更新</h2>{% if node.last_update_result in admin.UPDATE_RESULTS %}{{ admin.pair_badge(admin.UPDATE_RESULTS[node.last_update_result]) }}{% endif %}</header>
+  {% if node.last_update_result %}
+  <dl class="admin-meta">
+    <dt>目标序号</dt><dd class="numeric">{{ node.last_update_sequence }}</dd>
+    <dt>完成时间</dt><dd class="numeric">{{ node.last_update_at | display_time }}</dd>
+    {% if node.last_update_error %}<dt>原因</dt><dd>{{ admin.UPDATE_ERRORS.get(node.last_update_error, node.last_update_error) }}</dd>{% endif %}
+  </dl>
+  {% else %}
+  <p class="muted">还没有更新过。</p>
+  {% endif %}
+  {% if node.offered_sequence %}<p class="form-hint">最近推荐：序号 {{ node.offered_sequence }}，{{ node.offered_at | display_time }}。</p>{% endif %}
+</section>
+{% if can_revoke %}
+<section class="admin-card">
+  <form class="admin-sensitive admin-danger" method="post" action="/admin/nodes/{{ node.public_id }}/revoke">
+    {{ csrf_field() }}
+    <h2 class="admin-sensitive-title">吊销登记</h2>
+    <p class="form-hint">吊销后这台服务器不能再上报状态，也收不到推荐的版本，没用过的安装码一并作废；上面现有的版本继续运行。主人可以重新登记。</p>
+    {{ admin.reauth_fields('revoke') }}
+    <button type="submit" class="pk-btn" data-variant="destructive">吊销</button>
+  </form>
+</section>
+{% endif %}
 {% endblock %}

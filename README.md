@@ -249,11 +249,27 @@ push 到 `main` 后，GitHub Actions 在测试和依赖扫描都通过后自动�
 - 所有按来源的频控（登录、注册、找回口令、验证码、发信测试、日历订阅等）都按真实客户端 IP 统计：`deploy/compose.deploy.yaml` 给 app 设置 `CLIENT_IP_HEADER=EO-Connecting-IP`（EdgeOne 回源时携带的客户端 IP），并把 compose 的 default 网络固定为 `172.29.254.0/24`、只信任其网关 `TRUSTED_PROXY_CIDRS=172.29.254.1/32`——经 docker 端口映射进来的请求在容器里看到的对端地址都是这个网关。用 Caddy 公网入口（`deploy/compose.public.yaml`）时改为 `X-Real-IP`、只信任 Caddy 的固定地址。对端不在受信网段时忽略该头；头的取值缺失、非法、多值或超长时回退到对端地址并记 WARNING。IPv6 按 /64 归并计数。网段与服务器上已有网络冲突时，两处一起改。本机 `compose.yaml` 不开启。源站必须只允许 EdgeOne 访问，否则这个头可以伪造，见 [docs/deploy.md](docs/deploy.md) 第 9 节。
 - 手工重新部署：Actions 页面重跑最近一次 `ci`；或在服务器上 `bash ~/note-cue/releases/<提交哈希>/deploy/deploy.sh <提交哈希>`。
 
+## 装到自己的服务器
+
+> 还没有发布过可安装的版本，下面的命令要等第一次发布之后才能用。
+
+在管理后台的「我的服务器」里点「生成安装命令」，会得到下面这样一条命令，在自己的服务器上运行。`<版本>`、`<校验值>` 和最后的管理后台网址由页面填好：
+
+```bash
+curl -fsSL https://github.com/xiaocLoveMoney/note-cue/releases/download/<版本>/install.sh -o note-cue-install.sh \
+  && echo "<校验值>  note-cue-install.sh" | sha256sum -c - \
+  && sudo bash note-cue-install.sh https://<管理后台网址>
+```
+
+**运行前请对照**：下载地址必须以 `https://github.com/xiaocLoveMoney/note-cue/` 开头，其余部分除了上面三处都应当相同，不一样就不要运行。校验值可以在[发布页](https://github.com/xiaocLoveMoney/note-cue/releases)对应版本的 `manifest.json` 里核对（`files` 下 `install.sh` 的 `sha256`）。安装码不在命令里，脚本提示时再粘贴。
+
+支持 Ubuntu 22.04、24.04 与 Debian 12、13。维护者发布新版本的步骤见 [docs/release.md](docs/release.md)。
+
 ## 当前状态
 
 - 已完成：M1 监听落库、M2 预筛与模型判断、M3 事务整理与推送、M4 ICS 日历、M5 看板与反馈学习、邮件对接，以及多用户第一期（账号、角色、注册审批、数据按用户隔离、个人设置与画像、出口代理第一层、SQLite / PostgreSQL 双方案）。全部有单元测试和端到端测试（模拟 OneBot + 假模型），CI 跑 ruff 和 pytest（SQLite 与 PostgreSQL 各一遍）。
-- 代码已完成、待真实环境验证：多用户第二期（每人自己的 LLBot 槽位、接自己的 QQ）、第三期（配额、公网部署）、一个账号最多 3 个 QQ，以及第四期第一段（独立的管理后台，部署见 [docs/hub-deploy.md](docs/hub-deploy.md)）。已用真实 LLBot 与边车容器走通不需要 QQ 号的流程，真实 QQ 登录待验证。
-- 待完成：第四期第二段（在自己的服务器上一键安装与更新）、第五期（每日催办、QQ 私聊通道），见 [docs/roadmap.md](docs/roadmap.md) 与 `docs/design/multi-user/`。
+- 代码已完成、待真实环境验证：多用户第二期（每人自己的 LLBot 槽位、接自己的 QQ）、第三期（配额、公网部署）、一个账号最多 3 个 QQ，以及第四期：独立的管理后台（部署见 [docs/hub-deploy.md](docs/hub-deploy.md)）、在自己的服务器上一键安装与更新（见 [docs/node.md](docs/node.md)，还没有发布过版本）。已用真实 LLBot 与边车容器走通不需要 QQ 号的流程，真实 QQ 登录待验证。
+- 待完成：第五期（每日催办、QQ 私聊通道），见 [docs/roadmap.md](docs/roadmap.md) 与 `docs/design/multi-user/`。
 
 ## License
 

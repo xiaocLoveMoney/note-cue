@@ -1,0 +1,22 @@
+{# 第 5 步。本站不知道账号建没建好，所以没有校验。 #}
+{% extends "nodes/_wizard.html" %}
+{% block step_title %}装好了！最后创建你的账号{% endblock %}
+{% block step_body %}
+<ol class="node-list node-list-numbered">
+  <li>打开终端里显示的网址</li>
+  <li>填终端里显示的开通码</li>
+  <li>设置你自己的用户名和密码</li>
+  <li>到「QQ 接入」扫码</li>
+</ol>
+<div class="node-tip">
+  <p>这个账号只在你自己的服务器上，和本站的账号无关。以前已经建过的，直接点「完成」。</p>
+</div>
+<p><a class="pk-btn node-primary" href="/nodes/{{ node.public_id }}">完成 {{ icon('check') }}</a></p>
+{% endblock %}
+{% block step_help %}
+<ul class="node-list">
+  <li><strong>忘了开通码：</strong>在终端运行 {{ ui.cmd('sudo note-cue-node setup-code') }}，会给你一个新的。</li>
+  <li><strong>忘了网址：</strong>就是你刚才填的域名，前面加上 https://。</li>
+  <li><strong>网址打不开：</strong>在终端运行 {{ ui.cmd('sudo note-cue-node doctor') }}，它会逐项检查并告诉你怎么办。</li>
+</ul>
+{% endblock %}

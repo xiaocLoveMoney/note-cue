@@ -11,7 +11,8 @@ note-cue 原本是单租户：一个全局口令、一个 QQ 号、一份 `confi
 - `CONTRACT-P4.md`：第四期的开发契约（自带服务器节点与管理后台分离），由 `PLAN-P4-self-hosted-nodes.md` 扩写而来。
 - `CONTRACT-P5.md`：第五期的开发契约（每日催办、QQ 私聊通道、回复即停、去重补强），即原来的第四期。
 - `Z-phase4a-multi-qq-report.md`：第四期第一段与一号多 QQ 的收尾报告，含需要真实 QQ 与服务器验证的清单。
-- `R-phase1-review.md`、`R2-phase2-review.md`、`R5-security-review.md`：三次独立审阅；R5 末尾有处理结果。
+- `Z5-phase4b-report.md`：第四期第二段的收尾报告，含端到端演练结果、需要用户本人做的与真实服务器验证清单；截图在 `z5-walkthrough/`。
+- `R-phase1-review.md`、`R2-phase2-review.md`、`R5-security-review.md`、`R6-security-review.md`：四次独立审阅；R5、R6 末尾有处理结果。
 - 其余 `*-report.md` 是各开发会话的交付报告；`llbot-instances.md`、`proxy-slot.md` 是实测记录。
 
 各期进度见 `docs/roadmap.md`。

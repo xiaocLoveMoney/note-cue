@@ -1,0 +1,17 @@
+# 由安装脚本装到 /etc/systemd/system/：QQ 的出口边车被 Docker 重启后，重启对应的 LLBot，让它恢复联网。由同名的 timer 触发。
+# 服务器分支（不是节点）用的示例在 deploy/systemd/。
+[Unit]
+Description=note-cue slot watchdog
+Documentation=https://github.com/xiaocLoveMoney/note-cue/blob/main/docs/node.md
+After=docker.service
+# 网站还没装好时没有这个脚本，跳过
+ConditionPathExists=/opt/note-cue/deploy/slot_watchdog.py
+# 部署脚本正在改动容器（或中断后还没恢复）时跳过，免得两边同时重启同一个容器
+ConditionPathExists=!/opt/note-cue/.deploy-journal
+
+[Service]
+Type=oneshot
+# 以 root 运行，只在系统目录里找命令
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+# -B：不在部署目录里留下 __pycache__，更新后不会读到旧版本的缓存
+ExecStart=/usr/bin/python3 -B /opt/note-cue/deploy/slot_watchdog.py --project-dir /opt/note-cue

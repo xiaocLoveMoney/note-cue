@@ -40,8 +40,8 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-# 镜像各自只复制需要的包：前台镜像里没有后两个目录，hatchling 会跳过不存在的目录
-packages = ["src/note_cue", "src/note_cue_hub", "src/note_cue_release"]
+# 镜像各自只复制需要的包：前台镜像里没有后面几个目录，hatchling 会跳过不存在的目录
+packages = ["src/note_cue", "src/note_cue_hub", "src/note_cue_node", "src/note_cue_release"]
 
 [tool.ruff]
 line-length = 120
@@ -51,6 +51,8 @@ target-version = "py312"
 # 节点上的更新程序也用这个包，要兼容 Ubuntu 22.04 自带的 Python 3.10
 "src/note_cue_release/**" = "py310"
 "tests/release/**" = "py310"
+"src/note_cue_node/**" = "py310"
+"tests/node/**" = "py310"
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "S", "SIM"]
@@ -58,6 +60,8 @@ select = ["E", "F", "W", "I", "B", "UP", "S", "SIM"]
 [tool.ruff.lint.per-file-ignores]
 # 测试中允许 assert 与假 token
 "tests/**" = ["S101", "S105", "S106"]
+# 演练脚本要运行 docker、ssh-keygen 等本机命令，参数都是列表；SQL 只拼脚本里的常量
+"tests/e2e/**" = ["S101", "S105", "S106", "S603", "S607", "S608"]
 # 接口路径、请求头名与阶段枚举里含 token / password 字样，不是口令
 "src/note_cue/consts/llbot_consts.py" = ["S105"]
 "src/note_cue/consts/qq_device_consts.py" = ["S105"]

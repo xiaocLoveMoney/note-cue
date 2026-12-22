@@ -13,6 +13,10 @@
   'user.enable': '启用账号', 'user.reset_link': '发起口令重置', 'user.force_logout': '强制下线', 'user.role_change': '修改角色',
   'user.delete': '删除账号', 'owner.transfer': '转让所有者', 'invite.create': '生成邀请码', 'invite.revoke': '吊销邀请码',
   'system.settings_update': '修改系统设置',
+  'node.create': '添加服务器', 'node.rename': '修改服务器名字', 'node.delete': '删除服务器', 'node.command_issue': '生成安装命令', 'node.register': '服务器登记',
+  'node.revoke': '吊销服务器', 'release.discover': '发现新版本', 'release.reject': '拒绝发布内容', 'release.canary': '开始灰度',
+  'release.rollout': '推进分批推荐', 'release.pause': '暂停推荐', 'release.resume': '恢复推荐', 'release.approve': '放行版本',
+  'release.withdraw': '撤回版本', 'rollout.policy_change': '修改灰度设置',
 } %}
 {% set NOTICES = {
   'approved': ('success', '已审批通过', '已给对方发出审批结果邮件。'),
@@ -38,7 +42,24 @@
   'smtp_test_sent': ('success', '测试邮件已发出', '已发到你自己的邮箱，请确认是否收到。'),
   'smtp_test_skipped': ('warning', '没有发送', '需要先填好发件服务器与发件账号。'),
   'smtp_test_failed': ('destructive', '测试邮件发送失败', '请检查服务器、端口、加密方式与授权码。'),
+  'node_revoked': ('success', '已吊销', '这台服务器不能再上报状态，也收不到推荐的版本；上面现有的版本继续运行。'),
+  'node_conflict': ('warning', '没有执行', '这台服务器已经吊销过了。'),
+  'release_approved': ('success', '已放行', '开始分批推荐给自动更新的服务器；手动更新的由主人自己决定。'),
+  'release_paused': ('success', '已暂停', '不再推荐这个版本。已经更新的服务器不会退回。'),
+  'release_resumed': ('success', '已恢复', '继续分批推荐，之前的失败不再计入。'),
+  'release_withdrawn': ('success', '已撤回', '不再推荐这个版本，也不能恢复。还要到发布页把它标成预发布，否则服务器仍会把它当作最新版本。'),
+  'release_conflict': ('warning', '没有执行', '这个版本当前的状态不允许这个操作，可能刚刚变过。'),
   'rate_limited': ('warning', '操作太频繁', '发信测试每小时有次数上限，请稍后再试。'),
+} %}
+
+{% set UPDATE_POLICIES = {'auto': '自动', 'manual': '手动'} %}
+{% set UPDATE_RESULTS = {'succeeded': ('成功', 'success'), 'failed': ('失败，没有改动', 'warning'), 'rolled_back': ('失败，已恢复原版本', 'destructive')} %}
+{% set UPDATE_ERRORS = {
+  'signature_invalid': '发布内容的签名不对', 'manifest_invalid': '发布清单格式不对', 'bundle_invalid': '发布包损坏',
+  'downgrade_refused': '拒绝装回旧版本', 'version_too_old': '当前版本太旧，不能直接升级', 'arch_unsupported': '没有适合这种处理器的版本',
+  'download_failed': '下载失败', 'pull_failed': '拉取镜像失败', 'disk_full': '硬盘空间不够', 'backup_failed': '备份失败',
+  'migrate_failed': '升级数据库失败', 'start_failed': '新版本没能启动', 'health_failed': '新版本启动后不正常',
+  'restore_failed': '恢复原版本也失败了', 'interrupted': '更新中途被打断', 'internal': '内部错误',
 } %}
 
 {# pair 是上面字典里的（文案, 徽章样式）。 #}
@@ -49,6 +70,11 @@
 {# 服务器的登记状态：令牌被撤下后 revoked_at 有值；重新登记时会清空。 #}
 {% macro node_state(node) -%}
 {% if node.revoked_at %}{{ pair_badge(('已吊销', 'destructive')) }}{% elif node.registered_at %}{{ pair_badge(('已登记', 'success')) }}{% else %}{{ pair_badge(('未登记', 'outline')) }}{% endif %}
+{%- endmacro %}
+
+{# 运行状态，来自服务器自己的上报。stale_before：最后一次上报早于它就算很久没有消息。 #}
+{% macro node_health(node, stale_before) -%}
+{% if not node.last_seen_at %}{{ pair_badge(('还没有上报', 'outline')) }}{% elif node.last_seen_at < stale_before %}{{ pair_badge(('很久没有消息', 'warning')) }}{% elif not node.version %}{{ pair_badge(('还没装好', 'outline')) }}{% elif node.is_healthy %}{{ pair_badge(('正常', 'success')) }}{% else %}{{ pair_badge(('不正常', 'destructive')) }}{% endif %}
 {%- endmacro %}
 
 {% macro header(title, hint='') -%}

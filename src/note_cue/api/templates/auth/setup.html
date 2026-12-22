@@ -1,0 +1,44 @@
+{# 节点首次建管理员。变量：error、username、email（回填）、max_code_length、min_password_length。开通码与口令不回填。 #}
+{% extends "base.html" %}
+{% from "_macros.html" import csrf_field with context %}
+{% block title %}创建管理员 · note-cue{% endblock %}
+{% block styles %}<link rel="stylesheet" href="/static/css/auth.css">{% endblock %}
+{% block content %}
+<form method="post" action="/setup" class="auth-card">
+  <div class="auth-brand"><span class="brand-mark">N</span><span class="brand-name">note-cue</span></div>
+  <div class="auth-heading">
+    <h1 class="auth-title">创建管理员</h1>
+    <p class="auth-hint">这个账号只在你自己的服务器上，和管理后台的账号无关。创建后会带你开启二步验证。</p>
+  </div>
+  {{ csrf_field() }}
+  {% if error %}
+  <div class="pk-alert" data-variant="destructive" role="alert">
+    <div class="pk-alert-title">{{ error }}</div>
+  </div>
+  {% endif %}
+  <div class="form-field">
+    <label class="pk-label" for="setup_code">开通码</label>
+    <input class="pk-input mono" id="setup_code" type="text" name="setup_code" required autofocus maxlength="{{ max_code_length }}" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="setup-code-hint">
+    <span class="form-hint" id="setup-code-hint">安装完成时终端里显示的那一串。找不到了，就在服务器上运行 <code class="mono">sudo note-cue-node setup-code</code> 换一个。</span>
+  </div>
+  <div class="form-field">
+    <label class="pk-label" for="username">用户名</label>
+    <input class="pk-input" id="username" type="text" name="username" value="{{ username }}" required maxlength="{{ form_limits.username }}" autocomplete="username" autocapitalize="none" spellcheck="false" aria-describedby="username-hint">
+    <span class="form-hint" id="username-hint">3–32 位小写字母、数字或下划线，之后不能修改。</span>
+  </div>
+  <div class="form-field">
+    <label class="pk-label" for="email">邮箱</label>
+    <input class="pk-input" id="email" type="email" name="email" value="{{ email }}" required maxlength="{{ form_limits.email }}" autocomplete="email">
+  </div>
+  <div class="form-field">
+    <label class="pk-label" for="password">口令</label>
+    <input class="pk-input" id="password" type="password" name="password" required maxlength="{{ form_limits.password }}" autocomplete="new-password" aria-describedby="password-hint">
+    <span class="form-hint" id="password-hint">至少 {{ min_password_length }} 位。</span>
+  </div>
+  <div class="form-field">
+    <label class="pk-label" for="password_confirm">再输一次口令</label>
+    <input class="pk-input" id="password_confirm" type="password" name="password_confirm" required maxlength="{{ form_limits.password }}" autocomplete="new-password">
+  </div>
+  <button type="submit" class="pk-btn auth-submit">创建管理员</button>
+</form>
+{% endblock %}

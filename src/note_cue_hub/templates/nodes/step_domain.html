@@ -1,0 +1,37 @@
+{# 第 4 步。state.status：waiting / starting / failed。本站不知道域名，也不检查它。 #}
+{% extends "nodes/_wizard.html" %}
+{% block step_title %}{% if state.status == 'starting' %}已经装好，正在启动…{% else %}回到终端，填你的域名{% endif %}{% endblock %}
+{% block step_body %}
+{% if state.status == 'failed' %}
+{{ ui.alert('destructive', '安装没有成功', ui.install_error(state.error)) }}
+<p>再运行一次的命令是 {{ ui.cmd('sudo note-cue-node setup') }}</p>
+{% elif state.status == 'starting' %}
+<p>服务器说已经装好了，还在等网站正常打开。通常几分钟内就好，这里会自动进入下一步。</p>
+{% else %}
+<p>服务器已经报到。接下来请回到终端，按提示填你的域名。</p>
+{% endif %}
+<div class="node-waiting" role="status">
+  <span class="node-pulse" aria-hidden="true"></span>
+  <span>装好以后，这里会自动进入下一步</span>
+</div>
+{% if state.status != 'starting' %}
+<div class="node-tip">
+  <p class="node-tip-title">填域名之前，先做好这两件事</p>
+  <ol class="node-list node-list-numbered">
+    <li><strong>让域名指向服务器：</strong>到买域名的网站，找「域名解析」，添加一条记录。类型选 A，记录值填服务器的公网 IP。终端里会告诉你具体怎么填。</li>
+    <li><strong>放行 80 和 443 端口：</strong>到买服务器的网站，找「安全组」或「防火墙」，添加这两个端口。</li>
+  </ol>
+</div>
+{% endif %}
+{% include "nodes/_poll.html" %}
+{% endblock %}
+{% block step_help %}
+<ul class="node-list">
+  <li><strong>终端关掉了：</strong>重新打开网页终端，运行 {{ ui.cmd('sudo note-cue-node setup') }}，会接着上次的地方继续。</li>
+  <li><strong>说域名格式不对：</strong>只写域名本身，比如 note.example.com，不要带 https://。</li>
+  <li><strong>说还没有查到域名的记录：</strong>刚加的话通常要等几分钟，它会自动重查。</li>
+  <li><strong>说域名指向了别的地址：</strong>检查解析记录里的 IP 有没有填错；开了 CDN 或加速的先关掉。</li>
+  <li><strong>说网站还打不开：</strong>检查 80 和 443 端口有没有放行；国内服务器请确认域名已经备案。</li>
+  <li><strong>服务器重装了系统：</strong><a class="link" href="/nodes/{{ node.public_id }}/setup?step=2">重新生成安装命令</a>，从头装一次。</li>
+</ul>
+{% endblock %}

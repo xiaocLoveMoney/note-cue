@@ -12,6 +12,7 @@ from note_cue.consts.web_consts import MAX_PAGE_NUMBER
 from note_cue.dao.audit_dao import AuditQuery
 from note_cue.service.user_admin_service import AdminPage
 from note_cue_hub.api.deps import get_context
+from note_cue_hub.consts.auth_consts import HubAuditAction
 from note_cue_hub.consts.web_consts import ADMIN_AUDIT_PATH, HubNavKey
 
 router = APIRouter()
@@ -42,9 +43,10 @@ FILTER_ACTIONS = (
     AuditAction.INVITE_CREATE,
     AuditAction.INVITE_REVOKE,
     AuditAction.SYSTEM_SETTINGS_UPDATE,
+    *HubAuditAction,
 )
-"""可以筛选的动作：现在管理后台会写的那些。``AuditAction`` 里其余的只有事务前台才有；
-第二段开始写 ``HubAuditAction`` 时加进来，并在 ``admin/_admin.html`` 补上文案。"""
+"""可以筛选的动作：管理后台会写的那些，文案在 ``admin/_admin.html``。``AuditAction`` 里其余的只有事务前台才有。"""
+ACTIONS_BY_VALUE = {action.value: action for action in FILTER_ACTIONS}
 FilterAction = Literal[FILTER_ACTIONS]
 """名单外的取值返回 422。"""
 
@@ -62,7 +64,7 @@ async def audit_page(
 ) -> HTMLResponse:
     """审计日志：按动作、操作者、目标用户名筛选，新的在前。"""
     query = AuditQuery(
-        action=AuditAction(action) if action else None,
+        action=ACTIONS_BY_VALUE[action] if action else None,
         actor_name=actor.strip(),
         target_name=target.strip(),
         page=page,

@@ -313,17 +313,18 @@ async def reset_link_user(request: Request, user: ResetLinkUser, user_id: UserId
 async def _run_sensitive(request: Request, user: CurrentUser, user_id: int, action: AdminAction) -> Response | None:
     """执行要求二次验证的动作；连续验证失败时按操作者锁定一段时间。成功返回 None。"""
     limiter_key = str(user.id)
-    if reauth_limiter.is_locked(limiter_key):
-        return _user_redirect(user_id, UserNotice.REAUTH_LOCKED)
-    try:
-        failure = await _run_user_action(request, user_id, action)
-    except ReauthFailedError:
-        reauth_limiter.record_failure(limiter_key)
-        logger.warning("admin reauth failed: actor=%s ip=%s", user.id, client_ip(request))
-        return _user_redirect(user_id, UserNotice.REAUTH_FAILED)
-    if failure is None:
-        reauth_limiter.reset(limiter_key)
-    return failure
+    async with reauth_limiter.exclusive(limiter_key):
+        if reauth_limiter.is_locked(limiter_key):
+            return _user_redirect(user_id, UserNotice.REAUTH_LOCKED)
+        try:
+            failure = await _run_user_action(request, user_id, action)
+        except ReauthFailedError:
+            reauth_limiter.record_failure(limiter_key)
+            logger.warning("admin reauth failed: actor=%s ip=%s", user.id, client_ip(request))
+            return _user_redirect(user_id, UserNotice.REAUTH_FAILED)
+        if failure is None:
+            reauth_limiter.reset(limiter_key)
+        return failure
 
 
 @router.post(ADMIN_USERS_PATH + "/{user_id}/role")

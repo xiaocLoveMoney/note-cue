@@ -1,4 +1,5 @@
-{# 系统设置。变量：overview (SystemSettingsOverview)、can_manage_smtp、notice、reentry_error、smtp_securities、limits。
+{# 系统设置。变量：overview (SystemSettingsOverview)、can_manage_smtp、notice、reentry_error、smtp_securities、limits、
+   rollout (RolloutSettings，没有权限时为空)。
    发件服务器只给有 system.smtp 的人看；授权码只显示来源。 #}
 {% extends "base.html" %}
 {% from "_icons.html" import icon %}
@@ -58,6 +59,22 @@
     <button type="submit" class="pk-btn" form="smtp-form">保存发件服务器</button>
     <form method="post" action="/admin/system/smtp/test">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">{{ icon('mail') }} 发一封测试邮件给自己</button></form>
   </div>
+</section>
+{% endif %}
+
+{% if rollout %}
+<section class="admin-card">
+  <header class="admin-card-head"><h2 class="admin-card-title">版本灰度</h2><a class="link" href="/admin/releases">查看版本</a></header>
+  <p class="muted">灰度先把新版本推荐给初始所有者名下自动更新的服务器，观察期满且都正常，再分批推荐给其他自动更新的服务器。</p>
+  <form method="post" action="/admin/system/rollout" id="rollout-form" class="admin-stack">
+    {{ csrf_field() }}
+    <label class="admin-switch"><span>发现新版本后自动开始灰度（关闭时要逐个版本放行）</span><input class="pk-switch" type="checkbox" name="rollout_enabled" {{ 'checked' if rollout.is_enabled }}></label>
+    <div class="admin-form-grid">
+      <label class="pk-label" for="canary_hours">灰度观察小时数</label>
+      <input class="pk-input numeric" id="canary_hours" name="canary_hours" type="number" min="{{ limits.min_canary_hours }}" max="{{ limits.max_canary_hours }}" value="{{ rollout.canary_hours }}" required>
+    </div>
+  </form>
+  <div class="admin-actions"><button type="submit" class="pk-btn" form="rollout-form">保存灰度设置</button></div>
 </section>
 {% endif %}
 {% endblock %}

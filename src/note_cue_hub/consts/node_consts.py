@@ -20,6 +20,10 @@ class UpdateResult(StrEnum):
     """改动之后失败，已自动恢复。"""
 
 
+FAILURE_RESULTS = frozenset({UpdateResult.FAILED, UpdateResult.ROLLED_BACK})
+"""算作更新失败的结果。"""
+
+
 class UpdateErrorCode(StrEnum):
     """节点上报的更新错误。只收错误码，不收文字。"""
 
@@ -39,6 +43,13 @@ class UpdateErrorCode(StrEnum):
     RESTORE_FAILED = "restore_failed"
     INTERRUPTED = "interrupted"
     INTERNAL = "internal"
+
+
+class NodeArch(StrEnum):
+    """服务器的 CPU 架构，取值与发布清单一致。"""
+
+    AMD64 = "amd64"
+    ARM64 = "arm64"
 
 
 MAX_NODES_PER_USER = 3
@@ -66,3 +77,20 @@ NODE_ARCH_LENGTH = 16
 UPDATE_POLICY_LENGTH = 16
 UPDATE_RESULT_LENGTH = 16
 UPDATE_ERROR_LENGTH = 32
+
+# ---------- 节点接口 ----------
+NODE_API_PROTOCOL = 1
+"""上报与响应里 ``protocol`` 的固定值。"""
+NODE_TOKEN_REGEX = r"[A-Za-z0-9_-]{43}"  # noqa: S105 -- 格式，不是令牌
+"""安装令牌与节点令牌明文的格式，即 ``secrets.token_urlsafe(NODE_TOKEN_BYTES)`` 的输出。"""
+MAX_REPORTED_SLOTS = 999
+NODE_REPORT_VERSION_REGEX = r"v(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})"
+"""节点上报的版本号，与发布清单的 ``version`` 同一格式。"""
+
+# ---------- 接入向导与「我的服务器」 ----------
+NODE_PUBLIC_ID_REGEX = rf"[0-9a-f]{{{NODE_PUBLIC_ID_LENGTH}}}"
+MAX_NODE_NAME_INPUT_LENGTH = 200
+"""名字输入框提交内容的硬上限；超过 ``MAX_NODE_NAME_LENGTH`` 但没到这里的，给一句友好的提示。"""
+WIZARD_POLL_SECONDS = 3
+WIZARD_SLOW_MINUTES = 5
+"""等服务器报到超过这么久，提示去看终端。"""

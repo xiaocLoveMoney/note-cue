@@ -1,0 +1,6 @@
+{# 让页面脚本定时查进度，有变化就去当前这一步。变量同 _wizard.html，另有 poll_seconds。
+   ignored 是不用理会的进展：显示安装码的页面不能因为等得久就跳走。 #}
+<div data-wizard-poll="/nodes/{{ node.public_id }}/progress" data-next="/nodes/{{ node.public_id }}/setup"
+     data-poll-seconds="{{ poll_seconds }}" data-step="{{ state.step.value }}" data-status="{{ state.status.value }}"
+     data-error="{{ state.error }}" data-ignored="{{ ignored | default('') }}" hidden></div>
+<noscript><p class="muted">这个页面不会自己刷新，请过一会儿手动刷新看看。</p></noscript>

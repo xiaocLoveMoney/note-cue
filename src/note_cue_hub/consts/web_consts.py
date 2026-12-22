@@ -14,6 +14,7 @@ ACCOUNT_PATH = "/account"
 ADMIN_USERS_PATH = "/admin/users"
 ADMIN_INVITES_PATH = "/admin/invites"
 ADMIN_NODES_PATH = "/admin/nodes"
+ADMIN_RELEASES_PATH = "/admin/releases"
 ADMIN_AUDIT_PATH = "/admin/audit"
 ADMIN_SYSTEM_PATH = "/admin/system"
 
@@ -26,6 +27,7 @@ class HubNavKey(StrEnum):
     ADMIN_USERS = "admin_users"
     ADMIN_INVITES = "admin_invites"
     ADMIN_NODES = "admin_nodes"
+    ADMIN_RELEASES = "admin_releases"
     ADMIN_AUDIT = "admin_audit"
     ADMIN_SYSTEM = "admin_system"
 

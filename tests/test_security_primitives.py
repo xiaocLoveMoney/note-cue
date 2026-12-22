@@ -1,5 +1,6 @@
 """安全原语：口令哈希、令牌摘要、按用户加密、频控器、权限判断，以及会话的两道门与吊销。"""
 
+import asyncio
 import secrets
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
@@ -312,3 +313,21 @@ def test_public_base_url_is_normalized(raw: str, expected: str) -> None:
 def test_public_base_url_rejects_invalid(raw: str) -> None:
     with pytest.raises(ValidationError, match="PUBLIC_BASE_URL"):
         Settings(_env_file=None, public_base_url=raw)
+
+
+async def test_login_rate_limiter_checks_one_attempt_at_a_time() -> None:
+    """验证期间要等数据库；同时提交很多次，也只能猜 ``MAX_HITS`` 次。"""
+    limiter = LoginRateLimiter(max_failures=MAX_HITS)
+    guesses: list[str] = []
+
+    async def guess(client: str) -> None:
+        async with limiter.exclusive(client):
+            if limiter.is_locked(client):
+                return
+            await asyncio.sleep(0)
+            guesses.append(client)
+            limiter.record_failure(client)
+
+    await asyncio.gather(*(guess(client) for client in ["a", "b"] * MAX_HITS * 2))
+    assert (guesses.count("a"), guesses.count("b")) == (MAX_HITS, MAX_HITS)
+    assert len(limiter._locks) == 0, "没人用的锁要回收"

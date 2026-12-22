@@ -4,7 +4,7 @@
 不带 ``user_id`` 的查询只给管理端用，调用方先校验 ``node.view_all``。
 """
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, insert, literal, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from note_cue.dao.errors import wrap_dao_errors
@@ -80,3 +80,87 @@ async def revoke_for_user(session: AsyncSession, user_id: int, now: int) -> int:
         .execution_options(synchronize_session=False)
     )
     return result.rowcount
+
+
+@wrap_dao_errors
+async def revoke_node(session: AsyncSession, node_id: int, now: int) -> bool:
+    """撤下一台服务器的令牌，并删掉没用过的安装令牌（调用方负责提交）。
+
+    从没登记过的也记下吊销时间；已经吊销过的不改写第一次的时间。
+
+    Returns:
+        是否改到了什么；已经吊销、也没有待用的安装令牌时返回 False。
+    """
+    removed = await session.execute(
+        delete(NodeInstallToken)
+        .where(NodeInstallToken.used_at.is_(None), NodeInstallToken.node_id == node_id)
+        .execution_options(synchronize_session=False)
+    )
+    revoked = await session.execute(
+        update(Node)
+        .where(Node.id == node_id, Node.revoked_at.is_(None))
+        .values(token_hash=None, revoked_at=now, gmt_modified=now)
+        .execution_options(synchronize_session=False)
+    )
+    return removed.rowcount + revoked.rowcount > 0
+
+
+@wrap_dao_errors
+async def insert_if_below(session: AsyncSession, node: Node, limit: int) -> bool:
+    """该用户的节点数小于上限时才插入（调用方负责提交）。
+
+    数量条件写在插入语句里：SQLite 的写事务是串行的，这样并发也不会超；PostgreSQL 要由调用方先锁住用户。
+
+    Args:
+        session: 数据库会话。
+        node: 要插入的节点；只取 ``public_id``、``user_id``、``name`` 与两个时间，其余用默认值。
+        limit: 每人的上限。
+
+    Returns:
+        是否插入了。
+    """
+    owned = select(func.count()).select_from(Node).where(Node.user_id == node.user_id).scalar_subquery()
+    columns = {
+        "public_id": node.public_id,
+        "user_id": node.user_id,
+        "name": node.name,
+        "gmt_create": node.gmt_create,
+        "gmt_modified": node.gmt_modified,
+    }
+    values = [literal(value, Node.__table__.c[name].type) for name, value in columns.items()]
+    statement = insert(Node).from_select(list(columns), select(*values).where(owned < limit))
+    return (await session.execute(statement)).rowcount > 0
+
+
+@wrap_dao_errors
+async def rename_for_user(session: AsyncSession, user_id: int, public_id: str, name: str, now: int) -> bool:
+    """改自己的节点的名字（调用方负责提交）；不存在或属于别人返回 False。"""
+    result = await session.execute(
+        update(Node)
+        .where(Node.user_id == user_id, Node.public_id == public_id)
+        .values(name=name, gmt_modified=now)
+        .execution_options(synchronize_session=False)
+    )
+    return result.rowcount > 0
+
+
+@wrap_dao_errors
+async def delete_for_user(session: AsyncSession, user_id: int, public_id: str) -> bool:
+    """删除自己的节点，安装令牌靠外键级联删除（调用方负责提交）；不存在或属于别人返回 False。"""
+    result = await session.execute(
+        delete(Node)
+        .where(Node.user_id == user_id, Node.public_id == public_id)
+        .execution_options(synchronize_session=False)
+    )
+    return result.rowcount > 0
+
+
+@wrap_dao_errors
+async def get_latest_install_token(session: AsyncSession, node_id: int) -> NodeInstallToken | None:
+    """最近一次生成的安装令牌（可能已经用过或过期）；从没生成过返回 None。"""
+    return await session.scalar(
+        select(NodeInstallToken)
+        .where(NodeInstallToken.node_id == node_id)
+        .order_by(NodeInstallToken.id.desc())
+        .limit(1)
+    )

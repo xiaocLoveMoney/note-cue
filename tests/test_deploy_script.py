@@ -17,13 +17,14 @@ import yaml
 
 ROOT = Path(__file__).parents[1]
 DEPLOY_DIR = ROOT / "deploy"
-SHELL_SCRIPTS = ("deploy.sh", "compose.sh", "lib.sh")
+SHELL_SCRIPTS = ("deploy.sh", "compose.sh", "lib.sh", "node/steps.sh", "node/install.template.sh")
 NEW_TAG = "a" * 40
 OLD_TAG = "b" * 40
 SECRET_BYTES = 24
 TIMEOUT_SECONDS = 60
 EXIT_USAGE = 2
 UNBRACED_VARIABLE = re.compile(r"\$[A-Za-z0-9_]+[^\x00-\x7f]")
+BARE_RETURN = re.compile(r"(^|[;{]|then|do)\s*return\s*(;|\}|$)")
 SLOTS_FILE = "deploy/compose.slots.yaml"
 EXTERNAL_HOST = "db.example.com"
 
@@ -189,6 +190,17 @@ def test_shell_scripts_pass_shellcheck() -> None:
 def test_variables_before_chinese_text_are_braced(name: str) -> None:
     """部分 bash 版本与区域设置下，``$NAME；`` 会把后面的多字节字符当成变量名的一部分而报 unbound variable。"""
     assert UNBRACED_VARIABLE.findall((DEPLOY_DIR / name).read_text(encoding="utf-8")) == []
+
+
+@pytest.mark.parametrize("name", SHELL_SCRIPTS)
+def test_returns_state_their_status(name: str) -> None:
+    """在 EXIT 陷阱里调用的函数，不带值的 ``return`` 在 Linux 的 bash 上返回进入陷阱之前的状态。
+
+    部署失败后的回退就在陷阱里做：恢复数据库成功了，却会被当成失败。macOS 自带的 bash 3.2 没有这个行为，
+    所以只能查写法。
+    """
+    text = (DEPLOY_DIR / name).read_text(encoding="utf-8")
+    assert [line for line in text.splitlines() if BARE_RETURN.search(line)] == []
 
 
 def test_caddy_address_is_outside_the_dynamic_range() -> None:

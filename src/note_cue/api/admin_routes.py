@@ -194,8 +194,11 @@ SECTION_PERMISSIONS: dict[AdminSection, Permission] = {
     AdminSection.SYSTEM: Permission.SYSTEM_SETTINGS,
     AdminSection.ANNOUNCEMENTS: Permission.ANNOUNCEMENT_MANAGE,
     AdminSection.SLOTS: Permission.SLOT_MANAGE,
+    AdminSection.UPDATE: Permission.SYSTEM_UPDATE,
 }
 """管理页二级导航：每个分区需要的权限点，没有的不显示。"""
+NODE_ONLY_SECTIONS = frozenset({AdminSection.UPDATE})
+"""只在节点模式出现的分区。"""
 
 UserId = Annotated[int, Path(ge=1, le=MAX_ITEM_ID)]
 RecordId = Annotated[int, Path(ge=1, le=MAX_ITEM_ID)]
@@ -228,8 +231,12 @@ SlotUser = Annotated[CurrentUser, Depends(require_permission(Permission.SLOT_MAN
 AdminAction = Callable[[], Awaitable[Any]]
 
 
-def _sections(user: CurrentUser) -> list[AdminSection]:
-    return [section for section, permission in SECTION_PERMISSIONS.items() if user.can(permission)]
+def visible_sections(context: AppContext, user: CurrentUser) -> list[AdminSection]:
+    """二级导航里该用户能看到的分区。"""
+    hidden = frozenset() if context.settings.node_mode else NODE_ONLY_SECTIONS
+    return [
+        section for section, permission in SECTION_PERMISSIONS.items() if section not in hidden and user.can(permission)
+    ]
 
 
 async def _render_admin(
@@ -240,7 +247,8 @@ async def _render_admin(
     values: dict[str, Any],
     status_code: int = HTTP_OK,
 ) -> HTMLResponse:
-    context = {"nav": NavKey.ADMIN, "section": section, "sections": _sections(user), **values}
+    sections = visible_sections(get_context(request), user)
+    context = {"nav": NavKey.ADMIN, "section": section, "sections": sections, **values}
     return await render_page(request, template, context, status_code)
 
 
@@ -468,22 +476,23 @@ async def _run_sensitive(
 ) -> tuple[Response | None, Any]:
     """执行要求二次验证的动作：连续失败按操作者锁定一段时间。成功时返回 (None, 动作的返回值)。"""
     limiter_key = str(user.id)
-    if reauth_limiter.is_locked(limiter_key):
-        return _user_redirect(user_id, AdminNotice.REAUTH_LOCKED), None
-    try:
-        result = await action()
-    except ReauthFailedError:
-        reauth_limiter.record_failure(limiter_key)
-        logger.warning("admin reauth failed: actor=%s ip=%s", user.id, client_ip(request))
-        return _user_redirect(user_id, AdminNotice.REAUTH_FAILED), None
-    except AdminTargetNotFoundError:
-        return await _not_found(request, NOT_FOUND_MESSAGE), None
-    except AdminForbiddenError as e:
-        raise PermissionDeniedError(str(e)) from e
-    except AdminStateConflictError:
-        return _user_redirect(user_id, AdminNotice.STATE_CONFLICT), None
-    reauth_limiter.reset(limiter_key)
-    return None, result
+    async with reauth_limiter.exclusive(limiter_key):
+        if reauth_limiter.is_locked(limiter_key):
+            return _user_redirect(user_id, AdminNotice.REAUTH_LOCKED), None
+        try:
+            result = await action()
+        except ReauthFailedError:
+            reauth_limiter.record_failure(limiter_key)
+            logger.warning("admin reauth failed: actor=%s ip=%s", user.id, client_ip(request))
+            return _user_redirect(user_id, AdminNotice.REAUTH_FAILED), None
+        except AdminTargetNotFoundError:
+            return await _not_found(request, NOT_FOUND_MESSAGE), None
+        except AdminForbiddenError as e:
+            raise PermissionDeniedError(str(e)) from e
+        except AdminStateConflictError:
+            return _user_redirect(user_id, AdminNotice.STATE_CONFLICT), None
+        reauth_limiter.reset(limiter_key)
+        return None, result
 
 
 @router.post(USERS_PATH + "/{user_id}/role")
@@ -999,23 +1008,24 @@ async def reclaim_slot(
     """
     verify_csrf(request, csrf)
     limiter_key = str(user.id)
-    if reauth_limiter.is_locked(limiter_key):
-        return _slots_redirect(AdminNotice.REAUTH_LOCKED)
-    reauth = Reauth(reauth_code, totp_code.strip())
-    expected_user_id = int(expected_user) if expected_user else None
-    service = get_context(request).slot_admin
-    try:
-        response = await _run_slot_action(
-            request,
-            lambda: service.reclaim(user, slot_id, reauth, request, expected_user_id=expected_user_id),
-            AdminNotice.SLOT_RECLAIMED,
-        )
-    except ReauthFailedError:
-        reauth_limiter.record_failure(limiter_key)
-        logger.warning("admin reauth failed: actor=%s ip=%s", user.id, client_ip(request))
-        return _slots_redirect(AdminNotice.REAUTH_FAILED)
-    reauth_limiter.reset(limiter_key)
-    return response
+    async with reauth_limiter.exclusive(limiter_key):
+        if reauth_limiter.is_locked(limiter_key):
+            return _slots_redirect(AdminNotice.REAUTH_LOCKED)
+        reauth = Reauth(reauth_code, totp_code.strip())
+        expected_user_id = int(expected_user) if expected_user else None
+        service = get_context(request).slot_admin
+        try:
+            response = await _run_slot_action(
+                request,
+                lambda: service.reclaim(user, slot_id, reauth, request, expected_user_id=expected_user_id),
+                AdminNotice.SLOT_RECLAIMED,
+            )
+        except ReauthFailedError:
+            reauth_limiter.record_failure(limiter_key)
+            logger.warning("admin reauth failed: actor=%s ip=%s", user.id, client_ip(request))
+            return _slots_redirect(AdminNotice.REAUTH_FAILED)
+        reauth_limiter.reset(limiter_key)
+        return response
 
 
 @router.post(SLOTS_PATH + "/{slot_id}/disable")

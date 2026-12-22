@@ -1,0 +1,11 @@
+# 定时检查。间隔与随机延迟对应 src/note_cue_node/consts.py 的 CHECK_INTERVAL_MINUTES 与 CHECK_JITTER_MINUTES，由测试核对。
+[Unit]
+Description=Run note-cue node updater periodically
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=10min
+RandomizedDelaySec=3min
+
+[Install]
+WantedBy=timers.target

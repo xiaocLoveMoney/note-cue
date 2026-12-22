@@ -1,0 +1,169 @@
+{# 管理后台 · 系统更新（仅节点模式、仅 owner，只管本机）。变量：view (NodeUpdateView)、status (NodeStatus，可能为空)、notice、section、sections。
+   更新说明来自发布清单，按纯文本转义显示。回滚与重启只给命令，不提供按钮。 #}
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% from "_macros.html" import csrf_field, empty_state with context %}
+{% import "admin/_admin.html" as admin with context %}
+{% block title %}系统更新 · 管理 · note-cue{% endblock %}
+{% block styles %}<link rel="stylesheet" href="/static/css/admin.css">{% endblock %}
+{% block content %}
+{% set POLICY_LABELS = {'auto': '自动', 'manual': '手动'} %}
+{% set STEP_LABELS = {'download': '下载新版本', 'backup': '备份数据', 'migrate': '升级数据库', 'start': '启动新版本', 'health': '检查是否正常'} %}
+{% set RESULT_LABELS = {'succeeded': '成功', 'failed': '失败', 'rolled_back': '失败，已恢复到原来的版本'} %}
+{% set RESULT_VARIANTS = {'succeeded': 'success', 'failed': 'destructive', 'rolled_back': 'warning'} %}
+{% set OPERATION_LABELS = {'update': '更新', 'rollback': '回滚'} %}
+{% set ERROR_LABELS = {
+  'signature_invalid': '文件的来源核对不通过，没有安装', 'manifest_invalid': '版本信息不合法，没有安装', 'bundle_invalid': '下载的文件核对不通过，没有安装',
+  'downgrade_refused': '这个版本不比装过的新，没有安装', 'version_too_old': '现在的版本太旧，要先升级到中间的版本', 'arch_unsupported': '这个版本不支持本机的处理器',
+  'download_failed': '下载失败，多半是网络不稳定', 'pull_failed': '下载运行所需的文件失败，多半是网络不稳定', 'disk_full': '硬盘空间不够，请清理出至少 10 GB',
+  'backup_failed': '备份数据失败', 'migrate_failed': '升级数据库失败', 'start_failed': '新版本没能启动', 'health_failed': '新版本启动后不正常',
+  'restore_failed': '没能恢复到原来的版本，请在服务器上运行 sudo note-cue-node doctor 检查', 'interrupted': '更新中途被打断', 'internal': '更新程序出错',
+} %}
+{{ admin.header('管理', '这里只管这一台服务器。安装由服务器上的更新程序完成。') }}
+{{ admin.notice_bar(notice) }}
+
+{% if not view.is_updater_running %}
+<div class="pk-alert admin-notice" data-variant="warning" role="status">
+  {{ icon('alert') }}
+  <div class="pk-alert-title">更新程序没有在运行</div>
+  <div class="pk-alert-description">{% if status %}下面是 {{ status.checked_at | display_time }} 的情况，可能已经过时。{% else %}读不到它的状态。{% endif %}note-cue 本身不受影响。请在服务器上运行 <code class="mono">sudo note-cue-node doctor</code> 查看原因。</div>
+</div>
+{% endif %}
+{% if view.is_updating %}
+<div class="pk-alert admin-notice" role="status">
+  {{ icon('refresh') }}
+  <div class="pk-alert-title">正在更新：{{ STEP_LABELS[status.running_step] }}</div>
+  <div class="pk-alert-description">期间页面会短暂打不开，不用操作，几分钟后刷新即可。</div>
+</div>
+{% elif view.has_pending_request and not notice %}
+<div class="pk-alert admin-notice" role="status">
+  {{ icon('clock') }}
+  <div class="pk-alert-title">请求已提交，等待更新程序处理</div>
+  <div class="pk-alert-description">通常不到一分钟，刷新本页查看结果。</div>
+</div>
+{% endif %}
+{% set is_restore_failed = status and status.last_update and status.last_update.error_code == 'restore_failed' %}
+{% if is_restore_failed %}
+<div class="pk-alert admin-notice" data-variant="destructive" role="status">
+  {{ icon('alert') }}
+  <div class="pk-alert-title">上次的操作没有做完，也没能恢复</div>
+  <div class="pk-alert-description">更新程序每隔几分钟会再试一次。恢复之前不能更新，QQ 断网后也不会自动重连。请在服务器上运行 <code class="mono">sudo note-cue-node doctor</code> 查看原因，仍不行就联系管理员。</div>
+</div>
+{% endif %}
+{% for item in (status.notices if status else []) %}
+<div class="pk-alert admin-notice" data-variant="warning" role="status">
+  {{ icon('alert') }}
+  {% if item.code == 'withheld' %}
+  <div class="pk-alert-title">有新版本 {{ item.version }} 已发布 {{ item.days }} 天，但管理后台一直没有推荐</div>
+  <div class="pk-alert-description">想直接安装最新版本，在服务器上运行 <code class="mono">sudo note-cue-node update --latest</code>。</div>
+  {% elif item.code == 'release_unreachable' %}
+  <div class="pk-alert-title">已经 {{ item.days }} 天查不到新版本</div>
+  <div class="pk-alert-description">可能是服务器连不上发布页。在服务器上运行 <code class="mono">sudo note-cue-node doctor</code> 查看原因。</div>
+  {% else %}
+  <div class="pk-alert-title">管理后台不再认识这台服务器</div>
+  <div class="pk-alert-description">现有版本照常运行，但收不到推荐的新版本。要重新登记，先在管理后台生成安装码，再在服务器上运行 <code class="mono">sudo note-cue-node enroll &lt;管理后台地址&gt;</code>。</div>
+  {% endif %}
+</div>
+{% endfor %}
+
+<section class="admin-card">
+  <header class="admin-card-head">
+    <h2 class="admin-card-title">当前版本</h2>
+    <form method="post" action="/admin/update/check">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">{{ icon('refresh') }} 立即检查</button></form>
+  </header>
+  <dl class="admin-meta">
+    <dt>版本</dt><dd class="mono">{{ (status.version if status else '') or '—' }}</dd>
+    <dt>上次检查</dt><dd class="numeric">{{ (status.checked_at if status else none) | display_time }}</dd>
+    <dt>上次更新</dt>
+    <dd>
+      {% if status and status.last_update %}
+      {% set last = status.last_update %}
+      <span class="mono">{{ last.version or '—' }}</span> <span class="pk-badge" data-variant="{{ RESULT_VARIANTS[last.result] }}">{{ RESULT_LABELS[last.result] }}</span>
+      <span class="muted numeric">{{ last.finished_at | display_time }}</span>
+      {% if last.error_code %}<br>原因：{{ ERROR_LABELS[last.error_code] }}{% endif %}
+      {% else %}{{ '还没有更新过' if status else '—' }}{% endif %}
+    </dd>
+  </dl>
+</section>
+
+<section class="admin-card">
+  <header class="admin-card-head">
+    <h2 class="admin-card-title">可用版本</h2>
+    {% if status and status.available and status.available.is_security %}<span class="pk-badge" data-variant="destructive">包含安全更新</span>{% endif %}
+  </header>
+  {% if status and status.available %}
+  {% set offered = status.available %}
+  <dl class="admin-meta">
+    <dt>版本</dt><dd class="mono">{{ offered.version }}</dd>
+    <dt>发布时间</dt><dd class="numeric">{{ offered.created_at | display_time }}</dd>
+  </dl>
+  {% if offered.notes %}<pre class="admin-log">{{ offered.notes }}</pre>{% endif %}
+  {% if status.is_blocked and not is_restore_failed %}
+  <p>上次安装这个版本没有成功，已恢复到原来的版本，所以不会再自动安装。可以点「重试」，也可以等下一个版本。</p>
+  {% endif %}
+  {% if not is_restore_failed and not view.is_updating and not view.has_pending_request %}
+  <form class="admin-sensitive" method="post" action="/admin/update/approve">
+    {{ csrf_field() }}
+    <input type="hidden" name="sequence" value="{{ offered.sequence }}">
+    <h3 class="admin-sensitive-title">{{ '重试安装' if status.is_blocked else '安装' }} {{ offered.version }}</h3>
+    <p class="form-hint">会先备份数据再更新，页面会短暂打不开；失败会自动恢复到现在的版本。</p>
+    {{ admin.reauth_fields('approve') }}
+    <button type="submit" class="pk-btn">{{ '重试' if status.is_blocked else '同意更新' }}</button>
+  </form>
+  {% endif %}
+  {% else %}
+  {{ empty_state('没有可安装的新版本' if status else '暂时不知道有没有新版本') }}
+  {% endif %}
+</section>
+
+<section class="admin-card">
+  <header class="admin-card-head">
+    <h2 class="admin-card-title">更新方式</h2>
+    {% if status %}<span class="pk-badge" data-variant="secondary">{{ POLICY_LABELS[status.update_policy] }}</span>{% endif %}
+  </header>
+  <p class="muted">手动：有新版本时在这里显示，你同意了才安装。自动：管理后台推荐的新版本会直接安装，不再问你。</p>
+  {% if status and status.update_policy == 'auto' %}
+  <form method="post" action="/admin/update/policy">{{ csrf_field() }}<input type="hidden" name="policy" value="manual"><button type="submit" class="pk-btn" data-variant="outline">改为手动</button></form>
+  {% elif status %}
+  <details>
+    <summary class="link">改为自动</summary>
+    <form class="admin-sensitive" method="post" action="/admin/update/policy">
+      {{ csrf_field() }}
+      <input type="hidden" name="policy" value="auto">
+      {{ admin.reauth_fields('policy') }}
+      <button type="submit" class="pk-btn">改为自动</button>
+    </form>
+  </details>
+  {% endif %}
+</section>
+
+<section class="admin-card">
+  <header class="admin-card-head"><h2 class="admin-card-title">回滚与重启</h2></header>
+  <p class="muted">这两件事只能在服务器上做，登录服务器后运行：</p>
+  <dl class="admin-meta">
+    <dt>回到上一个版本</dt><dd><code class="mono">sudo note-cue-node rollback</code><br><span class="muted">更新之后产生的数据会丢失，而且之后不能再装回这个版本，只能等更新的版本。</span></dd>
+    <dt>重启</dt><dd><code class="mono">sudo note-cue-node restart</code></dd>
+  </dl>
+</section>
+
+{% if status and status.history %}
+<section class="admin-card">
+  <header class="admin-card-head"><h2 class="admin-card-title">最近的更新</h2></header>
+  <div class="table-wrap">
+    <table class="pk-table admin-table">
+      <thead><tr><th>时间</th><th>操作</th><th>版本</th><th>结果</th></tr></thead>
+      <tbody>
+      {% for record in status.history %}
+        <tr>
+          <td class="numeric">{{ record.finished_at | display_time }}</td>
+          <td>{{ OPERATION_LABELS[record.operation] }}</td>
+          <td class="mono">{{ record.version or '—' }}</td>
+          <td class="admin-detail"><span class="pk-badge" data-variant="{{ RESULT_VARIANTS[record.result] }}">{{ RESULT_LABELS[record.result] }}</span>{% if record.error_code %} <span class="muted">{{ ERROR_LABELS[record.error_code] }}</span>{% endif %}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endif %}
+{% endblock %}

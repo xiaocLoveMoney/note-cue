@@ -11,12 +11,15 @@ from note_cue.api import (
     group_routes,
     health_routes,
     item_routes,
+    node_setup_routes,
+    node_update_routes,
     qq_device_routes,
     qq_routes,
     quota_routes,
     settings_routes,
 )
 from note_cue.api.deps import STATIC_DIR, build_templates
+from note_cue.api.node_common import NodePageNotFoundError, on_node_page_not_found
 from note_cue.api.render import render_page
 from note_cue.api.web_app import (
     CachedStaticFiles,
@@ -72,4 +75,9 @@ def create_app(context: AppContext) -> FastAPI:
     app.include_router(qq_device_routes.router)
     app.include_router(item_routes.router)
     app.include_router(calendar_page_routes.router)
+    if context.settings.node_mode:
+        # 其他部署没有这两个页面，不挂载就是 404
+        app.add_exception_handler(NodePageNotFoundError, on_node_page_not_found)
+        app.include_router(node_setup_routes.router)
+        app.include_router(node_update_routes.router)
     return app

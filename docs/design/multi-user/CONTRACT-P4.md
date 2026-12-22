@@ -4,8 +4,8 @@
 
 **本期分两段**，各自通过全量测试、单独提交：
 
-- **第一段（现在做）**：共享代码拆分、管理后台骨架与账号、清单格式与签名校验库、事务前台的节点模式（槽位上限、托管槽位开关）。
-- **第二段（第一段上线跑通之后再开工）**：节点更新程序、安装脚本、发布流水线、节点登记与心跳接口、接入向导、「系统更新」页、灰度、端到端演练。
+- **第一段（代码已完成）**：共享代码拆分、管理后台骨架与账号、清单格式与签名校验库、事务前台的节点模式（槽位上限、托管槽位开关）。
+- **第二段（代码已完成，2026-12-22；没有上过真实服务器，见 `Z5-phase4b-report.md`）**：节点更新程序、安装脚本、发布流水线、节点登记与心跳接口、接入向导、「系统更新」页、灰度、端到端演练。
 
 用词：
 
@@ -37,7 +37,7 @@
 |---|---|
 | OpenSSH 签名（`ssh-keygen -Y sign / -Y verify`）从 **8.1** 起有 | [8.1 发布说明](https://www.openssh.com/txt/release-8.1)；用法与 allowed signers 格式见 [ssh-keygen(1)](https://man.openbsd.org/ssh-keygen)。实测（10.5）：原文正确返回 0；改了内容或命名空间不符返回 255 |
 | 发布页文件有固定网址，不必调用 GitHub API | [GitHub 文档](https://docs.github.com/en/repositories/releasing-projects-on-github/linking-to-releases)：`/releases/latest/download/<文件名>`。实测 302 到 `/releases/download/<标签>/<文件名>`，再 302 到 `release-assets.githubusercontent.com`。后一个域名以前换过，跳转白名单要做成常量 |
-| systemd 定时器能加随机延迟；路径单元能监视文件出现 | [systemd.timer](https://www.freedesktop.org/software/systemd/man/latest/systemd.timer.html) 的 `RandomizedDelaySec`；[systemd.path](https://www.freedesktop.org/software/systemd/man/latest/systemd.path.html) 的 `PathExists`（启用时文件已存在也会触发）。没有实测 |
+| systemd 定时器能加随机延迟；路径单元能监视文件出现 | [systemd.timer](https://www.freedesktop.org/software/systemd/man/latest/systemd.timer.html) 的 `RandomizedDelaySec`；[systemd.path](https://www.freedesktop.org/software/systemd/man/latest/systemd.path.html) 的 `PathExists`（启用时文件已存在也会触发）。Z5 在带 systemd 的容器里实测过，都会触发 |
 | 更新程序可以打成单个可执行文件，且构建可复现 | 实测：固定时间戳写 zip、前面加解释器行，两次构建逐字节相同，`python3 -I` 可直接执行 |
 | 多架构镜像用 GitHub 的原生 arm64 机器构建 | `ubuntu-24.04-arm` 对公开仓库[已正式可用](https://github.blog/changelog/2025-08-07-arm64-hosted-runners-for-public-repositories-are-now-generally-available/)且免费。`docker/build-push-action` 支持按摘要推送并输出 `digest`，见 [Docker 文档](https://docs.docker.com/build/ci/github-actions/multi-platform/) |
 | compose 覆盖文件能去掉 0 号容器 | 实测：`profiles: !override`、`depends_on.llbot.required: false`、`build: !reset null` 合并后，`llbot` 不在启用的服务里，`app` 用指定镜像 |
@@ -204,7 +204,8 @@ IMAGE_NAMES = ("note-cue", "llbot-slot", "proxy-slot", "caddy", "postgres"); ARC
 FILE_NAMES = ("bundle.tar.gz", "install.sh")
 MAX_MANIFEST_BYTES = 65536; MAX_SIGNATURE_BYTES = 4096; MAX_NOTES_LENGTH = 2000
 MAX_BUNDLE_BYTES = 8 * 1024 * 1024; MAX_INSTALL_SCRIPT_BYTES = 512 * 1024
-VERIFY_TIMEOUT_SECONDS = 10; DOWNLOAD_TIMEOUT_SECONDS = 60; MAX_REDIRECTS = 3
+VERIFY_TIMEOUT_SECONDS = 10; DOWNLOAD_TIMEOUT_SECONDS = 60   # 从连接到读完正文的总时限
+MAX_REDIRECTS = 3
 REDIRECT_HOSTS = ("github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com")
 ```
 
@@ -242,6 +243,7 @@ ROLLOUT_CONCURRENCY = 3; ROLLOUT_MAX_FAILED_USERS = 3; OFFER_TIMEOUT_MINUTES = 1
 ```python
 CHECK_INTERVAL_MINUTES = 10; CHECK_JITTER_MINUTES = 3      # 写进 systemd 单元，用测试核对一致
 LATEST_CHECK_HOURS = 24; WITHHELD_NOTICE_DAYS = 14
+FORCED_CHECK_MINUTES = 5                                   # 网页「立即检查」触发的查询，两次至少间隔这么久
 HISTORY_KEEP = 20; MIN_FREE_DISK_GB = 10
 ```
 
@@ -347,6 +349,7 @@ Ubuntu 22.04、24.04 与 Debian 12、13，amd64 与 arm64，要求 systemd；其
 | `/etc/note-cue-node/config.json` | root 0600 | hub 地址、节点令牌、镜像前缀、发布页地址 |
 | `/etc/note-cue-node/allowed_signers` | root 0644 | 验签公钥 |
 | `/etc/systemd/system/note-cue-node.{service,timer,path}` | root 0644 | 定时检查；`path` 用 `PathExists` 监视请求文件 |
+| `/etc/systemd/system/note-cue-slot-watchdog.{service,timer}` | root 0644 | QQ 断网检查；有没做完的操作时暂停 |
 | `/var/lib/note-cue-node/state.json`、`lock` | root 0600 | 当前与最高序号、更新方式、进行中的步骤、最近 `HISTORY_KEEP` 次更新 |
 | `/var/lib/note-cue-node/public/` | root 0755 | 状态目录，挂到容器 `/app/node/public`，只读 |
 | `/var/lib/note-cue-node/requests/` | uid 1000，0700 | 请求目录，挂到容器 `/app/node/requests` |
@@ -379,7 +382,7 @@ Ubuntu 22.04、24.04 与 Debian 12、13，amd64 与 arm64，要求 systemd；其
 2. 若 `state.json` 显示上次更新中断，先恢复（见下）。
 3. 读请求文件：用目录描述符加 `O_NOFOLLOW` 打开，必须是普通文件且不超过 1 KB；严格解析；**无论是否合法都删除**，否则 `PathExists` 会反复触发。
 4. 向 hub 上报并取回推荐版本。hub 不可用或返回 401 时记下原因，继续后面的步骤。
-5. 每 `LATEST_CHECK_HOURS` 小时查一次发布页最新清单，验签通过才采信。
+5. 每 `LATEST_CHECK_HOURS` 小时查一次发布页最新清单，验签通过才采信；用户点了「立即检查」就马上查，两次至少间隔 `FORCED_CHECK_MINUTES` 分钟。
 6. 有可装的版本，且更新方式为 `auto` 或用户已同意**这个序号**，执行更新。
 7. 写状态文件；更新结束后立即再上报一次。
 
@@ -440,6 +443,7 @@ curl -fsSL https://github.com/<仓库>/releases/download/<版本>/install.sh -o 
 | 可用版本、更新说明（按纯文本转义）、「包含安全更新」标记 | 「同意更新」，二次验证 |
 | 更新方式，默认手动 | 切换，改成自动要二次验证 |
 | 正在更新时的步骤 | 无；更新中页面会短暂打不开，提前说明 |
+| 上次更新失败且没能恢复 | 不显示安装表单；说明 QQ 断网不会自动重连，请运行 `doctor` |
 | 提示：`有新版本 vX 已发布 N 天，但管理后台一直没有推荐`；`已经 N 天查不到新版本`；`管理后台不再认识这台服务器` | 说明在服务器上运行哪条命令 |
 | 回滚与重启的命令 | 只显示命令，不提供按钮 |
 
@@ -477,7 +481,7 @@ AVAILABLE ─自动灰度开着─▶ CANARY ─观察期满、无失败─▶ R
 - 灰度节点 = 初始 owner（`app_setting.initial_owner_id`）名下、`auto`、未吊销、最近一小时上报过的节点。默认是 `manual`，所以 **owner 至少要把自己的一台改成 `auto`**；一台都没有时停在 `CANARY`，页面写明原因，由 owner 决定是否放行。
 - 观察期从最后一台灰度节点更新成功算起，期满时 `is_healthy` 都为真才算通过。
 - 分批：同时处于「已推荐、还没有结果」的 `auto` 节点不超过 `ROLLOUT_CONCURRENCY`；超过 `OFFER_TIMEOUT_MINUTES` 没有结果就让出名额，不算失败。
-- 失败按**用户**去重：节点上报的内容不可信，一个人的几台服务器不应能让发布暂停。
+- 失败按**用户**去重：节点上报的内容不可信，参与的人够多时，一个人的几台服务器不应能让发布暂停。暂停的门槛是 `min(ROLLOUT_MAX_FAILED_USERS, 本轮参与分批的 auto 节点的不同主人数)`，最少为 1（上图的「3 个用户」是上限）；参与的人不足 3 个时，全部失败就转 `PAUSED`，不进入 `COMPLETED`。`manual` 节点的失败计入失败数，但主人不计入参与人数。
 - 撤回、暂停只影响之后的推荐，已更新的节点不会退回。
 
 ## 接入向导（第二段）
@@ -520,7 +524,7 @@ hub 页面 `/nodes/{public_id}/setup`，当前屏由事实推出（`wizard_step(
 - 展示：「打开终端里显示的网址，填开通码，设置你自己的用户名和密码，然后到『QQ 接入』扫码。这个账号只在你自己的服务器上，和本站的账号无关。」忘了开通码：`sudo note-cue-node setup-code`。
 - 没有校验：hub 不知道也不应知道账号有没有建好。点「完成」回到服务器详情页。
 
-**体检分两处**：hub 的详情页只显示最近一次上报的时间、版本、是否正常、上次更新结果，超过 1 小时没有消息时给出排查步骤；详细检查在本机 `sudo note-cue-node doctor`，依次检查更新程序是否在运行、能否访问 hub 与发布页、域名解析、证书、前台是否健康、磁盘、槽位数是否超过 3，逐项打印「正常」或「有问题：……请……」。
+**体检分两处**：hub 的详情页只显示最近一次上报的时间、版本、是否正常、上次更新结果，超过 1 小时没有消息时给出排查步骤；详细检查在本机 `sudo note-cue-node doctor`，依次检查更新程序是否在运行、能否访问 hub 与发布页、域名解析、证书、前台是否健康、磁盘、槽位数是否超过 3、有没有没做完的操作、QQ 断网检查是否在运行，逐项打印「正常」或「有问题：……请……」。
 
 ## 接口登记
 

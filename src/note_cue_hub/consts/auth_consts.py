@@ -56,6 +56,7 @@ class HubAuditAction(StrEnum):
 
     NODE_CREATE = "node.create"
     NODE_DELETE = "node.delete"
+    NODE_RENAME = "node.rename"
     NODE_COMMAND_ISSUE = "node.command_issue"
     NODE_REGISTER = "node.register"
     NODE_REVOKE = "node.revoke"

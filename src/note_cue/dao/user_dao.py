@@ -194,6 +194,26 @@ async def update_password_hash(
 
 
 @wrap_dao_errors
+async def initialize_owner(session: AsyncSession, *, username: str, email: str, password_hash: str, now: int) -> bool:
+    """owner 还没有口令时，一次写入用户名、邮箱（转小写）与口令哈希（调用方负责提交）。节点首次建管理员用。
+
+    Returns:
+        是否更新了；False 表示没有 owner，或已经有口令（并发提交时只有一个得到 True）。
+        用户名或邮箱与别的账号重复时因唯一约束失败。
+    """
+    values = {
+        "username": username.lower(),
+        "email": email.lower(),
+        "is_email_verified": False,
+        "password_hash": password_hash,
+        "must_change_password": False,
+        "session_version": AppUser.session_version + 1,
+        "gmt_modified": now,
+    }
+    return await _update_user(session, [AppUser.role == Role.OWNER, AppUser.password_hash == ""], values)
+
+
+@wrap_dao_errors
 async def rehash_password(session: AsyncSession, user_id: int, old_hash: str, new_hash: str, now: int) -> bool:
     """哈希参数升级后无感替换口令哈希：只在库里仍是 ``old_hash`` 时写入，不动会话版本号。
 

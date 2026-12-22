@@ -79,6 +79,23 @@
   'slot_manifest_missing': ('warning', '不能手动清除', '这个槽位不在槽位清单里。把它加回清单并重启 note-cue，异常会自动清除。'),
 }) %}
 
+{# 以下为节点的「系统更新」（/admin/update）的分区、审计动作与提示语 #}
+{% set _ = SECTION_LABELS.update({'update': '系统更新'}) %}
+{% set _ = SECTION_PATHS.update({'update': '/admin/update'}) %}
+{% set _ = ACTION_LABELS.update({
+  'owner.setup': '首次创建所有者', 'system.update_approve': '同意系统更新', 'system.update_policy': '修改更新方式',
+}) %}
+{% set _ = NOTICES.update({
+  'update_checking': ('success', '已请求检查', '更新程序会很快开始检查，稍后刷新本页查看结果。'),
+  'update_approved': ('success', '已同意更新', '更新很快开始，期间页面会短暂打不开，几分钟后刷新即可。'),
+  'update_policy_changed': ('success', '已提交更新方式', '更新程序处理之后生效，稍后刷新本页查看。'),
+  'update_not_offered': ('warning', '没有执行', '你同意的版本和现在提供的不是同一个。请按本页现在显示的版本重新确认。'),
+  'update_running': ('warning', '没有执行', '正在更新，请等它结束。'),
+  'update_pending': ('warning', '没有执行', '上一个请求还没有处理完，请稍等片刻再试。'),
+  'update_write_failed': ('destructive', '请求没有送达', '写不进请求目录，请在服务器上运行 sudo note-cue-node doctor 检查。'),
+  'update_limited': ('warning', '操作太频繁', '每小时有次数上限，请稍后再试。'),
+}) %}
+
 {% macro slot_state_badge(state) -%}
 <span class="pk-badge" data-variant="{{ SLOT_STATE_VARIANTS.get(state, 'outline') }}">{{ SLOT_STATE_LABELS.get(state, state) }}</span>
 {%- endmacro %}

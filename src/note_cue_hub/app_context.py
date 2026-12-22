@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from note_cue.api.security import client_ip
+from note_cue.api.security import WindowRateLimiter, client_ip
 from note_cue.dao.database import SessionFactory, create_engine, create_session_factory
 from note_cue.manager.password_hasher import PasswordHasher
 from note_cue.manager.secret_box import SecretBox
@@ -15,9 +15,16 @@ from note_cue.service.invite_service import InviteService
 from note_cue.service.totp_service import TotpService
 from note_cue.service.user_admin_service import UserAdminService
 from note_cue_hub.config import HubSettings
+from note_cue_hub.consts.node_consts import HEARTBEAT_MAX_PER_HOUR, INSTALL_COMMAND_MAX_PER_HOUR
 from note_cue_hub.consts.web_consts import HUB_TOTP_ISSUER
 from note_cue_hub.service.account_hooks import HubAccountHooks
+from note_cue_hub.service.heartbeat_service import HeartbeatService
 from note_cue_hub.service.hub_account_data_service import HubAccountDataService
+from note_cue_hub.service.node_admin_service import NodeAdminService
+from note_cue_hub.service.node_enroll_service import NodeEnrollService
+from note_cue_hub.service.node_service import NodeService
+from note_cue_hub.service.release_service import ReleaseService
+from note_cue_hub.service.release_source import ReleaseSource
 
 
 @dataclass(slots=True)
@@ -36,6 +43,11 @@ class HubContext:
     account_data: HubAccountDataService
     user_admin: UserAdminService
     invites: InviteService
+    node_enroll: NodeEnrollService
+    releases: ReleaseService
+    node_admin: NodeAdminService
+    heartbeats: HeartbeatService
+    nodes: NodeService
 
     async def close(self) -> None:
         """释放数据库连接。"""
@@ -59,6 +71,10 @@ def build_context(settings: HubSettings) -> HubContext:
     user_admin = UserAdminService(
         session_factory, hasher, audit, totp, system_settings, reset_mailer=auth, account_hooks=HubAccountHooks()
     )
+    releases = ReleaseService(
+        session_factory, audit, hasher, totp, ReleaseSource(settings.release_base_url).load_latest
+    )
+    node_enroll = NodeEnrollService(session_factory, audit, WindowRateLimiter(INSTALL_COMMAND_MAX_PER_HOUR))
     return HubContext(
         settings=settings,
         engine=engine,
@@ -72,4 +88,18 @@ def build_context(settings: HubSettings) -> HubContext:
         account_data=HubAccountDataService(session_factory, hasher, audit, totp),
         user_admin=user_admin,
         invites=InviteService(session_factory, audit),
+        node_enroll=node_enroll,
+        releases=releases,
+        heartbeats=HeartbeatService(session_factory, releases, WindowRateLimiter(HEARTBEAT_MAX_PER_HOUR)),
+        node_admin=NodeAdminService(session_factory, audit, hasher, totp),
+        nodes=NodeService(
+            session_factory,
+            audit,
+            hasher,
+            totp,
+            node_enroll,
+            releases,
+            release_base_url=settings.release_base_url,
+            public_base_url=settings.public_base_url,
+        ),
     )

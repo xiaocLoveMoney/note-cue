@@ -135,7 +135,9 @@ def test_image_contains_exactly_what_the_hub_needs() -> None:
         "src/note_cue",
         "src/note_cue_hub",
         "src/note_cue_release",
+        "deploy/node/allowed_signers",
     }
+    assert "openssh-client" in text, "没有 ssh-keygen 就核对不了发布清单的签名"
     assert "USER app" in text
 
 
