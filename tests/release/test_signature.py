@@ -32,7 +32,7 @@ def _use_fake_tool(directory: Path, monkeypatch: pytest.MonkeyPatch, body: str) 
     tool = directory / "ssh-keygen"
     tool.write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
     tool.chmod(0o755)
-    monkeypatch.setenv("PATH", str(directory))
+    monkeypatch.setattr(signature_module, "_TOOL_DIRECTORIES", (str(directory),))
 
 
 @pytest.fixture(scope="module")
@@ -129,11 +129,23 @@ def test_both_keys_pass_during_rotation(signed: bytes, signing_key: SigningKey, 
 def test_missing_tool_is_not_a_pass(
     signed: bytes, signing_key: SigningKey, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setattr(signature_module, "_TOOL_DIRECTORIES", (str(tmp_path),))
     with pytest.raises(SignatureToolError):
         verify_signature(PAYLOAD, signed, signing_key.allowed_line())
     with pytest.raises(SignatureToolError):
         sign_payload(PAYLOAD, signing_key.path)
+
+
+def test_tool_on_path_is_ignored(signing_key: SigningKey, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """``PATH`` 最前面放一个总是返回 0 的假程序：不会用到它，乱写的签名仍被拒绝。"""
+    marker = tmp_path / "called"
+    tool = tmp_path / "ssh-keygen"
+    tool.write_text(f"#!/bin/sh\n: > '{marker}'\nexit 0\n", encoding="utf-8")
+    tool.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path), prepend=":")
+    with pytest.raises(SignatureError):
+        verify_signature(PAYLOAD, b"garbage", signing_key.allowed_line())
+    assert not marker.exists()
 
 
 def test_timeout_is_not_a_pass(

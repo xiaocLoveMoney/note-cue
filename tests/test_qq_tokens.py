@@ -3,8 +3,10 @@
 明文只允许出现在发给 LLBot 的请求里：库、日志、页面、审计都搜不到。
 """
 
+import asyncio
 import logging
 import secrets
+import time
 
 import httpx
 import pytest
@@ -12,17 +14,19 @@ from sqlalchemy import select
 
 from note_cue.api.app import create_app
 from note_cue.clock import now_millis
-from note_cue.consts.auth_consts import Role
+from note_cue.consts.auth_consts import Role, UserStatus
 from note_cue.consts.setting_consts import SecretSource, UserSettingKey
 from note_cue.consts.slot_consts import SlotFault, SlotState
 from note_cue.dao import qq_slot_dao, user_setting_dao
 from note_cue.manager.llbot_client import LlbotClient
-from note_cue.model.orm import AuditLog, QqSlot, UserSetting
+from note_cue.model.orm import AppUser, AuditLog, QqSlot, UserSetting
 from tests.conftest import TEST_BASE_URL
 from tests.fakes import login_as
 
 TOKEN_WRITE = ("POST", "/i/default/api/auth-token")
 SLOT_COUNT = 3
+HANG_SECONDS = 20
+PROMPT_SECONDS = 5
 
 
 def _new_token() -> str:
@@ -162,6 +166,69 @@ async def test_token_replaced_during_a_push_is_pushed_again(three, monkeypatch: 
     assert (await _pending(context))[1]
     await _set_slot(context, 1, state=SlotState.ASSIGNED)
     assert await context.qq_tokens.retry_pending() == 1 and env.llbot[1].auth_token == new
+
+
+class _HangingPushes:
+    """LLBot 收下请求却一直不回。"""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.count = 0
+        self.started = asyncio.Event()
+        monkeypatch.setattr(LlbotClient, "set_auth_token", self._hang)
+
+    async def _hang(self, _token: str) -> None:
+        self.count += 1
+        self.started.set()
+        await asyncio.sleep(HANG_SECONDS)
+
+
+async def _set_status(context, user_id: int, status: UserStatus) -> None:
+    async with context.session_factory() as session:
+        (await session.get(AppUser, user_id)).status = status
+        await session.commit()
+
+
+async def test_repeated_saves_do_not_queue_up_and_disabling_does_not_wait(three, monkeypatch) -> None:
+    """一次下发卡住时，后来的提交只留标记、马上返回；这时禁用账号立即叫停下发，三个槽位都暂停。"""
+    env, context, alice = three
+    pushes = _HangingPushes(monkeypatch)
+    first = asyncio.create_task(context.qq_tokens.save(alice.id, _new_token()))
+    await pushes.started.wait()
+    started_at = time.monotonic()
+    later = await asyncio.gather(*(context.qq_tokens.save(alice.id, _new_token()) for _ in range(20)))
+    assert later == [(1, 2, 3)] * len(later) and pushes.count == 1
+
+    await _set_status(context, alice.id, UserStatus.DISABLED)
+    await context.slots.on_user_disabled(alice.id)
+    assert time.monotonic() - started_at < PROMPT_SECONDS
+    assert await first == (1, 2, 3) and pushes.count == 1
+    async with context.session_factory() as session:
+        slots = await qq_slot_dao.list_by_user(session, alice.id)
+    assert {slot.state for slot in slots} == {SlotState.SUSPENDED}
+    pending = await _pending(context)
+    assert all(pending[slot.id] for slot in slots)
+
+
+async def test_disabled_account_is_not_pushed_to(three) -> None:
+    """已经禁用、槽位还没来得及暂停：重试与分配流程都不下发；启用后照常补上。"""
+    env, context, alice = three
+    for slot_id in (1, 2, 3):
+        env.llbot[slot_id].is_down = True
+    token = _new_token()
+    await context.qq_tokens.save(alice.id, token)
+    for slot_id in (1, 2, 3):
+        env.llbot[slot_id].is_down = False
+    await _set_status(context, alice.id, UserStatus.DISABLED)
+    assert await context.qq_tokens.retry_pending() == 0 and not await context.qq_tokens.push_to_slot(1)
+    assert env.llbot[1].auth_token == ""
+    await _set_status(context, alice.id, UserStatus.ACTIVE)
+    assert await context.qq_tokens.retry_pending() == SLOT_COUNT and env.llbot[1].auth_token == token
+
+
+async def test_interrupt_without_a_push_is_harmless(three) -> None:
+    _, context, alice = three
+    context.qq_tokens.interrupt([1, 2, 99])
+    assert await context.qq_tokens.save(alice.id, _new_token()) == ()
 
 
 async def test_clear_removes_only_the_saved_copy(three) -> None:

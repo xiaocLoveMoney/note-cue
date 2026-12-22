@@ -534,6 +534,7 @@ hub 页面 `/nodes/{public_id}/setup`，当前屏由事实推出（`wizard_step(
 | `GET /healthz` | 一 G4 | 只返回 `{"status": "ok"}` |
 | `GET /nodes` | 一 G4 | 自己的服务器列表；第一段只有空状态「接入功能还在准备中」 |
 | `GET /admin/nodes` | 一 H4 | `node.view_all`；列表与分页，第一段为空 |
+| `GET /admin/nodes/{public_id}` | 一 H4 | `node.view_all`；查不到 404；第一段只有登记信息，心跳、版本与吊销按钮由第二段补 |
 | `/admin/users*`、`/admin/invites*`、`/admin/audit`、`/admin/system*` | 一 H4 | 沿用第一期权限点 |
 | `POST /nodes`、`GET /nodes/{public_id}`、`…/setup`、`…/progress`（JSON，`no-store`） | 二 U4 | |
 | `POST /nodes/{public_id}/command`、`/rename`、`/revoke`、`/delete` | 二 U4 | 后两个要二次验证 |
@@ -701,7 +702,7 @@ note_cue/service/node_setup_service.py、node_update_service.py（F5）
 | 输入校验：名字、分页、清单、注册与心跳字段、请求文件、域名 | 一、二 | R4、H4；「接口登记」 |
 | 排序走白名单，SQL 全部参数化 | 一、二 | 沿用第一期硬约束 13、15 |
 | CSRF、XSS：表单带 token，更新说明按纯文本转义，不用 `\|safe` 与 `innerHTML` | 一、二 | 第一期 6、13 |
-| 两个应用会话隔离：Cookie 名不同，`SESSION_SECRET` 各自独立 | 一 | G4；`docs/hub-deploy.md` |
+| 两个应用会话隔离：Cookie 名不同，`SESSION_SECRET` 各自独立；hub 的会话签名密钥另由 `SESSION_SECRET` 派生，误填成相同也不互认；「等验证码」的中间态核对 `account_key` | 一 | G4；`hub_session_secret`；`docs/hub-deploy.md` |
 | 密钥不落代码、不进日志；令牌只存摘要 | 一、二 | 硬约束 46、52 |
 | 禁用用户即吊销其节点 | 一、二 | 硬约束 47；`HubAccountHooks` |
 | 频控与防重放 | 二 | 硬约束 43、46、50 |
@@ -709,6 +710,13 @@ note_cue/service/node_setup_service.py、node_update_service.py（F5）
 | 服务端请求伪造：hub 只访问配置的发布页，限跳转主机 | 二 | `fetch.py` |
 | 供应链：镜像按摘要、action 按哈希、依赖锁定并扫描 | 一、二 | 「发布物」；`ci.yml` |
 | 不吞异常、无魔法值、无回溯正则 | 一、二 | 各会话验收；「常量」 |
+
+**第二段必须做到的**（来自 `R5-security-review.md`，第一段的代码只提供了校验函数，还没有调用方）：
+
+1. 验签处统一捕获 `ReleaseError`，**任何一种都当作拒绝**。`SignatureToolError`（工具不可用）与签名不符是两个互不继承的异常，只拦一种会漏；对用户可以分开提示。
+2. 防降级由更新程序实现（硬约束 43），`note_cue_release` 不做；不做的话，旧的合法清单可以重放。
+3. `note_cue_release` 只在 `/usr/bin`、`/bin` 找 `ssh-keygen`，不看 `PATH`；更新程序调用的其他命令同样用绝对路径，systemd 单元里写死 `PATH`。
+4. 节点总数上限靠进程内的锁，只在单进程下成立；改成多进程部署前，先换成数据库约束。
 
 **hub 被攻破时**，攻击者能做到：看到用户资料与各节点版本；不推荐新版本（节点 14 天后提示）；推荐任意一个已签名、且比节点现有更新的版本。做不到：让节点装未签名的东西、降级、回滚、重启，或连进节点。
 

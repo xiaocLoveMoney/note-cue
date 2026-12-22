@@ -351,9 +351,16 @@ async def bind_user_qq(session: AsyncSession, slot_id: int, user_id: int, user_q
 
 
 @wrap_dao_errors
-async def unbind_user_qq(session: AsyncSession, slot_id: int, now: int) -> None:
-    """槽位退出登录：不再指向任何 QQ 档案，档案与历史保留。"""
-    await _update(session, QqSlot.id == slot_id, user_qq_id=None, gmt_modified=now)
+async def unbind_user_qq(session: AsyncSession, slot_id: int, user_id: int, user_qq_id: int, now: int) -> bool:
+    """槽位退出登录：不再指向 ``user_qq_id``，档案与历史保留。槽位已换人或已登录别的号时不改，返回 False。"""
+    return await _update(
+        session,
+        QqSlot.id == slot_id,
+        QqSlot.user_id == user_id,
+        QqSlot.user_qq_id == user_qq_id,
+        user_qq_id=None,
+        gmt_modified=now,
+    )
 
 
 @wrap_dao_errors

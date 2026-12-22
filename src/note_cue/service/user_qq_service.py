@@ -60,6 +60,7 @@ class QqAccountView:
         masked_id: 脱敏后的号码；还不知道号码时为空串。
         ordinal: 现在登录在哪个位置；没有占着槽位为 None。
         is_online: 是否在线。
+        is_disowned: 用户已标为「不再是我的号」。
     """
 
     user_qq_id: int
@@ -68,6 +69,7 @@ class QqAccountView:
     masked_id: str
     ordinal: int | None
     is_online: bool
+    is_disowned: bool = False
 
     @property
     def name(self) -> str:
@@ -95,22 +97,23 @@ async def bind_on_login(session: AsyncSession, user_id: int, slot_id: int, self_
         slots = await qq_slot_dao.list_by_user(session, user_id)
         other = next((slot for slot in slots if slot.user_qq_id == account.id and slot.id != slot_id), None)
         if other is not None:
-            await _leave_previous(session, slot_id, previous_id, now)
+            await _leave_previous(session, slot_id, user_id, previous_id, now)
             return QqBinding(account.id, other.ordinal)
         # 槽位刚被回收或换人：运行时随即会被停掉，这里只是不改绑定
         logger.warning("slot is no longer owned by this user, not bound, user_id=%d, slot_id=%d", user_id, slot_id)
         return QqBinding(account.id)
+    await user_qq_dao.clear_disowned(session, account.id, now)
     if previous_id != account.id and previous_id is not None:
         await user_qq_dao.mark_all_left(session, previous_id, now)
     return QqBinding(account.id)
 
 
-async def _leave_previous(session: AsyncSession, slot_id: int, previous_id: int | None, now: int) -> None:
+async def _leave_previous(session: AsyncSession, slot_id: int, user_id: int, previous_id: int | None, now: int) -> None:
     """槽位登录了重复的号码：原来那个号已经不在这个槽位上了。"""
     if previous_id is None:
         return
-    await qq_slot_dao.unbind_user_qq(session, slot_id, now)
-    await user_qq_dao.mark_all_left(session, previous_id, now)
+    if await qq_slot_dao.unbind_user_qq(session, slot_id, user_id, previous_id, now):
+        await user_qq_dao.mark_all_left(session, previous_id, now)
 
 
 class UserQqService:
@@ -146,6 +149,7 @@ class UserQqService:
                     masked_id="" if account.self_id is None else mask_id(account.self_id),
                     ordinal=None if slot is None else slot.ordinal,
                     is_online=slot is not None and self._presence.is_slot_online(slot.id),
+                    is_disowned=account.is_disowned,
                 )
             )
         return tuple(views)
@@ -186,18 +190,55 @@ class UserQqService:
         if not is_found:
             raise QqNotFoundError("qq not found")
 
-    async def unbind_slot(self, slot_id: int) -> None:
-        """槽位退出了 QQ 登录：档案与历史保留，标为已停用，不再算在任何群里。没有绑定时什么都不做。
+    async def set_disowned(self, user_id: int, seq: int, is_disowned: bool) -> bool:
+        """标记一个停用的 QQ「不再是我的号」，或改回来；标记后 @ 它不再算「@我」，历史不变。
+
+        Returns:
+            是否改了；这个 QQ 正占着位置时为 False。
+
+        Raises:
+            QqNotFoundError: 编号不存在或不属于该用户。
+            DAOError: 读写库失败。
+        """
+        async with self._session_factory() as session:
+            if await user_qq_dao.get_by_seq(session, user_id, seq) is None:
+                raise QqNotFoundError("qq not found")
+            is_changed = await user_qq_dao.set_disowned(session, user_id, seq, is_disowned, now_millis())
+            await session.commit()
+        return is_changed
+
+    async def bound_account_id(self, slot_id: int, user_id: int) -> int | None:
+        """槽位现在登录的 QQ 档案 id；没有登录过，或槽位不是该用户的，返回 None。
+
+        退出登录之前读，供 ``unbind_slot`` 核对。
+
+        Raises:
+            DAOError: 读库失败。
+        """
+        async with self._session_factory() as session:
+            slot = await qq_slot_dao.get_slot(session, slot_id)
+        return slot.user_qq_id if slot is not None and slot.user_id == user_id else None
+
+    async def unbind_slot(self, slot_id: int, user_id: int, user_qq_id: int) -> bool:
+        """槽位退出了 QQ 登录：档案与历史保留，标为已停用，不再算在任何群里。
+
+        退出要等 LLBot 响应，其间槽位可能已被回收并分给别人，所以只在仍是这个用户、这个 QQ 时才改。
+
+        Args:
+            slot_id: 槽位。
+            user_id: 退出前的占用者。
+            user_qq_id: 退出前登录的 QQ 档案，由 ``bound_account_id`` 取得。
+
+        Returns:
+            是否改了。
 
         Raises:
             DAOError: 读写库失败。
         """
         now = now_millis()
         async with self._session_factory() as session:
-            slot = await qq_slot_dao.get_slot(session, slot_id)
-            if slot is None or slot.user_qq_id is None:
-                return
-            user_qq_id = slot.user_qq_id
-            await qq_slot_dao.unbind_user_qq(session, slot_id, now)
-            await user_qq_dao.mark_all_left(session, user_qq_id, now)
-            await session.commit()
+            is_unbound = await qq_slot_dao.unbind_user_qq(session, slot_id, user_id, user_qq_id, now)
+            if is_unbound:
+                await user_qq_dao.mark_all_left(session, user_qq_id, now)
+                await session.commit()
+        return is_unbound

@@ -106,7 +106,13 @@ def validate_optional_secret(name: str, value: str) -> None:
 
 
 def configure_web_app(
-    app: FastAPI, context: WebContext, *, cookie_name: str, renderer: PageRenderer, templates: Jinja2Templates
+    app: FastAPI,
+    context: WebContext,
+    *,
+    cookie_name: str,
+    session_secret: str,
+    renderer: PageRenderer,
+    templates: Jinja2Templates,
 ) -> None:
     """给应用装上公共部分：容器与模板挂到 ``app.state``，会话、请求体上限、安全头、压缩与异常处理。
 
@@ -116,6 +122,7 @@ def configure_web_app(
         app: 刚创建的应用。
         context: 应用容器。
         cookie_name: 会话 Cookie 名。Cookie 不区分端口，同一主机上的两个应用必须用不同的名字。
+        session_secret: 会话 Cookie 的签名密钥。两个应用必须不同，即使部署者误配了同一个 ``SESSION_SECRET``。
         renderer: 应用自己的页面渲染函数，``web_common.render_page`` 会调用它。
         templates: 模板引擎；必须有 ``error.html``（变量 ``message``）。
     """
@@ -127,7 +134,7 @@ def configure_web_app(
 
     app.add_middleware(
         SessionMiddleware,
-        secret_key=context.settings.session_secret.get_secret_value(),
+        secret_key=session_secret,
         session_cookie=cookie_name,
         max_age=SESSION_MAX_AGE_SECONDS,
         same_site="lax",

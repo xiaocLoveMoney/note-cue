@@ -14,7 +14,6 @@ from dataclasses import dataclass
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from note_cue.clock import now_millis
-from note_cue.consts import slot_consts
 from note_cue.consts.quota_consts import (
     DEFAULT_QUOTAS,
     HOSTED_DEFAULT_SLOT_LIMIT,
@@ -205,7 +204,7 @@ class QuotaService:
         return self._fallback_slot_limit
 
     async def load_slot_limit(self, session: AsyncSession, user_id: int) -> int:
-        """该用户最多能占几个槽位：覆盖值 → 系统默认值 → 按部署模式的默认值，再受总闸限制。
+        """该用户最多能占几个槽位：覆盖值 → 系统默认值 → 按部署模式的默认值；都不超过 ``MAX_ACCOUNT_SLOTS``。
 
         占槽位时在同一个事务里调用，返回值传给 ``qq_slot_dao.claim_free`` 的 ``limit``。
 
@@ -213,7 +212,7 @@ class QuotaService:
             DAOError: 读库失败。
         """
         chosen = (await load_quota(session, user_id)).slot_limit
-        return min(self._fallback_slot_limit if chosen is None else chosen, slot_consts.ACCOUNT_SLOT_LIMIT_CAP)
+        return self._fallback_slot_limit if chosen is None else chosen
 
     async def get_usage(self, user_id: int) -> QuotaUsage:
         """该用户的生效配额与当前关注的群数。

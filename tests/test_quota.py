@@ -11,7 +11,7 @@ from sqlalchemy import select
 from note_cue.api.app import create_app
 from note_cue.api.settings_routes import router as settings_router
 from note_cue.clock import now_millis
-from note_cue.consts import quota_consts, slot_consts
+from note_cue.consts import quota_consts
 from note_cue.consts.auth_consts import AuditAction, Role
 from note_cue.consts.group_consts import DEFAULT_GROUP_TIER, GroupTier
 from note_cue.consts.item_consts import ItemCategory, ItemStatus, Urgency
@@ -540,18 +540,12 @@ async def test_staff_does_not_see_quota_card(web, make_user) -> None:
 # ---------------------------------------------------------------- 可接入的 QQ 数量
 
 
-@pytest.fixture
-def open_cap(monkeypatch) -> None:
-    """放开多 QQ 的总闸；交付时它仍是 1。"""
-    monkeypatch.setattr(slot_consts, "ACCOUNT_SLOT_LIMIT_CAP", MAX_ACCOUNT_SLOTS)
-
-
 async def slot_limit(service: QuotaService, session_factory, user_id: int) -> int:
     async with session_factory() as session:
         return await service.load_slot_limit(session, user_id)
 
 
-async def test_slot_limit_override_beats_default_beats_mode(web, make_user, open_cap) -> None:
+async def test_slot_limit_override_beats_default_beats_mode(web, make_user) -> None:
     factory, admin_service = web.context.session_factory, web.context.quota_admin
     hosted, node = QuotaService(factory), QuotaService(factory, is_node_mode=True)
     alice, bob = await make_user(), await make_user()
@@ -579,15 +573,7 @@ async def test_slot_limit_default_rejects_zero_and_overflow(web) -> None:
     assert await audit_logs(web.context.session_factory, AuditAction.SYSTEM_SETTINGS_UPDATE) == []
 
 
-async def test_slot_limit_is_capped_until_released(web, make_user, monkeypatch) -> None:
-    factory, user = web.context.session_factory, await make_user()
-    monkeypatch.setattr(slot_consts, "ACCOUNT_SLOT_LIMIT_CAP", 1)
-    await set_override(factory, user.id, QuotaKey.SLOT_LIMIT, MAX_ACCOUNT_SLOTS)
-    view = await web.context.quota_admin.get_user_quota(web.owner, user.id)
-    assert (view.override.slot_limit, view.slot_limit) == (MAX_ACCOUNT_SLOTS, 1)
-
-
-async def test_slot_limit_forms(web, make_user, open_cap) -> None:
+async def test_slot_limit_forms(web, make_user) -> None:
     factory, user = web.context.session_factory, await make_user()
     form = {"csrf_token": web.csrf, "group_limit": "0", "retention_days": "0"}
     user_path = f"/admin/users/{user.id}"

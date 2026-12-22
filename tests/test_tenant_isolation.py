@@ -91,6 +91,7 @@ HTTP_BAD_REQUEST = 400
 HTTP_SEE_OTHER = 303
 HTTP_FORBIDDEN = 403
 HTTP_NOT_FOUND = 404
+HTTP_UNPROCESSABLE = 422
 HTTP_CONFLICT = 409
 HTTP_SERVER_ERROR = 500
 CORRECTED_TITLE = "改过的标题"
@@ -196,14 +197,23 @@ QQ_PREFIX = "/qq"
 """``/qq*``：不带 id，只操作当前用户自己的槽位；没有槽位时碰不到任何槽位（本文件逐条断言）。"""
 QQ_NO_RUNTIME_LOCATION = "/qq?slot_notice=no_runtime"
 QQ_SLOT_ACTIONS: frozenset[RouteKey] = frozenset(
-    {("POST", SLOT_REQUEST_ROUTE), ("POST", SLOT_CANCEL_ROUTE), ("POST", SLOT_RESUME_ROUTE)}
+    {
+        ("POST", SLOT_REQUEST_ROUTE),
+        ("POST", SLOT_CANCEL_ROUTE),
+        ("POST", SLOT_RESUME_ROUTE),
+        ("POST", "/qq/token/clear"),
+    }
 )
-"""开通、取消排队、恢复：没有槽位也能提交，跳转时带各自的提示。"""
+"""开通、取消排队、恢复、删除保存的 Auth Token：没有槽位也能提交，跳转时带各自的提示。"""
 QQ_STATUS_EXCEPTIONS: dict[RouteKey, int] = {
     QQ_PAGE: HTTP_OK,
     ("GET", SLOT_STATUS_ROUTE): HTTP_OK,
     ("POST", "/qq/password"): HTTP_NOT_FOUND,
     ("POST", "/qq/password/clear"): HTTP_NOT_FOUND,
+    # 缺必填参数：改备注名、标记归属要 ``qq``，释放要 ``slot``；带别人的编号见 ``test_slot_isolation``
+    ("POST", "/qq/label"): HTTP_UNPROCESSABLE,
+    ("POST", "/qq/ownership"): HTTP_UNPROCESSABLE,
+    ("POST", "/qq/slot/release"): HTTP_UNPROCESSABLE,
 }
 """没有槽位时不按「要运行时」回应的 ``/qq*`` 路由；其余 POST 跳回 ``/qq``、GET 返回 409。"""
 ADMIN_PREFIX = "/admin"
@@ -699,6 +709,8 @@ async def test_qq_routes_without_slot_never_reach_others_slot(
     路由从路由表里枚举：新增的 ``/qq*`` 路由默认按「要运行时」断言，不符合时要在 ``QQ_STATUS_EXCEPTIONS`` 里写明。
     """
     monkeypatch.setattr(qq_routes, "slot_request_limiter", CooldownLimiter(SLOT_REQUEST_COOLDOWN_SECONDS))
+    # 产品默认不开放申请；这里要让 alice 真的排上队
+    await env.context.system_settings.set_hosted_slots_enabled(True)
     runtime = await bind_legacy_slot(env.context, owner_user.id)
     before = await _legacy_slot_row(env.context.session_factory)
     routes = list_route_keys(env.alice_client._transport.app)  # noqa: SLF001 - 取被测应用

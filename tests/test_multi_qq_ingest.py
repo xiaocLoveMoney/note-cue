@@ -83,6 +83,11 @@ class Account:
         await self.syncs[slot_id].on_connected(client)
         return client
 
+    async def logout(self, slot_id: int) -> None:
+        user_qqs = self.context.user_qqs
+        user_qq_id = await user_qqs.bound_account_id(slot_id, self.user.id)
+        assert user_qq_id is not None and await user_qqs.unbind_slot(slot_id, self.user.id, user_qq_id)
+
     async def set_tier(self, group_id: int, tier: GroupTier) -> None:
         async with self.context.session_factory() as session:
             await group_dao.insert_if_absent(
@@ -225,7 +230,7 @@ async def test_retired_qq_keeps_history_only(account, leave) -> None:
     await account.login(2, QQ_2, {GROUP_A: []})
     await account.ingests[1].ingest_event(_event(1))
     if leave == "logout":
-        await account.context.user_qqs.unbind_slot(2)
+        await account.logout(2)
         expected = (1,)
     else:
         await account.login(2, QQ_3, {GROUP_A: []})
@@ -302,6 +307,55 @@ async def test_mention_is_recovered_when_that_qq_logs_in_later(account) -> None:
     rows = await account.rows()
     assert rows["2"].is_at_me and rows["2"].prefilter_result == PrefilterResult.DIRECT
     assert rows["1"].prefilter_result == PrefilterResult.LEAD_IN and not rows["1"].is_at_me
+
+
+@pytest.mark.parametrize("changed", [{"message_seq": 9}, {"user_id": 1000009}, {"time": 1_700_000_000}, {}])
+async def test_mention_needs_the_same_message(account, changed) -> None:
+    """编号相同但序号、发送者或时间不同的不是同一条：原来那条不改记为「@我」。时间只在序号缺失时比较。"""
+    await account.set_tier(GROUP_A, GroupTier.NOTICE_ONLY)
+    await account.login(1, QQ_1, {GROUP_A: []})
+    await account.login(2, QQ_2, {GROUP_A: []})
+    event = _event(1, "随便聊聊")
+    await account.ingests[1].ingest_event(event)
+    forged = {**_event(1, at=QQ_2), "time": event["time"], "message_seq": None, **changed}
+    if "user_id" in changed:
+        forged["sender"] = {**event["sender"], "user_id": changed["user_id"]}
+    await account.ingests[2].ingest_event(forged)
+    row = (await account.rows())["1"]
+    assert row.is_at_me is (not changed) and row.plain_text == "随便聊聊"
+
+
+async def test_disowned_qq_is_no_longer_me(account) -> None:
+    """停用的号标为「不再是我的号」之后，@ 它不算「@我」；改回来，或重新登录，又算。"""
+    await account.login(1, QQ_1, {GROUP_A: []})
+    await account.login(2, QQ_2, {GROUP_A: []})
+    user_qqs, user_id = account.context.user_qqs, account.user.id
+    assert not await user_qqs.set_disowned(user_id, 2, True)
+    await account.logout(2)
+    expected = {}
+    for seq, is_disowned in enumerate((False, True, False, True), start=1):
+        assert await user_qqs.set_disowned(user_id, 2, is_disowned)
+        await account.ingests[1].ingest_event(_event(seq, at=QQ_2))
+        expected[str(seq)] = not is_disowned
+    await account.login(2, QQ_2, {GROUP_A: []})
+    assert not (await user_qqs.list_accounts(user_id))[1].is_disowned
+    await account.ingests[1].ingest_event(_event(5, at=QQ_2))
+    assert {key: row.is_at_me for key, row in (await account.rows()).items()} == expected | {"5": True}
+
+
+async def test_unbind_leaves_the_next_holder_alone(account, make_slot_user) -> None:
+    """退出登录等 LLBot 时槽位换了人，或已换登别的号：不动现在的绑定。"""
+    await account.login(1, QQ_1, {GROUP_A: []})
+    user_qqs = account.context.user_qqs
+    old_id = await user_qqs.bound_account_id(1, account.user.id)
+    assert await user_qqs.bound_account_id(1, account.user.id + 1) is None
+    await account.login(1, QQ_3, {GROUP_A: []})
+    assert not await user_qqs.unbind_slot(1, account.user.id, old_id)
+    new_id = await user_qqs.bound_account_id(1, account.user.id)
+    assert new_id not in (None, old_id)
+    assert not await user_qqs.unbind_slot(1, account.user.id + 1, new_id)
+    await account.ingests[1].ingest_event(_event(1))
+    assert await account.sources() == {"1": (2,)}
 
 
 async def test_processed_message_is_not_reopened(account) -> None:
@@ -500,7 +554,7 @@ async def test_refresh_detects_a_duplicate_and_recovers(account) -> None:
     with pytest.raises(DuplicateQqError):
         await account.syncs[2].refresh_groups()
     assert not account.syncs[2].is_connected and account.syncs[2].duplicate_ordinal == 1
-    await account.context.user_qqs.unbind_slot(1)
+    await account.logout(1)
     assert await account.syncs[2].refresh_groups() == 1
     assert account.syncs[2].is_connected and account.syncs[2].duplicate_ordinal is None
 

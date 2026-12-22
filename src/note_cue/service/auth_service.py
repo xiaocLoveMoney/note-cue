@@ -8,6 +8,7 @@
 待审核 / 已禁用 / 已拒绝。找回口令无论账号是否存在都返回同样的结果，发信交给调用方放到响应之后执行。
 """
 
+import hmac
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -525,6 +526,16 @@ class AuthService:
             await self._audit.record_in(session, AuditAction.LOGIN_SUCCESS, actor=user, request=request)
             await session.commit()
             return user
+
+    async def is_same_account(self, user_id: int, account_key: str) -> bool:
+        """这个 id 的账号是不是 ``account_key`` 所指的那一个；验证码一步开始之前核对。
+
+        Raises:
+            DAOError: 读库失败。
+        """
+        async with self._session_factory() as session:
+            user = await user_dao.get_user(session, user_id)
+        return user is not None and hmac.compare_digest(user.account_key.encode(), account_key.encode())
 
     async def verify_login_totp(self, user_id: int, code: str, request: Request | None = None) -> AppUser | None:
         """登录第二步：校验验证码或恢复码，通过后完成登录。

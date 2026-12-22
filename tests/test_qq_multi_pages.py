@@ -1,6 +1,6 @@
 """一个账号接入几个 QQ 时的「QQ 接入」页：位置列表、单个位置的向导、备注名、释放、状态轮询。
 
-产品默认每个账号 1 个，这里显式调高总闸与用户的配额。越权用例在 ``test_slot_isolation.py``。
+产品默认每个账号 1 个，这里按用户调高配额。越权用例在 ``test_slot_isolation.py``。
 """
 
 import json
@@ -15,10 +15,9 @@ import pytest
 
 from note_cue.api import qq_routes
 from note_cue.api.app import create_app
-from note_cue.api.security import CooldownLimiter
+from note_cue.api.security import CooldownLimiter, WindowRateLimiter
 from note_cue.app_context import AppContext
 from note_cue.clock import now_millis
-from note_cue.consts import slot_consts
 from note_cue.consts.auth_consts import Role
 from note_cue.consts.quota_consts import QuotaKey
 from note_cue.consts.setting_consts import SecretSource
@@ -35,7 +34,7 @@ ROW_PATTERN = re.compile(r'data-row-status="([a-z_]+)" data-ordinal="(\d)"')
 SNAPSHOT_PATTERN = re.compile(r"data-slot-snapshot='([^']*)'")
 ACTION_PATTERN = re.compile(r'<form[^>]*\baction="([^"]+)"')
 INLINE_PATTERN = re.compile(r"<script(?![^>]*\bsrc=)[^>]*>|\sstyle=|\son[a-z]+=", re.IGNORECASE)
-ACCOUNT_LEVEL_ACTIONS = frozenset({"/qq/token", "/qq/token/clear", "/qq/label", "/logout"})
+ACCOUNT_LEVEL_ACTIONS = frozenset({"/qq/token", "/qq/token/clear", "/qq/label", "/qq/ownership", "/logout"})
 
 
 @dataclass(slots=True)
@@ -87,9 +86,8 @@ class MultiEnv:
 
 
 @pytest.fixture
-def raise_limit(monkeypatch: pytest.MonkeyPatch) -> Callable[[AppContext, int, int], object]:
-    """放开总闸，并按用户设能占的个数。"""
-    monkeypatch.setattr(slot_consts, "ACCOUNT_SLOT_LIMIT_CAP", slot_consts.MAX_ACCOUNT_SLOTS)
+def raise_limit() -> Callable[[AppContext, int, int], object]:
+    """按用户设能占的个数。"""
 
     async def _raise(context: AppContext, user_id: int, limit: int) -> None:
         async with context.session_factory() as session:
@@ -354,6 +352,49 @@ async def test_labels(multi: MultiEnv) -> None:
     assert (await multi.post("/qq/label", qq=seq + 1, label="x")).status_code == HTTP_NOT_FOUND
     await multi.post("/qq/label", qq=seq, label="")
     assert (await multi.context.user_qqs.list_accounts(multi.alice.id))[0].name == f"QQ {seq}"
+
+
+async def test_ownership_of_a_retired_qq(multi: MultiEnv) -> None:
+    seq = await multi.log_in(1, UINS[0], "大号")
+    assert 'action="/qq/ownership"' not in await multi.page("/qq")
+    response = await multi.post("/qq/ownership", qq=seq, disowned="on")
+    assert response.headers["location"] == "/qq?account_notice=ownership_refused"
+    await multi.post("/qq/logout?slot=1")
+    assert 'action="/qq/ownership"' in await multi.page("/qq")
+    for form, notice, is_disowned in (({"disowned": "on"}, "disowned", True), ({}, "reclaimed", False)):
+        response = await multi.post("/qq/ownership", qq=seq, **form)
+        assert response.headers["location"] == f"/qq?account_notice={notice}"
+        assert (await multi.context.user_qqs.list_accounts(multi.alice.id))[0].is_disowned is is_disowned
+        assert ("· 不再是我的号" in await multi.page(f"/qq?account_notice={notice}")) is is_disowned
+    assert (await multi.post("/qq/ownership", qq=seq + 1)).status_code == HTTP_NOT_FOUND
+
+
+async def test_token_submission_has_a_cooldown(multi: MultiEnv) -> None:
+    """格式不对的不计；冷却期内的不保存，槽位里仍是前一个。"""
+    first = secrets.token_hex(16)
+    await multi.post("/qq/token", auth_token="has space")
+    assert "token_submitted" in (await multi.post("/qq/token", auth_token=first)).headers["location"]
+    response = await multi.post("/qq/token", auth_token=secrets.token_hex(16))
+    assert response.headers["location"] == "/qq?account_notice=too_frequent"
+    assert "操作太频繁" in await multi.page("/qq?account_notice=too_frequent")
+    assert multi.slots.llbot[1].auth_token == multi.slots.llbot[2].auth_token == first
+
+
+async def test_account_edits_share_one_limit(multi: MultiEnv, monkeypatch: pytest.MonkeyPatch) -> None:
+    """改备注名、删除 Token、标记归属、释放合计不超过上限，按用户计。"""
+    seq = await multi.log_in(1, UINS[0])
+    monkeypatch.setattr(qq_routes, "account_edit_limiter", WindowRateLimiter(1))
+    await multi.post("/qq/label", qq=seq, label="大号")
+    for path, form in (
+        ("/qq/label", {"qq": seq, "label": "改名"}),
+        ("/qq/token/clear", {}),
+        ("/qq/ownership", {"qq": seq, "disowned": "on"}),
+        ("/qq/slot/release?slot=2", {"confirm": "on"}),
+    ):
+        response = await multi.post(path, **form)
+        assert response.headers["location"] == "/qq?account_notice=too_frequent", path
+    assert (await multi.context.user_qqs.list_accounts(multi.alice.id))[0].name == "大号"
+    assert len((await multi.context.slots.views_for_user(multi.alice.id)).slots) == 2
 
 
 # ---------- 轮询与单个 QQ ----------

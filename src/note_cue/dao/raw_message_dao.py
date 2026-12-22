@@ -30,16 +30,6 @@ async def insert_ignore_duplicate(session: AsyncSession, user_id: int, values: d
 
 
 @wrap_dao_errors
-async def get_id(session: AsyncSession, user_id: int, group_id: int, message_id: str) -> int | None:
-    """该用户某条消息的行 id；重复到达、要给已有的行补来源时用。"""
-    return await session.scalar(
-        select(RawMessage.id).where(
-            RawMessage.user_id == user_id, RawMessage.group_id == group_id, RawMessage.message_id == message_id
-        )
-    )
-
-
-@wrap_dao_errors
 async def add_sources(session: AsyncSession, user_id: int, raw_message_id: int, user_qq_ids: Collection[int]) -> int:
     """记下这条消息来自该用户的哪些 QQ，已记过的跳过（调用方负责提交）。
 

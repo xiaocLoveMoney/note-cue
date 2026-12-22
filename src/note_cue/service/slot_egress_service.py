@@ -45,6 +45,9 @@ from note_cue.service.user_settings_service import UserSettingsService
 
 logger = logging.getLogger(__name__)
 
+NO_BUILTIN_PROXY = ""
+"""``builtin:proxy`` 的空值：不走代理。"""
+
 PROXY_DOWN_STATES = frozenset(
     {
         SidecarState.PROXY_AUTH_FAILED,
@@ -296,6 +299,9 @@ class SlotEgressService:
     async def apply_builtin_proxy(self, slot_id: int, user_id: int) -> None:
         """不带边车的槽位写 ``builtin:proxy``（没配代理时写空串）；带边车的槽位什么都不做。
 
+        代理不允许使用时先清空旧值再抛出：例如 owner 转让之后，原来的内网代理不能继续留在 LLBot 里。
+        不停实例：这类槽位的 QQ 连接本来就不走这个代理，停了只会让 QQ 掉线。
+
         调用方须持有 ``slot_lock``（不可重入），这里不取锁。
 
         Raises:
@@ -305,8 +311,12 @@ class SlotEgressService:
         slot = await self._get_slot(slot_id)
         if slot is None or slot.has_egress or slot.user_id != user_id:
             return
-        proxy_url = (await self._user_settings.get_allowed_proxy(user_id)).proxy_url
         client = await self._gateways.client_for(slot_id)
+        try:
+            proxy_url = (await self._user_settings.get_allowed_proxy(user_id)).proxy_url
+        except EgressError:
+            await client.set_proxy(NO_BUILTIN_PROXY)
+            raise
         await client.set_proxy(_to_builtin_proxy(proxy_url))
 
     async def check_user_proxy(self, user_id: int) -> None:
@@ -496,7 +506,7 @@ async def _read_slot_status(slot: QqSlot) -> SidecarStatus | None:
 def _to_builtin_proxy(proxy_url: str) -> str:
     """转成 ``builtin:proxy`` 认的写法：它不认 ``socks5h``，改写成 ``socks5``；空串原样返回。"""
     if not proxy_url:
-        return ""
+        return NO_BUILTIN_PROXY
     config = parse_proxy_url(proxy_url)
     if config.scheme == ProxyScheme.SOCKS5H:
         config = replace(config, scheme=ProxyScheme.SOCKS5)

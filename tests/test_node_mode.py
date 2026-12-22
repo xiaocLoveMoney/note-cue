@@ -4,11 +4,9 @@ import asyncio
 
 import pytest
 
-from note_cue.consts import slot_consts
 from note_cue.consts.setting_consts import SystemSettingKey
 from note_cue.consts.slot_consts import (
     LEGACY_SLOT_ID,
-    MAX_ACCOUNT_SLOTS,
     MIN_SLOT_ORDINAL,
     NODE_SLOT_LIMIT,
     SlotRequestOutcome,
@@ -93,9 +91,8 @@ async def test_missing_legacy_row_is_created_unbound(slot_env, owner_user) -> No
     assert (legacy.state, legacy.user_id) == (SlotState.DISABLED, None)
 
 
-async def test_owner_opens_every_slot(slot_env, owner_user, monkeypatch) -> None:
-    """总闸放开之后：节点默认每个账号 3 个，一次开一个。"""
-    monkeypatch.setattr(slot_consts, "ACCOUNT_SLOT_LIMIT_CAP", MAX_ACCOUNT_SLOTS)
+async def test_owner_opens_every_slot(slot_env, owner_user) -> None:
+    """节点默认每个账号 3 个，一次开一个。"""
     context = await slot_env(NODE_SLOT_LIMIT, has_egress=False).open_context(
         settings_overrides=NODE, is_hosted_open=False
     )

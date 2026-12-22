@@ -12,7 +12,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.routing import iter_route_contexts
 
-from note_cue.api import account_routes, admin_routes, auth_routes, calendar_routes, settings_routes
+from note_cue.api import account_routes, admin_routes, auth_routes, calendar_routes, qq_routes, settings_routes
 from note_cue.api.security import CooldownLimiter, LoginRateLimiter, WindowRateLimiter
 
 RouteKey = tuple[str, str]
@@ -39,7 +39,7 @@ def list_route_keys(app: FastAPI) -> set[RouteKey]:
     return keys
 
 
-LIMITER_MODULES = (account_routes, admin_routes, auth_routes, calendar_routes, settings_routes)
+LIMITER_MODULES = (account_routes, admin_routes, auth_routes, calendar_routes, qq_routes, settings_routes)
 """持有模块级频控器的路由模块。"""
 LIMITER_TYPES = (CooldownLimiter, LoginRateLimiter, WindowRateLimiter)
 

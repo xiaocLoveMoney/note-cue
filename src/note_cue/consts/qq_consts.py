@@ -23,10 +23,16 @@ QQ_DEFAULT_NAME = "QQ {seq}"
 
 TOKEN_PUSH_TIMEOUT_SECONDS = 30
 """向一个槽位下发 Auth Token 的总时限。"""
+TOKEN_SUBMIT_COOLDOWN_SECONDS = 10
+"""同一账号两次保存 Auth Token 的最小间隔：每次都要占着槽位锁逐个下发。"""
+ACCOUNT_EDIT_WINDOW_SECONDS = 600
+ACCOUNT_EDIT_MAX_PER_WINDOW = 30
+"""释放、改备注名、删除 Token、标记是否本人的号：同一账号在一个窗口内合计的次数上限。"""
 
 QQ_TOKEN_ROUTE = "/qq/token"  # noqa: S105 -- 路由，不是凭据
 QQ_TOKEN_CLEAR_ROUTE = "/qq/token/clear"  # noqa: S105 -- 路由，不是凭据
 QQ_LABEL_ROUTE = "/qq/label"
+QQ_OWNERSHIP_ROUTE = "/qq/ownership"
 SLOT_RELEASE_ROUTE = "/qq/slot/release"
 QQ_NOTICE_QUERY_KEY = "notice"
 ACCOUNT_NOTICE_QUERY_KEY = "account_notice"
@@ -42,6 +48,13 @@ class QqAccountNotice(StrEnum):
     TOKEN_CLEARED = "token_cleared"  # noqa: S105 -- 提示码
     LABEL_SAVED = "label_saved"
     LABEL_INVALID = "label_invalid"
+    DISOWNED = "disowned"
+    """已标为「不再是我的号」。"""
+    RECLAIMED = "reclaimed"
+    """已改回本人的号。"""
+    OWNERSHIP_REFUSED = "ownership_refused"
+    """这个 QQ 正占着位置，不能标记。"""
+    TOO_FREQUENT = "too_frequent"
     RELEASED = "released"
     RELEASE_CONFIRM_REQUIRED = "release_confirm_required"
     RELEASE_REFUSED = "release_refused"

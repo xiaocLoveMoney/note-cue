@@ -179,7 +179,7 @@ async def test_same_qq_in_two_slots_is_not_bound_twice(slot_env, make_slot_user)
     assert slots == {1: first.user_qq_id, 2: None}
 
     # 在位置 1 退出之后，位置 2 重试就能绑上
-    await context.user_qqs.unbind_slot(1)
+    assert await context.user_qqs.unbind_slot(1, user.id, first.user_qq_id)
     assert (await _bind(factory, user.id, 2, FIRST_QQ)).duplicate_ordinal is None
 
 
@@ -371,7 +371,7 @@ async def test_item_sources_for_display(session_factory, shared_board) -> None:
 async def test_sources_only_accept_own_accounts(session_factory, shared_board) -> None:
     user, stranger, (first, _, foreign), _ = shared_board
     async with session_factory() as session:
-        raw_id = await raw_message_dao.get_id(session, user.id, GROUP_B, "2")
+        raw_id = (await raw_message_dao.get_by_message_id(session, user.id, GROUP_B, "2")).id
         assert await raw_message_dao.add_sources(session, user.id, raw_id, [foreign]) == 0
         assert await raw_message_dao.add_sources(session, stranger.id, raw_id, [foreign]) == 0
         assert await raw_message_dao.add_sources(session, user.id, raw_id, [first, first]) == 1

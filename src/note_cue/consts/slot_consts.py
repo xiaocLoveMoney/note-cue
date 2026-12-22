@@ -98,8 +98,6 @@ SLOT_INSTANCE_NAME = "default"
 MIN_SLOT_ORDINAL = 1
 MAX_ACCOUNT_SLOTS = 3
 """一个账号最多占几个槽位（位置 1 到 3）；配额 ``QuotaKey.SLOT_LIMIT`` 的上限也是它。"""
-ACCOUNT_SLOT_LIMIT_CAP = 1
-"""多 QQ 功能的总闸：账号槽位数的生效值不超过它。各部分都合入之后由收尾会话改成 ``MAX_ACCOUNT_SLOTS``。"""
 NODE_MODE_ENV_VAR = "NODE_MODE"
 NODE_SLOT_LIMIT = 3
 """节点模式（``NODE_MODE=true``）下整台服务器的槽位总数上限，不管归谁；与每个账号的上限同时生效。"""

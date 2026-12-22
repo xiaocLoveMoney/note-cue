@@ -22,7 +22,6 @@ from note_cue.api.app import create_app
 from note_cue.api.security import LoginRateLimiter
 from note_cue.app_context import AppContext
 from note_cue.clock import now_millis
-from note_cue.consts import slot_consts
 from note_cue.consts.auth_consts import AuditAction, Role, UserStatus
 from note_cue.consts.setting_consts import UserSettingKey
 from note_cue.consts.slot_consts import (
@@ -314,8 +313,7 @@ async def test_assign_rejects_unknown_or_occupying_target(env, make_slot_user) -
     assert env.calls.calls == [] and await env.audit(AuditAction.SLOT_ASSIGN) == []
 
 
-async def test_assign_up_to_the_limit(env, make_slot_user, monkeypatch) -> None:
-    monkeypatch.setattr(slot_consts, "ACCOUNT_SLOT_LIMIT_CAP", slot_consts.MAX_ACCOUNT_SLOTS)
+async def test_assign_up_to_the_limit(env, make_slot_user) -> None:
     occupant = await make_slot_user(env.context, 1)
     path, form = "/admin/slots/2/assign", {"username": occupant.username}
     # 托管默认是 1 个

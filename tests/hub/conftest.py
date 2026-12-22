@@ -13,6 +13,7 @@ from typing import Any
 
 import httpx
 import pytest
+from itsdangerous import TimestampSigner
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -23,7 +24,7 @@ from note_cue.consts.auth_consts import Role
 from note_cue.consts.web_consts import EXPORT_COOLDOWN_SECONDS, SESSION_COOKIE_NAME
 from note_cue.dao.database import POSTGRESQL_BACKEND, SessionFactory, create_engine
 from note_cue.manager import mailer
-from note_cue_hub.api.app import create_app
+from note_cue_hub.api.app import create_app, hub_session_secret
 from note_cue_hub.app_context import HubContext, build_context
 from note_cue_hub.config import HUB_DATABASE_URL_ENV_VAR, HubSettings
 from note_cue_hub.consts.web_consts import HUB_SESSION_COOKIE_NAME
@@ -152,13 +153,23 @@ def make_node(hub_context: HubContext) -> MakeNode:
     return _make
 
 
+def _session_secret(client: httpx.AsyncClient) -> str:
+    return client._transport.app.state.context.settings.session_secret.get_secret_value()
+
+
+def sign_for_hub(front_cookie: str, master: str) -> str:
+    """把前台签名的会话 Cookie 改用管理后台的密钥重新签名。"""
+    payload = TimestampSigner(master).unsign(front_cookie)
+    return TimestampSigner(hub_session_secret(master)).sign(payload).decode("utf-8")
+
+
 async def hub_login(client: httpx.AsyncClient, user: TestUser) -> str:
     """给客户端种一个该用户在管理后台的有效会话，返回 CSRF token。
 
-    ``tests.fakes.login_as`` 写的是事务前台的 Cookie 名，这里把同样的内容换到管理后台的名字下。
+    ``tests.fakes.login_as`` 写的是事务前台的 Cookie，这里把同样的内容换成管理后台的名字与签名。
     """
     csrf = await login_as(client, user)
-    value = client.cookies[SESSION_COOKIE_NAME]
+    value = sign_for_hub(client.cookies[SESSION_COOKIE_NAME], _session_secret(client))
     client.cookies.clear()
     client.cookies.set(HUB_SESSION_COOKIE_NAME, value)
     return csrf

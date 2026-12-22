@@ -95,7 +95,7 @@ DATE_FORMAT = "%Y-%m-%d"
 RECLAIM_MAIL_SUBJECT = "[note-cue] 你的 QQ 槽位即将被回收"
 RECLAIM_MAIL_BODY = (
     "你好 {name}：\n\n你的 QQ 接入「{account}」因长期未使用已暂停，预计在 {date} 之后回收。\n\n"
-    "回收会清除服务器上保存的 QQ 登录会话与 Auth Token，已整理好的事务不受影响。"
+    "回收会清除这个槽位里的 QQ 登录会话与 Auth Token 文件，已整理好的事务不受影响。"
     "想继续使用，请在此之前登录看板，在「QQ 接入」页点「恢复」。\n"
 )
 MAIL_POSITION = "第 {ordinal} 个位置"
@@ -536,6 +536,9 @@ class SlotService:
             if not await self._finish(slot.id, user_id, SlotState.SUSPENDED, AuditAction.SLOT_RESUME):
                 await self._stop_quietly(slot.id)
                 raise InvalidInputError("slot is no longer suspended")
+            if slot.is_token_sync_pending:
+                # 暂停期间换过 Token：立即下发，不等下一次 reconcile
+                await self._push_token(slot.id)
             await self._start_runtime(slot.id, user_id)
 
     # ---------- 账号服务的钩子 ----------
@@ -576,6 +579,8 @@ class SlotService:
         except DAOError as e:
             logger.warning("slot of disabled user not suspended, user_id=%d, error=%s", user_id, type(e).__name__)
             return
+        # 下发 Token 与暂停用同一把槽位锁：不叫停的话要等它超时，实例在此期间一直在线
+        self._tokens.interrupt([slot.id for slot in slots])
         await asyncio.gather(*(self._suspend_disabled(slot, user_id) for slot in slots))
 
     async def _suspend_disabled(self, slot: QqSlot, user_id: int) -> None:
@@ -999,14 +1004,14 @@ class SlotService:
                 await self._start_runtime(slot_id, user_id)
 
     async def _push_token(self, slot_id: int) -> None:
-        """把账号保存的 Auth Token 下发到刚分好的槽位；失败不影响槽位可用，由 ``reconcile`` 重试。
+        """把账号保存的 Auth Token 下发到刚分好或刚恢复的槽位；失败不影响槽位可用，由 ``reconcile`` 重试。
 
         放在分配完成之后：Token 会在数据目录里留下文件，之前的步骤失败重做时就通不过「全新状态」的校验。
         """
         try:
             await self._tokens.push_to_slot(slot_id)
         except Exception:
-            logger.exception("auth token not pushed to the new slot, slot_id=%d", slot_id)
+            logger.exception("auth token not pushed to the ready slot, slot_id=%d", slot_id)
 
     async def _prepare(self, slot: QqSlot, user_id: int) -> None:
         """分配的各个步骤。

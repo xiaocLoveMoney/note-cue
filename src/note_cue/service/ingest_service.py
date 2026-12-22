@@ -30,7 +30,7 @@ from note_cue.consts.time_consts import MILLIS_PER_SECOND
 from note_cue.dao import group_dao, raw_message_dao, user_qq_dao
 from note_cue.dao.database import SessionFactory
 from note_cue.dao.errors import DAOError
-from note_cue.model.orm import NAME_LENGTH, GroupInfo
+from note_cue.model.orm import NAME_LENGTH, GroupInfo, RawMessage
 from note_cue.model.schemas import ParsedMessage
 from note_cue.service.announcement_duty import IsSlotOnline, assigned_groups
 from note_cue.service.correction_service import find_correction_target
@@ -83,6 +83,18 @@ class _PreparedMessage:
     forward_ids: tuple[str, ...]
     self_id: int | None
     """收到它的 QQ 号；重试时可能已经换了号，来源仍记到这个号名下。"""
+
+
+def _is_same_message(stored: RawMessage, values: dict[str, Any]) -> bool:
+    """``message_id`` 相同的两条是不是同一条消息。编号只有 32 位，同群成员可以构造出相同的。
+
+    群内序号由 QQ 服务器分配，发送者改不了，两边都有时用它；缺失或为 0（LLBot 有时不给）时改比发送时间。
+    """
+    if stored.sender_id != values["sender_id"]:
+        return False
+    if stored.message_seq and values["message_seq"]:
+        return stored.message_seq == values["message_seq"]
+    return stored.sent_at == values["sent_at"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -727,14 +739,17 @@ class IngestService:
         if raw_id is not None:
             await raw_message_dao.add_sources(session, user_id, raw_id, {scope.user_qq_id, *scope.member_ids})
             return raw_id
-        stored_id = await raw_message_dao.get_id(session, user_id, values["group_id"], values["message_id"])
-        if stored_id is None:
+        stored = await raw_message_dao.get_by_message_id(session, user_id, values["group_id"], values["message_id"])
+        if stored is None:
             return None
-        await raw_message_dao.add_sources(session, user_id, stored_id, (scope.user_qq_id,))
+        await raw_message_dao.add_sources(session, user_id, stored.id, (scope.user_qq_id,))
+        if not values["is_at_me"]:
+            return None
+        if not _is_same_message(stored, values):
+            logger.warning("duplicate message id with different content, mention ignored, raw_id=%d", stored.id)
+            return None
         # 被 @ 的 QQ 在消息落库之后才第一次登录：那时认不出是「@我」，这里补上
-        if values["is_at_me"] and await raw_message_dao.mark_at_me(
-            session, user_id, stored_id, values["prefilter_result"], now_millis()
-        ):
+        if await raw_message_dao.mark_at_me(session, user_id, stored.id, values["prefilter_result"], now_millis()):
             await self._promote_lead_in(session, values)
         return None
 

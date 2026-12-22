@@ -230,7 +230,7 @@ async def test_runtimes_are_bound_to_their_slots(slot_env, make_slot_user, netwo
     assert await context.tenants.start_all() == 2
     runtime = context.tenants.require(first.id)
     assert runtime.ingest.user_id == first.id and runtime.slot_id == 1
-    await runtime.qq_login.submit_auth_token(secrets.token_hex(8), False)
+    await runtime.llbot.set_auth_token(secrets.token_hex(8))
     assert env.llbot[1].auth_token and not env.llbot[2].requests and not env.llbot[0].requests
     assert not context.tenants.is_online(first.id) and context.tenants.online_user_ids() == frozenset()
     assert await context.tenants.record_presence() == 0

@@ -41,6 +41,8 @@ MISSING_ID = 999_999
 HUGE_ID = 2**40
 XSS_TEXT = "<script>alert(1)</script>"
 FRONT_WORDS = ("QQ", "事务", "群消息", "公告", "配额", "槽位", "看板")
+# 页面里的随机串（CSRF 令牌、邀请码等）可能碰巧含有 "QQ"，比对用词前先去掉，否则用例会偶发失败
+RANDOM_TOKEN_PATTERN = re.compile(r"[A-Za-z0-9+/=_-]{16,}")
 FRONT_PATHS = ("/admin/slots", "/admin/announcements", "/admin/system/quota", "/qq", "/items", "/groups", "/settings")
 CODE_PATTERN = re.compile(r'data-testid="invite-code">([A-Za-z0-9_-]+)<')
 LINK_PATTERN = re.compile(r'data-testid="reset-link">([^<]+)<')
@@ -468,7 +470,8 @@ async def test_admin_pages_have_no_front_entries(
     for path in paths:
         response = await hub_web.client.get(f"/admin/{path}")
         assert response.status_code == HTTP_OK, path
-        assert [word for word in FRONT_WORDS if word in response.text] == [], path
+        visible_text = RANDOM_TOKEN_PATTERN.sub("", response.text)
+        assert [word for word in FRONT_WORDS if word in visible_text] == [], path
         assert [link for link in FRONT_PATHS if f'"{link}"' in response.text] == [], path
         assert "/static/css/admin.css" in response.text
     assert (await hub_web.client.get("/static/css/admin.css")).status_code == HTTP_OK

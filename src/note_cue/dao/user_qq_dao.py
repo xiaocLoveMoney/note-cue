@@ -61,8 +61,10 @@ async def map_seqs(session: AsyncSession, user_id: int, seqs: Collection[int]) -
 
 @wrap_dao_errors
 async def list_self_ids(session: AsyncSession, user_id: int) -> frozenset[int]:
-    """该用户登录过的全部 QQ 号（含已停用的），用来判断「@我」。"""
-    statement = select(UserQq.self_id).where(UserQq.user_id == user_id, UserQq.self_id.is_not(None))
+    """该用户登录过的全部 QQ 号，用来判断「@我」；含已停用的，不含用户标为「不再是我的号」的。"""
+    statement = select(UserQq.self_id).where(
+        UserQq.user_id == user_id, UserQq.self_id.is_not(None), UserQq.is_disowned.is_(False)
+    )
     return frozenset(self_id for self_id in await session.scalars(statement) if self_id is not None)
 
 
@@ -123,6 +125,30 @@ async def set_label(session: AsyncSession, user_id: int, seq: int, label: str | 
         .execution_options(synchronize_session=False)
     )
     return result.rowcount > 0
+
+
+@wrap_dao_errors
+async def set_disowned(session: AsyncSession, user_id: int, seq: int, is_disowned: bool, now: int) -> bool:
+    """标记一个停用的 QQ 是否已不归本人；不存在、不是该用户的，或正占着槽位的不改，返回 False。"""
+    is_bound = select(QqSlot.id).where(QqSlot.user_qq_id == UserQq.id).exists()
+    result = await session.execute(
+        update(UserQq)
+        .where(UserQq.user_id == user_id, UserQq.seq == seq, ~is_bound)
+        .values(is_disowned=is_disowned, gmt_modified=now)
+        .execution_options(synchronize_session=False)
+    )
+    return result.rowcount > 0
+
+
+@wrap_dao_errors
+async def clear_disowned(session: AsyncSession, user_qq_id: int, now: int) -> None:
+    """这个号又登录了：重新算本人的。没有标记时不写库。"""
+    await session.execute(
+        update(UserQq)
+        .where(UserQq.id == user_qq_id, UserQq.is_disowned.is_(True))
+        .values(is_disowned=False, gmt_modified=now)
+        .execution_options(synchronize_session=False)
+    )
 
 
 # ---------------------------------------------------------------- 所在的群

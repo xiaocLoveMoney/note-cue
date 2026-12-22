@@ -6,13 +6,15 @@
 
 import asyncio
 import logging
+from collections.abc import Collection
 from dataclasses import dataclass
 
 from note_cue.clock import now_millis
+from note_cue.consts.auth_consts import UserStatus
 from note_cue.consts.qq_consts import TOKEN_PUSH_TIMEOUT_SECONDS
 from note_cue.consts.setting_consts import SecretSource, UserSettingKey
 from note_cue.consts.slot_consts import SlotState
-from note_cue.dao import qq_slot_dao, user_setting_dao
+from note_cue.dao import qq_slot_dao, user_dao, user_setting_dao
 from note_cue.dao.database import SessionFactory
 from note_cue.dao.errors import DAOError
 from note_cue.manager.llbot_client import LlbotError
@@ -35,6 +37,15 @@ class _PendingPush:
     cipher: str
 
 
+@dataclass(slots=True)
+class _ActivePush:
+    """正在进行的一次下发，供 ``interrupt`` 叫停。"""
+
+    is_interrupted: bool = False
+    deadline: asyncio.Timeout | None = None
+    """请求发出之后才有。"""
+
+
 class QqTokenService:
     """Auth Token 的保存与下发（单例）。"""
 
@@ -50,6 +61,10 @@ class QqTokenService:
         self._gateways = gateways
         self._db_lock = asyncio.Lock()
         """只在读写库的短事务里持有：换 Token 与「下发成功、清掉标记」不能交错，否则新 Token 会漏发。"""
+        self._distributing: set[int] = set()
+        """正在逐个下发的账号。同一账号同时只有一轮，后来的提交只留标记，不去排队等槽位锁。"""
+        self._active: dict[int, _ActivePush] = {}
+        """槽位 → 正在进行的下发；槽位锁保证同一槽位只有一次。"""
 
     async def source(self, user_id: int) -> SecretSource:
         """该账号保存的 Token 的来源状态；不返回明文。
@@ -71,6 +86,7 @@ class QqTokenService:
         """保存或更换，再逐个下发到该账号的全部槽位（自己取槽位锁，不同时操作几个槽位）。
 
         暂停中、准备中的槽位现在下发不了，只做标记：准备中的由分配流程下发，暂停的恢复后由 ``retry_pending`` 补上。
+        该账号上一次保存还在下发时同样只做标记：反复提交不会排起长队，占着槽位锁不放。
 
         Args:
             user_id: 账号。
@@ -91,8 +107,28 @@ class QqTokenService:
                 await qq_slot_dao.set_token_sync_pending(session, slot.id, True, now)
             await session.commit()
         logger.info("llbot auth token saved, user_id=%d, slots=%d", user_id, len(slots))
-        failed = [slot for slot in slots if not await self._push_saved(slot, user_id)]
+        if user_id in self._distributing:
+            failed = slots
+        else:
+            self._distributing.add(user_id)
+            try:
+                failed = [slot for slot in slots if not await self._push_saved(slot, user_id)]
+            finally:
+                self._distributing.discard(user_id)
         return tuple(slot.ordinal for slot in failed if slot.ordinal is not None)
+
+    def interrupt(self, slot_ids: Collection[int]) -> None:
+        """叫停这些槽位上正在进行的下发，让出槽位锁；没有完成的留着待下发标记。
+
+        账号被禁用后调用：停实例不能等一个没有响应的 LLBot 到超时。
+        """
+        for slot_id in slot_ids:
+            push = self._active.get(slot_id)
+            if push is None:
+                continue
+            push.is_interrupted = True
+            if push.deadline is not None and not push.deadline.expired():
+                push.deadline.reschedule(asyncio.get_running_loop().time())
 
     async def clear(self, user_id: int) -> None:
         """只删 note-cue 里的副本；已登录的槽位里仍有文件。
@@ -166,14 +202,28 @@ class QqTokenService:
             return None
 
     async def _push(self, slot_id: int) -> bool:
+        # 先登记再读账号状态：在这之后禁用的由 interrupt 叫停，之前禁用的 _load 读得到
+        active = self._active[slot_id] = _ActivePush()
+        try:
+            return await self._push_active(slot_id, active)
+        finally:
+            del self._active[slot_id]
+
+    async def _push_active(self, slot_id: int, active: _ActivePush) -> bool:
         push = await self._load(slot_id)
         if push is None:
             return False
         try:
             token = self._box.for_user(push.user_id).decrypt(push.cipher)
             client = await self._gateways.client_for(slot_id)
-            async with asyncio.timeout(TOKEN_PUSH_TIMEOUT_SECONDS):
-                await client.set_auth_token(token)
+            if active.is_interrupted:
+                raise TimeoutError
+            try:
+                async with asyncio.timeout(TOKEN_PUSH_TIMEOUT_SECONDS) as active.deadline:
+                    await client.set_auth_token(token)
+            finally:
+                # 退出之后的 Timeout 不能再改时限
+                active.deadline = None
         except (SecretDecryptError, SlotNotFoundError, LlbotError, TimeoutError) as e:
             # 只记类型：LLBot 的提示不可信，可能带着提交的内容
             logger.warning("llbot auth token not pushed, slot_id=%d, error=%s", slot_id, type(e).__name__)
@@ -184,10 +234,13 @@ class QqTokenService:
         return True
 
     async def _load(self, slot_id: int) -> _PendingPush | None:
-        """槽位占用者保存的密文；没有占用者或没保存过返回 None。"""
+        """槽位占用者保存的密文；没有占用者、账号不是正常状态，或没保存过时返回 None。"""
         async with self._session_factory() as session:
             slot = await qq_slot_dao.get_slot(session, slot_id)
             if slot is None or slot.user_id is None:
+                return None
+            user = await user_dao.get_user(session, slot.user_id)
+            if user is None or user.status != UserStatus.ACTIVE:
                 return None
             cipher = await user_setting_dao.get_value(session, slot.user_id, UserSettingKey.LLBOT_AUTH_TOKEN)
         return _PendingPush(slot.user_id, cipher) if cipher else None

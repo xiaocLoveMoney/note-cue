@@ -43,6 +43,7 @@ from note_cue.api.render import (
 from note_cue.api.security import (
     CooldownLimiter,
     CurrentUserDep,
+    WindowRateLimiter,
     require_login,
     verify_csrf,
 )
@@ -55,6 +56,8 @@ from note_cue.consts.llbot_consts import (
     QqLoginStage,
 )
 from note_cue.consts.qq_consts import (
+    ACCOUNT_EDIT_MAX_PER_WINDOW,
+    ACCOUNT_EDIT_WINDOW_SECONDS,
     ACCOUNT_NOTICE_QUERY_KEY,
     MAX_QQ_LABEL_LENGTH,
     MAX_QQ_SEQ,
@@ -62,11 +65,13 @@ from note_cue.consts.qq_consts import (
     MIN_RELEASABLE_ORDINAL,
     QQ_LABEL_ROUTE,
     QQ_NOTICE_QUERY_KEY,
+    QQ_OWNERSHIP_ROUTE,
     QQ_PARAM,
     QQ_TOKEN_CLEAR_ROUTE,
     QQ_TOKEN_ROUTE,
     SLOT_PARAM,
     SLOT_RELEASE_ROUTE,
+    TOKEN_SUBMIT_COOLDOWN_SECONDS,
     QqAccountNotice,
     QqRowStatus,
 )
@@ -132,6 +137,10 @@ REQUEST_NOTICES = {
 }
 slot_request_limiter = CooldownLimiter(SLOT_REQUEST_COOLDOWN_SECONDS)
 """「开通」按用户冷却，「恢复」按用户的每个位置冷却：恢复第一个不挡住第二个。"""
+token_submit_limiter = CooldownLimiter(TOKEN_SUBMIT_COOLDOWN_SECONDS)
+"""保存 Auth Token，按用户冷却。"""
+account_edit_limiter = WindowRateLimiter(ACCOUNT_EDIT_MAX_PER_WINDOW, ACCOUNT_EDIT_WINDOW_SECONDS)
+"""释放、改备注名、删除 Token、标记是否本人的号：按用户合计。逐个改名是正常用法，所以不用冷却。"""
 CHECKBOX_LENGTH = len(CHECKBOX_ON)
 CheckboxField = Annotated[str, Form(max_length=CHECKBOX_LENGTH)]
 
@@ -393,6 +402,8 @@ async def release_qq_slot(
     verify_csrf(request, csrf)
     if confirm != CHECKBOX_ON:
         return _account_redirect(QqAccountNotice.RELEASE_CONFIRM_REQUIRED)
+    if not account_edit_limiter.try_acquire(str(user.id)):
+        return _account_redirect(QqAccountNotice.TOO_FREQUENT)
     try:
         await get_context(request).slots.release(user.id, slot)
     except InvalidInputError:
@@ -458,6 +469,8 @@ async def submit_auth_token(
         return _qq_redirect(None, QqNotice.INVALID)
     if confirm_replace != CHECKBOX_ON and await _is_any_logged_in(context.tenants.for_user(user.id)):
         return _qq_redirect(None, QqNotice.CONFIRM_REQUIRED)
+    if not token_submit_limiter.try_acquire(str(user.id)):
+        return _account_redirect(QqAccountNotice.TOO_FREQUENT)
     if await context.qq_tokens.save(user.id, form.value):
         return _account_redirect(QqAccountNotice.TOKEN_PENDING)
     return _qq_redirect(None, QqNotice.TOKEN_SUBMITTED)
@@ -467,6 +480,8 @@ async def submit_auth_token(
 async def clear_auth_token(request: Request, csrf: CsrfField, user: CurrentUserDep) -> RedirectResponse:
     """删掉 note-cue 里保存的 Auth Token；已经下发到槽位里的不动。"""
     verify_csrf(request, csrf)
+    if not account_edit_limiter.try_acquire(str(user.id)):
+        return _account_redirect(QqAccountNotice.TOO_FREQUENT)
     await get_context(request).qq_tokens.clear(user.id)
     return _account_redirect(QqAccountNotice.TOKEN_CLEARED)
 
@@ -485,6 +500,8 @@ async def rename_qq(
         HTTPException: 编号不存在或不是自己的（404）。
     """
     verify_csrf(request, csrf)
+    if not account_edit_limiter.try_acquire(str(user.id)):
+        return _account_redirect(QqAccountNotice.TOO_FREQUENT)
     try:
         await get_context(request).user_qqs.rename(user.id, seq, label)
     except QqNotFoundError as e:
@@ -492,6 +509,32 @@ async def rename_qq(
     except InvalidInputError:
         return _account_redirect(QqAccountNotice.LABEL_INVALID)
     return _account_redirect(QqAccountNotice.LABEL_SAVED)
+
+
+@router.post(QQ_OWNERSHIP_ROUTE)
+async def set_qq_ownership(
+    request: Request,
+    csrf: CsrfField,
+    user: CurrentUserDep,
+    seq: Annotated[int, Form(alias=QQ_PARAM, ge=MIN_QQ_SEQ, le=MAX_QQ_SEQ)],
+    disowned: CheckboxField = "",
+) -> RedirectResponse:
+    """把一个停用的 QQ 标为「不再是我的号」（``disowned=on``），或改回来。只影响之后的「@我」判断。
+
+    Raises:
+        HTTPException: 编号不存在或不是自己的（404）。
+    """
+    verify_csrf(request, csrf)
+    if not account_edit_limiter.try_acquire(str(user.id)):
+        return _account_redirect(QqAccountNotice.TOO_FREQUENT)
+    is_disowned = disowned == CHECKBOX_ON
+    try:
+        is_changed = await get_context(request).user_qqs.set_disowned(user.id, seq, is_disowned)
+    except QqNotFoundError as e:
+        raise HTTPException(HTTP_NOT_FOUND) from e
+    if not is_changed:
+        return _account_redirect(QqAccountNotice.OWNERSHIP_REFUSED)
+    return _account_redirect(QqAccountNotice.DISOWNED if is_disowned else QqAccountNotice.RECLAIMED)
 
 
 @router.post("/qq/password", dependencies=[Depends(require_legacy_slot)])
@@ -550,13 +593,16 @@ async def quick_login(
 
 @router.post("/qq/logout")
 async def logout_qq(
-    request: Request, csrf: CsrfField, runtime: TenantRuntimeDep, slot: SlotParam = None
+    request: Request, csrf: CsrfField, user: CurrentUserDep, runtime: TenantRuntimeDep, slot: SlotParam = None
 ) -> RedirectResponse:
     """退出当前 QQ 账号，之后可以扫码登录其他账号；它的历史保留，标为已停用。"""
     verify_csrf(request, csrf)
+    user_qqs = get_context(request).user_qqs
+    user_qq_id = await user_qqs.bound_account_id(runtime.slot_id, user.id)
     try:
         await runtime.qq_login.logout()
     except LlbotError:
         return _qq_redirect(slot, QqNotice.LLBOT_FAILED)
-    await get_context(request).user_qqs.unbind_slot(runtime.slot_id)
+    if user_qq_id is not None:
+        await user_qqs.unbind_slot(runtime.slot_id, user.id, user_qq_id)
     return _qq_redirect(slot, QqNotice.LOGGED_OUT)

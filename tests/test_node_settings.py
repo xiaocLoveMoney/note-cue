@@ -8,7 +8,6 @@ from pydantic import ValidationError
 
 from note_cue.app_context import build_context
 from note_cue.clock import now_millis
-from note_cue.consts import slot_consts
 from note_cue.consts.quota_consts import HOSTED_DEFAULT_SLOT_LIMIT, NODE_DEFAULT_SLOT_LIMIT, QuotaKey
 from note_cue.consts.slot_consts import MAX_ACCOUNT_SLOTS, NODE_SLOT_LIMIT
 from note_cue.dao import app_setting_dao, user_setting_dao
@@ -85,13 +84,10 @@ def test_slot_limit_cannot_be_unlimited() -> None:
     assert not is_valid_quota(QuotaKey.SLOT_LIMIT, MAX_ACCOUNT_SLOTS + 1)
 
 
-async def test_slot_limit_resolution(session_factory, make_user, monkeypatch) -> None:
+async def test_slot_limit_resolution(session_factory, make_user) -> None:
     user, other = await make_user(), await make_user()
     hosted, node = QuotaService(session_factory), QuotaService(session_factory, is_node_mode=True)
     async with session_factory() as session:
-        # 总闸没放开之前，任何部署都只有一个
-        assert await node.load_slot_limit(session, user.id) == 1
-        monkeypatch.setattr(slot_consts, "ACCOUNT_SLOT_LIMIT_CAP", MAX_ACCOUNT_SLOTS)
         assert await hosted.load_slot_limit(session, user.id) == HOSTED_DEFAULT_SLOT_LIMIT
         assert await node.load_slot_limit(session, user.id) == NODE_DEFAULT_SLOT_LIMIT
         await app_setting_dao.upsert_value(session, QuotaKey.SLOT_LIMIT, "2", now_millis())

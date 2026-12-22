@@ -53,6 +53,7 @@ from note_cue.consts.web_consts import (
     LOGIN_ACCOUNT_GLOBAL_MAX_FAILURES,
     LOGIN_ACCOUNT_IP_KEY,
     LOGIN_PATH,
+    SESSION_PENDING_TOTP_ACCOUNT_KEY,
     SESSION_PENDING_TOTP_AT_KEY,
     SESSION_PENDING_TOTP_KEY,
 )
@@ -153,21 +154,27 @@ def record_totp_failure(ip: str, user_id: int) -> None:
     totp_account_limiter.try_acquire(str(user_id))
 
 
-def _pending_totp_user(request: Request) -> int | None:
-    """会话里等待验证码的用户 id；没有或已超时返回 None（超时的顺手清掉）。"""
+def _pending_totp_user(request: Request) -> tuple[int, str] | None:
+    """会话里等待验证码的用户 id 与 ``account_key``；没有或已超时返回 None（超时的顺手清掉）。"""
     user_id = request.session.get(SESSION_PENDING_TOTP_KEY)
+    account_key = request.session.get(SESSION_PENDING_TOTP_ACCOUNT_KEY)
     started = request.session.get(SESSION_PENDING_TOTP_AT_KEY)
     is_valid = (
         isinstance(user_id, int)
         and not isinstance(user_id, bool)
+        and isinstance(account_key, str)
         and isinstance(started, int)
         and 0 <= now_millis() - started < PENDING_TOTP_TTL_MILLIS
     )
     if not is_valid:
-        request.session.pop(SESSION_PENDING_TOTP_KEY, None)
-        request.session.pop(SESSION_PENDING_TOTP_AT_KEY, None)
+        _clear_pending_totp(request)
         return None
-    return user_id
+    return user_id, account_key
+
+
+def _clear_pending_totp(request: Request) -> None:
+    for key in (SESSION_PENDING_TOTP_KEY, SESSION_PENDING_TOTP_ACCOUNT_KEY, SESSION_PENDING_TOTP_AT_KEY):
+        request.session.pop(key, None)
 
 
 async def _render_notice(
@@ -225,6 +232,7 @@ async def login(request: Request, csrf: CsrfField, identifier: IdentifierField, 
     if outcome.result == LoginResult.TOTP_REQUIRED:
         request.session.clear()
         request.session[SESSION_PENDING_TOTP_KEY] = outcome.user.id
+        request.session[SESSION_PENDING_TOTP_ACCOUNT_KEY] = outcome.user.account_key
         request.session[SESSION_PENDING_TOTP_AT_KEY] = now_millis()
         return redirect(LOGIN_TOTP_PATH)
     start_session(request, outcome.user)
@@ -243,8 +251,13 @@ async def login_totp_page(request: Request) -> Response:
 async def login_totp(request: Request, csrf: CsrfField, code: CodeField) -> Response:
     """校验验证码或恢复码；通过后正式登录。同一验证码不能重复使用，失败次数按 IP 与按账号各有上限。"""
     verify_csrf(request, csrf)
-    user_id = _pending_totp_user(request)
-    if user_id is None:
+    pending = _pending_totp_user(request)
+    if pending is None:
+        return redirect(LOGIN_PATH)
+    user_id, account_key = pending
+    if not await get_account_context(request).auth.is_same_account(user_id, account_key):
+        # 口令那一步不是在这个应用里、为这个账号做的
+        _clear_pending_totp(request)
         return redirect(LOGIN_PATH)
     ip = client_key(request)
     if is_totp_locked(ip, user_id):

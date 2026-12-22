@@ -517,6 +517,23 @@ async def test_totp_page_requires_pending_marker(auth_env: AuthEnv) -> None:
     assert response.headers["location"] == "/login"
 
 
+async def test_pending_totp_is_bound_to_the_account(
+    auth_env: AuthEnv, make_user, session_factory: SessionFactory
+) -> None:
+    """口令通过之后，同一个 id 换成了另一个账号：正确的验证码也不能登录，要从口令重来。"""
+    user = await make_user(role=Role.USER, totp=True)
+    await post_login(auth_env.client, user.username, user.password)
+    csrf = await page_csrf(auth_env.client, "/login/totp")
+    async with session_factory() as session:
+        (await session.get(AppUser, user.id)).account_key = secrets.token_urlsafe(24)
+        await session.commit()
+    form = {"csrf_token": csrf, "code": pyotp.TOTP(user.totp_seed).now()}
+    for _ in range(2):
+        response = await auth_env.client.post("/login/totp", data=form)
+        assert response.headers["location"] == "/login"
+    assert (await auth_env.client.get("/account")).status_code == 303
+
+
 async def test_totp_failures_are_rate_limited(auth_env: AuthEnv, make_user) -> None:
     user = await make_user(role=Role.USER, totp=True)
     assert (await post_login(auth_env.client, user.username, user.password)).status_code == 303

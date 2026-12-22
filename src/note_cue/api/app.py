@@ -52,7 +52,12 @@ def create_app(context: AppContext) -> FastAPI:
     validate_web_secrets(context)
     app = FastAPI(title=APP_TITLE, docs_url=None, redoc_url=None, openapi_url=None)
     configure_web_app(
-        app, context, cookie_name=SESSION_COOKIE_NAME, renderer=render_page, templates=build_templates(context)
+        app,
+        context,
+        cookie_name=SESSION_COOKIE_NAME,
+        session_secret=context.settings.session_secret.get_secret_value(),
+        renderer=render_page,
+        templates=build_templates(context),
     )
     app.mount("/static", CachedStaticFiles(directory=str(STATIC_DIR)), name="static")
     app.include_router(health_routes.router)

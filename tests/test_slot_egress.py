@@ -556,6 +556,32 @@ async def test_legacy_slot_writes_builtin_proxy_only(slot_env, make_user) -> Non
     assert STOP not in env.llbot[0].requests
 
 
+async def test_legacy_slot_drops_a_proxy_no_longer_allowed(slot_env, make_user) -> None:
+    """owner 转让后，0 号槽位里原来的内网代理要清空；它的 QQ 本来就直连，不停实例。"""
+    env = slot_env(1)
+    context = await env.open_context()
+    owner = await make_user(role=Role.OWNER, username="boss", totp=True)
+    successor = await make_user(username="alice")
+    await bind_legacy_slot(context, owner.id)
+    plugin = env.llbot[0].default.plugin(PROXY_PLUGIN)
+    await context.user_settings.update_proxy(owner.id, PRIVATE_PROXY)
+    assert plugin.config["proxyAgent"] == PRIVATE_PROXY
+    await _set_role(context, owner.id, Role.ADMIN)
+    await _set_role(context, successor.id, Role.OWNER)
+    await context.slot_egress.on_role_changed(owner.id)
+    assert plugin.config["proxyAgent"] == "" and STOP not in env.llbot[0].requests
+    assert (await _slot(context, 0)).is_proxy_sync_pending
+    # 换成允许的代理后恢复同步
+    await context.user_settings.update_proxy(owner.id, OTHER_PROXY)
+    assert plugin.config["proxyAgent"] == OTHER_PROXY and not (await _slot(context, 0)).is_proxy_sync_pending
+
+
+async def _set_role(context: AppContext, user_id: int, role: Role) -> None:
+    async with context.session_factory() as session:
+        (await session.get(AppUser, user_id)).role = role
+        await session.commit()
+
+
 # ---------- 状态说明与页面 ----------
 
 

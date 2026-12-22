@@ -12,7 +12,6 @@ from note_cue.api import qq_routes
 from note_cue.api.app import create_app
 from note_cue.api.security import CooldownLimiter
 from note_cue.clock import now_millis
-from note_cue.consts import slot_consts
 from note_cue.consts.auth_consts import Role
 from note_cue.consts.qq_device_consts import NtqqProtocol
 from note_cue.consts.slot_consts import SLOT_REQUEST_COOLDOWN_SECONDS, SlotState
@@ -34,6 +33,7 @@ QQ_FORMS: dict[tuple[str, str], dict[str, str]] = {
     ("POST", "/qq/token"): {"auth_token": secrets.token_hex(16)},
     ("POST", "/qq/token/clear"): {},
     ("POST", "/qq/label"): {"qq": "1", "label": "x"},
+    ("POST", "/qq/ownership"): {"qq": "1", "disowned": "on"},
     ("POST", "/qq/qrcode/refresh"): {},
     ("POST", "/qq/quick-login"): {"index": "0"},
     ("POST", "/qq/device"): {"protocol": NtqqProtocol.LINUX.value, "confirm": "1"},
@@ -49,9 +49,11 @@ QQ_FORMS: dict[tuple[str, str], dict[str, str]] = {
     ("POST", "/qq/slot/release"): {"confirm": "on"},
     ("POST", "/qq/logout"): {},
 }
-NOT_FOUND_PATHS = ("/qq/password", "/qq/password/clear", "/qq/label", "/qq/slot/release")
+NOT_FOUND_PATHS = ("/qq/password", "/qq/password/clear", "/qq/label", "/qq/ownership", "/qq/slot/release")
 """A 用不了的：管理口令只有 0 号槽位有；A 还没有登录过 QQ，也没有第 2 个位置。"""
-SLOT_FREE_PATHS = frozenset({"/qq/token", "/qq/token/clear", "/qq/label", "/qq/slot/request", "/qq/slot/cancel"})
+SLOT_FREE_PATHS = frozenset(
+    {"/qq/token", "/qq/token/clear", "/qq/label", "/qq/ownership", "/qq/slot/request", "/qq/slot/cancel"}
+)
 """账号级的路由，不看 ``slot`` 参数。"""
 
 
@@ -102,7 +104,6 @@ async def test_other_users_position_is_404_everywhere(
     slot_env, make_slot_user, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """B 有第 1、2 个位置，A 只有第 1 个：A 带 ``slot=2`` 访问每条路由都是 404，与谁都没有的位置一样。"""
-    monkeypatch.setattr(slot_consts, "ACCOUNT_SLOT_LIMIT_CAP", slot_consts.MAX_ACCOUNT_SLOTS)
     env = slot_env(3)
     context = await env.open_context()
     alice = await make_slot_user(context, 1, username="alice", role=Role.USER, start=True)
@@ -125,6 +126,8 @@ async def test_other_users_position_is_404_everywhere(
                 assert response.status_code == HTTP_NOT_FOUND, (path, slot)
         for seq in (1, 2):
             response = await client.post("/qq/label", data={"csrf_token": csrf, "qq": seq, "label": "改名"})
+            assert response.status_code == HTTP_NOT_FOUND
+            response = await client.post("/qq/ownership", data={"csrf_token": csrf, "qq": seq, "disowned": "on"})
             assert response.status_code == HTTP_NOT_FOUND
         for value in ("0", "4", "-1", "x", "99999999999"):
             assert (await client.get("/qq", params={"slot": value})).status_code == HTTP_UNPROCESSABLE, value

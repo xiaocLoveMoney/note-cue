@@ -54,10 +54,6 @@ def _clean_message(message: str) -> str:
     return mask_text(message)[:MAX_LLBOT_MESSAGE_LENGTH]
 
 
-class ReplaceConfirmationRequiredError(InvalidInputError):
-    """已登录时更换 Auth Token 需要先勾选确认。"""
-
-
 @dataclass(frozen=True, slots=True)
 class QuickLoginAccount:
     """登录过、可免扫码登录的账号。``uin`` 只在服务端使用，页面上打码展示。"""
@@ -178,28 +174,6 @@ class QqLoginService:
             is_sign_rejected_suspected=not qrcode and self._qrcode_failures >= SIGN_REJECTED_HINT_FAILURES,
             **token,
         )
-
-    async def submit_auth_token(self, token: str, is_replace_confirmed: bool = False) -> None:
-        """把 Auth Token 直接交给这一个 LLBot，不经 note-cue 保存。
-
-        页面走 ``QqTokenService.save``（按账号加密保存，再下发到全部槽位），不调用这里。
-        LLBot 收到后保存并重新校验；已登录时不会断开当前登录，新 Token 在下次登录或断线重连时才用上。
-        为防误操作，已登录时必须勾选确认。
-
-        Args:
-            token: Auth Token，不记日志。
-            is_replace_confirmed: 用户已勾选「确认更换」。
-
-        Raises:
-            ReplaceConfirmationRequiredError: 已登录而没有勾选确认。
-            LlbotError: LLBot 不可达或拒绝。
-        """
-        if not is_replace_confirmed:
-            status = await self._client.get_auth_token_status()
-            if status.get("online"):
-                raise ReplaceConfirmationRequiredError("auth token replacement while online needs confirmation")
-        await self._client.set_auth_token(token)
-        logger.info("llbot auth token submitted")
 
     async def refresh_qrcode(self) -> None:
         """要求 LLBot 换一张新的登录二维码（用户手动触发，不受失败退避限制）。

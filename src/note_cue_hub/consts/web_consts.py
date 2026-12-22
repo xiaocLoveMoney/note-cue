@@ -4,6 +4,8 @@ from enum import StrEnum
 
 HUB_SESSION_COOKIE_NAME = "note_cue_hub_session"
 """Cookie 不区分端口：与事务前台同名时，同一主机上的两个应用会互相覆盖登录态。"""
+HUB_SESSION_SECRET_INFO = b"note-cue-hub session v1"
+"""派生会话签名密钥用的上下文。"""
 HUB_TOTP_ISSUER = "note-cue-hub"
 """显示在认证器里的站点名，与事务前台的区分开。"""
 

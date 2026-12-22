@@ -177,6 +177,8 @@ class UserQq(Base):
     """QQ 号；升级时建的第一条还不知道号码，为空，下次登录时填上。展示前一律脱敏。"""
     label: Mapped[str | None] = mapped_column(String(MAX_QQ_LABEL_LENGTH), nullable=True)
     """用户写的备注名。"""
+    is_disowned: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    """用户说明这个停用的号已不归自己：历史保留，但 @ 它不再算「@我」。重新登录时清除。"""
     gmt_create: Mapped[int] = mapped_column(BigInteger)
     gmt_modified: Mapped[int] = mapped_column(BigInteger)
 

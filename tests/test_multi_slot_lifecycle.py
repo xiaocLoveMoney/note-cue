@@ -1,6 +1,6 @@
 """一个账号占几个槽位时的生命周期与出口：占用、排队、释放、禁用、转让、代理同步，以及一个出问题不影响其余的。
 
-总闸 ``ACCOUNT_SLOT_LIMIT_CAP`` 在这里显式调高；默认仍是每个账号一个，由 ``test_slot_lifecycle`` 覆盖。
+托管模式默认每个账号一个（由 ``test_slot_lifecycle`` 覆盖），这里按需调高系统默认配额。
 """
 
 import asyncio
@@ -16,14 +16,12 @@ from sqlalchemy import select
 
 from note_cue.api.app import create_app
 from note_cue.app_context import AppContext
-from note_cue.consts import slot_consts
 from note_cue.consts.auth_consts import AuditAction, Role, UserStatus
 from note_cue.consts.llbot_consts import LlbotInstancePhase
 from note_cue.consts.quota_consts import QuotaKey
 from note_cue.consts.setting_consts import UserSettingKey
 from note_cue.consts.slot_consts import (
     LEGACY_SLOT_ID,
-    MAX_ACCOUNT_SLOTS,
     SLOT_RECLAIM_NOTICE_DAYS,
     SidecarState,
     SlotFault,
@@ -62,11 +60,6 @@ def fast_waits(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(slot_egress_service, "EGRESS_APPLY_TIMEOUT_SECONDS", 0.5)
     monkeypatch.setattr(llbot_client, "INSTANCE_READY_POLL_SECONDS", 0.001)
     monkeypatch.setattr(slot_service, "SLOT_READY_TIMEOUT_SECONDS", 0.5)
-
-
-@pytest.fixture(autouse=True)
-def lifted_cap(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(slot_consts, "ACCOUNT_SLOT_LIMIT_CAP", MAX_ACCOUNT_SLOTS)
 
 
 @contextlib.asynccontextmanager
@@ -423,6 +416,21 @@ async def test_token_is_pushed_after_provisioning(slot_env, make_user, monkeypat
     # 先标上待下发再动手：中途退出也由核对任务补上；下发失败不影响槽位可用
     assert pushed == [(1, SlotState.ASSIGNED, True, LlbotInstancePhase.RUNNING)]
     assert len(context.tenants.for_user(user.id)) == 1
+
+
+async def test_token_replaced_while_suspended_is_pushed_on_resume(slot_env, make_slot_user) -> None:
+    """暂停期间换了 Token：恢复时立即换上，不等下一次核对。"""
+    env = slot_env(2, has_egress=False)
+    context = await env.open_context()
+    user = await make_slot_user(context, 1, start=True)
+    await make_slot_user(context, 2, user=user, start=True)
+    await context.slots.suspend(2)
+    token = secrets.token_hex(16)
+    await context.qq_tokens.save(user.id, token)
+    assert env.llbot[1].auth_token == token != env.llbot[2].auth_token
+    assert (await _slot(context, 2)).is_token_sync_pending
+    await context.slots.resume(user.id, 2)
+    assert env.llbot[2].auth_token == token and not (await _slot(context, 2)).is_token_sync_pending
 
 
 async def test_reconcile_retries_tokens_without_holding_locks(slot_env, make_slot_user, monkeypatch) -> None:

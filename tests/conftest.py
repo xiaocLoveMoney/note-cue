@@ -3,6 +3,7 @@
 """
 
 import asyncio
+import copy
 import errno
 import json
 import os
@@ -18,7 +19,9 @@ import httpx
 import pytest
 from sqlalchemy import make_url, text
 
+from note_cue.api import qq_routes
 from note_cue.api.app import create_app
+from note_cue.api.security import CooldownLimiter, WindowRateLimiter
 from note_cue.app_context import AppContext, build_context
 from note_cue.clock import now_millis
 from note_cue.consts.auth_consts import Role, UserStatus
@@ -450,6 +453,14 @@ class IdleOneBotClient(OneBotClient):
 
     async def stop(self) -> None:
         self._stopped.set()
+
+
+@pytest.fixture(autouse=True)
+def fresh_qq_limiters(monkeypatch: pytest.MonkeyPatch) -> None:
+    """QQ 接入页的频控器是模块级单例、按用户 id 计数，而每个测试的用户 id 都从 1 开始：各用各的副本。"""
+    for name, value in list(vars(qq_routes).items()):
+        if isinstance(value, CooldownLimiter | WindowRateLimiter):
+            monkeypatch.setattr(qq_routes, name, copy.deepcopy(value))
 
 
 @pytest.fixture(autouse=True)

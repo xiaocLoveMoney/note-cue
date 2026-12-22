@@ -3,6 +3,8 @@
 只有退出码 0 算通过。工具缺失、超时、异常退出都抛 ``SignatureToolError``，不会当作通过。
 """
 
+import os
+import shutil
 import subprocess
 import tempfile
 from collections.abc import Sequence
@@ -19,6 +21,9 @@ from note_cue_release.errors import SignatureError, SignatureToolError
 from note_cue_release.manifest import ReleaseManifest, parse_manifest
 
 _TOOL_NAME = "ssh-keygen"
+_TOOL_DIRECTORIES = ("/usr/bin", "/bin")
+"""只在这些由系统管理的目录里找，不看 ``PATH``：更新程序以 root 运行，``PATH`` 里若有别人可写的目录，
+放一个总是返回 0 的假程序就能让任何签名通过。"""
 _ALLOWED_SIGNERS_FILE_NAME = "allowed_signers"
 _SIGNATURE_FILE_NAME = "manifest.json.sig"
 _EXIT_OK = 0
@@ -114,9 +119,12 @@ def _require_payload_size(payload: bytes) -> None:
 
 def _run_tool(arguments: Sequence[str], payload: bytes) -> bytes:
     """运行 ``ssh-keygen``，原文走标准输入，返回标准输出。"""
+    tool_path = shutil.which(_TOOL_NAME, path=os.pathsep.join(_TOOL_DIRECTORIES))
+    if tool_path is None:
+        raise SignatureToolError(f"{'、'.join(_TOOL_DIRECTORIES)} 里没有 {_TOOL_NAME}")
     try:
         result = subprocess.run(  # noqa: S603 -- 参数列表，不经 shell
-            [_TOOL_NAME, *arguments],
+            [tool_path, *arguments],
             input=payload,
             capture_output=True,
             timeout=VERIFY_TIMEOUT_SECONDS,

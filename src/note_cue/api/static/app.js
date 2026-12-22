@@ -230,40 +230,6 @@
     });
   }
 
-  // QQ 接入页：定时查询阶段，Token 校验完成、扫码成功或二维码过期时刷新页面
-  function initQqPolling() {
-    var panel = document.querySelector("[data-qq-poll]");
-    if (!panel || !window.fetch) {
-      return;
-    }
-    var stage = panel.getAttribute("data-stage");
-    var intervalMillis = Number(panel.getAttribute("data-poll-seconds")) * 1000;
-    var expireSeconds = Number(panel.getAttribute("data-qrcode-expire"));
-    if (expireSeconds > 0) {
-      window.setTimeout(function () {
-        window.location.reload();
-      }, expireSeconds * 1000);
-    }
-    function poll() {
-      window
-        .fetch("/qq/status", { credentials: "same-origin", headers: { Accept: "application/json" } })
-        .then(function (response) {
-          return response.ok ? response.json() : null;
-        })
-        .then(function (data) {
-          if (data && data.stage && data.stage !== stage) {
-            window.location.reload();
-            return;
-          }
-          window.setTimeout(poll, intervalMillis);
-        })
-        .catch(function () {
-          window.setTimeout(poll, intervalMillis);
-        });
-    }
-    window.setTimeout(poll, intervalMillis);
-  }
-
   // ⌘K / Ctrl+K 聚焦侧边栏的搜索框
   function initSearchShortcut() {
     var input = document.getElementById("global-search");
@@ -286,5 +252,4 @@
   initSearchShortcut();
   initTopProgress();
   initAutoSubmit();
-  initQqPolling();
 })();

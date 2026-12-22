@@ -435,10 +435,11 @@ async def test_password_material_never_logged(session_factory, tmp_path: Path, c
 
 async def test_login_flow_token_scan_quick_login_logout(session_factory) -> None:
     fake = FakeLlbot()
-    service = QqLoginService(_client(fake, _password_store(session_factory)))
+    client = _client(fake, _password_store(session_factory))
+    service = QqLoginService(client)
     assert (await service.view()).stage == QqLoginStage.NEED_AUTH_TOKEN
 
-    await service.submit_auth_token(AUTH_TOKEN)
+    await client.set_auth_token(AUTH_TOKEN)
     assert fake.auth_token == AUTH_TOKEN
     view = await service.view()
     assert view.stage == QqLoginStage.NEED_SCAN and view.qrcode == QRCODE and view.qrcode_expire_seconds == 120
@@ -788,6 +789,7 @@ async def test_qq_requires_login_and_csrf(qq_web) -> None:
         "/qq/token",
         "/qq/token/clear",
         "/qq/label",
+        "/qq/ownership",
         "/qq/password",
         "/qq/password/clear",
         "/qq/qrcode/refresh",

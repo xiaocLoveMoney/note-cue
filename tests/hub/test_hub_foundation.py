@@ -1,20 +1,26 @@
 """管理后台骨架：配置隔离、权限点、模板与静态文件名单、导航、会话隔离、节点 DAO 的越权条件。"""
 
+import json
+import re
 import secrets
 import subprocess
 import sys
+from base64 import b64decode, b64encode
 from pathlib import Path
 
 import pytest
+from itsdangerous import TimestampSigner
 from jinja2 import TemplateNotFound
 from sqlalchemy.exc import IntegrityError
 
 from note_cue.api.security import CurrentUser, PermissionDeniedError
+from note_cue.clock import now_millis
 from note_cue.config_base import MissingConfigError
 from note_cue.consts.auth_consts import AuditAction, Permission, Role, UserStatus
 from note_cue.consts.web_consts import SESSION_COOKIE_NAME
 from note_cue.service.user_admin_service import AdminForbiddenError
 from note_cue_hub import main
+from note_cue_hub.api.app import hub_session_secret
 from note_cue_hub.api.hub_security import load_hub_actor, require_hub_permission
 from note_cue_hub.api.render import FRONT_TEMPLATE_DIR, HUB_TEMPLATE_DIR, build_templates
 from note_cue_hub.app_context import HubContext, build_context
@@ -29,6 +35,8 @@ ROOT = Path(__file__).parent.parent.parent
 START_TIMEOUT_SECONDS = 60
 AUDIT_ACTION_COLUMN_LENGTH = 32
 FRONT_WORDS = ("QQ", "事务", "群消息", "公告", "配额", "槽位")
+# 页面里的随机串（CSRF 令牌、二步验证密钥等）可能碰巧含有 "QQ"，比对用词前先去掉，否则用例会偶发失败
+RANDOM_TOKEN_PATTERN = re.compile(r"[A-Za-z0-9+/=_-]{16,}")
 ADMIN_PERMISSIONS = {
     HubPermission.NODE_VIEW_ALL,
     HubPermission.NODE_REVOKE,
@@ -164,7 +172,8 @@ async def test_pages_have_no_front_wording(hub_web: HubWebEnv) -> None:
     pages += [await hub_web.client.get(path) for path in account_paths]
     for page in pages:
         assert page.status_code == 200, page.url
-        assert [word for word in FRONT_WORDS if word in page.text] == [], page.url
+        visible_text = RANDOM_TOKEN_PATTERN.sub("", page.text)
+        assert [word for word in FRONT_WORDS if word in visible_text] == [], page.url
 
 
 async def test_security_headers_and_cookie_name(hub_web: HubWebEnv) -> None:
@@ -180,6 +189,24 @@ async def test_front_session_cookie_is_not_accepted(hub_web: HubWebEnv) -> None:
     client = hub_web.open_client()
     client.cookies.set(SESSION_COOKIE_NAME, hub_web.client.cookies[HUB_SESSION_COOKIE_NAME])
     assert (await client.get("/nodes")).headers["location"] == "/login"
+
+
+async def test_shared_session_secret_does_not_share_sessions(hub_web: HubWebEnv) -> None:
+    """两个应用误用同一个 ``SESSION_SECRET``：前台签出的登录态、等验证码的中间态改个名字也不能用。"""
+    client = hub_web.open_client()
+    secret = hub_web.context.settings.session_secret.get_secret_value()
+    signed = hub_web.client.cookies[HUB_SESSION_COOKIE_NAME]
+    session = json.loads(b64decode(TimestampSigner(hub_session_secret(secret)).unsign(signed)))
+    pending = {"pending_totp_user_id": session["user_id"], "pending_totp_at": now_millis()}
+    pending |= {"pending_totp_account_key": session["account_key"], "csrf_token": session["csrf_token"]}
+    for path, data in (("/nodes", session), ("/login/totp", pending)):
+        payload = b64encode(json.dumps(data).encode())
+        for key, is_accepted in ((secret, False), (hub_session_secret(secret), True)):
+            client.cookies.clear()
+            client.cookies.set(HUB_SESSION_COOKIE_NAME, TimestampSigner(key).sign(payload).decode())
+            response = await client.get(path)
+            assert (response.status_code == 200) is is_accepted, (path, is_accepted)
+            assert is_accepted or response.headers["location"] == "/login"
 
 
 async def test_post_without_csrf_token_is_rejected(hub_web: HubWebEnv) -> None:
