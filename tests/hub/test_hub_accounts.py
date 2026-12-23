@@ -6,6 +6,7 @@
 import re
 import secrets
 from email.message import EmailMessage
+from urllib.parse import quote
 
 import httpx
 import pyotp
@@ -121,7 +122,7 @@ async def test_manager_without_two_step_is_sent_to_setup(hub_web: HubWebEnv, mak
     csrf = await hub_login(client, user)
     assert (await client.get("/nodes")).headers["location"] == "/account/totp"
     page = await client.get("/account/totp")
-    assert f"issuer={HUB_TOTP_ISSUER}" in page.text
+    assert f"issuer={quote(HUB_TOTP_ISSUER)}" in page.text
     seed = SEED_PATTERN.search(page.text)
     assert seed is not None
     fields = {"csrf_token": csrf, "code": pyotp.TOTP(seed.group(1)).now()}

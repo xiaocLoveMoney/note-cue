@@ -4,7 +4,7 @@
 {% from "_icons.html" import icon %}
 {% from "_macros.html" import csrf_field, pager, empty_state with context %}
 {% import "admin/_admin.html" as admin with context %}
-{% block title %}邀请码 · 管理 · note-cue{% endblock %}
+{% block title %}邀请码 · 管理 · notice·cue{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/admin.css">{% endblock %}
 {% block side_strip %}{% endblock %}
 {% block content %}
@@ -29,7 +29,7 @@
       <label class="pk-label" for="invite-note">备注</label>
       <input class="pk-input" id="invite-note" name="note" maxlength="{{ limits.note }}" placeholder="给谁的，方便日后辨认">
     </div>
-    <div class="admin-dialog-actions">
+    <div class="pk-dialog-footer">
       <button type="button" class="pk-btn" data-variant="ghost" popovertarget="invite-dialog" popovertargetaction="hide">取消</button>
       <button type="submit" class="pk-btn">生成</button>
     </div>

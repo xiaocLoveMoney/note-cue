@@ -26,6 +26,12 @@
 
 /* ---------------- 版式 ---------------- */
 .detail { display: grid; gap: var(--space-section); align-content: start; min-width: 0; padding: var(--space-card); }
+/* 换了一条事务时内容淡入；同一条就地更新时（js/live.js 写 data-refreshed）不动 */
+.detail { animation: detail-in var(--duration-base) var(--ease-power3-out); }
+[data-refreshed] .detail { animation: none; }
+/* 详情页只淡入内容，不再整块上移（css/components.css 的 rise-in） */
+.detail-content > [data-live] { animation: none; }
+@keyframes detail-in { from { opacity: 0; } }
 .detail[data-width="wide"] {
   grid-template-columns: minmax(0, 1fr) var(--rail-width);
   gap: calc(var(--space-section) * 2); align-items: start; max-width: 80rem;
@@ -69,7 +75,7 @@
   display: grid; place-content: center; width: 2.5rem; height: 2.5rem; border-radius: var(--radius-full);
   background: var(--nav-active-bg); color: var(--nav-active-fg); font-size: var(--text-base); font-weight: var(--font-weight-medium);
 }
-.detail-message-avatar .icon { width: 1.5rem; height: 1.5rem; }
+.detail-message-avatar .icon { --icon-stroke: 1.5; width: 1.5rem; height: 1.5rem; }
 .detail-message-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-2); min-width: 0; }
 .detail-message-sender { min-width: 0; font-weight: var(--font-weight-bold); overflow-wrap: anywhere; }
 .detail-message-time { margin-left: auto; color: var(--muted-foreground); font-size: var(--text-xs); white-space: nowrap; }
@@ -91,6 +97,8 @@
 .detail-correct-chevron { color: var(--muted-foreground); transition: transform var(--duration-fast) var(--ease-power2-out); }
 .detail-correct[open] .detail-correct-chevron { transform: rotate(90deg); }
 .detail-correct > form { padding-top: var(--space-2); }
+.detail-correct[open] > form { animation: correct-in var(--duration-base) var(--ease-power3-out); }
+@keyframes correct-in { from { opacity: 0; transform: translateY(calc(var(--space-1) * -1)); } }
 
 /* ---------------- 推送与反馈记录 ---------------- */
 .detail-log { display: grid; gap: var(--space-2); align-content: start; }
@@ -153,4 +161,5 @@
 
 @media (prefers-reduced-motion: reduce) {
   .detail-correct-chevron { transition: none; }
+  .detail, .detail-correct[open] > form { animation: none; }
 }

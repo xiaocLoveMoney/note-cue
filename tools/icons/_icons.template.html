@@ -1,0 +1,15 @@
+{# 图标。由 tools/icons/build_icons.py 生成，不要手改：改 tools/icons/icon_map.json 或 tools/icons/_icons.template.html 后重新生成。
+   形状取自 Lucide v@VERSION@（ISC，部分来自 Feather，MIT），许可见 static/vendor/LUCIDE-LICENSE.txt。描边图标，画布 24×24，
+   粗细由 css/shell.css 的 --icon-stroke 定。子元素的 e1…eN 与 pathLength 给 css/icons-motion.css 的动画用。 #}
+{% set ICON_SHAPES = {
+@SHAPES@
+} %}
+{# 图标自带的类：star-filled 填实，loader 一直转 #}
+{% set ICON_CLASSES = {@CLASSES@} %}
+{% macro icon(name, class='') -%}
+<svg class="{{ ['icon', 'icon-' ~ name, ICON_CLASSES[name], class] | select | join(' ') }}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{{ ICON_SHAPES[name] | safe }}</svg>
+{%- endmacro %}
+{# 状态、紧急度、推送结果等枚举值的徽章。分类、时间等新样式见 _macros.html。 #}
+{% macro badge(value) -%}
+<span class="pk-badge" data-variant="{{ value | badge_variant }}">{{ value | label }}</span>
+{%- endmacro %}

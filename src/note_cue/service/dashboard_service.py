@@ -32,7 +32,7 @@ from note_cue.dao import (
     user_qq_dao,
 )
 from note_cue.dao.database import SessionFactory
-from note_cue.dao.item_dao import ALL_QQ, ItemQuery, QqFilter
+from note_cue.dao.item_dao import ALL_QQ, ItemQuery, Neighbors, QqFilter
 from note_cue.dao.llm_usage_dao import UsageSummary
 from note_cue.model.orm import Feedback, GroupInfo, NoticeItem, NotificationLog
 from note_cue.service.agenda import (
@@ -194,11 +194,11 @@ class ListPage:
         """按 id 找当前页里的事务；没给 id 或不在当前页时返回 None。"""
         return next((view for view in self.views if view.item.id == item_id), None)
 
-    def neighbor_ids(self, item_id: int) -> tuple[int | None, int | None]:
-        """某条事务在本页里的上一条与下一条的 id；到头了、或它不在本页时为 None。"""
+    def neighbor_ids(self, item_id: int) -> Neighbors | None:
+        """某条事务在本页里的上一条与下一条的 id；它不在本页时返回 None。"""
         item_ids = [view.item.id for view in self.views]
         if item_id not in item_ids:
-            return None, None
+            return None
         index = item_ids.index(item_id)
         return item_ids[index - 1] if index else None, next(iter(item_ids[index + 1 :]), None)
 
@@ -542,13 +542,11 @@ class DashboardService:
             views = await self._views_of(session, user_id, now, items, qq)
         return _flat_page(ListScope.ITEMS, views, total, page, page_size)
 
-    async def neighbors(
-        self, user_id: int, scope: ListScope, query: ItemQuery, item_id: int
-    ) -> tuple[int | None, int | None]:
+    async def neighbors(self, user_id: int, scope: ListScope, query: ItemQuery, item_id: int) -> Neighbors | None:
         """某条事务在分页列表页里的上一条与下一条（跨页也算）。
 
         Returns:
-            (上一条 id, 下一条 id)；到头了、或这条已不在列表里时为 None。
+            (上一条 id, 下一条 id)，到头的那一侧为 None；这条已不在列表里时整个返回 None。
 
         Raises:
             DAOError: 查询失败。
@@ -560,11 +558,11 @@ class DashboardService:
 
     async def search_neighbors(
         self, user_id: int, keyword: str, item_id: int, qq: QqFilter = ALL_QQ
-    ) -> tuple[int | None, int | None]:
-        """某条事务在搜索结果里的上一条与下一条，约定同 ``neighbors``；关键词为空时都是 None。"""
+    ) -> Neighbors | None:
+        """某条事务在搜索结果里的上一条与下一条，约定同 ``neighbors``；关键词为空时没有结果，返回 None。"""
         keyword = keyword.strip()
         if not keyword:
-            return None, None
+            return None
         async with self._session_factory() as session:
             return await item_dao.get_search_neighbors(session, user_id, keyword, item_id, qq=qq)
 

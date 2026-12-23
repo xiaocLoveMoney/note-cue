@@ -1,9 +1,10 @@
 {# 节点首次建管理员。变量：error、error_field、username、email（回填）、max_code_length、min_password_length。
    开通码与口令不回填。 #}
 {% extends "base.html" %}
+{% from "_brand.html" import brand %}
 {% from "_icons.html" import icon %}
 {% from "_macros.html" import csrf_field, field_error, invalid_attrs with context %}
-{% block title %}创建管理员 · note-cue{% endblock %}
+{% block title %}创建管理员 · notice·cue{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/auth.css">{% endblock %}
 {% block scripts %}<script src="/static/js/auth.js" defer></script>{% endblock %}
 {% block content %}
@@ -11,7 +12,7 @@
 {% set password_hint_id = '' if error and error_field == 'password' else 'password-hint' %}
 <section class="auth-card">
   <div class="auth-intro">
-    <div class="auth-brand"><span class="brand-mark" aria-hidden="true">N</span><span class="brand-name">note-cue</span></div>
+    <div class="auth-brand">{{ brand() }}</div>
     <h1 class="auth-title">创建管理员</h1>
     <p class="auth-lead">这个账号只在你自己的服务器上，和管理后台的账号无关。创建后会带你开启二步验证。</p>
     <ol class="auth-steps" aria-label="第 1 步，共 3 步">
@@ -52,7 +53,7 @@
         </div>
       </div>
     </form>
-    <div class="auth-actions"><button type="submit" class="pk-btn" form="setup-form">创建管理员</button></div>
+    <div class="auth-actions"><button type="submit" class="pk-btn" form="setup-form">{{ icon('loader', 'auth-busy') }}创建管理员</button></div>
   </div>
 </section>
 {% endblock %}

@@ -40,6 +40,12 @@ SORT_COLUMNS = {
 """各排序方式的 ORDER BY 表达式；同序时再按 id 新的在前。"""
 
 
+type Neighbors = tuple[int | None, int | None]
+"""列表里某条事务的 (上一条 id, 下一条 id)，到头的那一侧为 None。
+
+它不在列表里时各查询返回 None 而不是一对 None，好与「列表里只有它一条」区分。"""
+
+
 @dataclass(frozen=True, slots=True)
 class QqFilter:
     """按来源 QQ 筛选事务。
@@ -362,21 +368,19 @@ def _neighbor_statement(
     return select(ranked.c.previous_id, ranked.c.next_id).where(ranked.c.id == item_id)
 
 
-async def _neighbors(
-    session: AsyncSession, statement: Select[tuple[int | None, int | None]]
-) -> tuple[int | None, int | None]:
+async def _neighbors(session: AsyncSession, statement: Select[tuple[int | None, int | None]]) -> Neighbors | None:
     row = (await session.execute(statement)).one_or_none()
-    return (row.previous_id, row.next_id) if row is not None else (None, None)
+    return (row.previous_id, row.next_id) if row is not None else None
 
 
 @wrap_dao_errors
 async def get_filtered_neighbors(
     session: AsyncSession, user_id: int, query: ItemQuery, item_id: int
-) -> tuple[int | None, int | None]:
+) -> Neighbors | None:
     """某条事务在 ``list_page`` 同条件、同顺序的列表里的上一条与下一条（不受分页影响）。
 
     Returns:
-        (上一条 id, 下一条 id)；到头了、或这条不在列表里时为 None。
+        (上一条 id, 下一条 id)，到头的那一侧为 None；这条不在列表里时整个返回 None。
     """
     return await _neighbors(session, _neighbor_statement(_filtered(user_id, query), _filtered_order(query), item_id))
 
@@ -826,7 +830,7 @@ async def search_page(
 @wrap_dao_errors
 async def get_search_neighbors(
     session: AsyncSession, user_id: int, keyword: str, item_id: int, *, qq: QqFilter = ALL_QQ
-) -> tuple[int | None, int | None]:
+) -> Neighbors | None:
     """某条事务在 ``search_page`` 结果里的上一条与下一条，约定同 ``get_filtered_neighbors``。"""
     return await _neighbors(
         session, _neighbor_statement(_matching(user_id, keyword, qq), (NoticeItem.id.desc(),), item_id)

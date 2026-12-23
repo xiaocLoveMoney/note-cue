@@ -628,13 +628,13 @@ async def test_password_card_sources_and_clear(tmp_path: Path, source_file: Path
 
 async def test_password_card_generated_and_unset(qq_web) -> None:
     page = (await qq_web.client.get("/qq")).text
-    assert "note-cue 生成" in page and qq_web.fake.plain not in page
+    assert "notice·cue 生成" in page and qq_web.fake.plain not in page
 
     _replace_transport(qq_web, FakeLlbot(OWNED_PLAIN))
     token = await _csrf(qq_web.client, "/qq")
     await qq_web.client.post("/qq/password/clear", data={"csrf_token": token})
     page = (await qq_web.client.get("/qq")).text
-    assert "未配置" in page and "note-cue 不会去猜" in page and "需要填写 LLBot 的管理口令" in page
+    assert "未配置" in page and "notice·cue 不会去猜" in page and "需要填写 LLBot 的管理口令" in page
 
 
 async def test_qq_page_flow(qq_web) -> None:
@@ -690,7 +690,7 @@ async def test_auth_token_rejected_by_llbot_is_kept_for_retry(qq_web) -> None:
     # note-cue 已经存下，只是这个 LLBot 还没换上：页面写明会自动重试
     assert response.headers["location"] == "/qq?account_notice=token_pending" and fake.auth_token == AUTH_TOKEN
     page = (await client.get("/qq?account_notice=token_pending&step=token")).text
-    assert "note-cue 会自动重试" in page and NEW_AUTH_TOKEN not in page
+    assert "notice·cue 会自动重试" in page and NEW_AUTH_TOKEN not in page
     fake.rejects_auth_token = False
     assert await qq_web.context.qq_tokens.retry_pending() == 1 and fake.auth_token == NEW_AUTH_TOKEN
 
@@ -748,7 +748,7 @@ async def test_clear_saved_auth_token(qq_web) -> None:
     response = await client.post("/qq/token/clear", data={"csrf_token": token})
     assert response.headers["location"] == "/qq?account_notice=token_cleared" and fake.auth_token == AUTH_TOKEN
     page = (await client.get("/qq?step=token")).text
-    assert 'action="/qq/token/clear"' not in page and "note-cue 没有保存过它" in page
+    assert 'action="/qq/token/clear"' not in page and "notice·cue 没有保存过它" in page
 
 
 async def test_token_card_hidden_when_llbot_unreachable(qq_web) -> None:

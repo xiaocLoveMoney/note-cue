@@ -2,6 +2,7 @@
    {% import "admin/_admin.html" as admin with context %}
    角色与账号状态的文案用过滤器 label；这里只放管理页自己的。 #}
 {% from "_icons.html" import icon %}
+{% from "_macros.html" import csrf_field with context %}
 {% import "_ui.html" as hub with context %}
 {% set INVITE_STATES = {'active': ('可用', 'success'), 'used_up': ('已用完', 'secondary'), 'expired': ('已过期', 'outline'), 'revoked': ('已吊销', 'destructive')} %}
 {% set SECRET_SOURCES = {'dashboard': ('已在本页设置', 'success'), 'env': ('来自 .env.hub', 'secondary'), 'unset': ('未设置', 'outline'), 'unreadable': ('无法解密，请重填', 'destructive')} %}
@@ -83,11 +84,6 @@
 </header>
 {%- endmacro %}
 
-{# 筛选片：点一下就筛选，不用脚本。选中的带对勾。 #}
-{% macro chip(href, text, is_active, count=none) -%}
-<a class="admin-chip" href="{{ href }}" {% if is_active %}aria-current="true"{% endif %}>{% if is_active %}{{ icon('check') }}{% endif %}{{ text }}{% if count is not none %} <span class="numeric">{{ count }}</span>{% endif %}</a>
-{%- endmacro %}
-
 {% macro notice_bar(notice) -%}
 {% if notice and notice in NOTICES %}
 {% set variant, title, text = NOTICES[notice] %}
@@ -105,7 +101,7 @@
 <details class="admin-sensitive{% if variant == 'destructive' %} admin-danger{% endif %}" name="sensitive">
   <summary>{{ title }}{{ icon('chevron-down') }}</summary>
   <form class="admin-stack" id="{{ prefix }}-form" method="post" action="{{ action }}" data-keep>
-    <input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
+    {{ csrf_field() }}
     {{ caller() }}
     {{ reauth_fields(prefix) }}
     <button type="submit" class="pk-btn admin-sensitive-submit" data-variant="{{ variant }}">{{ button }}</button>

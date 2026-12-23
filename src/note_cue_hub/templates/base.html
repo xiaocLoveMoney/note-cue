@@ -14,12 +14,14 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{% block title %}note-cue 管理后台{% endblock %}</title>
+  <title>{% block title %}notice·cue 管理后台{% endblock %}</title>
+  <link rel="icon" type="image/svg+xml" href="/static/img/logo.svg">
   <script src="/static/theme-init.js"></script>
   <link rel="stylesheet" href="/static/css/tokens.css">
   <link rel="stylesheet" href="/static/css/ui.css">
   <link rel="stylesheet" href="/static/css/app-tokens.css">
   <link rel="stylesheet" href="/static/css/shell.css">
+  <link rel="stylesheet" href="/static/css/icons-motion.css">
   <link rel="stylesheet" href="/static/css/components.css">
   <link rel="stylesheet" href="/static/css/hub.css">
   {% block styles %}{% endblock %}
@@ -35,7 +37,7 @@
     <header class="topbar hub-topbar">
       <div class="topbar-start">
         <button type="button" class="icon-btn js-only" data-nav-toggle aria-controls="sidebar" aria-expanded="true" aria-label="主菜单" title="主菜单">{{ icon('menu') }}</button>
-        <a class="brand" href="/"><span class="brand-mark" aria-hidden="true">N</span><span class="brand-name">管理后台</span></a>
+        <a class="brand" href="/"><span class="brand-mark" aria-hidden="true"></span><span class="brand-name">管理后台</span></a>
       </div>
       <div class="topbar-actions">
         <button type="button" class="icon-btn js-only" data-quick-settings aria-label="快速设置" title="快速设置">{{ icon('settings') }}</button>
@@ -56,7 +58,7 @@
       <aside class="sidebar hub-sidebar" id="sidebar">
         <div class="drawer-head">
           <button type="button" class="icon-btn js-only" data-drawer-close aria-label="收起主菜单" title="收起主菜单">{{ icon('menu') }}</button>
-          <span class="brand"><span class="brand-mark" aria-hidden="true">N</span><span class="brand-name">管理后台</span></span>
+          <span class="brand"><span class="brand-mark" aria-hidden="true"></span><span class="brand-name">管理后台</span></span>
         </div>
         <nav class="nav" aria-label="主导航">
           {{ nav_links(main_nav) }}

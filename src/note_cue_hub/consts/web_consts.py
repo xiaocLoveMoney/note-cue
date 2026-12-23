@@ -2,11 +2,13 @@
 
 from enum import StrEnum
 
+from note_cue import PRODUCT_NAME
+
 HUB_SESSION_COOKIE_NAME = "note_cue_hub_session"
 """Cookie 不区分端口：与事务前台同名时，同一主机上的两个应用会互相覆盖登录态。"""
 HUB_SESSION_SECRET_INFO = b"note-cue-hub session v1"
 """派生会话签名密钥用的上下文。"""
-HUB_TOTP_ISSUER = "note-cue-hub"
+HUB_TOTP_ISSUER = f"{PRODUCT_NAME} 管理后台"
 """显示在认证器里的站点名，与事务前台的区分开。"""
 
 NODES_PATH = "/nodes"
@@ -40,6 +42,7 @@ SHARED_TEMPLATES = frozenset(
         "auth/notice.html",
         "auth/reset.html",
         "auth/totp.html",
+        "_brand.html",
         "_icons.html",
         "_macros.html",
     }
@@ -50,10 +53,12 @@ SHARED_STATIC_FILES = frozenset(
         "app.js",
         "theme-init.js",
         "fonts/google-sans-flex-latin.woff2",
+        "img/logo.svg",
         "css/tokens.css",
         "css/ui.css",
         "css/app-tokens.css",
         "css/shell.css",
+        "css/icons-motion.css",
         "css/components.css",
         "css/admin.css",
         "css/auth.css",

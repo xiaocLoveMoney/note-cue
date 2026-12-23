@@ -1,5 +1,6 @@
 """枚举值的中文显示名，看板与邮件正文共用。"""
 
+from note_cue import PRODUCT_NAME
 from note_cue.consts.calendar_consts import CalendarSyncState
 from note_cue.consts.group_consts import GroupTier
 from note_cue.consts.item_consts import FeedbackVerdict, ItemCategory, ItemStatus, Urgency
@@ -52,7 +53,7 @@ LABELS: dict[str, str] = {
 WEBUI_PASSWORD_SOURCE_LABELS: dict[str, str] = {
     WebuiPasswordSource.DASHBOARD: "看板填写",
     WebuiPasswordSource.FILE: "自动读取文件",
-    WebuiPasswordSource.GENERATED: "note-cue 生成",
+    WebuiPasswordSource.GENERATED: f"{PRODUCT_NAME} 生成",
     WebuiPasswordSource.UNSET: "未配置",
 }
 """LLBot 管理口令当前使用的来源。"""

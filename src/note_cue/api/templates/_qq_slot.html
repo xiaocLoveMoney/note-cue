@@ -3,7 +3,7 @@
 {% extends "base.html" %}
 {% from "_icons.html" import icon %}
 {% from "_macros.html" import csrf_field with context %}
-{% block title %}QQ 接入 · note-cue{% endblock %}
+{% block title %}QQ 接入 · notice·cue{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/settings.css"><link rel="stylesheet" href="/static/css/qq-wizard.css">{% endblock %}
 {% block scripts %}<script src="/static/js/poll.js" defer></script><script src="/static/js/qq-slot.js" defer></script>{% endblock %}
 {% set kind = panel.value %}
@@ -13,7 +13,7 @@
   <div class="page-heading">
     {% if is_multi %}<a class="back-link" href="/qq">{{ icon('arrow-left') }}全部 QQ</a>{% endif %}
     <h1 class="settings-title">QQ 接入{% if is_multi %} · 第 {{ slot.ordinal }} 个{% if account %}（{{ account.name }}）{% endif %}{% endif %}</h1>
-    <p class="page-subtitle">note-cue 借助 LuckyLilliaBot（下面简称 LLBot）登录一个 QQ 号，只读接收它所在群的消息并整理成事务。每个人用自己单独的一个 LLBot，称为「槽位」。</p>
+    <p class="page-subtitle">notice·cue 借助 LuckyLilliaBot（下面简称 LLBot）登录一个 QQ 号，只读接收它所在群的消息并整理成事务。每个人用自己单独的一个 LLBot，称为「槽位」。</p>
   </div>
 </header>
 {% include "_qq_notice.html" %}
@@ -23,7 +23,7 @@
     {% if kind == 'apply' %}
     {% if not is_request_open %}
     <h2 class="qq-step-title" id="qq-slot-title">这个站点暂不提供 QQ 托管</h2>
-    <p>管理员没有开放申请，现在不能在这里接入 QQ。需要时请联系管理员，或在自己的服务器上部署 note-cue。</p>
+    <p>管理员没有开放申请，现在不能在这里接入 QQ。需要时请联系管理员，或在自己的服务器上部署 notice·cue。</p>
     {% else %}
     <h2 class="qq-step-title" id="qq-slot-title">开通前请先了解</h2>
     {% include "_qq_risks.html" %}
@@ -44,11 +44,11 @@
 
     {% elif kind == 'preparing' %}
     <h2 class="qq-step-title" id="qq-slot-title">正在准备你的 QQ 槽位</h2>
-    <p role="status">通常不到一分钟，好了本页会自动刷新，{{ '接着登录 QQ' if token_source == 'dashboard' else '接着填写 Auth Token' }}。</p>
+    <p class="qq-progress" role="status">{{ icon('loader') }}<span>通常不到一分钟，好了本页会自动刷新，{{ '接着登录 QQ' if token_source == 'dashboard' else '接着填写 Auth Token' }}。</span></p>
 
     {% elif kind == 'starting' %}
     <h2 class="qq-step-title" id="qq-slot-title">QQ 接入正在启动</h2>
-    <p role="status">好了本页会自动刷新。如果几分钟后还是这样，请联系管理员。</p>
+    <p class="qq-progress" role="status">{{ icon('loader') }}<span>好了本页会自动刷新。如果几分钟后还是这样，请联系管理员。</span></p>
 
     {% elif kind == 'suspended' %}
     <h2 class="qq-step-title" id="qq-slot-title">因长期未使用已暂停，数据保留</h2>

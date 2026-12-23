@@ -7,7 +7,7 @@ from note_cue.api.deps import STATIC_DIR, TEMPLATE_DIR, build_templates
 from note_cue.app_context import build_context
 from note_cue.consts.item_consts import MAX_ACTION_LENGTH, MAX_LOCATION_LENGTH, MAX_TITLE_LENGTH
 from note_cue.consts.llm_consts import MICRO_USD_PER_USD
-from note_cue.consts.snooze_consts import MAX_SNOOZE_DAYS, UNSNOOZE_PRESETS
+from note_cue.consts.snooze_consts import UNSNOOZE_PRESETS
 from note_cue.consts.web_consts import (
     ACCOUNT_PASSWORD_PATH,
     ACCOUNT_TOTP_PATH,
@@ -55,5 +55,6 @@ def test_scripts_agree_with_server_consts() -> None:
     assert f'NEIGHBOR_PARAMS = ["{DETAIL_PREVIOUS_PARAM}", "{DETAIL_NEXT_PARAM}"];' in live
     unsnooze = re.search(r"UNSNOOZE_TEXTS = \{(.*?)\};", live)
     assert unsnooze is not None and set(re.findall(r"(\w+): ", unsnooze.group(1))) == UNSNOOZE_PRESETS
-    snooze = (STATIC_DIR / "js" / "snooze.js").read_text(encoding="utf-8")
-    assert f"MAX_DAYS = {MAX_SNOOZE_DAYS};" in snooze
+    macros = (TEMPLATE_DIR / "_macros.html").read_text(encoding="utf-8")
+    assert "{{ first }}–{{ last }} / 共 {{ listing.total }}</span>" in macros
+    assert 'first + "–" + last + " / 共 " + total;' in live

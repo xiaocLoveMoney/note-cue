@@ -1,8 +1,9 @@
 {# 错误页，与管理后台共用。变量：message。没有经过 render_page 时没有 current_user，按未登录显示。
    js/live.js 从 .error-message 取说明文字，不能改名。 #}
 {% extends "base.html" %}
+{% from "_brand.html" import brand %}
 {% from "_icons.html" import icon %}
-{% block title %}出错了 · note-cue{% endblock %}
+{% block title %}出错了 · notice·cue{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/auth.css">{% endblock %}
 {% block content %}
 {% if current_user %}
@@ -15,7 +16,7 @@
 {% else %}
 <section class="auth-card" role="alert">
   <div class="auth-intro">
-    <div class="auth-brand"><span class="brand-mark" aria-hidden="true">N</span><span class="brand-name">note-cue</span></div>
+    <div class="auth-brand">{{ brand() }}</div>
     <h1 class="auth-title">出错了</h1>
   </div>
   <div class="auth-main">

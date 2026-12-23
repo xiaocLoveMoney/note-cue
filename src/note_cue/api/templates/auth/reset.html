@@ -1,8 +1,9 @@
 {# 重置口令（自助找回邮件或管理员生成的链接），与管理后台共用。变量：token（隐藏字段回传）、error、error_field。 #}
 {% extends "base.html" %}
+{% from "_brand.html" import brand %}
 {% from "_icons.html" import icon %}
 {% from "_macros.html" import field_error, invalid_attrs with context %}
-{% block title %}设置新口令 · note-cue{% endblock %}
+{% block title %}设置新口令 · notice·cue{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/auth.css">{% endblock %}
 {% block scripts %}<script src="/static/js/auth.js" defer></script>{% endblock %}
 {% block content %}
@@ -10,7 +11,7 @@
 {% set password_hint_id = '' if error and error_field == 'password' else 'password-hint' %}
 <section class="auth-card">
   <div class="auth-intro">
-    <div class="auth-brand"><span class="brand-mark" aria-hidden="true">N</span><span class="brand-name">note-cue</span></div>
+    <div class="auth-brand">{{ brand() }}</div>
     <h1 class="auth-title">设置新口令</h1>
     <p class="auth-lead">设置后，这个账号在其他设备上的登录会全部失效。</p>
     <ol class="auth-steps" aria-label="第 3 步，共 3 步">
@@ -36,7 +37,7 @@
         {{ field_error('password_confirm', 'password_confirm') }}
       </div>
     </form>
-    <div class="auth-actions"><button type="submit" class="pk-btn" form="reset-form">保存新口令</button></div>
+    <div class="auth-actions"><button type="submit" class="pk-btn" form="reset-form">{{ icon('loader', 'auth-busy') }}保存新口令</button></div>
   </div>
 </section>
 {% endblock %}

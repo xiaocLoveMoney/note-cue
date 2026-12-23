@@ -121,7 +121,10 @@ async def test_custom_snooze_uses_the_device_offset(web: WebEnv) -> None:
         assert [(await _get(web, item_id)).snoozed_until for item_id in (single, bulk)] == [at, at], offset
     # 没有脚本时按服务端时区，页面上写明是哪个
     zone = web.context.settings.timezone
-    assert f'data-snooze-zone="{zone}">（{zone} 时间）' in (await web.client.get("/snoozed")).text
+    page = (await web.client.get("/snoozed")).text
+    assert f'data-snooze-zone="{zone}">（{zone} 时间）' in page
+    # js/snooze.js 按它限定可选的最晚时间
+    assert f'data-max-days="{MAX_SNOOZE_DAYS}"' in page
 
 
 async def test_state_routes_reject_foreign_forged_and_invalid(web: WebEnv, make_user) -> None:
@@ -297,6 +300,23 @@ async def test_detail_keeps_neighbors_after_item_leaves_the_origin_list(web: Web
     # 提交伪造的越界 id 直接拒绝
     forged = {**fields, "return_prev": "0"}
     assert (await _post(web, f"/items/{middle}/star", is_starred="true", **forged)).status_code == UNPROCESSABLE
+
+
+@pytest.mark.parametrize("origin", ["from=inbox", "from=items&status=pending", "from=search&q=%E5%94%AF%E4%B8%80"])
+async def test_detail_drops_remembered_neighbors_when_alone_in_the_list(web: WebEnv, origin: str) -> None:
+    """列表里只剩这一条时没有上一条 / 下一条，不能拿地址里记着的旧值充数。"""
+    alone = await _add(web, "唯一一条")
+    handled = [await _add(web, f"处理过{index}", status=ItemStatus.IGNORED) for index in range(2)]
+    remembered = f"&prev={handled[0]}&next={handled[1]}"
+    _, *steps = await _detail_page(web, f"/items/{alone}?{origin}{remembered}")
+    assert steps == [None, None]
+    # 它自己离开列表之后算不出位置，才用记着的
+    async with web.context.session_factory() as session:
+        (await session.get(NoticeItem, alone)).status = ItemStatus.IGNORED
+        await session.commit()
+    _, *steps = await _detail_page(web, f"/items/{alone}?{origin}{remembered}")
+    is_search = origin.startswith("from=search")
+    assert [step is None for step in steps] == [is_search, is_search]
 
 
 # ---------------------------------------------------------------- 没有脚本时的结果提示

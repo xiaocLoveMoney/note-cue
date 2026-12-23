@@ -270,6 +270,26 @@ async def test_groups_page_follows_strict_csp(groups_web) -> None:
     assert script.status_code == 200 and "data-bulk-select-all" in script.text
 
 
+async def test_tier_switch_has_what_the_transition_needs(groups_web) -> None:
+    """分级切换的过渡：脚本靠行上的 data-tier 与按钮的 value 认出从哪一档换到哪一档，加的类样式里都要有。"""
+    client, _, _ = groups_web
+    page = (await client.get("/groups")).text
+    rows = page.split('<div class="group-row" ')[1:]
+    assert len(rows) == len(Seed.ROWS)
+    for row in rows:
+        tier = re.search(r'data-tier="(\w+)"', row).group(1)
+        options = dict(re.findall(r'value="(\w+)" class="tier-option" aria-pressed="(\w+)"', row))
+        assert options == {str(option): str(option == tier).lower() for option in GroupTier}
+    script = (await client.get("/static/js/groups.js")).text
+    css = (await client.get("/static/css/groups.css")).text
+    for name in ("is-arriving", "is-leaving"):
+        assert f'"{name}"' in script and f".{name}" in css, name
+    # 工具栏换按钮时的淡入与列表页共用
+    shared = (await client.get("/static/css/list.css")).text
+    assert '"data-bulk-switched"' in script and "[data-bulk-switched]" in css and "[data-bulk-switched]" in shared
+    assert "animation: bar-in" in css and "@keyframes bar-in " in shared
+
+
 # ---- 多用户隔离 ----
 
 

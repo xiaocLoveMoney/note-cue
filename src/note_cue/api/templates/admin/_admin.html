@@ -1,6 +1,7 @@
 {# 管理后台共用：枚举的中文名、徽章样式、页头与二级导航、提示条。导入时带上下文：
    {% import "admin/_admin.html" as admin with context %} #}
 {% from "_icons.html" import icon %}
+{% from "_macros.html" import csrf_field with context %}
 {% set ROLE_LABELS = {'user': '用户', 'staff': '协管', 'admin': '管理员', 'owner': '所有者'} %}
 {% set ROLE_VARIANTS = {'user': 'outline', 'staff': 'secondary', 'admin': 'default', 'owner': 'default'} %}
 {% set STATUS_LABELS = {'pending': '待审核', 'active': '已启用', 'disabled': '已禁用', 'rejected': '已拒绝'} %}
@@ -76,7 +77,7 @@
   'slot_target_invalid': ('warning', '没有分配', '请检查用户名：账号必须存在、已启用，且还没有用满可用的 QQ 数量。'),
   'slot_egress_required': ('warning', '没有执行', '对方配了出口代理，而这个槽位没有出口边车，继续会让 QQ 经服务器 IP 直连。请先让对方清除代理，或换到带边车的槽位。'),
   'slot_occupant_changed': ('warning', '没有回收：槽位已经换了占用者', '你打开页面之后槽位状态变了。请按本页现在显示的占用者重新确认。'),
-  'slot_manifest_missing': ('warning', '不能手动清除', '这个槽位不在槽位清单里。把它加回清单并重启 note-cue，异常会自动清除。'),
+  'slot_manifest_missing': ('warning', '不能手动清除', '这个槽位不在槽位清单里。把它加回清单并重启 notice·cue，异常会自动清除。'),
 }) %}
 
 {# 以下为节点的「系统更新」（/admin/update）的分区、审计动作与提示语 #}
@@ -126,17 +127,12 @@
 </header>
 {%- endmacro %}
 
-{# 筛选片：点一下就筛选，不用脚本。选中的带对勾。 #}
-{% macro chip(href, text, is_active, count=none) -%}
-<a class="admin-chip" href="{{ href }}" {% if is_active %}aria-current="true"{% endif %}>{% if is_active %}{{ icon('check') }}{% endif %}{{ text }}{% if count is not none %} <span class="numeric">{{ count }}</span>{% endif %}</a>
-{%- endmacro %}
-
 {# 折叠起来的敏感操作：点标题才展开。调用处用 call 块给出说明与额外的输入框。 #}
 {% macro sensitive(prefix, action, title, button, variant='destructive') -%}
 <details class="admin-sensitive{% if variant == 'destructive' %} admin-danger{% endif %}" name="sensitive">
   <summary>{{ title }}{{ icon('chevron-down') }}</summary>
   <form class="admin-stack" method="post" action="{{ action }}">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
+    {{ csrf_field() }}
     {{ caller() }}
     {{ reauth_fields(prefix) }}
     <button type="submit" class="pk-btn admin-sensitive-submit" {% if variant %}data-variant="{{ variant }}"{% endif %}>{{ button }}</button>

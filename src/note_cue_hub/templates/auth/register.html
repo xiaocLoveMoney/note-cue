@@ -1,5 +1,6 @@
 {# 注册页。变量：is_registration_open、form（回填的 username / email / nickname）、error。口令不回填。 #}
 {% extends "base.html" %}
+{% from "_brand.html" import brand %}
 {% from "_icons.html" import icon %}
 {% import "_ui.html" as hub with context %}
 {# 服务端只给一句话的错误，按里面提到的栏目放到对应输入框下面；对不上的（频控、暂停注册）放在最上面。 #}
@@ -12,14 +13,14 @@
   else 'password' if '口令' in error
   else '' %}
 {% set errors = {error_field: error} if error_field else {} %}
-{% block title %}注册 · note-cue 管理后台{% endblock %}
+{% block title %}注册 · notice·cue 管理后台{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/auth.css">{% endblock %}
 {% block scripts %}<script src="/static/js/auth.js" defer></script>{% endblock %}
 {% block content %}
 {% if not is_registration_open %}
 <section class="auth-card">
   <div class="auth-intro">
-    <div class="auth-brand"><span class="brand-mark" aria-hidden="true">N</span><span class="brand-name">note-cue 管理后台</span></div>
+    <div class="auth-brand">{{ brand('管理后台') }}</div>
     <h1 class="auth-title">暂未开放注册</h1>
   </div>
   <div class="auth-main">
@@ -30,7 +31,7 @@
 {% else %}
 <section class="auth-card">
   <div class="auth-intro">
-    <div class="auth-brand"><span class="brand-mark" aria-hidden="true">N</span><span class="brand-name">note-cue 管理后台</span></div>
+    <div class="auth-brand">{{ brand('管理后台') }}</div>
     <h1 class="auth-title">注册</h1>
     <p class="auth-lead">需要邀请码；提交后由管理员审核，通过后才能登录。</p>
     <ol class="auth-steps" aria-label="第 1 步，共 3 步">
@@ -77,7 +78,7 @@
     </form>
     <div class="auth-actions">
       <a class="pk-btn" data-variant="ghost" href="/login">已有账号？登录</a>
-      <button type="submit" class="pk-btn" form="register-form">提交注册</button>
+      <button type="submit" class="pk-btn" form="register-form">{{ icon('loader', 'auth-busy') }}提交注册</button>
     </div>
   </div>
 </section>

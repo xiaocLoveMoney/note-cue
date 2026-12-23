@@ -5,7 +5,7 @@
 {% import "nodes/_nodes.html" as ui with context %}
 {% import "_ui.html" as hub with context %}
 {% import "admin/_admin.html" as admin with context %}
-{% block title %}{{ node.name }} · 我的服务器 · note-cue 管理后台{% endblock %}
+{% block title %}{{ node.name }} · 我的服务器 · notice·cue 管理后台{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/admin.css"><link rel="stylesheet" href="/static/css/nodes.css">{% endblock %}
 {% macro reconnect(text) %}
 <form method="post" action="/nodes/{{ node.public_id }}/command">
@@ -29,7 +29,7 @@
   <h2 class="node-card-title">请按顺序检查</h2>
   <ol class="node-list node-list-numbered">
     <li>到买服务器的网站看看：服务器是不是关机了，或者到期了。</li>
-    <li>打开你自己的 note-cue 网址，看能不能打开。</li>
+    <li>打开你自己的 notice·cue 网址，看能不能打开。</li>
     <li>打开服务器的网页终端，运行 {{ ui.cmd('sudo note-cue-node doctor') }}。它会逐项检查，写着「有问题」的照它说的做。</li>
     {% if status == 'stale' %}<li>检查都正常、这里还是没有消息：点下面的「重新接入」。</li>
     {% else %}<li>还是不行：运行 {{ ui.cmd('sudo note-cue-node restart') }} 重启一次，等十分钟再看这里。</li>{% endif %}
@@ -43,7 +43,7 @@
     <dt>最近消息</dt><dd>{{ hub.when_full(node.last_seen_at) }}</dd>
     <dt>版本</dt><dd class="numeric">{{ node.version or '—' }}</dd>
     {% if node.version %}
-    <dt>更新方式</dt><dd>{{ '自动更新' if node.update_policy == 'auto' else '手动更新，由你同意后才装' }}<span class="muted">（在你自己的 note-cue 里改）</span></dd>
+    <dt>更新方式</dt><dd>{{ '自动更新' if node.update_policy == 'auto' else '手动更新，由你同意后才装' }}<span class="muted">（在你自己的 notice·cue 里改）</span></dd>
     {% endif %}
     {% if node.slots_total is not none and node.slots_used is not none %}<dt>QQ</dt><dd class="numeric">用了 {{ node.slots_used }} 个，共 {{ node.slots_total }} 个</dd>{% endif %}
     <dt>上次更新</dt>
@@ -78,7 +78,7 @@
 {% if status != 'revoked' and node.registered_at %}
 <details class="node-card node-danger" name="danger">
   <summary>断开这台服务器{{ icon('chevron-down') }}</summary>
-  <p>断开后这里不再接收它的消息，也不再推荐新版本。服务器上的 note-cue 照常运行，以后可以重新接入。</p>
+  <p>断开后这里不再接收它的消息，也不再推荐新版本。服务器上的 notice·cue 照常运行，以后可以重新接入。</p>
   <form method="post" action="/nodes/{{ node.public_id }}/revoke" class="node-form">
     {{ csrf_field() }}
     {{ admin.reauth_fields('revoke') }}
@@ -89,7 +89,7 @@
 
 <details class="node-card node-danger" name="danger">
   <summary>从列表里删除{{ icon('chevron-down') }}</summary>
-  <p>这台服务器会从本站消失，不能撤销。服务器上的 note-cue 和里面的数据不会被删，照常运行。</p>
+  <p>这台服务器会从本站消失，不能撤销。服务器上的 notice·cue 和里面的数据不会被删，照常运行。</p>
   <form method="post" action="/nodes/{{ node.public_id }}/delete" class="node-form">
     {{ csrf_field() }}
     {{ admin.reauth_fields('delete') }}

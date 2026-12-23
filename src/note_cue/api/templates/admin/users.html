@@ -2,9 +2,9 @@
    filter_role、admin_keyword、notice、section、sections。只出元数据，邮箱已脱敏。 #}
 {% extends "base.html" %}
 {% from "_icons.html" import icon %}
-{% from "_macros.html" import pager, empty_state with context %}
+{% from "_macros.html" import pager, empty_state, filter_chip with context %}
 {% import "admin/_admin.html" as admin with context %}
-{% block title %}用户 · 管理 · note-cue{% endblock %}
+{% block title %}用户 · 管理 · notice·cue{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/admin.css">{% endblock %}
 {% block side_strip %}{% endblock %}
 {% block content %}
@@ -20,14 +20,14 @@
   </form>
   <nav class="admin-chips" aria-label="按状态筛选">
     <span class="admin-chips-label">状态</span>
-    {{ admin.chip(page_url(request, status=none, page=none, notice=none), '全部', not filter_status) }}
-    {% for value in statuses %}{{ admin.chip(page_url(request, status=value.value, page=none, notice=none), admin.STATUS_LABELS[value], filter_status == value, status_counts.get(value, 0)) }}
+    {{ filter_chip(page_url(request, status=none, page=none, notice=none), '全部', not filter_status) }}
+    {% for value in statuses %}{{ filter_chip(page_url(request, status=value.value, page=none, notice=none), admin.STATUS_LABELS[value], filter_status == value, status_counts.get(value, 0)) }}
     {% endfor %}
   </nav>
   <nav class="admin-chips" aria-label="按角色筛选">
     <span class="admin-chips-label">角色</span>
-    {{ admin.chip(page_url(request, role=none, page=none, notice=none), '全部', not filter_role) }}
-    {% for value in roles %}{{ admin.chip(page_url(request, role=value.value, page=none, notice=none), admin.ROLE_LABELS[value], filter_role == value) }}
+    {{ filter_chip(page_url(request, role=none, page=none, notice=none), '全部', not filter_role) }}
+    {% for value in roles %}{{ filter_chip(page_url(request, role=value.value, page=none, notice=none), admin.ROLE_LABELS[value], filter_role == value) }}
     {% endfor %}
   </nav>
 </div>

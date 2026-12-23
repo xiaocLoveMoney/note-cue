@@ -33,7 +33,8 @@ ROW_PATTERN = re.compile(r'<li class="mail-row".*?</li>', re.S)
 ROW_LINK_PATTERN = re.compile(r'<a class="mail-row-link" href="([^"]+)" data-row-link( aria-current="true")?>')
 RETURN_TO_PATTERN = re.compile(r'name="return_to" value="(\w+)"')
 SECTION_PATTERN = re.compile(
-    r'<section class="mail-section" data-bucket="(\w+)">\s*<h2 class="mail-section-title">([^<]+)</h2>(.*?)</section>',
+    r'<section class="mail-section" data-bucket="(\w+)">\s*'
+    r'<h2 class="mail-section-title"[^>]*>([^<]+)</h2>(.*?)</section>',
     re.S,
 )
 STATIC_PATTERN = re.compile(r'(?:src|href)="/static/([^"]+)"')
@@ -247,7 +248,7 @@ async def test_snoozed_page_and_labels(list_web: ListWeb) -> None:
     assert response.status_code == 303 and response.headers["location"] == "/inbox"
     assert ids["today"] not in _item_ids((await client.get("/inbox")).text)
     page = (await client.get("/snoozed")).text
-    assert _item_ids(page) == [ids["today"]] and "共 1 条 · 按到点时间" in page
+    assert _item_ids(page) == [ids["today"]] and "共 <span data-live-total>1</span> 条 · 按到点时间" in page
     row = _row_of(page, ids["today"])
     # 行首的标记给 js/live.js 用：延后中的不在收件箱未读数里，处理它时不能减
     assert "data-snoozed" in row[: row.index(">")]
@@ -271,11 +272,11 @@ async def test_starred_page_shows_any_status(list_web: ListWeb) -> None:
 async def test_inbox_only_pending_and_urgency_filter(list_web: ListWeb) -> None:
     client, ids, _ = list_web
     page = (await client.get("/inbox")).text
-    assert ids["confirmed"] not in _item_ids(page) and "4 件待确认" in page
+    assert ids["confirmed"] not in _item_ids(page) and "<span data-live-total>4</span> 件待确认" in page
     assert 'href="/inbox?urgency=immediate"' in page and 'aria-label="按紧急度筛选"' in page
-    assert "1–4 / 共 4" in page
+    assert 'data-first="1" data-last="4" data-total="4">1–4 / 共 4<' in page
     filtered = (await client.get("/inbox?urgency=immediate")).text
-    assert "1 件待确认 · 只看即时" in filtered and _item_ids(filtered) == [ids["later"]]
+    assert "<span data-live-total>1</span> 件待确认 · 只看即时" in filtered and _item_ids(filtered) == [ids["later"]]
     assert re.search(r'<a class="mail-tab" href="/inbox\?urgency=immediate" aria-current="true">', filtered)
     assert re.search(r'<a class="mail-tab" href="/inbox"><', filtered)
 

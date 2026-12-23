@@ -111,6 +111,11 @@ def _return_fields(
 ReturnFieldsDep = Annotated[ReturnFields, Depends(_return_fields)]
 
 
+def parse_origin(raw: str | None) -> ReturnTo | None:
+    """宽松解析地址里的 ``from``：只认有页面地址的取值，其余（没有、``detail``、不认识的）按没有来源处理。"""
+    return ReturnTo(raw) if raw in RETURN_PATHS else None
+
+
 @dataclass(frozen=True, slots=True)
 class ReturnTarget:
     """校验过的去向。"""

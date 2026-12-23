@@ -36,7 +36,7 @@ SMTP_PORT = 465
 
 
 def _subject_prefix(env: AppEnv, kind: NotifyKind) -> str:
-    return f"【{APP_ENV_LABEL[env]}】[note-cue][{MAIL_KIND_LABEL[kind]}] "
+    return f"【{APP_ENV_LABEL[env]}】[notice·cue][{MAIL_KIND_LABEL[kind]}] "
 
 
 def _banner_text(env: AppEnv) -> str:
@@ -97,8 +97,8 @@ def test_subject_has_env_after_tag(env: AppEnv, kind: NotifyKind) -> None:
 
 
 def test_subject_example_format() -> None:
-    assert mail_subject(NotifyKind.IMMEDIATE, "班会", AppEnv.DEV) == "【DEV】[note-cue][新通知] 班会"
-    assert mail_subject(NotifyKind.DIGEST, "3 条", AppEnv.PROD) == "【PROD】[note-cue][每日摘要] 3 条"
+    assert mail_subject(NotifyKind.IMMEDIATE, "班会", AppEnv.DEV) == "【DEV】[notice·cue][新通知] 班会"
+    assert mail_subject(NotifyKind.DIGEST, "3 条", AppEnv.PROD) == "【PROD】[notice·cue][每日摘要] 3 条"
 
 
 @pytest.mark.parametrize("env", list(AppEnv))

@@ -27,6 +27,7 @@ from note_cue.clock import now_millis
 from note_cue.config import Settings
 from note_cue.consts.auth_consts import AuditAction, UserStatus
 from note_cue.consts.llbot_consts import LlbotInstancePhase
+from note_cue.consts.notify_consts import MAIL_SUBJECT_TAG
 from note_cue.consts.qq_consts import QQ_DEFAULT_NAME
 from note_cue.consts.qq_device_consts import NT_PROTOCOL_PACKAGE
 from note_cue.consts.setting_consts import UserSettingKey
@@ -92,7 +93,7 @@ DETAIL_SLOT_ID = "slot_id"
 DETAIL_STAGE = "stage"
 DETAIL_REASON = "reason"
 DATE_FORMAT = "%Y-%m-%d"
-RECLAIM_MAIL_SUBJECT = "[note-cue] 你的 QQ 槽位即将被回收"
+RECLAIM_MAIL_SUBJECT = f"{MAIL_SUBJECT_TAG} 你的 QQ 槽位即将被回收"
 RECLAIM_MAIL_BODY = (
     "你好 {name}：\n\n你的 QQ 接入「{account}」因长期未使用已暂停，预计在 {date} 之后回收。\n\n"
     "回收会清除这个槽位里的 QQ 登录会话与 Auth Token 文件，已整理好的事务不受影响。"

@@ -144,7 +144,7 @@ async def test_email_notifier_delivers_to_current_recipient() -> None:
     mail = message_from_bytes(data, policy=policy.default)
     assert rcpt == RECIPIENT and mail["To"] == RECIPIENT and mail["From"] == SENDER
     # 标题里的换行被压成空格，不会多出一个 Bcc 头
-    assert mail["Subject"] == "【DEV】[note-cue][新通知] 班会 Bcc: evil@example.com" and mail["Bcc"] is None
+    assert mail["Subject"] == "【DEV】[notice·cue][新通知] 班会 Bcc: evil@example.com" and mail["Bcc"] is None
     assert mail["X-Note-Cue-Kind"] == "immediate" and mail["X-Note-Cue-Item-Id"] == "17"
     assert "标题: 班会" in mail.get_content()
 

@@ -31,6 +31,11 @@
   const CROSSFADE_MILLIS = 350;
   const TRICKLE_MILLIS = 300;
   const BUSY_EVENT = "note-cue:busy";
+  const NAV_ITEM_SELECTOR = ".sidebar .nav-item[href]";
+  const NAV_PENDING_ATTRIBUTE = "data-nav-pending";
+  const NAV_REGION_SELECTOR = "[data-live='nav']";
+  const NAV_COUNT_SELECTOR = ".nav-count";
+  const BUMPED_CLASS = "is-bumped";
   const PROGRESS_START = 0.08;
   const PROGRESS_MAX = 0.994;
   const root = document.documentElement;
@@ -52,6 +57,14 @@
       console.warn("app: 浏览器不让写本地存储，这次的选择不会记住", error);
     }
   }
+
+  // 普通的左键点击；按着修饰键点是想在新标签页、新窗口打开或下载，脚本不能接管
+  function isPlainClick(event) {
+    return event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
+  }
+
+  // 本文件最先加载，后面的脚本（js/live.js、js/compose.js、js/side-panel.js）也用
+  window.noteCueShell = { isPlainClick: isPlainClick };
 
   // ---------------------------------------------------------------- 主题与密度
 
@@ -89,6 +102,15 @@
     });
     remember(window.localStorage, THEME_KEY, preference);
     markChoices(THEME_CHOICE_ATTRIBUTE, preference);
+    playThemeIcon();
+  }
+
+  // 换成哪种明暗，就让那一项的日 / 月图标播一次。管理后台没有 js/motion.js，只有悬停动画
+  function playThemeIcon() {
+    if (window.noteCueMotion) {
+      const choice = "[" + THEME_CHOICE_ATTRIBUTE + "='" + root.getAttribute(THEME_ATTRIBUTE) + "']";
+      document.querySelectorAll(choice + " > .icon").forEach(window.noteCueMotion.playIcon);
+    }
   }
 
   function setDensity(density) {
@@ -190,6 +212,60 @@
       }
     });
     markNavToggle();
+  }
+
+  // ---------------------------------------------------------------- 导航的反馈
+
+  function clearNavPending() {
+    document.querySelectorAll("[" + NAV_PENDING_ATTRIBUTE + "]").forEach(function (item) {
+      item.removeAttribute(NAV_PENDING_ATTRIBUTE);
+    });
+  }
+
+  // 点了导航就把高亮移过去，不等新页面。aria-current 不动：当前页还没换
+  function initNavPending() {
+    document.addEventListener("click", function (event) {
+      const item = event.target.closest(NAV_ITEM_SELECTOR);
+      // 上一次没走成（比如在离开确认里选了留下），再点别处时还原
+      clearNavPending();
+      if (item && isPlainClick(event)) {
+        afterDispatch(event, function () {
+          item.setAttribute(NAV_PENDING_ATTRIBUTE, "");
+        });
+      }
+    });
+    window.addEventListener("pageshow", clearNavPending);
+  }
+
+  function navCounts(region) {
+    return new Map(Array.from(region.querySelectorAll(NAV_COUNT_SELECTOR)).map(function (count) {
+      return [count.closest("a").getAttribute("href"), count.textContent];
+    }));
+  }
+
+  // js/live.js 会改写数字，也会把整块导航换成新的：比对前后，只让真的变了的弹一下
+  function initCountBump() {
+    const region = document.querySelector(NAV_REGION_SELECTOR);
+    if (!region) {
+      return;
+    }
+    let known = navCounts(region);
+    new MutationObserver(function () {
+      const before = known;
+      known = navCounts(region);
+      region.querySelectorAll(NAV_COUNT_SELECTOR).forEach(function (count) {
+        const isChanged = before.get(count.closest("a").getAttribute("href")) !== count.textContent;
+        if (isChanged) {
+          count.classList.remove(BUMPED_CLASS);
+          // 读一次布局，去掉再加上同一个类才会从头播
+          count.getBoundingClientRect();
+          count.classList.add(BUMPED_CLASS);
+        }
+      });
+    }).observe(region, { childList: true, characterData: true, subtree: true });
+    region.addEventListener("animationend", function (event) {
+      event.target.classList.remove(BUMPED_CLASS);
+    });
   }
 
   // ---------------------------------------------------------------- 快速设置
@@ -391,11 +467,10 @@
 
     document.addEventListener("click", function (event) {
       const link = event.target.closest("a[href]");
-      const isPlainClick = event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
       const isPageLink = link && !link.target && !link.hasAttribute("download") && link.origin === window.location.origin;
       // 跳到本页锚点、或被页面脚本接管的链接不会离开页面，进度条也就不该走
       const isAnchor = isPageLink && link.hash && link.pathname + link.search === window.location.pathname + window.location.search;
-      if (isPageLink && isPlainClick && !isAnchor) {
+      if (isPageLink && isPlainClick(event) && !isAnchor) {
         afterDispatch(event, start);
       }
     });
@@ -467,6 +542,8 @@
 
   initAppearance();
   initSidebar();
+  initNavPending();
+  initCountBump();
   initQuickSettings();
   initLayers();
   initScroll();

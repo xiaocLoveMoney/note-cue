@@ -1,8 +1,9 @@
 {# 登录第二步：输入认证器上的 6 位验证码，或一个恢复码，与管理后台共用。变量：error。
    两种码由同一个地址校验，分成两个表单是因为验证码要弹数字键盘，而恢复码里有字母。 #}
 {% extends "base.html" %}
+{% from "_brand.html" import brand %}
 {% from "_icons.html" import icon %}
-{% block title %}二步验证 · note-cue{% endblock %}
+{% block title %}二步验证 · notice·cue{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/auth.css">{% endblock %}
 {% block scripts %}<script src="/static/js/auth.js" defer></script>{% endblock %}
 {# 码不对时说明写在输入框下面；次数过多被锁定与填的内容无关，放在最上面 #}
@@ -10,7 +11,7 @@
 {% block content %}
 <section class="auth-card">
   <div class="auth-intro">
-    <div class="auth-brand"><span class="brand-mark" aria-hidden="true">N</span><span class="brand-name">note-cue</span></div>
+    <div class="auth-brand">{{ brand() }}</div>
     <h1 class="auth-title">二步验证</h1>
     <p class="auth-lead">输入认证器 App 上的 6 位验证码。手机不在身边时，可以输入一个恢复码（每个只能用一次）。</p>
     <ol class="auth-steps" aria-label="第 2 步，共 2 步">
@@ -41,8 +42,8 @@
     </details>
     <div class="auth-actions">
       <a class="pk-btn" data-variant="ghost" href="/login">换个账号登录</a>
-      <button type="submit" class="pk-btn auth-code-only" form="totp-form">验证</button>
-      <button type="submit" class="pk-btn auth-recovery-only" form="recovery-form">验证</button>
+      <button type="submit" class="pk-btn auth-code-only" form="totp-form">{{ icon('loader', 'auth-busy') }}验证</button>
+      <button type="submit" class="pk-btn auth-recovery-only" form="recovery-form">{{ icon('loader', 'auth-busy') }}验证</button>
     </div>
   </div>
 </section>

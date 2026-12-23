@@ -13,7 +13,7 @@
 .settings-tab {
   position: relative; display: inline-flex; flex-shrink: 0; align-items: center; min-height: 2.75rem; padding: 0 var(--space-3);
   color: var(--muted-foreground); font-size: var(--text-sm); font-weight: var(--font-weight-medium); white-space: nowrap; outline: none;
-  transition: color var(--duration-fast) ease, background-color var(--duration-fast) ease;
+  transition: color var(--duration-fast) var(--ease-power2-out), background-color var(--duration-fast) var(--ease-power2-out);
 }
 .settings-tab:hover { background: var(--state-hover); color: var(--foreground); }
 .settings-tab[aria-current="page"] { color: var(--primary); }
@@ -63,7 +63,7 @@
 .segmented-item {
   min-width: 5.5rem; min-height: 2.25rem; padding: 0 var(--space-4); border: 0;
   background: transparent; color: var(--foreground); font: inherit; font-size: var(--text-sm); cursor: pointer; outline: none;
-  transition: background-color var(--duration-fast) ease, color var(--duration-fast) ease;
+  transition: background-color var(--duration-fast) var(--ease-power2-out), color var(--duration-fast) var(--ease-power2-out);
 }
 .segmented-item + .segmented-item { border-left: 1px solid var(--outline); }
 .segmented-item:hover { background: var(--state-hover); }
@@ -81,7 +81,7 @@
 .layout-card {
   display: grid; grid-template-columns: auto 8rem minmax(0, 1fr); gap: var(--space-4); align-items: center;
   padding: var(--space-3) var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-lg); cursor: pointer;
-  transition: border-color var(--duration-fast) ease, background-color var(--duration-fast) ease;
+  transition: border-color var(--duration-fast) var(--ease-power2-out), background-color var(--duration-fast) var(--ease-power2-out);
 }
 .layout-card:hover { background: var(--state-hover); }
 .layout-card:has(.layout-radio:checked) { border-color: var(--primary); background: var(--primary-softer); }

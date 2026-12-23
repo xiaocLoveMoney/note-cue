@@ -7,7 +7,6 @@
 .page-title { font-size: var(--text-xl); line-height: var(--leading-xl); font-weight: var(--font-weight-normal); }
 .page-subtitle { color: var(--muted-foreground); font-size: var(--text-sm); }
 .page-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-gap); }
-.section-title { font-size: var(--text-sm); font-weight: var(--font-weight-medium); }
 
 /* ---------------- 胶囊与圆点 ---------------- */
 .pill, .chip {
@@ -28,7 +27,7 @@
 .inline-form { display: inline-flex; align-items: center; gap: var(--space-gap); }
 .pk-btn .kbd { margin-left: var(--space-1); background: transparent; border-color: currentColor; color: inherit; }
 .empty-state { padding: var(--space-12) var(--space-4); color: var(--muted-foreground); font-size: var(--text-sm); text-align: center; }
-.empty-state > .icon:first-child { display: block; width: 3rem; height: 3rem; margin: 0 auto var(--space-3); }
+.empty-state > .icon:first-child { --icon-stroke: 1; display: block; width: 3rem; height: 3rem; margin: 0 auto var(--space-3); }
 
 /* 迷你柱状图：高度只能用预定义档位（页面不允许内联样式），0 到 10 档 */
 .bars { display: inline-flex; align-items: flex-end; gap: 2px; height: 1.5rem; }
@@ -47,7 +46,6 @@
 
 /* ---------------- 卡片与表格跟随排列密度（覆盖 ui.css 的间距） ---------------- */
 .pk-card { gap: var(--space-card); padding-block: var(--space-card); }
-.pk-card-content, .pk-card-footer { padding-inline: var(--space-card); }
 .pk-table th { height: var(--row-min-height); }
 .pk-table td { padding: var(--space-row) var(--space-2); }
 
@@ -66,11 +64,6 @@
 .back-link { display: inline-flex; align-items: center; gap: var(--space-2); width: fit-content; color: var(--muted-foreground); }
 .back-link:hover { color: var(--foreground); }
 
-.source-meta { margin-bottom: var(--space-1-5); color: var(--muted-foreground); font-size: var(--text-xs); }
-.source-text {
-  padding: var(--space-gap); border-radius: var(--radius-md); background: var(--muted);
-  font: var(--text-sm)/1.6 var(--font-sans); white-space: pre-wrap; overflow-wrap: anywhere;
-}
 .form-grid { display: grid; gap: var(--space-gap); }
 .form-field { display: grid; gap: var(--space-1-5); }
 .form-hint { color: var(--muted-foreground); font-size: var(--text-xs); }
@@ -78,18 +71,16 @@
 .disclosure > summary { width: fit-content; color: var(--muted-foreground); cursor: pointer; }
 .disclosure > summary:hover { color: var(--foreground); }
 .disclosure[open] > summary { margin-bottom: var(--space-gap); }
-.log-list { display: grid; gap: var(--space-row); font-size: var(--text-sm); }
-.log-list li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-gap); }
 .code-block {
   padding: var(--space-gap); border-radius: var(--radius-md); background: var(--muted);
   font: 0.8125rem/1.6 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere;
 }
 
-/* 入场：很短的淡入，列表页（content-fill）不做 */
+/* 入场：很短的淡入，列表页（content-fill）不做；弹窗（popover）另有自己的进场，见 ui.css */
 @keyframes rise-in { from { opacity: 0; transform: translateY(4px); } }
-.content:not(.content-fill) > * { animation: rise-in var(--duration-base) var(--ease-power2-out) backwards; }
+.content:not(.content-fill) > :where(:not([popover])) { animation: rise-in var(--duration-base) var(--ease-power3-out) backwards; }
 @media (prefers-reduced-motion: reduce) {
-  .content:not(.content-fill) > * { animation: none; }
+  .content:not(.content-fill) > :where(:not([popover])) { animation: none; }
 }
 
 @media (max-width: 1024px) {

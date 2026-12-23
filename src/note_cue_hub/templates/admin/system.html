@@ -11,7 +11,7 @@
   'host': overview.smtp_host, 'port': overview.smtp_port, 'security': overview.smtp_security, 'user': overview.smtp_user,
   'from_name': overview.mail_from_name} %}
 {% set has_auth_code = overview.smtp_auth_code_origin in ('dashboard', 'env') %}
-{% block title %}系统设置 · note-cue 管理后台{% endblock %}
+{% block title %}系统设置 · notice·cue 管理后台{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/admin.css">{% endblock %}
 {% block content %}
 {{ admin.header('系统设置') }}
@@ -66,7 +66,7 @@
     </div>
     <label class="pk-label" for="mail_from_name">发件人显示名</label>
     <div class="admin-stack">
-      <input class="pk-input" id="mail_from_name" name="mail_from_name" value="{{ smtp.from_name }}" maxlength="{{ limits.from_name }}" placeholder="note-cue 管理后台" {{ hub.field_attrs(field_errors, 'mail_from_name') }}>
+      <input class="pk-input" id="mail_from_name" name="mail_from_name" value="{{ smtp.from_name }}" maxlength="{{ limits.from_name }}" placeholder="notice·cue 管理后台" {{ hub.field_attrs(field_errors, 'mail_from_name') }}>
       {{ hub.field_error(field_errors, 'mail_from_name') }}
     </div>
   </form>

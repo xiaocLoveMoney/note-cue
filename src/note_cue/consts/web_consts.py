@@ -244,8 +244,6 @@ DETAIL_ORIGIN_PARAM = "from"
 DETAIL_PREVIOUS_PARAM = "prev"
 DETAIL_NEXT_PARAM = "next"
 """详情页地址里记着的上一条 / 下一条 id：在详情页处理之后，这条事务可能已离开来源列表，算不出位置，就用处理前的。"""
-MAX_DETAIL_ORIGIN_LENGTH = 16
-"""``from`` 参数的粗上限，超长按没有来源处理。"""
 RAIL_MONTH_PARAM = "month"
 """侧边面板的月历显示哪个月的查询参数，写法 ``YYYY-MM``。"""
 RAIL_MONTH_PATTERN = re.compile(r"([0-9]{4})-([0-9]{2})")

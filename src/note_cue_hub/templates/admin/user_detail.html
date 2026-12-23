@@ -10,7 +10,7 @@
 {% macro action_button(action, text, icon_name='', variant='outline', confirm=none) -%}
 <form method="post" action="/admin/users/{{ detail.id }}/{{ action }}" {% if confirm %}{{ hub.confirm(confirm[0], confirm[1], text) }}{% endif %}>{{ csrf_field() }}<button type="submit" class="pk-btn" {% if variant %}data-variant="{{ variant }}"{% endif %}>{% if icon_name %}{{ icon(icon_name) }}{% endif %}{{ text }}</button></form>
 {%- endmacro %}
-{% block title %}{{ detail.username }} · 用户 · note-cue 管理后台{% endblock %}
+{% block title %}{{ detail.username }} · 用户 · notice·cue 管理后台{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/admin.css">{% endblock %}
 {% block content %}
 {% call admin.header(detail.username, detail.nickname, ('/admin/users', '返回用户列表')) %}<div class="admin-badges">{{ badge(detail.role) }} {{ badge(detail.status) }}</div>{% endcall %}

@@ -64,11 +64,13 @@ INLINE_STYLE_PATTERN = re.compile(r"<style|\sstyle=|\son[a-z]+=")
 LIST_PAGES = ("/today", "/inbox", "/starred", "/snoozed", "/items", "/archive")
 SETTINGS_PAGES = tuple(f"/settings?tab={tab.value}" for tab in SettingsTab)
 PAGES = (*LIST_PAGES, "/calendar", "/search?q=直播", "/groups", "/qq", *SETTINGS_PAGES)
+LOGO_URL = "/static/img/logo.svg"
 STATIC_ASSETS = (
     "css/tokens.css",
     "css/ui.css",
     "css/app-tokens.css",
     "css/shell.css",
+    "css/icons-motion.css",
     "css/components.css",
     "css/front.css",
     "css/list.css",
@@ -78,9 +80,12 @@ STATIC_ASSETS = (
     "css/groups.css",
     "fonts/google-sans-flex-latin.woff2",
     "js/front.js",
+    "js/motion.js",
     "js/live.js",
     "js/keys.js",
     "js/groups.js",
+    "vendor/gsap/gsap.min.js",
+    "vendor/gsap/Flip.min.js",
     "app.js",
     "theme-init.js",
 )
@@ -408,6 +413,16 @@ async def test_pages_follow_strict_csp(web) -> None:
     for asset in STATIC_ASSETS:
         assert (await client.get(f"/static/{asset}")).status_code == 200, asset
     assert (await client.get("/static/app.css")).status_code == 404
+    # 标志：标签页图标与页面上的标志用同一个文件
+    logo = await client.get(LOGO_URL)
+    assert logo.status_code == 200 and logo.headers["content-type"].startswith("image/svg+xml")
+    assert f'<link rel="icon" type="image/svg+xml" href="{LOGO_URL}">' in login_page.text
+    assert 'class="brand-mark"' in login_page.text and 'class="brand-mark"' in page
+    # 字标由 _brand.html 画，读屏读到的是完整名称；标签页标题用同一个名称
+    for html in (login_page.text, page):
+        assert 'class="brand-word" role="img" aria-label="notice·cue"' in html
+        assert "· notice·cue</title>" in html and "· note-cue</title>" not in html
+    assert "../img/logo.svg" in (await client.get("/static/css/shell.css")).text
     # 密度的存储键、取值与 token 在脚本和样式里都在
     init_script = (await client.get("/static/theme-init.js")).text
     app_script = (await client.get("/static/app.js")).text

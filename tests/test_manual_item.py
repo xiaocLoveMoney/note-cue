@@ -45,6 +45,7 @@ FEW_SHOT_WINDOW = 5
 GROUP_ID = 900000001
 SELF_ID = 800000011
 HTTP_FOUND = 303
+HTTP_NO_CONTENT = 204
 
 
 @pytest.fixture(autouse=True)
@@ -136,6 +137,28 @@ async def test_create_saves_every_field_and_opens_detail(web: WebEnv) -> None:
     assert item.snoozed_until is None and not item.is_starred
     detail = await web.client.get(response.headers["location"])
     assert detail.status_code == 200 and TITLE in detail.text
+
+
+async def test_window_submit_creates_without_rendering_detail(web: WebEnv) -> None:
+    """小窗（``in_place``）新建成功只回 204：不跳转，浏览器就不会为看不到的详情页再请求一次。"""
+    response = await _post(web, in_place="true", return_to="inbox")
+    assert (response.status_code, response.content) == (HTTP_NO_CONTENT, b"")
+    assert "location" not in response.headers
+    (item,) = await _items(web)
+    assert (item.title, item.user_id) == (TITLE, web.owner.id)
+
+
+async def test_window_submit_failures_still_return_the_form(web: WebEnv, monkeypatch: pytest.MonkeyPatch) -> None:
+    """校验失败、超过频控、CSRF 不对时与整页提交一样，小窗靠返回的表单保留已填内容。"""
+    invalid = await _post(web, in_place="true", title="", location="A301")
+    assert invalid.status_code == 422
+    assert "data-compose-form" in invalid.text and 'value="A301"' in invalid.text
+    monkeypatch.setattr(compose_routes, "compose_limiter", WindowRateLimiter(0))
+    limited = await _post(web, in_place="true")
+    assert limited.status_code == 429 and "data-compose-form" in limited.text
+    forged = await web.client.post(COMPOSE, data={"csrf_token": "forged", "title": TITLE, "in_place": "true"})
+    assert forged.status_code == 403
+    assert await _items(web) == []
 
 
 async def test_only_title_is_required(web: WebEnv) -> None:

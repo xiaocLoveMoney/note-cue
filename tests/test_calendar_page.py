@@ -458,6 +458,49 @@ def test_motion_respects_reduced_motion() -> None:
     assert [selector for selector in animated if selector not in reduced] == []
 
 
+def test_motion_uses_tokens_and_known_keyframes() -> None:
+    """时长只用 token；用到的关键帧都有定义；带 data-item 的行不写动画，免得与 motion.js 的补位打架。"""
+    css = re.sub(r"/\*.*?\*/", "", CSS_PATH.read_text(encoding="utf-8"), flags=re.S)
+    icons = CSS_PATH.with_name("icons-motion.css").read_text(encoding="utf-8")
+    rules = re.findall(r"([^{}@]+)\{([^{}]*)\}", css)
+    motions = [
+        (selector.strip(), motion)
+        for selector, body in rules
+        for motion in re.findall(r"\b(?:transition|animation)\s*:\s*([^;]+)", body)
+        if motion.strip() != "none"
+    ]
+    assert [motion for _, motion in motions if re.search(r"\d+m?s\b|cubic-bezier", motion)] == []
+    names = re.findall(r"\banimation\s*:\s*(?!none)([\w-]+)", css)
+    assert {"view-in", "view-refresh", "today-in", "card-in", "icon-flag-f", "icon-calendar-h"} == set(names)
+    assert [name for name in names if f"@keyframes {name} " not in css + icons] == []
+    # 写在 [open] 上才会每次展开都播；收起的卡片在浏览器里也算有样式，写在 .event-card 上只播得到一次
+    assert [selector for selector, motion in motions if "card-in" in motion] == [".cal-pop[open] > .event-card"]
+    assert [
+        selector
+        for selector, body in rules
+        if re.search(r"\.(?:agenda-entry|pending-card)$", selector.strip()) and "animation:" in body
+    ] == []
+
+
+async def test_calendar_fills_what_is_left_below_the_bars(web) -> None:
+    """宽屏下日历占满公告条、提示条之外的高度，网格自己滚动；规则不依赖上面有几行，手机上不生效。"""
+    css = re.sub(r"/\*.*?\*/", "", CSS_PATH.read_text(encoding="utf-8"), flags=re.S)
+    wide = "".join(re.findall(r"@media \(min-width: 769px\) \{(.*?)\n\}", css, re.S))
+    page_rule = re.search(r"\.content\.content-fill:has\(> \.cal-frame\) \{([^}]*)\}", wide).group(1)
+    frame_rule = re.search(r"\.content-fill > \.cal-frame \{([^}]*)\}", wide).group(1)
+    assert (
+        "display: flex" in page_rule and "flex-direction: column" in page_rule and "grid-template-rows" not in page_rule
+    )
+    assert "flex: 1" in frame_rule and "min-height: 0" in frame_rule
+    assert css.count(":has(> .cal-frame)") == 1
+    client = web[0]
+    for params in ({}, {"view": "agenda"}, {"bulk_notice": "starred"}):
+        main = (await client.get("/calendar", params=params)).text.split('<main class="content content-fill"', 1)[1]
+        # 选择器要求 .cal-frame 是 main 的直接子级：它前面的容器都已经闭合
+        before = main.split('<div class="cal-frame">', 1)[0]
+        assert before.count("<div") == before.count("</div>"), params
+
+
 def test_public_functions_have_docstrings() -> None:
     """R-2：日历服务里所有不以下划线开头的函数（含内部函数）都有 docstring。"""
     tree = ast.parse(SERVICE_PATH.read_text(encoding="utf-8"))

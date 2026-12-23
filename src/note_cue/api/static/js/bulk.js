@@ -10,6 +10,8 @@
   const CHECK_SELECTOR = "[data-bulk-check]";
   const ROW_SELECTOR = "[data-bulk-row]";
   const SWAPPED_EVENT = "note-cue:swapped";
+  // 写在列表容器上：刚在两组按钮之间切换，样式里据此淡入一次（css/list.css）。换过列表但没切换时要去掉，否则新换上的按钮又淡入一遍
+  const SWITCHED_ATTRIBUTE = "data-bulk-switched";
   const STORAGE_PREFIX = "note-cue:bulk:";
   // 这些参数不影响「是哪一份列表」：打开的事务、勾选模式、批量结果提示
   const VOLATILE_PARAMS = ["item", "select", "bulk", "bulk_notice"];
@@ -43,6 +45,8 @@
   };
 
   let anchorId = null;
+  // 上一次显示时有没有勾选；还没显示过时为 null，首屏不淡入
+  let wasPicking = null;
 
   function find(name) {
     return document.querySelector("[" + name + "]");
@@ -120,12 +124,21 @@
     }
   }
 
+  function markSwitched(isPicking) {
+    const list = find("data-list");
+    if (list) {
+      list.toggleAttribute(SWITCHED_ATTRIBUTE, wasPicking !== null && wasPicking !== isPicking);
+    }
+    wasPicking = isPicking;
+  }
+
   function render() {
     const form = document.querySelector(FORM_SELECTOR);
+    const count = checkedValues().length;
+    markSwitched(count > 0);
     if (!form) {
       return;
     }
-    const count = checkedValues().length;
     const isAllOnPage = count > 0 && count === listChecks().length;
     const master = find("data-bulk-master");
     const countLabel = find("data-bulk-count");
@@ -162,11 +175,9 @@
       check.checked = test(check.closest(ROW_SELECTOR), check);
     });
     anchorId = null;
-    changed();
-    if (mode === MODE_MATCHING) {
-      setMatching(true);
-      render();
-    }
+    setMatching(mode === MODE_MATCHING);
+    render();
+    rememberSelection();
   }
 
   function setRange(fromId, toId, isChecked) {

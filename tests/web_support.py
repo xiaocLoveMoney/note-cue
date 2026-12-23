@@ -18,6 +18,7 @@ from note_cue.api import (
     auth_routes,
     calendar_routes,
     compose_routes,
+    item_routes,
     qq_routes,
     settings_routes,
 )
@@ -53,6 +54,7 @@ LIMITER_MODULES = (
     auth_routes,
     calendar_routes,
     compose_routes,
+    item_routes,
     qq_routes,
     settings_routes,
 )

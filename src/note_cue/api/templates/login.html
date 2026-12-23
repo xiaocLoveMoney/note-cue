@@ -1,7 +1,8 @@
 {# 登录页，与管理后台共用。变量：error、identifier、notice（LoginNotice）、is_registration_open。 #}
 {% extends "base.html" %}
+{% from "_brand.html" import brand %}
 {% from "_icons.html" import icon %}
-{% block title %}登录 · note-cue{% endblock %}
+{% block title %}登录 · notice·cue{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/auth.css">{% endblock %}
 {% block scripts %}<script src="/static/js/auth.js" defer></script>{% endblock %}
 {% set NOTICES = {
@@ -13,7 +14,7 @@
 {% block content %}
 <section class="auth-card">
   <div class="auth-intro">
-    <div class="auth-brand"><span class="brand-mark" aria-hidden="true">N</span><span class="brand-name">note-cue</span></div>
+    <div class="auth-brand">{{ brand() }}</div>
     <h1 class="auth-title">登录</h1>
     <p class="auth-lead">使用用户名或邮箱登录。</p>
   </div>
@@ -41,7 +42,7 @@
     </form>
     <div class="auth-actions">
       {% if is_registration_open %}<a class="pk-btn" data-variant="ghost" href="/register">有邀请码？注册</a>{% endif %}
-      <button type="submit" class="pk-btn" form="login-form">登录</button>
+      <button type="submit" class="pk-btn" form="login-form">{{ icon('loader', 'auth-busy') }}登录</button>
     </div>
   </div>
 </section>

@@ -2,10 +2,10 @@
    只有账号元数据，邮箱已脱敏。 #}
 {% extends "base.html" %}
 {% from "_icons.html" import badge, icon %}
-{% from "_macros.html" import csrf_field, pager, empty_state with context %}
+{% from "_macros.html" import csrf_field, pager, empty_state, filter_chip with context %}
 {% import "admin/_admin.html" as admin with context %}
 {% import "_ui.html" as hub with context %}
-{% block title %}用户 · note-cue 管理后台{% endblock %}
+{% block title %}用户 · notice·cue 管理后台{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/admin.css">{% endblock %}
 {% set can_review = current_user.can('user.approve') and status_counts.get('pending', 0) %}
 {% set is_filtered = filter_status or filter_role or keyword %}
@@ -22,14 +22,14 @@
   </form>
   <nav class="admin-chips" aria-label="按状态筛选">
     <span class="admin-chips-label">状态</span>
-    {{ admin.chip(page_url(request, status=none, page=none), '全部', not filter_status) }}
-    {% for value in statuses %}{{ admin.chip(page_url(request, status=value.value, page=none), value | label, filter_status == value, status_counts.get(value, 0)) }}
+    {{ filter_chip(page_url(request, status=none, page=none), '全部', not filter_status) }}
+    {% for value in statuses %}{{ filter_chip(page_url(request, status=value.value, page=none), value | label, filter_status == value, status_counts.get(value, 0)) }}
     {% endfor %}
   </nav>
   <nav class="admin-chips" aria-label="按角色筛选">
     <span class="admin-chips-label">角色</span>
-    {{ admin.chip(page_url(request, role=none, page=none), '全部', not filter_role) }}
-    {% for value in roles %}{{ admin.chip(page_url(request, role=value.value, page=none), value | label, filter_role == value) }}
+    {{ filter_chip(page_url(request, role=none, page=none), '全部', not filter_role) }}
+    {% for value in roles %}{{ filter_chip(page_url(request, role=value.value, page=none), value | label, filter_role == value) }}
     {% endfor %}
     {% if is_filtered %}<a class="pk-btn" data-variant="ghost" data-size="sm" href="/admin/users">清除筛选</a>{% endif %}
   </nav>

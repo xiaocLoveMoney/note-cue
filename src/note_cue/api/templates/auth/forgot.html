@@ -1,13 +1,15 @@
 {# 找回口令，与管理后台共用。变量：is_available（能否发账号邮件）、done（提交后的统一提示）、error、identifier。 #}
 {% extends "base.html" %}
+{% from "_brand.html" import brand %}
 {% from "_icons.html" import icon %}
-{% block title %}找回口令 · note-cue{% endblock %}
+{% block title %}找回口令 · notice·cue{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/auth.css">{% endblock %}
+{% block scripts %}<script src="/static/js/auth.js" defer></script>{% endblock %}
 {% block content %}
 {% if not is_available %}
 <section class="auth-card">
   <div class="auth-intro">
-    <div class="auth-brand"><span class="brand-mark" aria-hidden="true">N</span><span class="brand-name">note-cue</span></div>
+    <div class="auth-brand">{{ brand() }}</div>
     <h1 class="auth-title">找回口令</h1>
   </div>
   <div class="auth-main">
@@ -18,7 +20,7 @@
 {% elif done %}
 <section class="auth-card">
   <div class="auth-intro">
-    <div class="auth-brand"><span class="brand-mark" aria-hidden="true">N</span><span class="brand-name">note-cue</span></div>
+    <div class="auth-brand">{{ brand() }}</div>
     <h1 class="auth-title">请查收邮件</h1>
     <ol class="auth-steps" aria-label="第 2 步，共 3 步">
       <li data-done>填写账号</li>
@@ -34,7 +36,7 @@
 {% else %}
 <section class="auth-card">
   <div class="auth-intro">
-    <div class="auth-brand"><span class="brand-mark" aria-hidden="true">N</span><span class="brand-name">note-cue</span></div>
+    <div class="auth-brand">{{ brand() }}</div>
     <h1 class="auth-title">找回口令</h1>
     <p class="auth-lead">输入用户名或注册邮箱，我们会把重置链接发到账号绑定的邮箱。</p>
     <ol class="auth-steps" aria-label="第 1 步，共 3 步">
@@ -55,7 +57,7 @@
     </form>
     <div class="auth-actions">
       <a class="pk-btn" data-variant="ghost" href="/login">回到登录</a>
-      <button type="submit" class="pk-btn" form="forgot-form">发送重置链接</button>
+      <button type="submit" class="pk-btn" form="forgot-form">{{ icon('loader', 'auth-busy') }}发送重置链接</button>
     </div>
   </div>
 </section>

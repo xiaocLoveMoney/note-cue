@@ -337,7 +337,7 @@ async def test_truncated_agenda_keeps_most_urgent(web, monkeypatch: pytest.Monke
     assert _nav_count(today, "/today") == 1 and _nav_count(today, "/inbox") == total
     inbox = (await client.get("/inbox")).text
     assert f"仅显示最紧迫的前 {AGENDA_LIMIT} 条" in inbox and "最紧迫的事" in inbox
-    assert f"{total} 件待确认" in inbox
+    assert f"<span data-live-total>{total}</span> 件待确认" in inbox
     # 不触顶时没有提示
     monkeypatch.setattr(dashboard_service, "MAX_AGENDA_ITEMS", total)
     assert "仅显示最紧迫" not in (await client.get("/today")).text

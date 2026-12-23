@@ -1,8 +1,9 @@
 {# 注册页。变量：is_registration_open、form（回填的各项）、error、error_field（出错的输入框名）。口令不回填。 #}
 {% extends "base.html" %}
+{% from "_brand.html" import brand %}
 {% from "_icons.html" import icon %}
 {% from "_macros.html" import field_error, invalid_attrs with context %}
-{% block title %}注册 · note-cue{% endblock %}
+{% block title %}注册 · notice·cue{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/auth.css">{% endblock %}
 {% block scripts %}<script src="/static/js/auth.js" defer></script>{% endblock %}
 {% block content %}
@@ -11,7 +12,7 @@
 {% if not is_registration_open %}
 <section class="auth-card">
   <div class="auth-intro">
-    <div class="auth-brand"><span class="brand-mark" aria-hidden="true">N</span><span class="brand-name">note-cue</span></div>
+    <div class="auth-brand">{{ brand() }}</div>
     <h1 class="auth-title">暂未开放注册</h1>
   </div>
   <div class="auth-main">
@@ -22,7 +23,7 @@
 {% else %}
 <section class="auth-card">
   <div class="auth-intro">
-    <div class="auth-brand"><span class="brand-mark" aria-hidden="true">N</span><span class="brand-name">note-cue</span></div>
+    <div class="auth-brand">{{ brand() }}</div>
     <h1 class="auth-title">注册</h1>
     <p class="auth-lead">需要邀请码；提交后由管理员审核，通过后才能登录。</p>
     <ol class="auth-steps" aria-label="第 1 步，共 3 步">
@@ -69,7 +70,7 @@
     </form>
     <div class="auth-actions">
       <a class="pk-btn" data-variant="ghost" href="/login">已有账号？登录</a>
-      <button type="submit" class="pk-btn" form="register-form">提交注册</button>
+      <button type="submit" class="pk-btn" form="register-form">{{ icon('loader', 'auth-busy') }}提交注册</button>
     </div>
   </div>
 </section>

@@ -3,13 +3,13 @@
 {% from "_icons.html" import icon %}
 {% import "nodes/_nodes.html" as ui with context %}
 {% import "_ui.html" as hub with context %}
-{% block title %}我的服务器 · note-cue 管理后台{% endblock %}
+{% block title %}我的服务器 · notice·cue 管理后台{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/nodes.css">{% endblock %}
 {% block content %}
 <header class="page-header node-page">
   <div class="page-heading">
     <h1 class="page-title">我的服务器</h1>
-    <p class="page-subtitle">在自己的服务器上运行 note-cue，在这里查看版本与运行状态。</p>
+    <p class="page-subtitle">在自己的服务器上运行 notice·cue，在这里查看版本与运行状态。</p>
   </div>
   {% if entries and can_add %}<div class="page-actions"><a class="pk-btn" href="/nodes/new">{{ icon('plus') }}接入新服务器</a></div>{% endif %}
 </header>

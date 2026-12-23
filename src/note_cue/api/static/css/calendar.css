@@ -13,6 +13,12 @@
   --event-card-w: 20rem;
   display: flex; flex-direction: column; height: 100%; min-height: 0; overflow-y: auto; scrollbar-width: thin;
 }
+/* 日历上面可能有公告条、提示条的容器，也可能都没有：不数有几行，日历占满剩下的高度，网格才能在里面自己滚动。
+   手机上是整页滚动，不用管高度 */
+@media (min-width: 769px) {
+  .content.content-fill:has(> .cal-frame) { display: flex; flex-direction: column; }
+  .content-fill > .cal-frame { flex: 1; min-height: 0; }
+}
 /* 排列密度：间距 token 只管内边距，格高另设三档，保证紧凑档一小时仍放得下「时间 + 两行标题」 */
 [data-density="comfortable"] .cal-page { --slot-h: 1.75rem; --head-h: 4rem; }
 [data-density="compact"] .cal-page { --slot-h: 1.375rem; --head-h: 3.5rem; }
@@ -38,7 +44,8 @@
 .cal-views { display: flex; border: 1px solid var(--outline); border-radius: var(--radius-full); }
 .cal-view {
   display: grid; place-content: center; min-width: 4rem; height: 2.125rem; padding: 0 var(--space-4);
-  font-weight: var(--font-weight-medium); outline: none; transition: background-color var(--duration-fast) ease;
+  font-weight: var(--font-weight-medium); outline: none;
+  transition: background-color var(--duration-fast) var(--ease-power2-out), color var(--duration-fast) var(--ease-power2-out);
 }
 .cal-view:first-child { border-radius: var(--radius-full) 0 0 var(--radius-full); }
 .cal-view:last-child { border-radius: 0 var(--radius-full) var(--radius-full) 0; }
@@ -53,6 +60,17 @@
   color: var(--foreground); font-size: var(--text-2xl); font-weight: var(--font-weight-normal); line-height: 1;
 }
 [data-today] > .day-number, [data-today] > .agenda-day-title > .day-number { background: var(--primary); color: var(--primary-foreground); }
+
+/* ---------------- 入场 ----------------
+   翻页、切换视图是整页跳转：视图整块淡入，今天的圆点跟着放大到位。js/live.js 就地换上新内容时外框还在，
+   只有里面的日子从半透明补满，不从空白闪回来。不逐格错峰。
+   .agenda-entry 与 .pending-card 不写动画：它们带 data-item，移走与补位由 js/motion.js 负责。 */
+.cal-main { animation: view-in var(--duration-base) var(--ease-power3-out); }
+.cal-body, .agenda-day { animation: view-refresh var(--duration-base) var(--ease-power3-out); }
+[data-today] > .day-number, [data-today] > .agenda-day-title > .day-number { animation: today-in var(--duration-base) var(--ease-power3-out); }
+@keyframes view-in { from { opacity: 0; } }
+@keyframes view-refresh { from { opacity: 0.6; } }
+@keyframes today-in { from { transform: scale(0.96); } }
 
 /* ---------------- 周视图外框 ---------------- */
 .cal-main { display: flex; flex-shrink: 0; flex-direction: column; min-height: 0; overflow: hidden; }
@@ -87,7 +105,7 @@
   border-radius: var(--radius-sm); background: var(--cat-bg); color: var(--foreground);
 }
 .deadline-chip .deadline-text { flex: 1; min-width: 0; overflow: hidden; font-weight: var(--font-weight-medium); white-space: nowrap; text-overflow: ellipsis; }
-.deadline-chip > summary > .icon, span.deadline-chip > .icon { width: 0.75rem; height: 0.75rem; color: var(--cat-color); }
+.deadline-chip > summary > .icon, span.deadline-chip > .icon { --icon-stroke: 2; width: 0.75rem; height: 0.75rem; color: var(--cat-color); }
 .deadline-chip[data-overdue] > summary { background: var(--destructive-soft); color: var(--destructive-soft-foreground); }
 .deadline-chip[data-overdue] > summary > .icon { color: inherit; }
 span.deadline-chip[data-ghost] { border: 1px dashed var(--input); background: transparent; color: var(--muted-foreground); }
@@ -158,24 +176,31 @@ div.cal-event[data-ghost] .event-title { font-weight: var(--font-weight-normal);
 [data-ignored] .event-title, [data-ignored] .deadline-text, .agenda-entry[data-ignored] .agenda-title { text-decoration: line-through; }
 
 /* ---------------- 点击展开的卡片（<details>，无 JS 可用） ---------------- */
-.cal-pop > summary { list-style: none; cursor: pointer; outline: none; transition: filter var(--duration-fast) ease; }
+.cal-pop > summary { list-style: none; cursor: pointer; outline: none; transition: filter var(--duration-fast) var(--ease-power2-out); }
 .cal-pop > summary::-webkit-details-marker { display: none; }
 .cal-pop > summary:hover { filter: brightness(0.96); }
 [data-theme="dark"] .cal-pop > summary:hover { filter: brightness(1.15); }
 .cal-pop > summary:focus-visible { outline: 2px solid var(--ring); outline-offset: 0; }
 .cal-pop[open] { z-index: 6; }
+/* 展开的块不另成一层：块自己仍从贴顶表头下面滚过去，只有卡片（z-index 7，手机上 30）浮在表头上面 */
+.cal-event[open] { z-index: auto; }
 .cal-pop[open] > summary { outline: 2px solid var(--cat-color, var(--ring)); outline-offset: 0; }
+/* 从触发它的那一块长出来：缩放的原点在靠着它的那个角。卡片打开时 js/calendar.js 会把它滚到看得见的地方，
+   那时还没放大到位，scroll-margin 补上差的这一点 */
 .event-card {
+  --card-from: scale(0.96);
   position: absolute; top: 0; left: calc(100% + var(--space-2)); z-index: 7;
   display: grid; gap: var(--space-2); width: var(--event-card-w); max-width: calc(100vw - 2rem); padding: var(--space-4) var(--space-5);
   border-radius: var(--radius-xl); background: var(--popover); color: var(--popover-foreground);
   box-shadow: var(--shadow-xl); font-size: var(--text-sm); line-height: 1.45; cursor: auto;
-  animation: card-in var(--duration-fast) var(--ease-power2-out);
+  scroll-margin: var(--space-4); transform-origin: left top;
 }
-.cal-pop[data-late] .event-card { right: calc(100% + var(--space-2)); left: auto; }
+/* 收起的卡片在浏览器里仍有样式，动画写在 [open] 上才会每次打开都播，而不是加载时就播掉 */
+.cal-pop[open] > .event-card { animation: card-in var(--duration-base) var(--ease-power3-out); }
+.cal-pop[data-late] .event-card { right: calc(100% + var(--space-2)); left: auto; transform-origin: right top; }
 .deadline-chip .event-card { top: calc(100% + var(--space-1)); left: 0; }
 .deadline-chip[data-late] .event-card { right: 0; left: auto; }
-@keyframes card-in { from { opacity: 0; transform: translateY(4px); } }
+@keyframes card-in { from { opacity: 0; transform: var(--card-from); } }
 .event-card-title { font-size: var(--text-lg); line-height: 1.35; overflow-wrap: anywhere; }
 .event-card-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); font-size: var(--text-xs); }
 .event-card-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); color: var(--muted-foreground); }
@@ -211,15 +236,21 @@ div.cal-event[data-ghost] .event-title { font-weight: var(--font-weight-normal);
 .agenda-entry {
   position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--space-1) var(--space-3);
   min-height: var(--row-min-height); padding: var(--space-1) var(--space-3); border-radius: var(--radius-md);
+  transition: background-color var(--duration-fast) var(--ease-power2-out);
 }
 .agenda-entry:hover { background: var(--state-hover); }
 .agenda-entry > .dot { width: 0.75rem; height: 0.75rem; }
 .agenda-time { display: inline-flex; align-items: center; gap: var(--space-1); color: var(--muted-foreground); }
-.agenda-time .icon { width: 0.875rem; height: 0.875rem; }
+.agenda-time .icon { --icon-stroke: 2; width: 0.875rem; height: 0.875rem; }
 .agenda-body { grid-column: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-3); min-width: 0; }
 .agenda-title { min-width: 0; overflow: hidden; font-weight: var(--font-weight-medium); white-space: nowrap; text-overflow: ellipsis; }
 .agenda-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); font-size: var(--text-xs); }
 .agenda-actions { grid-column: 3; grid-row: 1 / span 2; display: flex; }
+
+/* 整行都是标题的点击区，图标不在链接里：悬停标题时让这一行的旗子动一次 */
+.agenda-entry:has(.agenda-title:is(:hover, :focus-visible)) .agenda-time > .icon-flag > * {
+  transform-origin: 4px 12px; animation: icon-flag-f var(--duration-reveal) var(--ease-power2-in-out);
+}
 
 /* ---------------- 待确认面板 ---------------- */
 .cal-pending { display: flex; flex-shrink: 0; flex-direction: column; min-width: 0; padding: var(--space-3) 0; border-top: 1px solid var(--border); }
@@ -230,6 +261,7 @@ div.cal-event[data-ghost] .event-title { font-weight: var(--font-weight-normal);
 .pending-card {
   position: relative; display: grid; align-content: start; gap: 2px;
   padding: var(--space-row) var(--space-2) var(--space-row) var(--space-6); border-radius: var(--radius-md);
+  transition: background-color var(--duration-fast) var(--ease-power2-out);
 }
 .pending-card:hover { background: var(--state-hover); }
 /* 左侧的分类色点；时间未定的是空心圈 */
@@ -268,6 +300,9 @@ div.cal-event[data-ghost] .event-title { font-weight: var(--font-weight-normal);
 .heat-cell.heat-level-3[data-category] { background: var(--cat-color); }
 .heat-next { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-2); margin-left: auto; }
 .heat-next .icon { color: var(--muted-foreground); }
+.heat-next:has(.heat-next-title:is(:hover, :focus-visible)) > .icon-calendar :is(.e1, .e2) {
+  animation: icon-calendar-h var(--duration-reveal) var(--ease-power2-in-out);
+}
 .heat-next-title { font-weight: var(--font-weight-medium); }
 .heat-next-title:hover { text-decoration: underline; }
 .heat-next-countdown { color: var(--primary); font-weight: var(--font-weight-medium); }
@@ -323,6 +358,7 @@ div.cal-event[data-ghost] .event-title { font-weight: var(--font-weight-normal);
   .agenda-title { white-space: normal; }
   .agenda-actions { grid-column: 2; grid-row: auto; margin-left: calc(-1 * var(--space-2)); }
   .cal-pop .event-card, .cal-pop[data-late] .event-card {
+    --card-from: translateY(0.5rem); scroll-margin: 0;
     position: fixed; z-index: 30; top: auto; right: 0; bottom: 0; left: 0; width: auto; max-width: none; max-height: 70dvh; overflow-y: auto;
     padding-bottom: calc(var(--space-5) + env(safe-area-inset-bottom)); border-radius: var(--radius-xl) var(--radius-xl) 0 0;
   }
@@ -330,8 +366,13 @@ div.cal-event[data-ghost] .event-title { font-weight: var(--font-weight-normal);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .event-card { animation: none; }
-  .cal-view, .cal-pop > summary { transition: none; }
+  .cal-main { animation: none; }
+  .cal-body, .agenda-day { animation: none; }
+  [data-today] > .day-number, [data-today] > .agenda-day-title > .day-number { animation: none; }
+  .cal-pop[open] > .event-card { animation: none; }
+  .agenda-entry:has(.agenda-title:is(:hover, :focus-visible)) .agenda-time > .icon-flag > * { animation: none; }
+  .heat-next:has(.heat-next-title:is(:hover, :focus-visible)) > .icon-calendar :is(.e1, .e2) { animation: none; }
+  .cal-view, .cal-pop > summary, .agenda-entry, .pending-card { transition: none; }
 }
 
 /* ---------------- 定位 class 全集（由 calendar_view_consts 推出：32 格、跨度最多 4 格、最多 4 条车道） ---------------- */

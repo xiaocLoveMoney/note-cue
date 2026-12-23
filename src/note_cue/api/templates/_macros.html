@@ -71,18 +71,31 @@ data-live-form="item" data-item-id="{{ item.id }}" data-verdict="{{ verdict }}" 
 {%- endif %}
 {%- endmacro %}
 
-{# 一键反馈按钮（确认 / 忽略）。return_to 取 ReturnTo 的值，决定提交后回到哪个页面；return_item 见 return_fields。 #}
-{% macro feedback_button(item_id, verdict, return_to, text, variant='', size='sm', hotkey='', return_item=none, item=none) -%}
-<form method="post" action="/items/{{ item_id }}/feedback" class="inline-form"{% if item %} {{ live_item_attrs(item, verdict) }}{% endif %} {% if hotkey %}data-hotkey="{{ hotkey }}"{% endif %}>
+{# 图标按钮：单条确认 / 忽略。详情工具栏与列表行共用，都挂在 form_id 指的那个看不见的表单上，用 formaction 指明是哪一条。
+   icon_html 由调用方画好（列表里几百行，图标引用同一份 <symbol>）；label 是读屏文字，缺省同 text，列表里要带上标题才分得清。 #}
+{% macro verdict_button(item, verdict, form_id, text, key, icon_html, label='') -%}
+<button type="submit" class="icon-btn" form="{{ form_id }}" formaction="/items/{{ item.id }}/feedback" name="verdict" value="{{ verdict }}" {{ live_item_attrs(item, verdict) }} aria-label="{{ label or text }}" title="{{ text }}（{{ key }}）">{{ icon_html }}</button>
+{%- endmacro %}
+
+{# 图标按钮：星标 / 已读的开关，挂法同 verdict_button。提交的值与当前状态相反；js/live.js 改完状态会把值和文字一起换掉
+   （label_on 是已经打开时的文字）。两个图标都要画，按 when-on / when-off 由样式二选一。 #}
+{% macro toggle_button(item, action, field, is_on, form_id, label_on, label_off, icon_on_html, icon_off_html, class='') -%}
+<button type="submit" class="icon-btn {{ class }}" form="{{ form_id }}" formaction="/items/{{ item.id }}/{{ action }}" name="{{ field }}" value="{{ 'false' if is_on else 'true' }}" data-live-form="state" data-item-id="{{ item.id }}" data-item-title="{{ item.title }}" data-label-on="{{ label_on }}" data-label-off="{{ label_off }}" aria-label="{{ label_on if is_on else label_off }}" title="{{ label_on if is_on else label_off }}">{{ icon_on_html }}{{ icon_off_html }}</button>
+{%- endmacro %}
+
+{# 详情里带文字和快捷键的反馈按钮（确认 / 忽略）。return_to 取 ReturnTo 的值，决定提交后回到哪个页面；return_item 见 return_fields。 #}
+{% macro feedback_button(item, verdict, return_to, text, hotkey, variant='', return_item=none) -%}
+<form method="post" action="/items/{{ item.id }}/feedback" class="inline-form" {{ live_item_attrs(item, verdict) }} data-hotkey="{{ hotkey }}">
   {{ csrf_field() }}
   <input type="hidden" name="verdict" value="{{ verdict }}">
   {{ return_fields(return_to, return_item) }}
-  <button type="submit" class="pk-btn" {% if variant %}data-variant="{{ variant }}"{% endif %} data-size="{{ size }}">{{ text }}{% if hotkey %}<kbd class="kbd">{{ hotkey }}</kbd>{% endif %}</button>
+  <button type="submit" class="pk-btn" {% if variant %}data-variant="{{ variant }}"{% endif %} data-size="default">{{ text }}<kbd class="kbd">{{ hotkey }}</kbd></button>
 </form>
 {%- endmacro %}
 
 {# 分页「1–50 / 共 57 ‹ ›」；没有内容时不输出。listing 是 ListPage 或管理页的 AdminPage / Page：
-   前者自带 range_start、range_end，后两者只有每页条数，在这里算。到头的箭头留在原位但不能点，按钮不会跳来跳去。 #}
+   前者自带 range_start、range_end，后两者只有每页条数，在这里算。到头的箭头留在原位但不能点，按钮不会跳来跳去。
+   三个数另写在 data-* 上，处理掉一行时 js/live.js 用它们重算这一行。 #}
 {% macro _pager_arrow(listing, step, icon_name, text) -%}
 {% set target = listing.page + step %}
 {% if 1 <= target <= listing.page_count %}<a class="icon-btn" href="{{ page_url(request, page=target, item=none) }}" rel="{{ 'prev' if step < 0 else 'next' }}" aria-label="{{ text }}" title="{{ text }}">{{ icon(icon_name) }}</a>
@@ -94,7 +107,7 @@ data-live-form="item" data-item-id="{{ item.id }}" data-verdict="{{ verdict }}" 
 {% set first = listing.range_start if listing.range_start is defined else (listing.page - 1) * size + 1 %}
 {% set last = listing.range_end if listing.range_end is defined else [listing.page * size, listing.total] | min %}
 <nav class="pager" aria-label="分页">
-  <span class="pager-range numeric">{{ first }}–{{ last }} / 共 {{ listing.total }}</span>
+  <span class="pager-range numeric" data-first="{{ first }}" data-last="{{ last }}" data-total="{{ listing.total }}">{{ first }}–{{ last }} / 共 {{ listing.total }}</span>
   {% if listing.page_count > 1 %}{{ _pager_arrow(listing, -1, 'chevron-left', '上一页') }}{{ _pager_arrow(listing, 1, 'chevron-right', '下一页') }}{% endif %}
 </nav>
 {% endif %}
@@ -102,6 +115,7 @@ data-live-form="item" data-item-id="{{ item.id }}" data-verdict="{{ verdict }}" 
 
 {# 快速设置里的密度与主题（前台与管理后台的外壳共用）：存在本浏览器里，点了立即生效，由 app.js 处理并标出当前档。 #}
 {% macro appearance_choices() -%}
+{% set THEME_ICONS = {'light': 'sun', 'dark': 'moon'} %}
 <section class="qs-section js-only" aria-labelledby="qs-density">
   <h3 class="qs-title" id="qs-density">显示密度</h3>
   {% for value, text in [('default', '默认'), ('comfortable', '适中'), ('compact', '紧凑')] -%}
@@ -111,9 +125,14 @@ data-live-form="item" data-item-id="{{ item.id }}" data-verdict="{{ verdict }}" 
 <section class="qs-section js-only" aria-labelledby="qs-theme">
   <h3 class="qs-title" id="qs-theme">主题</h3>
   {% for value, text in [('light', '浅色'), ('dark', '深色'), ('system', '跟随系统')] -%}
-  <button type="button" class="qs-choice" data-theme-choice="{{ value }}" aria-pressed="false"><i class="qs-radio" aria-hidden="true"></i><span>{{ text }}</span><i class="qs-thumb" data-thumb="{{ value }}" aria-hidden="true"><b></b><b></b><b></b><b></b></i></button>
+  <button type="button" class="qs-choice" data-theme-choice="{{ value }}" aria-pressed="false"><i class="qs-radio" aria-hidden="true"></i><span>{{ text }}</span>{% if value in THEME_ICONS %}{{ icon(THEME_ICONS[value]) }}{% endif %}<i class="qs-thumb" data-thumb="{{ value }}" aria-hidden="true"><b></b><b></b><b></b><b></b></i></button>
   {% endfor %}
 </section>
+{%- endmacro %}
+
+{# 筛选片（管理后台的用户列表）：点一下就筛选，不用脚本。选中的带对勾。 #}
+{% macro filter_chip(href, text, is_active, count=none) -%}
+<a class="admin-chip" href="{{ href }}" {% if is_active %}aria-current="true"{% endif %}>{% if is_active %}{{ icon('check') }}{% endif %}{{ text }}{% if count is not none %} <span class="numeric">{{ count }}</span>{% endif %}</a>
 {%- endmacro %}
 
 {# 空状态：text 说明为什么是空的；href / link 给出下一步，没有下一步时不传。 #}

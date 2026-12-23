@@ -1,5 +1,5 @@
 /* 基础组件（.pk-*）：按钮、徽章、卡片、输入、勾选、开关、标签页、提示、表格、对话框等。
-   观感参照 Material 3；只引用 tokens.css 的变量。下拉箭头与对勾的路径取自 Material Symbols（Apache 2.0）。 */
+   观感参照 Material 3；只引用 tokens.css 的变量。下拉箭头与对勾的形状取自 Lucide（ISC，见 static/vendor/LUCIDE-LICENSE.txt）。 */
 
 /* 键盘焦点统一用一圈外描边，不挤动布局 */
 .pk-btn:focus-visible, .pk-checkbox:focus-visible, .pk-switch:focus-visible {
@@ -17,12 +17,13 @@
   font: var(--font-weight-medium) var(--text-sm)/var(--leading-sm) var(--font-sans);
   text-decoration: none; white-space: nowrap; cursor: pointer; user-select: none;
   outline: none;
-  transition: background-color var(--duration-fast) ease, color var(--duration-fast) ease,
-    border-color var(--duration-fast) ease, box-shadow var(--duration-fast) ease;
+  transition: background-color var(--duration-fast) var(--ease-power2-out), color var(--duration-fast) var(--ease-power2-out),
+    border-color var(--duration-fast) var(--ease-power2-out), box-shadow var(--duration-fast) var(--ease-power2-out),
+    transform var(--duration-fast) var(--ease-power2-out);
 }
 .pk-btn svg { width: 1.125rem; height: 1.125rem; flex-shrink: 0; pointer-events: none; }
 .pk-btn:hover { background-color: color-mix(in srgb, var(--primary) 92%, var(--primary-foreground)); box-shadow: var(--shadow-sm); }
-.pk-btn:active { background-color: color-mix(in srgb, var(--primary) 86%, var(--primary-foreground)); box-shadow: none; }
+.pk-btn:active { background-color: color-mix(in srgb, var(--primary) 86%, var(--primary-foreground)); box-shadow: none; transform: scale(0.98); }
 .pk-btn:disabled, .pk-btn[aria-disabled="true"] { pointer-events: none; opacity: 0.5; }
 
 .pk-btn[data-variant="secondary"] { background-color: var(--nav-active-bg); color: var(--nav-active-fg); }
@@ -47,7 +48,7 @@
 .pk-btn[data-size="lg"] { height: 2.5rem; }
 .pk-btn[data-size="sm"] { height: 2rem; gap: var(--space-1-5); padding-inline: var(--space-4); }
 .pk-btn[data-size="xs"] { height: 1.5rem; gap: var(--space-1); padding-inline: var(--space-3); font-size: var(--text-xs); }
-.pk-btn[data-size="xs"] svg { width: 0.875rem; height: 0.875rem; }
+.pk-btn[data-size="xs"] svg { --icon-stroke: 2; width: 0.875rem; height: 0.875rem; }
 .pk-btn[data-variant="ghost"][data-size="sm"], .pk-btn[data-variant="ghost"][data-size="xs"] { padding-inline: var(--space-2); }
 .pk-btn[data-variant="link"][data-size] { padding-inline: 0; }
 
@@ -66,7 +67,7 @@
   font: var(--font-weight-medium) var(--text-xs)/var(--leading-xs) var(--font-sans);
   white-space: nowrap;
 }
-.pk-badge svg { width: 0.875rem; height: 0.875rem; }
+.pk-badge svg { --icon-stroke: 2; width: 0.875rem; height: 0.875rem; }
 .pk-badge[data-variant="secondary"] { background: var(--secondary); color: var(--muted-foreground); }
 .pk-badge[data-variant="outline"] { background: transparent; border-color: var(--border); color: var(--muted-foreground); }
 .pk-badge[data-variant="destructive"] { background: var(--destructive-soft); color: var(--destructive-soft-foreground); }
@@ -80,10 +81,6 @@
   background: var(--card); color: var(--card-foreground);
   padding-block: var(--space-6);
 }
-.pk-card-title { font-size: var(--text-base); line-height: var(--leading-base); font-weight: var(--font-weight-medium); }
-.pk-card-description { color: var(--muted-foreground); font-size: var(--text-sm); }
-.pk-card-content { padding-inline: var(--space-6); }
-.pk-card-footer { display: flex; align-items: center; padding-inline: var(--space-6); }
 
 /* ---------------- 输入框、多行输入、下拉 ---------------- */
 .pk-input, .pk-textarea, .pk-select {
@@ -93,7 +90,7 @@
   padding: var(--space-1) var(--space-3);
   font: var(--font-weight-normal) var(--text-sm)/var(--leading-sm) var(--font-sans);
   outline: none;
-  transition: box-shadow var(--duration-fast) ease, border-color var(--duration-fast) ease;
+  transition: box-shadow var(--duration-fast) var(--ease-power2-out), border-color var(--duration-fast) var(--ease-power2-out);
 }
 .pk-input, .pk-select { height: 2.5rem; }
 .pk-textarea { min-height: 5rem; padding-block: var(--space-2); resize: vertical; }
@@ -108,7 +105,7 @@
 /* 箭头是背景图，取不到 CSS 变量，用明暗两套底色上都看得清的中灰。改底色时只写 background-color */
 .pk-select {
   appearance: none; padding-right: var(--space-8); cursor: pointer;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 -960 960 960' fill='%23808381'%3E%3Cpath d='M480-360 280-559h400L480-360Z'/%3E%3C/svg%3E");
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 24 24' fill='none' stroke='%23808381' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   background-repeat: no-repeat; background-position: right var(--space-2) center;
 }
 .pk-select option { background-color: var(--popover); color: var(--popover-foreground); }
@@ -125,16 +122,16 @@
   width: 1.125rem; height: 1.125rem; margin: 0;
   border: 2px solid var(--input); border-radius: 2px;
   background-color: transparent; cursor: pointer; outline: none;
-  transition: background-color var(--duration-fast) ease, border-color var(--duration-fast) ease;
+  transition: background-color var(--duration-fast) var(--ease-power2-out), border-color var(--duration-fast) var(--ease-power2-out);
 }
 .pk-checkbox:hover { border-color: var(--foreground); }
 .pk-checkbox:checked, .pk-checkbox:indeterminate { background-color: var(--checkbox-bg); border-color: var(--checkbox-bg); }
 .pk-checkbox:checked::before, .pk-checkbox:indeterminate::before {
   content: ""; width: 1rem; height: 1rem; background: var(--checkbox-mark);
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 -960 960 960' stroke='black' stroke-width='40'%3E%3Cpath d='M378-246 154-470l43-43 181 181 384-384 43 43-427 427Z'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center / contain no-repeat;
 }
 .pk-checkbox:indeterminate::before {
-  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 -960 960 960' stroke='black' stroke-width='40'%3E%3Cpath d='M240-450v-60h480v60H240Z'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='3' stroke-linecap='round'%3E%3Cpath d='M5 12h14'/%3E%3C/svg%3E");
 }
 .pk-checkbox:disabled { cursor: not-allowed; opacity: 0.5; }
 
@@ -144,14 +141,14 @@
   width: 2.5rem; height: 1.5rem; margin: 0;
   border: 2px solid var(--input); border-radius: var(--radius-full);
   background-color: var(--muted); cursor: pointer; outline: none;
-  transition: background-color var(--duration-fast) ease, border-color var(--duration-fast) ease;
+  transition: background-color var(--duration-fast) var(--ease-power2-out), border-color var(--duration-fast) var(--ease-power2-out);
 }
 .pk-switch::before {
   content: ""; position: absolute; top: 50%; left: 0.125rem;
   width: 1rem; height: 1rem; border-radius: var(--radius-full);
   background: var(--input);
   transform: translateY(-50%) scale(0.75);
-  transition: transform var(--duration-fast) var(--ease-power2-out), background-color var(--duration-fast) ease;
+  transition: transform var(--duration-fast) var(--ease-power2-out), background-color var(--duration-fast) var(--ease-power2-out);
 }
 .pk-switch:checked { background-color: var(--primary); border-color: var(--primary); }
 .pk-switch:checked::before { background: var(--primary-foreground); transform: translate(1rem, -50%); }
@@ -184,32 +181,26 @@
 .pk-table td { padding: var(--space-2); vertical-align: middle; }
 .pk-table tbody tr, .pk-table thead tr { border-bottom: 1px solid var(--border); }
 .pk-table tbody tr:last-child { border-bottom: 0; }
-.pk-table tbody tr { transition: background-color var(--duration-fast) ease; }
+.pk-table tbody tr { transition: background-color var(--duration-fast) var(--ease-power2-out); }
 .pk-table tbody tr:hover { background-color: var(--state-hover); }
 .pk-table tbody tr[data-state="selected"] { background-color: var(--row-selected-bg); }
 
 /* ---------------- 分隔线 ---------------- */
 .pk-separator { flex-shrink: 0; width: 100%; height: 1px; margin: 0; border: 0; background: var(--border); }
-.pk-separator[data-orientation="vertical"] { width: 1px; height: auto; align-self: stretch; }
 
-/* ---------------- 对话框 ---------------- */
-.pk-dialog {
-  position: fixed; top: 50%; left: 50%; z-index: 50;
-  display: grid; gap: var(--space-4);
-  width: calc(100% - 2rem); max-width: 32rem; max-height: calc(100% - 2rem); overflow-y: auto;
-  transform: translate(-50%, -50%);
-  border: 0; border-radius: var(--radius-2xl);
-  background: var(--popover); color: var(--popover-foreground); padding: var(--space-6);
-  box-shadow: var(--shadow-xl);
-  animation: pk-zoom-in var(--duration-fast) var(--ease-power2-out);
-}
+/* ---------------- 对话框里的标题、说明与按钮行（框本身由各页面的 dialog / popover 样式定） ---------------- */
 .pk-dialog-title { font-size: var(--text-xl); line-height: var(--leading-xl); font-weight: var(--font-weight-normal); }
 .pk-dialog-description { color: var(--muted-foreground); font-size: var(--text-sm); }
 .pk-dialog-footer { display: flex; flex-wrap: wrap; gap: var(--space-2); justify-content: flex-end; }
-@keyframes pk-zoom-in { from { opacity: 0; transform: translate(-50%, -50%) scale(0.95); } }
+
+/* ---------------- 弹窗、菜单进场：缩放淡入，遮罩淡入。菜单与快速设置在 shell.css 里也用这两段 ---------------- */
+@keyframes pk-zoom-in { from { opacity: 0; transform: scale(0.96); } }
+@keyframes pk-fade-in { from { opacity: 0; } }
+dialog[open], [popover]:popover-open { animation: pk-zoom-in var(--duration-base) var(--ease-power3-out); }
+dialog[open]::backdrop, [popover]:popover-open::backdrop { animation: pk-fade-in var(--duration-base) var(--ease-power2-out); }
 
 @media (prefers-reduced-motion: reduce) {
   .pk-btn, .pk-input, .pk-textarea, .pk-select, .pk-checkbox, .pk-switch, .pk-switch::before,
   .pk-table tbody tr { transition: none; }
-  .pk-dialog { animation: none; }
+  dialog[open], [popover]:popover-open, dialog[open]::backdrop, [popover]:popover-open::backdrop { animation: none; }
 }

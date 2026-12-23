@@ -1,0 +1,407 @@
+/* 图标动画。由 tools/icons/build_icons.py 生成，不要手改。取自「Icons in motion」，改成只播一次。
+   悬停或键盘聚焦在按钮、链接上时播，js/motion.js 的 playIcon 加 .is-playing 时也播；
+   .icon-loop 一直转，只用于加载中。 */
+.icon > * { transform-box: view-box; }
+
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-sun > :not(.e1),
+.icon-sun.is-playing > :not(.e1) { transform-origin: 12px 12px; animation: icon-sun-r var(--duration-reveal) linear; }
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-sun .e1,
+.icon-sun.is-playing .e1 { transform-origin: 12px 12px; animation: icon-sun-c var(--duration-reveal) ease-in-out; }
+@keyframes icon-sun-r { 0% { transform: rotate(0) scale(1); } 50% { transform: rotate(45deg) scale(.75); } 100% { transform: rotate(90deg) scale(1); } }
+@keyframes icon-sun-c { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.15); } }
+
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-calendar .e1,
+.icon-calendar.is-playing .e1 { animation: icon-calendar-h calc(var(--duration-reveal) * 0.783) ease-in-out; }
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-calendar .e2,
+.icon-calendar.is-playing .e2 { animation: icon-calendar-h calc(var(--duration-reveal) * 0.783) calc(var(--duration-reveal) * 0.217) ease-in-out; }
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-calendar .e3,
+.icon-calendar.is-playing .e3 { transform-origin: 12px 21px; animation: icon-calendar-p calc(var(--duration-reveal) * 0.783) ease-in-out; }
+@keyframes icon-calendar-h { 0%, 75%, 100% { transform: translateY(0); } 37.5% { transform: translateY(-1.5px); } }
+@keyframes icon-calendar-p { 0%, 25%, 100% { transform: scaleY(1); } 55% { transform: scaleY(.95); } }
+
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-layers > *,
+.icon-layers.is-playing > * { transform-origin: 12px 20px; animation: icon-layers-l var(--duration-reveal) ease-in-out; }
+@keyframes icon-layers-l { 0%, 100% { transform: translateY(0) rotate(0); } 42.86% { transform: translateY(-1.5px) rotate(-4deg); } 78.57% { transform: translateY(0) rotate(1deg); } }
+
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-archive > *,
+.icon-archive.is-playing > * { transform-origin: 12px 22px; animation: icon-archive-b var(--duration-reveal) ease-in both; }
+@keyframes icon-archive-b { 0% { transform: translateY(-5px) scale(1,1); opacity: 0; } 62.5%, 100% { transform: translateY(0) scale(1,1); opacity: 1; } 79.17% { transform: translateY(0) scale(1.06,.94); } }
+
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-search > *,
+.icon-search.is-playing > * { animation: icon-search-o var(--duration-reveal) ease-in-out; transform-origin: 11px 11px; }
+@keyframes icon-search-o { 0% { transform: rotate(0) translate(0) rotate(0); } 15% { transform: rotate(0) translate(2px) rotate(0); } 85% { transform: rotate(360deg) translate(2px) rotate(-360deg); } 100% { transform: rotate(360deg) translate(0) rotate(-360deg); } }
+
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-chevron-left > *,
+.icon-chevron-left.is-playing > * { animation: icon-chevron-left-n var(--duration-reveal) ease-in-out; }
+@keyframes icon-chevron-left-n { 0%, 100% { transform: translate(0px,0px); } 42.86% { transform: translate(-3px,0px); } 64.29% { transform: translate(0.8px,0px); } 82.86% { transform: translate(-0.4px,0px); } }
+
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-chevron-right > *,
+.icon-chevron-right.is-playing > * { animation: icon-chevron-right-n var(--duration-reveal) ease-in-out; }
+@keyframes icon-chevron-right-n { 0%, 100% { transform: translate(0px,0px); } 42.86% { transform: translate(3px,0px); } 64.29% { transform: translate(-0.8px,0px); } 82.86% { transform: translate(0.4px,0px); } }
+
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-clock .e2,
+.icon-clock.is-playing .e2 { transform-origin: 12px 12px; animation: icon-clock-h var(--duration-reveal) linear; }
+@keyframes icon-clock-h { 0% { transform: rotate(0); } 100% { transform: rotate(360deg); } }
+
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-map-pin .e1,
+.icon-map-pin.is-playing .e1 { transform-origin: 12px 22px; animation: icon-map-pin-d var(--duration-reveal) ease-out both; }
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-map-pin .e2,
+.icon-map-pin.is-playing .e2 { transform-origin: 12px 10px; animation: icon-map-pin-o var(--duration-reveal) ease-out both; }
+@keyframes icon-map-pin-d { 0% { transform: translateY(-8px) scale(1,1); opacity: 0; } 38.46%, 69.23%, 100% { transform: translateY(0) scale(1,1); opacity: 1; } 46.15% { transform: translateY(0) scale(1.1,.88); } 58.46% { transform: translateY(0) scale(.96,1.04); } }
+@keyframes icon-map-pin-o { 0% { transform: translateY(-8px) scale(1); opacity: 0; } 38.46%, 100% { transform: translateY(0) scale(1); opacity: 1; } 69.23% { transform: translateY(0) scale(1); } 84.62% { transform: translateY(0) scale(1.45); } }
+
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-flag > *,
+.icon-flag.is-playing > * { transform-origin: 4px 12px; animation: icon-flag-f var(--duration-reveal) ease-in-out; }
+@keyframes icon-flag-f { 0%, 50%, 100% { transform: skewY(0) scaleX(1); } 25% { transform: skewY(-6deg) scaleX(.94); } 75% { transform: skewY(5deg) scaleX(.96); } }
+
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-message > *,
+.icon-message.is-playing > * { transform-origin: 12px 22px; animation: icon-message-b var(--duration-reveal) ease-in both; }
+@keyframes icon-message-b { 0% { transform: translateY(-5px) scale(1,1); opacity: 0; } 62.5%, 100% { transform: translateY(0) scale(1,1); opacity: 1; } 79.17% { transform: translateY(0) scale(1.06,.94); } }
+
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-arrow-right > *,
+.icon-arrow-right.is-playing > * { animation: icon-arrow-right-n var(--duration-reveal) ease-in-out; }
+@keyframes icon-arrow-right-n { 0%, 100% { transform: translateX(0); } 42.86% { transform: translateX(3px); } 64.29% { transform: translateX(-1px); } 82.86% { transform: translateX(.5px); } }
+
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-inbox .e1,
+.icon-inbox.is-playing .e1 { animation: icon-inbox-t var(--duration-reveal) ease-out; }
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-inbox .e2,
+.icon-inbox.is-playing .e2 { animation: icon-inbox-b var(--duration-reveal) ease-out; }
+@keyframes icon-inbox-t { 0%, 100% { transform: translateY(0); } 37.14% { transform: translateY(1.5px); } }
+@keyframes icon-inbox-b { 0%, 100% { transform: translateY(0); } 42.86% { transform: translateY(.5px); } }
+
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-users > *,
+.icon-users.is-playing > * { animation: icon-users-h var(--duration-reveal) ease-in-out; }
+@keyframes icon-users-h { 0%, 50%, 100% { transform: translateY(0); } 25%, 75% { transform: translateY(-2.5px); } }
+
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-settings .e1,
+.icon-settings.is-playing .e1 { transform-origin: 12px 12px; animation: icon-settings-r var(--duration-reveal) cubic-bezier(.6,0,.3,1); }
+@keyframes icon-settings-r { 0% { transform: rotate(0); } 100% { transform: rotate(120deg); } }
+
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-qr > *,
+.icon-qr.is-playing > * { transform-origin: 12px 20px; animation: icon-qr-l var(--duration-reveal) ease-in-out; }
+@keyframes icon-qr-l { 0%, 100% { transform: translateY(0) rotate(0); } 42.86% { transform: translateY(-1.5px) rotate(-4deg); } 78.57% { transform: translateY(0) rotate(1deg); } }
+
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-refresh > *,
+.icon-refresh.is-playing > * { transform-origin: 12px 12px; animation: icon-refresh-r var(--duration-reveal) cubic-bezier(.6,0,.3,1); }
+@keyframes icon-refresh-r { 0% { transform: rotate(0); } 100% { transform: rotate(360deg); } }
+
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-eye .e1,
+.icon-eye.is-playing .e1 { transform-origin: 12px 12px; animation: icon-eye-b var(--duration-reveal) ease-in-out; }
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-eye .e2,
+.icon-eye.is-playing .e2 { transform-origin: 12px 12px; animation: icon-eye-p var(--duration-reveal) ease-in-out; }
+@keyframes icon-eye-b { 0%, 76.92%, 100% { transform: scaleY(1); } 88.46% { transform: scaleY(.1); } }
+@keyframes icon-eye-p { 0%, 76.92%, 100% { transform: translateX(0) scaleY(1); } 23.08%, 38.46% { transform: translateX(-2.5px) scaleY(1); } 53.85%, 67.31% { transform: translateX(2.5px) scaleY(1); } 88.46% { transform: translateX(0) scaleY(.1); } }
+
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-zap > *,
+.icon-zap.is-playing > * { transform-origin: 12px 12px; animation: icon-zap-z var(--duration-reveal) linear; }
+@keyframes icon-zap-z { 0%, 100% { opacity: 1; transform: scale(1); } 20% { opacity: .15; } 35% { opacity: 1; transform: scale(1.12); } 50% { opacity: .3; } 65% { opacity: 1; } }
+
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-bell .e2,
+.icon-bell.is-playing .e2 { transform-origin: 12px 2px; animation: icon-bell-b var(--duration-reveal) ease-in-out; }
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-bell .e1,
+.icon-bell.is-playing .e1 { transform-origin: 12px 2px; animation: icon-bell-c var(--duration-reveal) ease-in-out; }
+@keyframes icon-bell-b { 0%, 91.67%, 100% { transform: rotate(0); } 11.11% { transform: rotate(14deg); } 27.78% { transform: rotate(-12deg); } 44.44% { transform: rotate(9deg); } 61.11% { transform: rotate(-6deg); } 77.78% { transform: rotate(3deg); } }
+@keyframes icon-bell-c { 0%, 5.56%, 100% { transform: rotate(0); } 19.44% { transform: rotate(20deg); } 36.11% { transform: rotate(-16deg); } 52.78% { transform: rotate(12deg); } 69.44% { transform: rotate(-7deg); } 86.11% { transform: rotate(3deg); } }
+
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-mail .e1,
+.icon-mail.is-playing .e1 { transform-origin: 12px 7px; animation: icon-mail-f var(--duration-reveal) ease-in-out; }
+@keyframes icon-mail-f { 0%, 100% { transform: scaleY(1); } 37.5%, 75% { transform: scaleY(-.7); } }
+
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-log-out > *,
+.icon-log-out.is-playing > * { stroke-dasharray: 1 2; animation: icon-log-out-d calc(var(--duration-reveal) * 0.877) ease-in-out both; }
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-log-out .e2,
+.icon-log-out.is-playing .e2 { animation-delay: calc(var(--duration-reveal) * 0.061); }
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-log-out .e3,
+.icon-log-out.is-playing .e3 { animation-delay: calc(var(--duration-reveal) * 0.123); }
+@keyframes icon-log-out-d { 0% { stroke-dashoffset: 1.02; } 100% { stroke-dashoffset: 0; } }
+
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-arrow-left > *,
+.icon-arrow-left.is-playing > * { animation: icon-arrow-left-s var(--duration-reveal) ease-in-out; }
+@keyframes icon-arrow-left-s { 0%, 100% { transform: translate(0px,0px); opacity: 1; } 50% { transform: translate(-8px,0px); opacity: 0; } 51.67% { transform: translate(7px,0px); opacity: 0; } }
+
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-check .e1,
+.icon-check.is-playing .e1 { stroke-dasharray: 1 2; animation: icon-check-d var(--duration-reveal) ease-out both; }
+@keyframes icon-check-d { 0% { stroke-dashoffset: 1.02; } 100% { stroke-dashoffset: 0; } }
+
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-x > *,
+.icon-x.is-playing > * { transform-origin: 12px 12px; animation: icon-x-x var(--duration-reveal) cubic-bezier(.6,0,.3,1.3); }
+@keyframes icon-x-x { 0% { transform: rotate(0); } 100% { transform: rotate(90deg); } }
+
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-send .e2,
+.icon-send.is-playing .e2 { stroke-dasharray: 1 2; animation: icon-send-f var(--duration-reveal) ease-in-out, icon-send-t var(--duration-reveal) ease-in; }
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-send .e1,
+.icon-send.is-playing .e1 { animation: icon-send-t var(--duration-reveal) ease-in; }
+@keyframes icon-send-f { 0% { stroke-dashoffset: 1.02; } 29.41%, 100% { stroke-dashoffset: 0; } }
+@keyframes icon-send-t { 0%, 35.29%, 100% { transform: translate(0,0); opacity: 1; } 44.71% { transform: translate(-1.5px,1.5px); opacity: 1; } 70.59% { transform: translate(14px,-14px); opacity: 0; } 71.76% { transform: translate(-10px,10px); opacity: 0; } }
+
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-alert > *,
+.icon-alert.is-playing > * { transform-origin: 12px 20px; animation: icon-alert-l var(--duration-reveal) ease-in-out; }
+@keyframes icon-alert-l { 0%, 100% { transform: translateY(0) rotate(0); } 42.86% { transform: translateY(-1.5px) rotate(-4deg); } 78.57% { transform: translateY(0) rotate(1deg); } }
+
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-moon > *,
+.icon-moon.is-playing > * { transform-origin: 12px 12px; animation: icon-moon-r var(--duration-reveal) ease-in-out; }
+@keyframes icon-moon-r { 0%, 50%, 100% { transform: rotate(0); } 25% { transform: rotate(-16deg); } 75% { transform: rotate(10deg); } }
+
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-user .e2,
+.icon-user.is-playing .e2 { animation: icon-user-n var(--duration-reveal) ease-in-out; }
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-user .e1,
+.icon-user.is-playing .e1 { transform-origin: 12px 21px; animation: icon-user-b var(--duration-reveal) ease-in-out; }
+@keyframes icon-user-n { 0%, 100% { transform: translateY(0); } 40% { transform: translateY(1.2px); } 70% { transform: translateY(-.4px); } }
+@keyframes icon-user-b { 0%, 100% { transform: scaleY(1); } 40% { transform: scaleY(.95); } }
+
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-shield > *,
+.icon-shield.is-playing > * { animation: icon-shield-d var(--duration-reveal) ease-out both; }
+@keyframes icon-shield-d { 0% { transform: translateY(-5px); opacity: 0; } 65.22%, 100% { transform: translateY(0); opacity: 1; } 82.61% { transform: translateY(.8px); } }
+
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-megaphone > *,
+.icon-megaphone.is-playing > * { transform-origin: 5px 12px; animation: icon-megaphone-m var(--duration-reveal) ease-in-out; }
+@keyframes icon-megaphone-m { 0%, 100% { transform: rotate(0) scale(1); } 22.22%, 66.67% { transform: rotate(-6deg) scale(1.06); } 44.44% { transform: rotate(4deg) scale(1.06); } }
+
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-menu .e1,
+.icon-menu.is-playing .e1 { transform-origin: 4px 5px; animation: icon-menu-m calc(var(--duration-reveal) * 0.783) ease-in-out; }
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-menu .e2,
+.icon-menu.is-playing .e2 { transform-origin: 4px 12px; animation: icon-menu-m calc(var(--duration-reveal) * 0.783) calc(var(--duration-reveal) * 0.109) ease-in-out; }
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-menu .e3,
+.icon-menu.is-playing .e3 { transform-origin: 4px 19px; animation: icon-menu-m calc(var(--duration-reveal) * 0.783) calc(var(--duration-reveal) * 0.217) ease-in-out; }
+@keyframes icon-menu-m { 0%, 100% { transform: scaleX(1); } 50% { transform: scaleX(.55); } }
+
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-star > *,
+.icon-star.is-playing > * { transform-origin: 12px 12.5px; animation: icon-star-s var(--duration-reveal) ease-in-out; }
+@keyframes icon-star-s { 0% { transform: rotate(0) scale(1); } 25.71% { transform: rotate(-15deg) scale(.85); } 78.57% { transform: rotate(360deg) scale(1.15); } 100% { transform: rotate(360deg) scale(1); } }
+
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-star-filled > *,
+.icon-star-filled.is-playing > * { transform-origin: 12px 12.5px; animation: icon-star-filled-s var(--duration-reveal) ease-in-out; }
+@keyframes icon-star-filled-s { 0% { transform: rotate(0) scale(1); } 25.71% { transform: rotate(-15deg) scale(.85); } 78.57% { transform: rotate(360deg) scale(1.15); } 100% { transform: rotate(360deg) scale(1); } }
+
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-snooze > *,
+.icon-snooze.is-playing > * { transform-origin: 12px 13px; animation: icon-snooze-r var(--duration-reveal) linear; }
+@keyframes icon-snooze-r { 0%, 100% { transform: translate(0,0) rotate(0); } 11.11%, 55.56% { transform: translate(-.5px,0) rotate(-8deg); } 22.22%, 66.67% { transform: translate(.5px,-.5px) rotate(8deg); } 33.33%, 77.78% { transform: translate(-.5px,0) rotate(-6deg); } 44.44%, 88.89% { transform: translate(.5px,-.5px) rotate(6deg); } }
+
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-mark-read > *,
+.icon-mark-read.is-playing > * { transform-origin: 12px 22px; animation: icon-mark-read-b var(--duration-reveal) ease-in both; }
+@keyframes icon-mark-read-b { 0% { transform: translateY(-5px) scale(1,1); opacity: 0; } 62.5%, 100% { transform: translateY(0) scale(1,1); opacity: 1; } 79.17% { transform: translateY(0) scale(1.06,.94); } }
+
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-mark-unread .e1,
+.icon-mark-unread.is-playing .e1 { transform-origin: 12px 7px; animation: icon-mark-unread-f var(--duration-reveal) ease-in-out; }
+@keyframes icon-mark-unread-f { 0%, 100% { transform: scaleY(1); } 37.5%, 75% { transform: scaleY(-.7); } }
+
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-edit > *,
+.icon-edit.is-playing > * { transform-origin: 3px 21px; animation: icon-edit-p var(--duration-reveal) ease-in-out; }
+@keyframes icon-edit-p { 0%, 100% { transform: translate(0,0) rotate(0); } 25%, 75% { transform: translate(2px,-1px) rotate(-4deg); } 50% { transform: translate(4px,0) rotate(0); } }
+
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-more :is(.e3),
+.icon-more.is-playing :is(.e3) { transform-origin: 12px 19px; animation: icon-more-p var(--duration-reveal) cubic-bezier(.3,1.4,.5,1) both; }
+@keyframes icon-more-p { 0% { transform: scale(0); opacity: 0; } 71.43% { transform: scale(1.12); opacity: 1; } 100% { transform: scale(1); opacity: 1; } }
+
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-help :is(.e2, .e3),
+.icon-help.is-playing :is(.e2, .e3) { transform-origin: 12px 12px; animation: icon-help-w var(--duration-reveal) ease-in-out; }
+@keyframes icon-help-w { 0%, 100% { transform: rotate(0); } 16.67% { transform: rotate(-10deg); } 33.33% { transform: rotate(10deg); } 50% { transform: rotate(-8deg); } 66.67% { transform: rotate(6deg); } 83.33% { transform: rotate(-3deg); } }
+
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-chevron-down > *,
+.icon-chevron-down.is-playing > * { animation: icon-chevron-down-c var(--duration-reveal) ease-in-out; }
+@keyframes icon-chevron-down-c { 0%, 62.5%, 100% { transform: translateY(0); } 37.5% { transform: translateY(3px); } 81.25% { transform: translateY(1.2px); } }
+
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-minimize > *,
+.icon-minimize.is-playing > * { stroke-dasharray: 1 2; animation: icon-minimize-d var(--duration-reveal) ease-in-out both; }
+@keyframes icon-minimize-d { 0% { stroke-dashoffset: 1.02; } 100% { stroke-dashoffset: 0; } }
+
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-expand > *,
+.icon-expand.is-playing > * { stroke-dasharray: 1 2; animation: icon-expand-d calc(var(--duration-reveal) * 0.827) ease-in-out both; }
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-expand .e2,
+.icon-expand.is-playing .e2 { animation-delay: calc(var(--duration-reveal) * 0.058); }
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-expand .e3,
+.icon-expand.is-playing .e3 { animation-delay: calc(var(--duration-reveal) * 0.116); }
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-expand .e4,
+.icon-expand.is-playing .e4 { animation-delay: calc(var(--duration-reveal) * 0.173); }
+@keyframes icon-expand-d { 0% { stroke-dashoffset: 1.02; } 100% { stroke-dashoffset: 0; } }
+
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-block > *,
+.icon-block.is-playing > * { stroke-dasharray: 1 2; animation: icon-block-d calc(var(--duration-reveal) * 0.935) ease-in-out both; }
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-block .e2,
+.icon-block.is-playing .e2 { animation-delay: calc(var(--duration-reveal) * 0.065); }
+@keyframes icon-block-d { 0% { stroke-dashoffset: 1.02; } 100% { stroke-dashoffset: 0; } }
+
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-calendar-month :is(.e6, .e7, .e9, .e10),
+.icon-calendar-month.is-playing :is(.e6, .e7, .e9, .e10) { transform-origin: 14.01px 15px; animation: icon-calendar-month-p calc(var(--duration-reveal) * 0.737) cubic-bezier(.3,1.4,.5,1) both; }
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-calendar-month .e7,
+.icon-calendar-month.is-playing .e7 { animation-delay: calc(var(--duration-reveal) * 0.088); }
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-calendar-month .e9,
+.icon-calendar-month.is-playing .e9 { animation-delay: calc(var(--duration-reveal) * 0.175); }
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-calendar-month .e10,
+.icon-calendar-month.is-playing .e10 { animation-delay: calc(var(--duration-reveal) * 0.263); }
+@keyframes icon-calendar-month-p { 0% { transform: scale(0); opacity: 0; } 71.43% { transform: scale(1.12); opacity: 1; } 100% { transform: scale(1); opacity: 1; } }
+
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-timer .e2,
+.icon-timer.is-playing .e2 { transform-origin: 12px 14px; animation: icon-timer-h var(--duration-reveal) linear; }
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-timer .e1,
+.icon-timer.is-playing .e1 { animation: icon-timer-b var(--duration-reveal) ease-in-out; }
+@keyframes icon-timer-h { 0% { transform: rotate(0); } 100% { transform: rotate(360deg); } }
+@keyframes icon-timer-b { 0%, 10%, 100% { transform: translateY(0); } 5% { transform: translateY(.8px); } }
+
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-trash :is(.e4, .e5),
+.icon-trash.is-playing :is(.e4, .e5) { transform-origin: 21px 6px; animation: icon-trash-l var(--duration-reveal) ease-in-out; }
+@keyframes icon-trash-l { 0%, 84%, 100% { transform: rotate(0); } 26.67%, 60% { transform: rotate(18deg); } 92% { transform: rotate(3deg); } }
+
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-plus > *,
+.icon-plus.is-playing > * { transform-origin: 12px 12px; animation: icon-plus-p var(--duration-reveal) cubic-bezier(.6,0,.3,1.3); }
+@keyframes icon-plus-p { 0% { transform: rotate(0) scale(1); } 66.67% { transform: rotate(90deg) scale(1.15); } 100% { transform: rotate(90deg) scale(1); } }
+
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-lock .e2,
+.icon-lock.is-playing .e2 { animation: icon-lock-s var(--duration-reveal) ease-in-out; }
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-lock .e1,
+.icon-lock.is-playing .e1 { transform-origin: 12px 16px; animation: icon-lock-b var(--duration-reveal) ease-in-out; }
+@keyframes icon-lock-s { 0%, 94.59%, 100% { transform: translateY(0); } 20.27%, 60.81% { transform: translateY(-3px); } 86.49% { transform: translateY(.6px); } }
+@keyframes icon-lock-b { 0%, 83.78%, 100% { transform: scale(1); } 90.54% { transform: scale(1.06,.94); } }
+
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-tune > *,
+.icon-tune.is-playing > * { transform-box: fill-box; transform-origin: 50% 100%; animation: icon-tune-b calc(var(--duration-reveal) * 0.445) cubic-bezier(.3,1.3,.5,1) both; }
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-tune .e2,
+.icon-tune.is-playing .e2 { animation-delay: calc(var(--duration-reveal) * 0.069); }
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-tune .e3,
+.icon-tune.is-playing .e3 { animation-delay: calc(var(--duration-reveal) * 0.139); }
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-tune .e4,
+.icon-tune.is-playing .e4 { animation-delay: calc(var(--duration-reveal) * 0.208); }
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-tune .e5,
+.icon-tune.is-playing .e5 { animation-delay: calc(var(--duration-reveal) * 0.277); }
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-tune .e6,
+.icon-tune.is-playing .e6 { animation-delay: calc(var(--duration-reveal) * 0.347); }
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-tune .e7,
+.icon-tune.is-playing .e7 { animation-delay: calc(var(--duration-reveal) * 0.416); }
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-tune .e8,
+.icon-tune.is-playing .e8 { animation-delay: calc(var(--duration-reveal) * 0.486); }
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-tune .e9,
+.icon-tune.is-playing .e9 { animation-delay: calc(var(--duration-reveal) * 0.555); }
+@keyframes icon-tune-b { 0% { transform: scaleY(0); } 100% { transform: scaleY(1); } }
+
+.icon-loader.icon-loop > * { transform-origin: 12px 12px; animation: icon-loader-r 1s linear infinite; }
+@keyframes icon-loader-r { 0% { transform: rotate(0); } 100% { transform: rotate(360deg); } }
+
+@media (prefers-reduced-motion: reduce) {
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-sun > :not(.e1),
+  .icon-sun.is-playing > :not(.e1),
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-sun .e1,
+  .icon-sun.is-playing .e1,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-calendar .e1,
+  .icon-calendar.is-playing .e1,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-calendar .e2,
+  .icon-calendar.is-playing .e2,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-calendar .e3,
+  .icon-calendar.is-playing .e3,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-layers > *,
+  .icon-layers.is-playing > *,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-archive > *,
+  .icon-archive.is-playing > *,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-search > *,
+  .icon-search.is-playing > *,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-chevron-left > *,
+  .icon-chevron-left.is-playing > *,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-chevron-right > *,
+  .icon-chevron-right.is-playing > *,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-clock .e2,
+  .icon-clock.is-playing .e2,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-map-pin .e1,
+  .icon-map-pin.is-playing .e1,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-map-pin .e2,
+  .icon-map-pin.is-playing .e2,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-flag > *,
+  .icon-flag.is-playing > *,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-message > *,
+  .icon-message.is-playing > *,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-arrow-right > *,
+  .icon-arrow-right.is-playing > *,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-inbox .e1,
+  .icon-inbox.is-playing .e1,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-inbox .e2,
+  .icon-inbox.is-playing .e2,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-users > *,
+  .icon-users.is-playing > *,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-settings .e1,
+  .icon-settings.is-playing .e1,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-qr > *,
+  .icon-qr.is-playing > *,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-refresh > *,
+  .icon-refresh.is-playing > *,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-eye .e1,
+  .icon-eye.is-playing .e1,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-eye .e2,
+  .icon-eye.is-playing .e2,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-zap > *,
+  .icon-zap.is-playing > *,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-bell .e2,
+  .icon-bell.is-playing .e2,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-bell .e1,
+  .icon-bell.is-playing .e1,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-mail .e1,
+  .icon-mail.is-playing .e1,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-log-out > *,
+  .icon-log-out.is-playing > *,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-arrow-left > *,
+  .icon-arrow-left.is-playing > *,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-check .e1,
+  .icon-check.is-playing .e1,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-x > *,
+  .icon-x.is-playing > *,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-send .e2,
+  .icon-send.is-playing .e2,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-send .e1,
+  .icon-send.is-playing .e1,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-alert > *,
+  .icon-alert.is-playing > *,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-moon > *,
+  .icon-moon.is-playing > *,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-user .e2,
+  .icon-user.is-playing .e2,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-user .e1,
+  .icon-user.is-playing .e1,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-shield > *,
+  .icon-shield.is-playing > *,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-megaphone > *,
+  .icon-megaphone.is-playing > *,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-menu .e1,
+  .icon-menu.is-playing .e1,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-menu .e2,
+  .icon-menu.is-playing .e2,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-menu .e3,
+  .icon-menu.is-playing .e3,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-star > *,
+  .icon-star.is-playing > *,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-star-filled > *,
+  .icon-star-filled.is-playing > *,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-snooze > *,
+  .icon-snooze.is-playing > *,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-mark-read > *,
+  .icon-mark-read.is-playing > *,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-mark-unread .e1,
+  .icon-mark-unread.is-playing .e1,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-edit > *,
+  .icon-edit.is-playing > *,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-more :is(.e3),
+  .icon-more.is-playing :is(.e3),
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-help :is(.e2, .e3),
+  .icon-help.is-playing :is(.e2, .e3),
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-chevron-down > *,
+  .icon-chevron-down.is-playing > *,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-minimize > *,
+  .icon-minimize.is-playing > *,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-expand > *,
+  .icon-expand.is-playing > *,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-block > *,
+  .icon-block.is-playing > *,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-calendar-month :is(.e6, .e7, .e9, .e10),
+  .icon-calendar-month.is-playing :is(.e6, .e7, .e9, .e10),
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-timer .e2,
+  .icon-timer.is-playing .e2,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-timer .e1,
+  .icon-timer.is-playing .e1,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-trash :is(.e4, .e5),
+  .icon-trash.is-playing :is(.e4, .e5),
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-plus > *,
+  .icon-plus.is-playing > *,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-lock .e2,
+  .icon-lock.is-playing .e2,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-lock .e1,
+  .icon-lock.is-playing .e1,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-tune > *,
+  .icon-tune.is-playing > *,
+  .icon-loader.icon-loop > * { animation: none; }
+}

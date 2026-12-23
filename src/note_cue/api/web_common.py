@@ -19,6 +19,7 @@ from note_cue.consts.auth_consts import (
 )
 from note_cue.consts.web_consts import CSRF_FORM_FIELD, MAX_CSRF_FIELD_LENGTH
 
+HTTP_NO_CONTENT = 204
 HTTP_SEE_OTHER = 303
 HTTP_BAD_REQUEST = 400
 HTTP_UNAUTHORIZED = 401

@@ -8,6 +8,7 @@
      [data-compose-open]  新建按钮（侧栏一个、手机右下角一个），js/compose.js 接管
      [data-shortcut-help]  打开快捷键表，js/keys.js 响应
      [data-snackbar]、data-live="nav"、[data-inbox-count]  js/live.js 使用 #}
+{% from "_brand.html" import brand %}
 {% from "_icons.html" import icon %}
 {% from "_macros.html" import csrf_field, return_fields, appearance_choices with context %}
 {% from "_qq_board.html" import qq_switcher, qq_fields with context %}
@@ -53,12 +54,14 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{% block title %}note-cue{% endblock %}</title>
+  <title>{% block title %}notice·cue{% endblock %}</title>
+  <link rel="icon" type="image/svg+xml" href="/static/img/logo.svg">
   <script src="/static/theme-init.js"></script>
   <link rel="stylesheet" href="/static/css/tokens.css">
   <link rel="stylesheet" href="/static/css/ui.css">
   <link rel="stylesheet" href="/static/css/app-tokens.css">
   <link rel="stylesheet" href="/static/css/shell.css">
+  <link rel="stylesheet" href="/static/css/icons-motion.css">
   <link rel="stylesheet" href="/static/css/components.css">
   <link rel="stylesheet" href="/static/css/front.css">
   {% if is_logged_in %}
@@ -71,6 +74,9 @@
   <script src="/static/js/front.js" defer></script>
   {% block scripts %}{% endblock %}
   {% if is_logged_in %}
+  <script src="/static/vendor/gsap/gsap.min.js" defer></script>
+  <script src="/static/vendor/gsap/Flip.min.js" defer></script>
+  <script src="/static/js/motion.js" defer></script>
   <script src="/static/js/live.js" defer></script>
   <script src="/static/js/keys.js" defer></script>
   <script src="/static/js/side-panel.js" defer></script>
@@ -85,7 +91,7 @@
     <header class="topbar">
       <div class="topbar-start">
         <button type="button" class="icon-btn js-only" data-nav-toggle aria-controls="sidebar" aria-expanded="true" aria-label="主菜单" title="主菜单">{{ icon('menu') }}</button>
-        <a class="brand" href="/"><span class="brand-mark" aria-hidden="true">N</span><span class="brand-name">note-cue</span></a>
+        <a class="brand" href="/">{{ brand() }}</a>
       </div>
       <form class="searchbar" method="get" action="/search" role="search">
         <button type="submit" class="icon-btn" aria-label="搜索" title="搜索">{{ icon('search') }}</button>
@@ -119,7 +125,7 @@
       <aside class="sidebar" id="sidebar">
         <div class="drawer-head">
           <button type="button" class="icon-btn js-only" data-drawer-close aria-label="收起主菜单" title="收起主菜单">{{ icon('menu') }}</button>
-          <span class="brand"><span class="brand-mark" aria-hidden="true">N</span><span class="brand-name">note-cue</span></span>
+          <span class="brand">{{ brand() }}</span>
         </div>
         {{ compose_link('compose-btn') }}
         {% if has_qq_switcher %}{{ qq_switcher() }}{% endif %}

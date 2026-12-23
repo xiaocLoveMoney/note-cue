@@ -97,6 +97,9 @@
     return element;
   }
 
+  // js/keys.js 也用，它在本文件之后加载
+  window.noteCueFront = { makeElement: makeElement };
+
   function askFirst(form, button, asker) {
     const dialog = makeElement("dialog", "ask-dialog");
     const title = makeElement("h2", "pk-dialog-title", asker.getAttribute(CONFIRM_ATTRIBUTE));

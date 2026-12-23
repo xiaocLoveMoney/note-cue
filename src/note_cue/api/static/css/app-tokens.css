@@ -11,6 +11,8 @@
   /* 主色浅底：选中项、今天、公告；softer 用于大面积 */
   --primary-soft: #e8f0fe;
   --primary-softer: #f4f8ff;
+  /* 字标上的提示点，与 img/logo.svg 里的圆点对应；浅底上深一档才看得清 */
+  --brand-cue: #f2a900;
 
   /* 外壳尺寸 */
   --topbar-height: 64px;
@@ -19,6 +21,9 @@
   --side-strip-width: 56px;
   --side-panel-width: 320px;
   --rail-width: 300px;
+
+  /* 图标描边粗细，按 24×24 的画布算 */
+  --icon-stroke: 1.75;
 }
 [data-theme="dark"] {
   --cat-l: 0.87;
@@ -27,6 +32,7 @@
   --cat-bg-c: 0.06;
   --primary-soft: #28384f;
   --primary-softer: #1b2430;
+  --brand-cue: #ffc83d;
 }
 
 /* 排列密度：由 theme-init.js 写到 <html data-density>，缺省 default。

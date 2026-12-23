@@ -2,6 +2,7 @@
 
 import re
 import secrets
+from collections.abc import Callable
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -9,8 +10,10 @@ import httpx
 import pytest
 from sqlalchemy import select
 
+from note_cue.api import item_routes
 from note_cue.api.app import create_app
-from note_cue.api.render import MAX_ITEM_ID
+from note_cue.api.render import HTTP_TOO_MANY_REQUESTS, MAX_ITEM_ID
+from note_cue.api.security import WindowRateLimiter
 from note_cue.app_context import build_context
 from note_cue.clock import now_millis
 from note_cue.consts.bulk_consts import BULK_UNDO_WINDOW_SECONDS, MAX_BULK_ITEMS, FeedbackSource
@@ -106,6 +109,37 @@ async def _seed_mixed(context) -> dict[str, int]:
         _item("已确认一", now, status=ItemStatus.CONFIRMED),
     )
     return dict(zip(("pending_a", "pending_b", "confirmed"), ids, strict=True))
+
+
+# ---- 频控 ----
+
+
+async def test_rate_limit_is_per_user_and_shared_with_undo(
+    web, make_user: Callable, login_as: Callable, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, context = web
+    monkeypatch.setattr(item_routes, "bulk_limiter", WindowRateLimiter(1))
+    ids = await _seed_mixed(context)
+    # 校验没通过的提交不占次数
+    assert (
+        await _bulk(client, "snooze", "today", [ids["pending_a"]], preset="custom", until="bogus")
+    ).status_code == 422
+    done = await _bulk(client, "irrelevant", "today", [ids["pending_a"]])
+    batch_id = _query(done)["bulk"][0]
+    limited = await _bulk(client, "irrelevant", "today", [ids["pending_b"]])
+    undo = {"csrf_token": await _csrf(client), "batch_id": batch_id, "scope": "today"}
+    limited_undo = await client.post("/items/bulk/undo", data=undo)
+    for response in (limited, limited_undo):
+        assert response.status_code == HTTP_TOO_MANY_REQUESTS
+        # js/live.js 从 .error-message 取说明
+        assert re.search(r'error-message">批量操作太频繁了[^<]*没有执行', response.text)
+    states = await _states(context, list(ids.values()))
+    assert (states[ids["pending_a"]], states[ids["pending_b"]]) == (ItemStatus.IGNORED, ItemStatus.PENDING)
+    other = await make_user()
+    [others_item] = await _add(context, _item("别人的", now_millis()), user_id=other.id)
+    csrf = await login_as(client, other)
+    form = {"csrf_token": csrf, "action": "read", "scope": "today", "item_ids": str(others_item)}
+    assert (await client.post("/items/bulk", data=form)).status_code == 303
 
 
 # ---- 服务端勾选渲染（?select=） ----

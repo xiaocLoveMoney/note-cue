@@ -19,6 +19,7 @@ from note_cue.api.qq_board import DEFAULT_SWITCH_PATH, QqSelection, QqSelectionD
 from note_cue.api.render import (
     HTTP_BAD_REQUEST,
     HTTP_NOT_FOUND,
+    HTTP_TOO_MANY_REQUESTS,
     HTTP_UNPROCESSABLE_ENTITY,
     MAX_ITEM_ID,
     CsrfField,
@@ -26,12 +27,13 @@ from note_cue.api.render import (
     render_page,
     return_query,
 )
-from note_cue.api.return_target import ReturnFields, ReturnFieldsDep, ReturnRoute, resolve_return
-from note_cue.api.security import CurrentUser, CurrentUserDep, require_login, verify_csrf
+from note_cue.api.return_target import ReturnFields, ReturnFieldsDep, ReturnRoute, parse_origin, resolve_return
+from note_cue.api.security import CurrentUser, CurrentUserDep, WindowRateLimiter, require_login, verify_csrf
 from note_cue.clock import now_millis
 from note_cue.consts.bulk_consts import (
     BULK_BATCH_PARAM,
     BULK_FORM_ID,
+    BULK_MAX_PER_HOUR,
     BULK_NOTICE_PARAM,
     BULK_STATE_NOTICES,
     BULK_VERDICTS,
@@ -65,7 +67,6 @@ from note_cue.consts.web_consts import (
     DETAIL_PREVIOUS_PARAM,
     HOME_PATHS,
     LIST_PATHS,
-    MAX_DETAIL_ORIGIN_LENGTH,
     MAX_FEEDBACK_FIELD_LENGTH,
     MAX_PAGE_NUMBER,
     MAX_PAGE_SIZE,
@@ -82,7 +83,7 @@ from note_cue.consts.web_consts import (
     ReadingPane,
     ReturnTo,
 )
-from note_cue.dao.item_dao import ItemQuery
+from note_cue.dao.item_dao import ItemQuery, Neighbors
 from note_cue.labels import ORIGIN_LABELS
 from note_cue.service.agenda import ItemView
 from note_cue.service.bulk_service import BulkBatchSummary, BulkCriteria, BulkStateChange
@@ -110,10 +111,12 @@ PageSize = Annotated[int, Query(ge=1, le=MAX_PAGE_SIZE)]
 ItemId = Annotated[int, Path(ge=1, le=MAX_ITEM_ID)]
 FeedbackText = Annotated[str, Form(max_length=MAX_FEEDBACK_FIELD_LENGTH)]
 DetailOrigin = Annotated[str | None, Query(alias=DETAIL_ORIGIN_PARAM)]
-"""详情页的来源列表。按原样收下再由 ``_parse_origin`` 宽松解析：非法值按没有来源处理。"""
+"""详情页的来源列表。按原样收下再由 ``parse_origin`` 宽松解析：非法值按没有来源处理。"""
 DEFAULT_BACK_PATH = "/"
 DEFAULT_BACK_LABEL = "返回"
-ORIGIN_NAV: dict[ReturnTo, NavKey] = {origin: NavKey(origin.value) for origin in RETURN_PATHS if origin in NavKey}
+ORIGIN_NAV: dict[ReturnTo | None, NavKey] = {
+    origin: NavKey(origin.value) for origin in RETURN_PATHS if origin in NavKey
+}
 """详情页侧栏高亮跟着来源走；来源是搜索或没有来源时高亮「全部事务」。"""
 CORRECTION_ERRORS = {
     "title": f"标题没有保存：要填写，最多 {MAX_TITLE_LENGTH} 个字。",
@@ -125,6 +128,9 @@ CORRECTION_ERRORS = {
 CORRECTION_ERROR_DEFAULT = "修改没有保存，请检查填写的内容。"
 ITEM_NOT_FOUND_MESSAGE = "事务不存在"
 SNOOZE_TIME_MESSAGE = f"延后没有保存：请选一个晚于现在、不超过 {MAX_SNOOZE_DAYS} 天的时间。"
+BULK_RATE_LIMITED_MESSAGE = f"批量操作太频繁了，每小时最多 {BULK_MAX_PER_HOUR} 次。这次没有执行，请过一会儿再试。"
+bulk_limiter = WindowRateLimiter(BULK_MAX_PER_HOUR)
+"""按用户 id 计数，批量操作与它的撤销共用；校验没通过的提交不占次数。"""
 NOT_SNOOZABLE_MESSAGE = "延后没有保存：已忽略或已过期的事务不能延后。"
 BulkItemIds = Annotated[list[Annotated[int, Field(ge=1, le=MAX_ITEM_ID)]], Form(alias="item_ids")]
 """批量表单里勾选的事务 id；非数字、0、超出 id 范围的直接 422。条数上限在路由里判断，超出时回到列表页给出提示。"""
@@ -137,16 +143,18 @@ UtcOffset = Annotated[int | None, Form(ge=MIN_UTC_OFFSET_MINUTES, le=MAX_UTC_OFF
 class BulkPageState:
     """列表页上批量处理部件要用的数据（模板变量 ``bulk``）。"""
 
-    form_id: str
     select: SelectMode
     """地址里的勾选模式；没有或不合法时为 ``NONE``。"""
     selected_ids: frozenset[int]
     """服务端按勾选模式预先勾上的本页事务。"""
-    page_count: int
-    """本页列出的事务数。"""
     summary: BulkBatchSummary | None
     """刚完成（或刚撤销）的那次批量操作；地址里没有批次 id、或批次已清理时为 None。"""
     notice: BulkNotice | None
+
+    @property
+    def form_id(self) -> str:
+        """批量表单的 id，行内复选框按它挂上去。"""
+        return BULK_FORM_ID
 
     @property
     def max_items(self) -> int:
@@ -165,13 +173,6 @@ def _parse_item_id(raw: str | None) -> int | None:
         return None
     item_id = int(raw)
     return item_id if item_id <= MAX_ITEM_ID else None
-
-
-def _parse_origin(raw: str | None) -> ReturnTo | None:
-    """解析详情页的 ``from``：只认 ``ReturnTo`` 里有列表页地址的取值，其余（含 ``detail``、超长）按没有来源处理。"""
-    if raw is None or len(raw) > MAX_DETAIL_ORIGIN_LENGTH or raw not in RETURN_PATHS:
-        return None
-    return ReturnTo(raw)
 
 
 def _parse_enum[E: StrEnum](raw: str | None, enum: type[E]) -> E | None:
@@ -213,7 +214,7 @@ async def _bulk_state(request: Request, user: CurrentUser, listing: ListPage) ->
     batch_id = _parse_item_id(params.get(BULK_BATCH_PARAM))
     summary = await get_context(request).bulk.batch_summary(user.id, batch_id) if batch_id is not None else None
     notice = _parse_enum(params.get(BULK_NOTICE_PARAM), BulkNotice)
-    return BulkPageState(BULK_FORM_ID, mode, selected, len(listing.views), summary, notice)
+    return BulkPageState(mode, selected, summary, notice)
 
 
 def _bulk_carry(request: Request) -> dict[str, object]:
@@ -454,26 +455,31 @@ def _origin_filters(request: Request, origin: ReturnTo | None) -> dict[str, str]
 
 async def _neighbor_ids(
     request: Request, user: CurrentUser, origin: ReturnTo | None, filters: dict[str, str], item_id: int, qq: QqSelection
-) -> tuple[int | None, int | None]:
-    """来源列表（同样的筛选与排序）里的上一条与下一条；没有来源、来源是日历或已不在列表里时都是 None。"""
+) -> tuple[Neighbors | None, BoardSnapshot | None]:
+    """来源列表（同样的筛选与排序）里的上一条与下一条。
+
+    Returns:
+        (相邻两条, 为此载入的快照)。没有来源、来源是日历或这条已不在列表里时，相邻两条为 None；
+        只有日程类列表页会载入快照，导航计数可以直接取它的。
+    """
     dashboard = get_context(request).dashboard
     if origin == ReturnTo.SEARCH:
-        return await dashboard.search_neighbors(user.id, filters.get("q", ""), item_id, qq.filter)
+        return await dashboard.search_neighbors(user.id, filters.get("q", ""), item_id, qq.filter), None
     scope = _parse_enum(origin, ListScope)
     if scope is None:
         return None, None
     if scope in AGENDA_SCOPES:
         urgency = _parse_enum(filters.get("urgency"), Urgency)
         sort = _parse_enum(filters.get("sort"), InboxSortField) or InboxSortField.URGENCY
-        listing, _ = await _load_agenda(request, user, scope, qq, urgency, sort)
-        return listing.neighbor_ids(item_id)
+        listing, snapshot = await _load_agenda(request, user, scope, qq, urgency, sort)
+        return listing.neighbor_ids(item_id), snapshot
     status = _parse_enum(filters.get("status"), ItemStatus)
     sort_field = _parse_enum(filters.get("sort"), ItemSortField) or ItemSortField.CREATED
     query = ItemQuery((status,) if status is not None else (), sort_field, 1, DEFAULT_PAGE_SIZE, qq.filter)
-    return await dashboard.neighbors(user.id, scope, query, item_id)
+    return await dashboard.neighbors(user.id, scope, query, item_id), None
 
 
-async def _remembered_neighbor_ids(request: Request, user: CurrentUser) -> tuple[int | None, int | None]:
+async def _remembered_neighbor_ids(request: Request, user: CurrentUser) -> Neighbors:
     """地址里记着的上一条与下一条（提交前那一刻的）；写法不对、不存在或不是该用户的都是 None。"""
     params = request.query_params
     previous_id, next_id = (_parse_item_id(params.get(key)) for key in (DETAIL_PREVIOUS_PARAM, DETAIL_NEXT_PARAM))
@@ -503,12 +509,12 @@ async def item_detail(
         detail = await context.dashboard.item_detail(user.id, item_id, qq.filter)
     except ItemNotFoundError:
         return await _item_not_found(request)
-    back_to = _parse_origin(origin)
+    back_to = parse_origin(origin)
     filters = _origin_filters(request, back_to)
     origin_query = {DETAIL_ORIGIN_PARAM: back_to.value, **filters} if back_to else {}
-    neighbor_ids = await _neighbor_ids(request, user, back_to, filters, item_id, qq)
-    if back_to and neighbor_ids == (None, None):
-        neighbor_ids = await _remembered_neighbor_ids(request, user)
+    neighbor_ids, snapshot = await _neighbor_ids(request, user, back_to, filters, item_id, qq)
+    if neighbor_ids is None:
+        neighbor_ids = await _remembered_neighbor_ids(request, user) if back_to else (None, None)
     previous_id, next_id = neighbor_ids
     remembered = {DETAIL_PREVIOUS_PARAM: previous_id, DETAIL_NEXT_PARAM: next_id}
     detail_query = {**origin_query, **{key: str(value) for key, value in remembered.items() if value is not None}}
@@ -524,7 +530,7 @@ async def item_detail(
     back_path = RETURN_PATHS[back_to] if back_to else DEFAULT_BACK_PATH
     values = {
         "detail": detail,
-        "nav": ORIGIN_NAV.get(back_to, NavKey.ITEMS) if back_to else NavKey.ITEMS,
+        "nav": ORIGIN_NAV.get(back_to, NavKey.ITEMS),
         "calendar_sync": await context.calendar.sync_state(user.id, detail.item),
         "back_href": f"{back_path}?{urlencode(filters)}" if filters else back_path,
         "back_label": ORIGIN_LABELS[back_to] if back_to else DEFAULT_BACK_LABEL,
@@ -533,7 +539,7 @@ async def item_detail(
         "return_query": detail_return_query,
     }
     switch_path = RETURN_PATHS[back_to] if back_to else DEFAULT_SWITCH_PATH
-    return await render_page(request, "item_detail.html", values, qq_switch_path=switch_path)
+    return await render_page(request, "item_detail.html", values, snapshot=snapshot, qq_switch_path=switch_path)
 
 
 async def _item_not_found(request: Request) -> HTMLResponse:
@@ -635,6 +641,19 @@ def _list_origin(origin: ReturnTo | None) -> ReturnTo:
     return origin if origin is not None and origin in RETURN_PATHS else ReturnTo.INBOX
 
 
+def _snooze_at(request: Request, preset: SnoozePreset, until: str, utc_offset: int | None) -> int | None:
+    """表单里选的延后时间；取消延后时为 None。
+
+    Raises:
+        InvalidInputError: 时间不合法，或预设现在不适用；路由用 ``_snooze_time_error`` 说明。
+    """
+    return resolve_snooze_time(preset, until, now_millis(), get_context(request).settings.tz, utc_offset)
+
+
+async def _snooze_time_error(request: Request) -> HTMLResponse:
+    return await render_page(request, "error.html", {"message": SNOOZE_TIME_MESSAGE}, HTTP_UNPROCESSABLE_ENTITY)
+
+
 @router.post("/items/{item_id}/snooze")
 async def submit_snooze(
     request: Request,
@@ -653,14 +672,14 @@ async def submit_snooze(
     verify_csrf(request, csrf)
     target = await resolve_return(request, user, fields)
     try:
-        at = resolve_snooze_time(preset, until, now_millis(), get_context(request).settings.tz, utc_offset)
+        at = _snooze_at(request, preset, until, utc_offset)
         await get_item_state(request).snooze(user.id, item_id, at)
     except ItemNotFoundError:
         return await _item_not_found(request)
     except ItemNotSnoozableError:
         return await render_page(request, "error.html", {"message": NOT_SNOOZABLE_MESSAGE}, HTTP_UNPROCESSABLE_ENTITY)
     except InvalidInputError:
-        return await render_page(request, "error.html", {"message": SNOOZE_TIME_MESSAGE}, HTTP_UNPROCESSABLE_ENTITY)
+        return await _snooze_time_error(request)
     notice = BulkNotice.SNOOZED if at is not None else BulkNotice.UNSNOOZED
     if preset == SnoozePreset.DISMISS:
         notice = BulkNotice.DISMISSED
@@ -709,6 +728,10 @@ async def _change_bulk_state(
     return {BULK_NOTICE_PARAM: notice}
 
 
+async def _bulk_rate_limited(request: Request) -> HTMLResponse:
+    return await render_page(request, "error.html", {"message": BULK_RATE_LIMITED_MESSAGE}, HTTP_TOO_MANY_REQUESTS)
+
+
 @router.post("/items/bulk")
 async def submit_bulk(
     request: Request,
@@ -730,7 +753,8 @@ async def submit_bulk(
     完成后回到 ``scope`` 对应的列表页，带上原来的筛选 / 排序 / 页码。确认与忽略另带批次 id（显示
     「已忽略 N 条 · 撤销」），其余操作带 ``bulk_notice`` 说明结果；没勾选或逐条勾选超过
     ``MAX_BULK_ITEMS`` 时不执行，也这样提示。
-    勾选里含别人的或不存在的事务时整批不执行，返回 404。操作种类、排序或延后时间不合法返回 422。
+    勾选里含别人的或不存在的事务时整批不执行，返回 404。操作种类、排序或延后时间不合法返回 422；
+    超过频控（``BULK_MAX_PER_HOUR``）时不执行，返回 429。
     """
     verify_csrf(request, csrf)
     if action == BulkAction.UNREAD:
@@ -739,11 +763,11 @@ async def submit_bulk(
     snooze_until = None
     if action == BulkAction.SNOOZE:
         try:
-            snooze_until = resolve_snooze_time(
-                preset, until, now_millis(), get_context(request).settings.tz, utc_offset
-            )
+            snooze_until = _snooze_at(request, preset, until, utc_offset)
         except InvalidInputError:
-            return await render_page(request, "error.html", {"message": SNOOZE_TIME_MESSAGE}, HTTP_UNPROCESSABLE_ENTITY)
+            return await _snooze_time_error(request)
+    if not bulk_limiter.try_acquire(str(user.id)):
+        return await _bulk_rate_limited(request)
     criteria = _bulk_criteria(scope, fields, target.qq) if select_all else None
     try:
         if action in BULK_VERDICTS:
@@ -772,10 +796,12 @@ async def undo_bulk(
     """撤销一次批量操作：只恢复之后没再被改过的事务。
 
     过了 ``BULK_UNDO_WINDOW_SECONDS`` 或已撤销过时不执行，带 ``bulk_notice`` 回到列表页提示；批次不存在（含已清理）
-    或是别人的返回 404。回去的地址规则同 ``submit_bulk``。
+    或是别人的返回 404。回去的地址规则与频控同 ``submit_bulk``。
     """
     verify_csrf(request, csrf)
     target = await resolve_return(request, user, replace(fields, return_to=ReturnTo(scope.value)))
+    if not bulk_limiter.try_acquire(str(user.id)):
+        return await _bulk_rate_limited(request)
     try:
         summary = await get_context(request).bulk.undo(user.id, batch_id)
     except BulkBatchNotFoundError:

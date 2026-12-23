@@ -19,6 +19,7 @@ from urllib.parse import urlencode
 from sqlalchemy.exc import IntegrityError
 from starlette.requests import Request
 
+from note_cue import PRODUCT_NAME
 from note_cue.clock import now_millis
 from note_cue.consts.auth_consts import (
     AUTH_TOKEN_BYTES,
@@ -35,6 +36,7 @@ from note_cue.consts.auth_consts import (
     Role,
     UserStatus,
 )
+from note_cue.consts.notify_consts import MAIL_SUBJECT_TAG
 from note_cue.consts.web_consts import LOGIN_ACCOUNT_KEY_UNKNOWN, LOGIN_ACCOUNT_KEY_USER
 from note_cue.dao import auth_token_dao, invite_dao, user_dao
 from note_cue.dao.database import SessionFactory
@@ -64,7 +66,7 @@ RESET_PURPOSES: tuple[AuthTokenPurpose, ...] = (AuthTokenPurpose.PASSWORD_RESET,
 RESETTABLE_STATUSES = frozenset({UserStatus.ACTIVE, UserStatus.PENDING})
 """可以自助找回口令的账号状态；已禁用、已拒绝的账号不发找回邮件。"""
 
-MAIL_SUBJECT_PREFIX = "[note-cue] "
+MAIL_SUBJECT_PREFIX = f"{MAIL_SUBJECT_TAG} "
 VERIFY_MAIL_SUBJECT = "验证你的邮箱"
 VERIFY_MAIL_BODY = (
     "你好 {name}：\n\n请打开下面的链接验证邮箱（{hours} 小时内有效）：\n\n{link}\n\n"
@@ -72,17 +74,21 @@ VERIFY_MAIL_BODY = (
 )
 RESET_MAIL_SUBJECT = "重置口令"
 ADMIN_RESET_MAIL_BODY = (
-    "你好 {name}：\n\n站点管理员为你发起了 note-cue 登录口令重置。打开下面的链接设置新口令（{hours} 小时内有效，"
-    "只能用一次）：\n\n{link}\n\n如果你没有请管理员重置口令，请联系站长。\n"
+    f"你好 {{name}}：\n\n站点管理员为你发起了 {PRODUCT_NAME} 登录口令重置。"
+    "打开下面的链接设置新口令（{hours} 小时内有效，只能用一次）：\n\n{link}\n\n"
+    "如果你没有请管理员重置口令，请联系站长。\n"
 )
 RESET_MAIL_BODY = (
-    "你好 {name}：\n\n有人（希望是你）申请重置 note-cue 的登录口令。打开下面的链接设置新口令（{hours} 小时内有效，"
-    "只能用一次）：\n\n{link}\n\n如果不是你本人的操作，忽略本邮件即可，你的口令不会改变。\n"
+    f"你好 {{name}}：\n\n有人（希望是你）申请重置 {PRODUCT_NAME} 的登录口令。"
+    "打开下面的链接设置新口令（{hours} 小时内有效，只能用一次）：\n\n{link}\n\n"
+    "如果不是你本人的操作，忽略本邮件即可，你的口令不会改变。\n"
 )
 APPROVED_MAIL_SUBJECT = "注册申请已通过"
-APPROVED_MAIL_BODY = "你好 {name}：\n\n你的 note-cue 注册申请已通过审核，现在可以登录了：\n\n{link}\n"
+APPROVED_MAIL_BODY = f"你好 {{name}}：\n\n你的 {PRODUCT_NAME} 注册申请已通过审核，现在可以登录了：\n\n{{link}}\n"
 REJECTED_MAIL_SUBJECT = "注册申请未通过"
-REJECTED_MAIL_BODY = "你好 {name}：\n\n很抱歉，你的 note-cue 注册申请没有通过审核。如有疑问请联系邀请你的人。\n"
+REJECTED_MAIL_BODY = (
+    f"你好 {{name}}：\n\n很抱歉，你的 {PRODUCT_NAME} 注册申请没有通过审核。如有疑问请联系邀请你的人。\n"
+)
 
 
 class LoginResult(StrEnum):

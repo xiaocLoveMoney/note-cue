@@ -4,8 +4,9 @@
 {% from "_icons.html" import icon %}
 {% from "_qq_board.html" import qq_tabs with context %}
 {% from "lists/_toolbar.html" import state_notice with context %}
+{% from "lists/_empty.html" import empty_with_icon with context %}
 {% from "lists/_row.html" import mail_row, row_icons, row_form with context %}
-{% block title %}{% if keyword %}{{ keyword }} · {% endif %}搜索 · note-cue{% endblock %}
+{% block title %}{% if keyword %}{{ keyword }} · {% endif %}搜索 · notice·cue{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/snooze.css"><link rel="stylesheet" href="/static/css/list.css">{% endblock %}
 {% block scripts %}<script src="/static/js/snooze.js" defer></script>{% endblock %}
 {% block content_class %} content-fill{% endblock %}
@@ -29,7 +30,7 @@
         {% if listing.views %}
         <ul class="mail-rows">{% for view in listing.views %}{{ mail_row(view, 'search') }}{% endfor %}</ul>
         {% elif keyword %}
-        {{ empty_state('没有找到与「' ~ keyword ~ '」相关的事务。只查标题和摘要，换个更短的词试试。', page_url(request, qq=none, page=none) if qq_board.selection.seqs else none, '在全部 QQ 里找') }}
+        {{ empty_with_icon('search', '没有找到与「' ~ keyword ~ '」相关的事务。只查标题和摘要，换个更短的词试试。', page_url(request, qq=none, page=none) if qq_board.selection.seqs else none, '在全部 QQ 里找') }}
         {% else %}
         {{ empty_state('在搜索框里输入标题或摘要里的词。按 /、⌘K（Windows 是 Ctrl+K）可以直接开始输入。') }}
         {% endif %}

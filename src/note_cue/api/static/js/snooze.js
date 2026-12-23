@@ -14,8 +14,10 @@
   const DEVICE_ZONE_TEXT = "（按这台设备的时间）";
   const ZONE_LOCALE = "zh-CN";
   const FLIP_ATTRIBUTE = "data-flip";
-  // 与服务端 consts/snooze_consts.MAX_SNOOZE_DAYS 一致
-  const MAX_DAYS = 365;
+  // 量菜单大小时加上：展开动画从缩小的样子开始，不停掉会量小（css/snooze.css）
+  const MEASURING_ATTRIBUTE = "data-measuring";
+  // 最多延后多少天，由服务端写在时间框上
+  const MAX_DAYS_ATTRIBUTE = "data-max-days";
   const DEFAULT_HOUR = 8;
   const MILLIS_PER_MINUTE = 60000;
   const MINUTE_TEXT_LENGTH = 16;
@@ -39,7 +41,7 @@
     const suggested = dayLater(1);
     suggested.setHours(DEFAULT_HOUR, 0, 0, 0);
     until.min = inputText(earliest);
-    until.max = inputText(dayLater(MAX_DAYS));
+    until.max = inputText(dayLater(Number(until.getAttribute(MAX_DAYS_ATTRIBUTE))));
     // 写成缺省值而不是填进去的值：没动过的菜单不算有未保存的内容（见 live.js 的 isDirty）
     until.defaultValue = inputText(suggested);
     until.value = until.defaultValue;
@@ -61,10 +63,12 @@
     const bottom = Math.min(area.bottom, window.innerHeight);
     const top = Math.max(area.top, 0);
     menu.removeAttribute(FLIP_ATTRIBUTE);
+    panel.setAttribute(MEASURING_ATTRIBUTE, "");
     const box = panel.getBoundingClientRect();
     const isTooLow = box.bottom > bottom;
     menu.toggleAttribute(FLIP_ATTRIBUTE, isTooLow && menu.getBoundingClientRect().top - box.height > top);
     panel.scrollIntoView({ block: "nearest" });
+    panel.removeAttribute(MEASURING_ATTRIBUTE);
   }
 
   // toggle 事件不冒泡，在捕获阶段接

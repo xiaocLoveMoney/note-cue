@@ -6,10 +6,10 @@
 {# NodeStatus →（文案, 徽章样式, 一句说明）。管理端的页面也用这里的文案，同一台服务器两边说法一致。 #}
 {% set STATUSES = {
   'healthy': ('正常', 'success', '服务器在正常运行。'),
-  'unhealthy': ('不正常', 'destructive', '服务器还在联系我们，但上面的 note-cue 没有正常运行。'),
+  'unhealthy': ('不正常', 'destructive', '服务器还在联系我们，但上面的 notice·cue 没有正常运行。'),
   'stale': ('很久没有消息', 'warning', '超过 1 小时没有收到这台服务器的消息。'),
   'not_ready': ('还没装好', 'outline', '接着上次的步骤做完就能用了。'),
-  'revoked': ('已断开', 'secondary', '这里不再接收它的消息。服务器上的 note-cue 不受影响，照常运行。'),
+  'revoked': ('已断开', 'secondary', '这里不再接收它的消息。服务器上的 notice·cue 不受影响，照常运行。'),
 } %}
 
 {# SetupError → 文案。 #}
@@ -25,8 +25,8 @@
 {# NodeNotice →（样式, 标题, 说明）。 #}
 {% set NOTICES = {
   'renamed': ('success', '名字已修改', ''),
-  'revoked': ('success', '已断开', '服务器上的 note-cue 照常运行。想重新连上，点下面的「重新接入」。'),
-  'deleted': ('success', '已删除', '服务器上的 note-cue 不受影响，照常运行。'),
+  'revoked': ('success', '已断开', '服务器上的 notice·cue 照常运行。想重新连上，点下面的「重新接入」。'),
+  'deleted': ('success', '已删除', '服务器上的 notice·cue 不受影响，照常运行。'),
   'reauth_failed': ('destructive', '没有执行', '当前口令或验证码不正确，请重新输入。'),
   'reauth_locked': ('destructive', '输错太多次了', '请过一会儿再试。'),
 } %}

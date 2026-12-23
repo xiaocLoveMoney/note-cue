@@ -24,6 +24,7 @@ from note_cue.service.agenda import local_midnight, week_of
 from note_cue.service.calendar_view_service import CalendarViewService
 from note_cue.service.dashboard_service import DashboardService, NavCounts, overdue_after
 from note_cue.service.pipeline import Pipeline
+from tests.conftest import WebEnv
 from tests.perf_support import BASE_MILLIS, FIRST_GROUP_ID, SENDER_ID, Workload, recorded_statements, seed_workload
 
 TZ = ZoneInfo(DEFAULT_TIMEZONE)
@@ -39,6 +40,8 @@ MESSAGE_ONLY_TABLES = ("raw_message_qq", "item_source")
 QQ_ONLY_LOOKUP = "(user_qq_id=?)"
 FINGERPRINT_BYTES = 8
 PURGE_LIMIT = 500
+MAX_DETAIL_QUERIES = 20
+"""从日程类列表进详情页的查询条数上限。多出来时先看是不是又重复载入或重复计数了。"""
 NAV_QUERIES = 2
 """侧边栏导航计数：活跃的一条，已逾期的一条。"""
 
@@ -242,6 +245,22 @@ async def _seed_nav_marks(session_factory, user_id: int) -> None:
             marks = {"snoozed_until": snoozed_until, "read_at": read_at, "start_at": start_at}
             session.add(_item(user_id, "标记", status=status, **marks))
         await session.commit()
+
+
+async def test_detail_reuses_counts_of_the_origin_snapshot(web: WebEnv) -> None:
+    """从「今天」「收件箱」进详情页时，导航计数取自算上一条 / 下一条时载入的快照，只数一遍。"""
+    now = now_millis()
+    async with web.context.session_factory() as session:
+        items = [_item(web.owner.id, f"详情{index}", start_at=now + index * MILLIS_PER_DAY) for index in (1, 2)]
+        session.add_all(items)
+        await session.commit()
+        item_id = items[0].id
+    await web.client.get(f"/items/{item_id}")  # 先标为已读，之后每次打开执行的查询一样多
+    for path in (f"/items/{item_id}?from=inbox", f"/items/{item_id}?from=today"):
+        with recorded_statements(web.context.session_factory) as statements:
+            page = await web.client.get(path)
+        assert "data-next-item" in page.text, path
+        assert len(statements) <= MAX_DETAIL_QUERIES, (path, len(statements))
 
 
 async def test_nav_counts_match_item_by_item_rules(session_factory, make_user) -> None:

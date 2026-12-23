@@ -37,7 +37,7 @@
 </form>
 {%- endmacro %}
 
-{% block title %}{{ scope | scope_label }} · note-cue{% endblock %}
+{% block title %}{{ scope | scope_label }} · notice·cue{% endblock %}
 {% block styles %}
 {% if is_split %}<link rel="stylesheet" href="/static/css/detail.css">{% endif %}
 <link rel="stylesheet" href="/static/css/snooze.css">
@@ -53,21 +53,22 @@
       <div class="mail-tools" data-live="bulk">{{ bulk_bar(bulk, listing, scope) }}</div>
       <div class="mail-heading" data-live="summary">
         <h1 class="mail-heading-title" id="mail-title">{{ scope | scope_label }}</h1>
-        {# data-live-total：处理掉一行时 js/live.js 把文字里的这个数减掉；「今天」数的不是列出的条数，不减 #}
-        <p class="mail-summary numeric"{% if scope != 'today' %} data-live-total="{{ listing.total }}"{% endif %}>
+        {# data-live-total：处理掉一行时 js/live.js 把这个数减掉；「今天」数的不是列出的条数，不减 #}
+        {% set live_total %}<span data-live-total>{{ listing.total }}</span>{% endset %}
+        <p class="mail-summary numeric">
           {%- if scope == 'today' -%}
             {# 用导航计数（COUNT 统计），列表被截断时也是真实数量 #}
             {% if nav_counts.today %}{{ nav_counts.today }} 件事需要你处理{% else %}今天没有需要处理的事{% endif %}
           {%- elif scope == 'inbox' -%}
-            {{ listing.total }} 件待确认{% if urgency %} · 只看{{ urgency | label }}{% endif %}{% if not listing.is_grouped %} · 按{{ inbox_sort | inbox_sort_label }}{% endif %}
+            {{ live_total }} 件待确认{% if urgency %} · 只看{{ urgency | label }}{% endif %}{% if not listing.is_grouped %} · 按{{ inbox_sort | inbox_sort_label }}{% endif %}
           {%- elif scope == 'items' -%}
-            {% if status %}{{ status | label }} {% endif %}共 {{ listing.total }} 条 · 按{{ sort | sort_label }}
+            {% if status %}{{ status | label }} {% endif %}共 {{ live_total }} 条 · 按{{ sort | sort_label }}
           {%- elif scope == 'archive' -%}
-            已忽略与已过期，共 {{ listing.total }} 条
+            已忽略与已过期，共 {{ live_total }} 条
           {%- elif scope == 'snoozed' -%}
-            共 {{ listing.total }} 条 · 按到点时间
+            共 {{ live_total }} 条 · 按到点时间
           {%- else -%}
-            共 {{ listing.total }} 条
+            共 {{ live_total }} 条
           {%- endif -%}
         </p>
       </div>
@@ -105,7 +106,7 @@
         {% if listing.views %}
         {% for section in listing.sections if section.views or section.bucket in PLACEHOLDER_BUCKETS %}
         <section class="mail-section"{% if section.bucket %} data-bucket="{{ section.bucket }}"{% endif %}>
-          {% if section.bucket %}<h2 class="mail-section-title">{{ section.bucket | bucket_label }}</h2>{% endif %}
+          {% if section.bucket %}<h2 class="mail-section-title" data-flip="section-{{ section.bucket }}">{{ section.bucket | bucket_label }}</h2>{% endif %}
           {% if section.views %}
           <ul class="mail-rows">{% for view in section.views %}{{ mail_row(view, scope, bulk, picked_status, is_split, selected_id) }}{% endfor %}</ul>
           {% else %}

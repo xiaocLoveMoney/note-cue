@@ -7,7 +7,8 @@
 .mail[data-split] { grid-template-columns: minmax(20rem, 2fr) minmax(0, 3fr); }
 .mail-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .mail-scroll { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
-.mail-list { container: mail-list / inline-size; }
+/* 行向右滑出时超出的部分裁掉，不出现横向滚动条 */
+.mail-list { container: mail-list / inline-size; overflow-x: clip; }
 .mail-symbols { position: absolute; width: 0; height: 0; overflow: hidden; }
 
 /* ---------------- 工具栏 ---------------- */
@@ -36,6 +37,10 @@
 .mail:not(:has(.bulk-check:checked)) .bulk-actions,
 .mail:has(.bulk-check:checked) .mail-idle,
 .mail[data-split]:has(.bulk-check:checked) :is(.mail-heading, .mail-range) { display: none; }
+/* 切换的那一下淡入（js/bulk.js 写 data-bulk-switched） */
+.mail[data-bulk-switched] :is(.bulk-actions, .mail-idle),
+.mail[data-split][data-bulk-switched] :is(.mail-heading, .mail-range) { animation: bar-in var(--duration-base) var(--ease-power3-out); }
+@keyframes bar-in { from { opacity: 0; } }
 
 .bulk-banner { padding: var(--space-2) var(--space-4); background: var(--muted); font-size: var(--text-sm); text-align: center; }
 
@@ -65,6 +70,7 @@
   --row-bg: var(--row-read-bg);
   position: relative; display: grid; grid-template-columns: auto auto minmax(0, 1fr); align-items: center;
   min-height: var(--row-height); padding-left: var(--space-4); border-bottom: 1px solid var(--border); background: var(--row-bg);
+  transition: background-color var(--duration-fast) var(--ease-power2-out);
 }
 .mail-row[data-unread] { --row-bg: var(--row-unread-bg); }
 .mail-row:has(.mail-row-link[aria-current]) { --row-bg: var(--primary-soft); }
@@ -75,6 +81,9 @@
 .mail-avatar { display: none; }
 .mail-star { width: 2rem; }
 .mail-star .icon { color: var(--input); }
+/* 点亮时弹一下（js/live.js 经 playIcon 加 is-playing）；图标是 <use>，只能整枚动 */
+.mail-star .icon.is-playing { animation: star-pop var(--duration-base) var(--ease-back-out); }
+@keyframes star-pop { from { transform: scale(0.5); } }
 .mail-row[data-starred] .mail-star .icon { color: var(--star); }
 .mail-row:not([data-starred]) .mail-star .when-on, .mail-row[data-starred] .mail-star .when-off,
 .mail-row[data-unread] .mail-row-actions .when-on, .mail-row:not([data-unread]) .mail-row-actions .when-off { display: none; }
@@ -97,18 +106,24 @@
 .mail-time[data-tone="danger"] { color: var(--destructive); }
 .mail-time[data-snoozed] { color: var(--warning); }
 .mail-row[data-unread] :is(.mail-from-name, .mail-title, .mail-time) { font-weight: var(--font-weight-bold); }
+.mail-from-name, .mail-title { transition: font-weight var(--duration-fast) var(--ease-power2-out); }
+.mail-time { transition: font-weight var(--duration-fast) var(--ease-power2-out), opacity var(--duration-fast) var(--ease-power2-out); }
 
 /* 行内操作：平时看不见，但 Tab 能走到；鼠标移上来、焦点进来或菜单开着时盖住时间 */
 .mail-row-actions {
   position: absolute; top: 0; right: var(--space-2); bottom: 0; display: flex; align-items: center;
-  padding-left: var(--space-2); background: var(--row-bg); opacity: 0; pointer-events: none;
+  padding-left: var(--space-2); background: var(--row-bg); opacity: 0; transform: translateX(var(--space-1)); pointer-events: none;
+  transition: opacity var(--duration-fast) var(--ease-power2-out), transform var(--duration-fast) var(--ease-power2-out),
+    background-color var(--duration-fast) var(--ease-power2-out);
 }
-.mail-row-actions:focus-within, .mail-row-actions:has(details[open]) { opacity: 1; pointer-events: auto; }
+.mail-row-actions:focus-within, .mail-row-actions:has(details[open]) { opacity: 1; transform: none; pointer-events: auto; }
+.mail-row:has(.mail-row-actions:focus-within, .mail-row-actions details[open]) .mail-time { opacity: 0; }
 .mail-row:has(details[open]) { z-index: 5; }
 @media (hover: hover) {
   .mail-row:hover { z-index: 2; box-shadow: var(--shadow-row); }
   .mail-row:hover:has(details[open]) { z-index: 5; }
-  .mail-row:hover .mail-row-actions { opacity: 1; pointer-events: auto; }
+  .mail-row:hover .mail-row-actions { opacity: 1; transform: none; pointer-events: auto; }
+  .mail-row:hover .mail-time { opacity: 0; }
 }
 @media (hover: none) {
   /* 触屏没有悬停：勾选后用工具栏，或点开详情再处理 */
@@ -136,7 +151,7 @@
 /* ---------------- 右侧分屏 ---------------- */
 .mail-pane { min-width: 0; min-height: 0; overflow-y: auto; border-left: 1px solid var(--border); outline: none; scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
 .mail-pane-empty { display: grid; place-content: center; justify-items: center; gap: var(--space-2); height: 100%; min-height: 16rem; padding: var(--space-6); text-align: center; }
-.mail-pane-empty .icon { width: 3rem; height: 3rem; color: var(--muted-foreground); }
+.mail-pane-empty .icon { --icon-stroke: 1; width: 3rem; height: 3rem; color: var(--muted-foreground); }
 
 /* 放不下两栏：列表与详情只显示一个（js/live.js 的 SINGLE_PANE_QUERY 与这里一致） */
 @media (max-width: 900px) {
@@ -176,7 +191,7 @@
     display: grid; place-content: center; width: 2.5rem; height: 2.5rem; border-radius: var(--radius-full);
     background: var(--cat-bg); color: var(--cat-color); font-size: var(--text-base); font-weight: var(--font-weight-medium);
   }
-  .mail-avatar .icon { display: none; width: 1.5rem; height: 1.5rem; }
+  .mail-avatar .icon { --icon-stroke: 1.5; display: none; width: 1.5rem; height: 1.5rem; }
   .mail-select .bulk-check { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; }
   .bulk-check:checked + .mail-avatar { background: var(--primary); color: var(--primary-foreground); }
   .bulk-check:checked + .mail-avatar > span { display: none; }
@@ -187,4 +202,15 @@
 /* 窄手机上工具栏放不下「已选 N 条」，会把整页撑宽：只留给读屏 */
 @media (max-width: 380px) {
   .bulk-count { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
+}
+
+/* ---------------- 空状态：带 is-playing 时图标自己动一次（css/icons-motion.css），整枚同时浮现 ---------------- */
+.mail-list .empty-state > .icon.is-playing { animation: empty-icon-in var(--duration-base) var(--ease-power3-out); }
+@keyframes empty-icon-in { from { opacity: 0; transform: scale(0.96); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .mail-row, .mail-row-actions, .mail-from-name, .mail-title, .mail-time { transition: none; }
+  .mail[data-bulk-switched] :is(.bulk-actions, .mail-idle),
+  .mail[data-split][data-bulk-switched] :is(.mail-heading, .mail-range),
+  .mail-star .icon.is-playing, .mail-list .empty-state > .icon.is-playing { animation: none; }
 }

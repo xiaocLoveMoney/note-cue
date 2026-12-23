@@ -22,6 +22,7 @@ from typing import Protocol
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.requests import Request
 
+from note_cue import PRODUCT_NAME
 from note_cue.clock import now_millis
 from note_cue.consts.auth_consts import (
     ADMIN_ASSIGNABLE_ROLES,
@@ -59,9 +60,9 @@ EMAIL_VISIBLE_PREFIX_LENGTH = 1
 """列表里邮箱脱敏时保留的开头字符数：``a***@example.com``。"""
 RESETTABLE_STATUSES: frozenset[UserStatus] = frozenset({UserStatus.ACTIVE, UserStatus.DISABLED})
 """可以生成重置链接的账号状态：待审核与已拒绝的账号还没有（或不再有）可用的口令。"""
-SMTP_TEST_SUBJECT = "note-cue 系统发信测试"
+SMTP_TEST_SUBJECT = f"{PRODUCT_NAME} 系统发信测试"
 SMTP_TEST_BODY = (
-    "这是一封来自 note-cue 管理后台的测试邮件。"
+    f"这是一封来自 {PRODUCT_NAME} 管理后台的测试邮件。"
     "收到它说明系统 SMTP 配置可用，账号邮件（验证、找回、审批结果）都会经它发出。"
 )
 

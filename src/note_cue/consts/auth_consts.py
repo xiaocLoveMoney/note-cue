@@ -7,6 +7,7 @@
 import re
 from enum import StrEnum
 
+from note_cue import PRODUCT_NAME
 from note_cue.consts.time_consts import MILLIS_PER_SECOND
 
 SECONDS_PER_HOUR = 3600
@@ -256,7 +257,7 @@ TOTP_INTERVAL_SECONDS = 30
 TOTP_DIGITS = 6
 TOTP_VALID_WINDOW = 1
 """前后各容忍 1 个时间窗。"""
-TOTP_ISSUER = "note-cue"
+TOTP_ISSUER = PRODUCT_NAME
 RECOVERY_CODE_COUNT = 8
 RECOVERY_CODE_BYTES = 10
 MAX_TOTP_CODE_LENGTH = 32

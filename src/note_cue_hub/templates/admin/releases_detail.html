@@ -9,7 +9,7 @@
   <p class="form-hint">{{ hint }}</p>
 {% endcall %}
 {%- endmacro %}
-{% block title %}{{ release.version }} · 版本发布 · note-cue 管理后台{% endblock %}
+{% block title %}{{ release.version }} · 版本发布 · notice·cue 管理后台{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/admin.css"><link rel="stylesheet" href="/static/css/auth.css">{% endblock %}
 {% block content %}
 {% call admin.header(release.version, '', ('/admin/releases', '返回全部版本')) %}{{ labels.state_badge(release, detail.results) }}{% endcall %}

@@ -10,7 +10,7 @@
 2. **无 JS 可用**：所有功能靠链接和表单能完成，JS 只做增强。菜单用 `<details data-menu>`。
 3. **隔离**：每条读写都带 `user_id`；别人的 id 与不存在一样返回 404。POST 都校验 CSRF。
 4. **输入**：长度、范围、枚举都在服务端校验，非法值 422；跳转地址只由校验后的值拼出。
-5. **动效**：每个 `transition` / `animation` 都要在 `@media (prefers-reduced-motion: reduce)` 里对同一选择器写 `none`（`tests/test_reduced_motion.py`）。
+5. **动效**：每个 `transition` / `animation` 都要在 `@media (prefers-reduced-motion: reduce)` 里对同一选择器写 `none`（`tests/test_reduced_motion.py`）。时长、缓动、编排类动效（GSAP）与各界面的动效以 `docs/design/motion/CONTRACT.md` 为准。
 6. **颜色**：页面样式只引用 token，不写死颜色；明暗主题都要好看，正文与背景对比度达到 WCAG AA。
 7. **可访问**：图标按钮有 `aria-label` 和 `title`；焦点可见；开合状态写 `aria-expanded`；不能只靠颜色区分（未读另有加粗和读屏文字）。
 8. **代码规约**：不写魔法值；公开函数写 docstring；不吞异常；测试里不出现像密钥的字面量（运行时用 `secrets` 生成）；不留注释掉的旧代码。
@@ -56,7 +56,7 @@
 - 密度 `<html data-density>`：`default`（行高 40px）、`comfortable`（36px）、`compact`（28px），变量 `--row-height`；原有 `--space-row` `--space-gap` `--space-section` `--space-card` `--row-min-height` `--content-padding` 保留。`localStorage` 键不变，旧值 `spacious` 读作 `default`；缺省 `default`。触屏（`pointer: coarse`）行高至少 44px。
 - 外壳尺寸：`--topbar-height: 64px` `--sidebar-width: 256px` `--sidebar-collapsed-width: 72px` `--side-strip-width: 56px` `--side-panel-width: 320px`。
 
-图标：`_icons.html` 的 `icon(name, class='')` 接口和现有图标名全部保留，路径换成 Material Symbols（Apache 2.0，实心填充 `fill="currentColor"`）。新增：`menu` `star` `star-filled` `snooze` `mark-read` `mark-unread` `edit`（新建）`more`（三点）`help` `chevron-down` `minimize` `expand` `block`（忽略）`calendar-month` `timer` `trash` `plus` `tune`。
+图标：`_icons.html` 的 `icon(name, class='')` 接口和现有图标名全部保留，形状用 Lucide（ISC，描边 `stroke="currentColor"`），由 `tools/icons/build_icons.py` 生成，不手改；名称映射、生成流程与动画见 `docs/design/motion/CONTRACT.md` 第 4 节。新增：`menu` `star` `star-filled` `snooze` `mark-read` `mark-unread` `edit`（新建）`more`（三点）`help` `chevron-down` `minimize` `expand` `block`（忽略）`calendar-month` `timer` `trash` `plus` `tune`。
 
 ## 4. 外壳（`base.html`，hub 的 `base.html` 同构）
 

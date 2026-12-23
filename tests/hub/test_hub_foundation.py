@@ -247,8 +247,17 @@ def test_only_listed_front_templates_are_available(hub_database_url: str) -> Non
 async def test_only_listed_front_static_files_are_served(hub_web: HubWebEnv) -> None:
     for name in SHARED_STATIC_FILES:
         assert (await hub_web.client.get(f"/static/{name}")).status_code == 200, name
-    for name in ("css/qq-wizard.css", "js/bulk.js", "css/%2e%2e/js/bulk.js", "missing.css", "../deps.py"):
+    assert "css/icons-motion.css" in SHARED_STATIC_FILES
+    unlisted = ("css/qq-wizard.css", "js/bulk.js", "js/motion.js", "vendor/gsap/gsap.min.js", "vendor/gsap/Flip.min.js")
+    for name in (*unlisted, "css/%2e%2e/js/bulk.js", "missing.css", "../deps.py"):
         assert (await hub_web.client.get(f"/static/{name}")).status_code == 404, name
+
+
+async def test_hub_pages_use_the_shared_logo(hub_web: HubWebEnv) -> None:
+    page = (await hub_web.client.get("/account")).text
+    assert '<link rel="icon" type="image/svg+xml" href="/static/img/logo.svg">' in page
+    assert "· notice·cue 管理后台</title>" in page
+    assert (await hub_web.client.get("/static/img/logo.svg")).headers["content-type"].startswith("image/svg+xml")
 
 
 async def test_hub_static_files_come_first(hub_web: HubWebEnv, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

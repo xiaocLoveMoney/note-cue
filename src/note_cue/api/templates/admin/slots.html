@@ -4,7 +4,7 @@
 {% from "_icons.html" import icon %}
 {% from "_macros.html" import csrf_field, empty_state with context %}
 {% import "admin/_admin.html" as admin with context %}
-{% block title %}QQ 槽位 · 管理 · note-cue{% endblock %}
+{% block title %}QQ 槽位 · 管理 · notice·cue{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/admin.css">{% endblock %}
 {% block side_strip %}{% endblock %}
 {% block content %}
@@ -56,7 +56,7 @@
                   <label class="pk-label" for="assign-{{ row.slot_id }}-username">用户名</label>
                   <input class="pk-input mono" id="assign-{{ row.slot_id }}-username" name="username" maxlength="{{ form_limits.username }}" autocomplete="off" required autofocus>
                 </div>
-                <div class="admin-dialog-actions">
+                <div class="pk-dialog-footer">
                   <button type="button" class="pk-btn" data-variant="ghost" popovertarget="assign-{{ row.slot_id }}" popovertargetaction="hide">取消</button>
                   <button type="submit" class="pk-btn">分配给对方</button>
                 </div>
@@ -80,7 +80,7 @@
                   <input class="pk-input mono" id="reclaim-{{ row.slot_id }}-code" name="code" maxlength="{{ form_limits.totp_code }}" autocomplete="one-time-code" required>
                 </div>
                 {% endif %}
-                <div class="admin-dialog-actions">
+                <div class="pk-dialog-footer">
                   <button type="button" class="pk-btn" data-variant="ghost" popovertarget="reclaim-{{ row.slot_id }}" popovertargetaction="hide">取消</button>
                   <button type="submit" class="pk-btn" data-variant="destructive">回收槽位</button>
                 </div>

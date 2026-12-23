@@ -2,6 +2,16 @@
 
 .snooze { display: inline-block; }
 .snooze-panel { min-width: 20rem; }
+/* 从按钮所在的角展开：行内菜单贴着按钮右边，工具栏里的贴着左边；朝上开时从下角 */
+.mail-toolbar .snooze, .detail-toolbar .snooze { --snooze-origin-x: left; }
+.snooze[data-flip] { --snooze-origin-y: bottom; }
+details.snooze[open] > .snooze-panel {
+  transform-origin: var(--snooze-origin-x, right) var(--snooze-origin-y, top);
+  animation: snooze-in var(--duration-base) var(--ease-power3-out);
+}
+/* js/snooze.js 量大小时停掉，量完从头播 */
+details.snooze[open] > .snooze-panel[data-measuring] { animation: none; }
+@keyframes snooze-in { from { opacity: 0; transform: scale(0.96); } }
 .snooze-title { padding: var(--space-2) var(--space-4); font-size: var(--text-base); line-height: var(--leading-base); }
 .snooze-option { justify-content: space-between; }
 .snooze-at { color: var(--muted-foreground); }
@@ -12,3 +22,10 @@
 .snooze-label { grid-column: 1 / -1; color: var(--muted-foreground); font-size: var(--text-xs); }
 /* 下面放不下时向上展开（js/snooze.js 量过之后加上） */
 .snooze[data-flip] > .snooze-panel { top: auto; bottom: calc(100% + var(--space-1)); }
+
+@media (max-width: 768px) {
+  .bulk-actions .snooze { --snooze-origin-x: right; }
+}
+@media (prefers-reduced-motion: reduce) {
+  details.snooze[open] > .snooze-panel { animation: none; }
+}

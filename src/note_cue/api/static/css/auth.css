@@ -1,6 +1,6 @@
 /* 登录、注册、找回、重置、二步验证、首次设置与出错页（事务前台与管理后台共用），以及账号页。
    版式：一张大卡片，左边是标志、标题与说明，右边是表单与靠右的按钮；窄了变成单栏，手机上铺满、不画卡片。
-   只引用 css/tokens.css 与 css/app-tokens.css 的变量。图标路径取自 Material Symbols（Apache 2.0）。 */
+   只引用 css/tokens.css 与 css/app-tokens.css 的变量。图标形状取自 Lucide（ISC，见 static/vendor/LUCIDE-LICENSE.txt）。 */
 
 /* ---------------- 卡片 ---------------- */
 .shell-bare .content:has(> .auth-card) { gap: var(--space-4); padding: var(--space-8) var(--space-6); }
@@ -11,7 +11,8 @@
 }
 .auth-intro { display: grid; align-content: start; justify-items: start; gap: var(--space-4); }
 .auth-brand { display: flex; align-items: center; gap: var(--space-3); }
-.auth-brand .brand-mark { width: 3rem; height: 3rem; border-radius: var(--radius-lg); font-size: var(--text-2xl); }
+.auth-brand .brand-mark { width: 3rem; height: 3rem; }
+.auth-brand .brand-word { height: 1.625rem; }
 .auth-title { margin-top: var(--space-2); font-size: var(--text-4xl); font-weight: var(--font-weight-normal); line-height: var(--leading-4xl); }
 .auth-lead { font-size: var(--text-base); line-height: 1.625; }
 .auth-note { color: var(--muted-foreground); font-size: var(--text-sm); line-height: 1.7; }
@@ -78,9 +79,22 @@
 .auth-field .field-error { display: flex; align-items: flex-start; gap: var(--space-2); }
 .auth-field .field-error::before {
   content: ""; flex-shrink: 0; width: 1rem; height: 1rem; margin-top: 0.0625rem; background: currentColor;
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 -960 960 960'%3E%3Cpath d='M503.5-289.48q9.5-9.48 9.5-23.5t-9.48-23.52q-9.48-9.5-23.5-9.5t-23.52 9.48q-9.5 9.48-9.5 23.5t9.48 23.52q9.48 9.5 23.5 9.5t23.52-9.48ZM453-433h60v-253h-60v253Zm27.27 353q-82.74 0-155.5-31.5Q252-143 197.5-197.5t-86-127.34Q80-397.68 80-480.5t31.5-155.66Q143-709 197.5-763t127.34-85.5Q397.68-880 480.5-880t155.66 31.5Q709-817 763-763t85.5 127Q880-563 880-480.27q0 82.74-31.5 155.5Q817-252 763-197.68q-54 54.31-127 86Q563-80 480.27-80Zm.23-60Q622-140 721-239.5t99-241Q820-622 721.19-721T480-820q-141 0-240.5 98.81T140-480q0 141 99.5 240.5t241 99.5Zm-.5-340Z'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='10'/%3E%3Cpath d='M12 8v4M12 16h.01'/%3E%3C/svg%3E") center / contain no-repeat;
 }
 .auth-field .auth-link { margin-top: var(--space-1); }
+/* 出错回来的那一栏轻晃一次：等卡片入场（css/components.css 的 rise-in）完了再晃，否则看不见。
+   播完由 js/auth.js 记上 data-shaken：切到恢复码再切回来时，这一栏重新显示出来，不该再晃 */
+@keyframes auth-shake {
+  20% { transform: translateX(-4px); }
+  40% { transform: translateX(4px); }
+  60% { transform: translateX(-2px); }
+  80% { transform: translateX(2px); }
+}
+.auth-input:has(> .pk-input[aria-invalid="true"]):not([data-shaken]) { animation: auth-shake var(--duration-base) var(--ease-power2-in-out) var(--duration-base); }
+
+/* 提交中：按钮的字前面转圈。平时藏着，js/auth.js 在按钮变忙时把它放回按钮里 */
+.auth-busy { display: none; }
+[aria-busy="true"] > .auth-busy { display: block; }
 
 /* 显示 / 隐藏口令：js/auth.js 才把按钮放出来 */
 .auth-reveal { position: absolute; top: 50%; right: var(--space-2); width: 2.5rem; height: 2.5rem; transform: translateY(-50%); }
@@ -113,7 +127,7 @@
   display: grid; flex-shrink: 0; place-content: center; width: 3rem; height: 3rem; border-radius: var(--radius-full);
   background: var(--muted); color: var(--muted-foreground);
 }
-.auth-state .icon { width: 1.75rem; height: 1.75rem; }
+.auth-state .icon { --icon-stroke: 1.5; width: 1.75rem; height: 1.75rem; }
 .auth-state[data-kind="success"] { background: var(--success-soft); color: var(--success-soft-foreground); }
 .auth-state[data-kind="warning"] { background: var(--warning-soft); color: var(--warning-soft-foreground); }
 .auth-state[data-kind="destructive"] { background: var(--destructive-soft); color: var(--destructive-soft-foreground); }
@@ -151,6 +165,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .auth-input label { transition: none; }
+  .auth-input:has(> .pk-input[aria-invalid="true"]):not([data-shaken]) { animation: none; }
 }
 
 /* ---------------- 账号页（事务前台与管理后台共用） ---------------- */
@@ -160,6 +175,7 @@
 .account-nav a {
   display: flex; align-items: center; gap: var(--space-4); min-height: 2.75rem; padding: 0 var(--space-5);
   border-radius: var(--radius-full); color: var(--muted-foreground); font-weight: var(--font-weight-medium); white-space: nowrap; outline: none;
+  transition: background-color var(--duration-fast) var(--ease-power2-out), color var(--duration-fast) var(--ease-power2-out);
 }
 .account-nav a:hover { background: var(--state-hover); color: var(--foreground); }
 .account-nav a[aria-current="page"] { background: var(--nav-active-bg); color: var(--nav-active-fg); }
@@ -223,4 +239,8 @@
   .account-nav { margin-inline: calc(-1 * var(--space-4)); }
   .account-nav a { flex: 1 0 auto; justify-content: center; padding: 0 var(--space-3); }
   .auth-steps[data-row] li { font-size: var(--text-xs); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .account-nav a { transition: none; }
 }

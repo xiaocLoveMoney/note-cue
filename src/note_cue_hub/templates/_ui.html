@@ -1,4 +1,5 @@
 {# 管理后台各页共用的小部件。导入时带上下文：{% import "_ui.html" as hub with context %} #}
+{% from "_macros.html" import column_error with context %}
 
 {# 相对时间：脚本把它换成「3 小时前」，悬停看完整时间；没有脚本时就是完整时间。空值显示占位符。 #}
 {% macro when(millis) -%}
@@ -13,7 +14,7 @@
 
 {# 某一栏的错误，写在那一栏下面。errors 是（字段名 → 说明）；没有错误时什么都不输出。 #}
 {% macro field_error(errors, name) -%}
-{% if errors and errors[name] %}<p class="field-error" id="{{ name }}-error" role="alert">{{ errors[name] }}</p>{% endif %}
+{{ column_error(errors or {}, name) }}
 {%- endmacro %}
 
 {# 放在对应输入框上的属性：标红、读屏时念出错误，并把光标放过去。 #}

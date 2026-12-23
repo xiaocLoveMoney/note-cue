@@ -26,11 +26,9 @@
   --primary: #0b57d0;
   --primary-foreground: #ffffff;
   --secondary: #eef1f6;
-  --secondary-foreground: #1f1f1f;
   --muted: #eef1f6;
   --muted-foreground: #444746;
   --accent: #eef1f6;
-  --accent-foreground: #1f1f1f;
   --border: #e1e3e8;
   --input: #747775;
   --ring: #0b57d0;
@@ -43,15 +41,12 @@
   --destructive-soft: #fce8e6;
   --destructive-soft-foreground: #8c1d18;
   --success: #146c2e;
-  --success-foreground: #ffffff;
   --success-soft: #e6f4ea;
   --success-soft-foreground: #0d5222;
   --warning: #8a5000;
-  --warning-foreground: #ffffff;
   --warning-soft: #feefc3;
   --warning-soft-foreground: #6b3d00;
   --info: #0b57d0;
-  --info-foreground: #ffffff;
 
   /* 盖在任意底色上的悬停层与按下层 */
   --state-hover: rgb(68 71 70 / 0.08);
@@ -97,11 +92,9 @@
   --primary: #a8c7fa;
   --primary-foreground: #062e6f;
   --secondary: #2d2f31;
-  --secondary-foreground: #e3e3e3;
   --muted: #2d2f31;
   --muted-foreground: #c4c7c5;
   --accent: #2d2f31;
-  --accent-foreground: #e3e3e3;
   --border: #3c4043;
   --input: #8e918f;
   --ring: #a8c7fa;
@@ -113,15 +106,12 @@
   --destructive-soft: #4a1f1d;
   --destructive-soft-foreground: #f9dedc;
   --success: #6dd58c;
-  --success-foreground: #0a3818;
   --success-soft: #133a20;
   --success-soft-foreground: #c4eed0;
   --warning: #ffb95c;
-  --warning-foreground: #452b00;
   --warning-soft: #452b00;
   --warning-soft-foreground: #ffddb3;
   --info: #a8c7fa;
-  --info-foreground: #062e6f;
 
   --state-hover: rgb(227 227 227 / 0.08);
   --state-pressed: rgb(227 227 227 / 0.14);
@@ -173,10 +163,6 @@
   --font-weight-medium: 500;
   --font-weight-semibold: 500;
   --font-weight-bold: 700;
-
-  --tracking-tight: 0;
-  --tracking-normal: 0;
-  --tracking-wide: 0.025em;
 }
 
 /* ---------------- 间距、圆角、阴影、动效 ---------------- */
@@ -193,7 +179,6 @@
   --space-12: 3rem;
   --space-16: 4rem;
 
-  --radius: 0.5rem;
   --radius-sm: 0.25rem;
   --radius-md: 0.5rem;    /* 菜单、输入框 */
   --radius-lg: 0.75rem;
@@ -201,24 +186,18 @@
   --radius-2xl: 1.75rem;  /* 对话框 */
   --radius-full: 9999px;  /* 按钮、导航胶囊 */
 
-  --shadow-xs: none;
   --shadow-sm: 0 1px 2px 0 rgb(60 64 67 / 0.2);
-  --shadow-md: var(--shadow-menu);
-  --shadow-lg: var(--shadow-menu);
   --shadow-xl: 0 4px 4px 0 rgb(60 64 67 / 0.3), 0 8px 12px 6px rgb(60 64 67 / 0.15);
-  --shadow-2xl: var(--shadow-xl);
 
   --duration-fast: 150ms;
   --duration-base: 250ms;
-  --duration-slow: 400ms;
-  --duration-reveal: 600ms;
-  --ease-power1-out: cubic-bezier(0.25, 0.46, 0.45, 0.94);
+  --duration-reveal: 600ms;  /* 图标动画单次的上限 */
+  --stagger-base: 40ms;
   --ease-power2-out: cubic-bezier(0.2, 0, 0, 1);
   --ease-power3-out: cubic-bezier(0.05, 0.7, 0.1, 1);
   --ease-power2-in: cubic-bezier(0.3, 0, 1, 1);
   --ease-power2-in-out: cubic-bezier(0.4, 0, 0.2, 1);
-  --ease-back-out: cubic-bezier(0.34, 1.56, 0.64, 1);
-  --stagger-base: 40ms;
+  --ease-back-out: cubic-bezier(0.34, 1.56, 0.64, 1);  /* 有过冲，只用于星标点亮这类单个小图标 */
 }
 
 /* ---------------- 基础 ---------------- */
@@ -243,13 +222,6 @@ body {
     border-color var(--duration-base) var(--ease-power2-in-out),
     color var(--duration-base) var(--ease-power2-in-out),
     fill var(--duration-base) var(--ease-power2-in-out);
-}
-
-/* 圆形展开的主题切换自己做动画，关掉浏览器默认的淡入淡出 */
-::view-transition-old(root),
-::view-transition-new(root) {
-  animation: none;
-  mix-blend-mode: normal;
 }
 
 @media (prefers-reduced-motion: reduce) {

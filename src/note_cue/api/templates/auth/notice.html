@@ -1,15 +1,16 @@
 {# 认证流程的结果提示页（注册成功、邮箱验证结果、链接失效），与管理后台共用。变量：title、message、
    kind（success / warning / destructive）、retry_href（可选：重置链接失效时指向找回口令页）。 #}
 {% extends "base.html" %}
+{% from "_brand.html" import brand %}
 {% from "_icons.html" import icon %}
-{% block title %}{{ title }} · note-cue{% endblock %}
+{% block title %}{{ title }} · notice·cue{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/auth.css">{% endblock %}
 {# 这一页由注册提交后直接显示时，标出接下来要等审核 #}
 {% set is_registered = request.url.path == '/register' and kind == 'success' %}
 {% block content %}
 <section class="auth-card" role="{{ 'alert' if kind == 'destructive' else 'status' }}">
   <div class="auth-intro">
-    <div class="auth-brand"><span class="brand-mark" aria-hidden="true">N</span><span class="brand-name">note-cue</span></div>
+    <div class="auth-brand">{{ brand() }}</div>
     <h1 class="auth-title">{{ title }}</h1>
     {% if is_registered %}
     <ol class="auth-steps" aria-label="第 2 步，共 3 步">

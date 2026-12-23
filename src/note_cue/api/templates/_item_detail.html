@@ -1,19 +1,18 @@
 {# 事务详情，仿 Gmail 的邮件阅读页：详情页与列表右侧分屏（lists/_pane.html）共用。样式在 css/detail.css 与 css/snooze.css。
-   变量：detail (ItemDetail)、return_to（ReturnTo 的值，决定操作后回到哪里；详情页传 'detail'，分屏传所在列表）、
-   detail_wide（可选，真值时排成「主列 + 右栏」两列，详情页用；缺省单列，分屏用）、
-   calendar_sync（可选，CalendarSyncState；只在宽版右栏显示「日历」卡片）、
+   变量：detail (ItemDetail)、return_to（ReturnTo 的值，决定操作后回到哪里；详情页传 'detail'，排成「主列 + 右栏」两列；
+   分屏传所在列表，排成单列）、
+   calendar_sync（可选，CalendarSyncState；只在详情页右栏显示「日历」卡片）、
    back_href、back_label、previous_href、next_href（只有详情页有，见 item_detail.html；分屏的返回是收起右栏）。
-   宽版时所在周的周条在右栏成「本周」卡片，时间块里那份只在两列收成一列时显示，由 detail.css 二选一。
+   详情页里所在周的周条在右栏成「本周」卡片，时间块里那份只在两列收成一列时显示，由 detail.css 二选一。
    工具栏的按钮都挂在最前面那个看不见的表单上，用 formaction 指明做什么，写法与列表行一致（lists/_row.html）。
    最外层的 data-item、data-status、data-unread、data-starred 由 js/live.js 读写；js/keys.js 按 data-verdict、is_starred、is_read、
    data-snooze、data-back-link、data-next-item、data-previous-item 与 data-hotkey="R" 找按钮。
    已确认的事务没有「确认」按钮、已忽略的没有「忽略」按钮，对应快捷键随之不起作用。 #}
 {% from "_icons.html" import icon, badge %}
-{% from "_macros.html" import csrf_field, category_pill, time_chip, reschedule_pill, reschedule_compare, feedback_button, return_fields with context %}
+{% from "_macros.html" import csrf_field, category_pill, time_chip, reschedule_pill, reschedule_compare, feedback_button, verdict_button, toggle_button, return_fields with context %}
 {% from "_qq_board.html" import qq_sources with context %}
 {% from "_snooze.html" import snooze_menu with context %}
 {% set item = detail.item %}
-{% set is_wide = detail_wide is defined and detail_wide %}
 {% set is_page = return_to == 'detail' %}
 {% set is_manual = detail.view.is_manual %}
 {% set anchor_at = detail.view.anchor_at %}
@@ -26,15 +25,6 @@
 {{ detail.group_names.get(group_id) or ('群 ' ~ (group_id | mask_id)) }}
 {%- endmacro %}
 {% set group_text = detail.view.group_label if is_manual else group_name(detail.view.source_group_id or item.group_id) %}
-
-{% macro verdict_button(verdict, text, key, icon_name) -%}
-<button type="submit" class="icon-btn" form="{{ DETAIL_FORM_ID }}" formaction="/items/{{ item.id }}/feedback" name="verdict" value="{{ verdict }}" data-live-form="item" data-verdict="{{ verdict }}" data-item-id="{{ item.id }}" data-item-title="{{ item.title }}" aria-label="{{ text }}" title="{{ text }}（{{ key }}）">{{ icon(icon_name) }}</button>
-{%- endmacro %}
-
-{# 星标 / 已读的开关：提交的值与当前状态相反，js/live.js 改完状态会把值和文字一起换掉 #}
-{% macro toggle_button(action, field, is_on, label_on, label_off, icon_on, icon_off, class='') -%}
-<button type="submit" class="icon-btn {{ class }}" form="{{ DETAIL_FORM_ID }}" formaction="/items/{{ item.id }}/{{ action }}" name="{{ field }}" value="{{ 'false' if is_on else 'true' }}" data-live-form="state" data-item-id="{{ item.id }}" data-item-title="{{ item.title }}" data-label-on="{{ label_on }}" data-label-off="{{ label_off }}" aria-label="{{ label_on if is_on else label_off }}" title="{{ label_on if is_on else label_off }}">{{ icon(icon_on, 'when-on') }}{{ icon(icon_off, 'when-off') }}</button>
-{%- endmacro %}
 
 {# 上一条 / 下一条；到头的箭头留在原位但不能点 #}
 {% macro neighbor_link(href, marker, icon_name, text, key) -%}
@@ -52,12 +42,12 @@
   <a class="icon-btn detail-back" href="{{ page_url(request, item=none, select=none, bulk=none, bulk_notice=none) }}" data-pane-close data-back-link aria-label="返回列表" title="返回列表（U）">{{ icon('arrow-left') }}</a>
   {% endif %}
   <span class="detail-toolbar-divider" aria-hidden="true"></span>
-  {% if not detail.is_confirmed %}{{ verdict_button('relevant', '恢复' if detail.is_ignored else '确认', 'Y', 'check') }}{% endif %}
-  {% if not detail.is_ignored %}{{ verdict_button('irrelevant', '忽略', 'E', 'block') }}{% endif %}
+  {% if not detail.is_confirmed %}{{ verdict_button(item, 'relevant', DETAIL_FORM_ID, '恢复' if detail.is_ignored else '确认', 'Y', icon('check')) }}{% endif %}
+  {% if not detail.is_ignored %}{{ verdict_button(item, 'irrelevant', DETAIL_FORM_ID, '忽略', 'E', icon('block')) }}{% endif %}
   <span class="detail-toolbar-divider" aria-hidden="true"></span>
-  {{ toggle_button('read', 'is_read', not detail.view.is_unread, '标为未读', '标为已读', 'mark-unread', 'mark-read') }}
+  {{ toggle_button(item, 'read', 'is_read', not detail.view.is_unread, DETAIL_FORM_ID, '标为未读', '标为已读', icon('mark-unread', 'when-on'), icon('mark-read', 'when-off')) }}
   {% if item.status in ['pending', 'confirmed'] %}{{ snooze_menu(item.id, return_to, return_item, item.title, detail.view.is_snoozed, 'detail-', detail.view.is_resurfaced) }}{% endif %}
-  {{ toggle_button('star', 'is_starred', item.is_starred, '取消星标', '加星标', 'star-filled', 'star', 'detail-star') }}
+  {{ toggle_button(item, 'star', 'is_starred', item.is_starred, DETAIL_FORM_ID, '取消星标', '加星标', icon('star-filled', 'when-on'), icon('star', 'when-off'), 'detail-star') }}
   {% if is_page and (previous_href or next_href) %}
   <span class="detail-neighbors">
     {{ neighbor_link(previous_href, 'data-previous-item', 'chevron-left', '上一条', 'K') }}
@@ -84,7 +74,7 @@
 </header>
 {% endset %}
 
-{# 所在周的周条；placement：inline（宽版时间块里，只在窄屏显示）、card（宽版右栏卡片）、pane（单列） #}
+{# 所在周的周条；placement：inline（详情页时间块里，只在窄屏显示）、card（详情页右栏卡片）、pane（分屏单列） #}
 {% macro week_strip(placement) -%}
 <ol class="detail-week" data-placement="{{ placement }}" aria-label="所在周">
   {% for day in detail.week %}
@@ -108,12 +98,12 @@
   {% if item.reschedule_count and (item.previous_start_at or item.previous_deadline_at) %}
   <div class="detail-reschedule"><span class="muted">原定</span>{{ reschedule_compare(item) }}</div>
   {% endif %}
-  {% if detail.week %}{{ week_strip('inline' if is_wide else 'pane') }}{% endif %}
+  {% if detail.week %}{{ week_strip('inline' if is_page else 'pane') }}{% endif %}
 </section>
 {% endset %}
 
 {% set week_card_html %}
-{% if is_wide and detail.week %}
+{% if is_page and detail.week %}
 <section class="detail-card detail-week-card" aria-labelledby="detail-week-title">
   {# 锚点不在本周时周条显示的是它所在的那一周 #}
   <h2 class="detail-section-title" id="detail-week-title">{{ '本周' if detail.week | selectattr('is_today') | first else '所在周' }}</h2>
@@ -123,7 +113,7 @@
 {% endset %}
 
 {% set calendar_card_html %}
-{% if is_wide and calendar_sync is defined and calendar_sync %}
+{% if is_page and calendar_sync is defined and calendar_sync %}
 <section class="detail-card detail-calendar" aria-labelledby="detail-calendar-title">
   <h2 class="detail-section-title" id="detail-calendar-title">日历</h2>
   <p class="detail-calendar-state" data-state="{{ calendar_sync }}">{{ icon('calendar') }}<span>{{ calendar_sync | sync_label }}</span></p>
@@ -190,8 +180,8 @@
   </div>
   <div class="form-actions detail-actions">
     {# 已确认的不再显示「确认」、已忽略的不再显示「忽略」；和工具栏一致 #}
-    {% if not detail.is_confirmed %}{{ feedback_button(item.id, 'relevant', return_to, '恢复' if detail.is_ignored else '确认', '', 'default', 'Y', return_item, item) }}{% endif %}
-    {% if not detail.is_ignored %}{{ feedback_button(item.id, 'irrelevant', return_to, '忽略', 'outline', 'default', 'E', return_item, item) }}{% endif %}
+    {% if not detail.is_confirmed %}{{ feedback_button(item, 'relevant', return_to, '恢复' if detail.is_ignored else '确认', 'Y', return_item=return_item) }}{% endif %}
+    {% if not detail.is_ignored %}{{ feedback_button(item, 'irrelevant', return_to, '忽略', 'E', 'outline', return_item) }}{% endif %}
   </div>
   <details class="detail-correct" data-hotkey="R">
     <summary><span>改时间、标题等</span><kbd class="kbd js-only" aria-hidden="true">R</kbd>{{ icon('chevron-right', 'detail-correct-chevron') }}</summary>
@@ -241,7 +231,7 @@
 
 <div class="detail-view" data-item="{{ item.id }}" data-status="{{ item.status }}"{% if detail.view.is_unread %} data-unread{% endif %}{% if item.is_starred %} data-starred{% endif %}{% if detail.view.is_snoozed %} data-snoozed{% endif %}>
   {{ toolbar_html }}
-  {% if is_wide %}
+  {% if is_page %}
   <article class="detail" data-width="wide">
     <div class="detail-main">{{ header_html }}{{ when_html }}{{ fields_html }}{{ sources_html }}</div>
     <aside class="detail-side">{{ feedback_html }}{{ week_card_html }}{{ log_html }}{{ calendar_card_html }}</aside>

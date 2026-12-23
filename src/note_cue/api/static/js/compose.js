@@ -15,11 +15,11 @@
   const FIRST_FIELD_SELECTOR = "[name='title']";
   const MINIMIZED_ATTRIBUTE = "data-minimized";
   const WINDOW_CLASS = "compose-window";
-  const BUSY_EVENT = "note-cue:busy";
   // js/live.js 收到后更新页面上的列表与导航，并显示 detail 里的文字
   const CHANGED_EVENT = "note-cue:changed";
-  const DETAIL_PATTERN = /^\/items\/\d+$/;
-  const TITLE_LIMIT = 20;
+  // 告诉服务端是小窗提交的：新建成功后只回 204，不跳到详情页（见 api/compose_routes.py）
+  const IN_PLACE_FIELD = "in_place";
+  const HTTP_NO_CONTENT = 204;
   const FULL_SCREEN_QUERY = "(max-width: 768px)";
   const OFFLINE_TEXT = "没连上服务器，还没有保存。填写的内容还在，请检查网络后再试一次。";
   const FAILED_TEXT = "没有保存成功。填写的内容还在，请过一会儿再试。";
@@ -28,49 +28,89 @@
   const fullScreen = window.matchMedia(FULL_SCREEN_QUERY);
   // 发请求、认出「登录已过期」都用 js/live.js 的，它在本文件之前载入
   const request = window.noteCueRequest;
+  // 动效都经 js/motion.js；没有它时直接出现、直接消失
+  const motion = window.noteCueMotion;
   let panel = null;
+  // 已经关掉、还在下沉淡出的那个小窗
+  let closingPanel = null;
   let opener = null;
   let isOpening = false;
   let isSaving = false;
   // 出错重显的表单里，填过的内容就是缺省值，不能靠比较缺省值判断，所以记着有没有改过
   let isDirty = false;
-
-  function setBusy(isBusy) {
-    document.dispatchEvent(new CustomEvent(BUSY_EVENT, { detail: isBusy }));
-  }
+  // 收起时表单先淡出再换成标题条，是否最小化以它为准，不看 data-minimized
+  let isMinimized = false;
 
   // ---------------------------------------------------------------- 开合
 
   // 铺满屏幕时后面的页面不能点，也不能用 Tab 走进去
   function syncBackground() {
     document.querySelector(".shell").inert = panel !== null && fullScreen.matches;
-    if (panel && fullScreen.matches) {
-      setMinimized(false);
+    if (isMinimized && fullScreen.matches) {
+      expand();
     }
   }
 
-  function setMinimized(isMinimized) {
+  // 退场播完才调 done；没有动效时立刻调
+  function leave(element, done) {
+    if (motion) {
+      motion.leave(element, done);
+    } else {
+      done();
+    }
+  }
+
+  // 只改状态与按钮，外观由调用方改 data-minimized
+  function markMinimized(isNowMinimized) {
     const button = panel.querySelector(MINIMIZE_SELECTOR);
-    const label = isMinimized ? "展开" : "最小化";
-    panel.toggleAttribute(MINIMIZED_ATTRIBUTE, isMinimized);
-    button.setAttribute("aria-expanded", String(!isMinimized));
+    const label = isNowMinimized ? "展开" : "最小化";
+    isMinimized = isNowMinimized;
+    button.setAttribute("aria-expanded", String(!isNowMinimized));
     button.setAttribute("aria-label", label);
     button.title = label;
   }
 
+  function minimize() {
+    motion?.settle(panel);
+    markMinimized(true);
+    // 表单先下沉淡出，剩下的标题条再从底边升起
+    leave(panel.querySelector(FORM_SELECTOR), function () {
+      panel.setAttribute(MINIMIZED_ATTRIBUTE, "");
+      motion?.enter(panel);
+    });
+  }
+
+  function expand() {
+    motion?.settle(panel);
+    markMinimized(false);
+    panel.removeAttribute(MINIMIZED_ATTRIBUTE);
+    motion?.enter(panel);
+  }
+
   function restore() {
-    setMinimized(false);
+    if (isMinimized) {
+      expand();
+    }
     panel.querySelector(FIRST_FIELD_SELECTOR).focus();
   }
 
   function removePanel() {
-    panel.remove();
+    const closed = panel;
+    // 正在收成标题条时，先让它收完，它的收尾还要用到 panel
+    motion?.settle(closed);
+    closed.inert = true;
+    closingPanel = closed;
     panel = null;
     isDirty = false;
+    isMinimized = false;
     syncBackground();
     const isBack = opener && opener.isConnected && opener.getClientRects().length > 0;
     (isBack ? opener : document.getElementById("main")).focus({ preventScroll: true });
     opener = null;
+    leave(closed, function () {
+      closed.remove();
+      closingPanel = null;
+    });
   }
 
   function close() {
@@ -80,6 +120,10 @@
   }
 
   function show(source) {
+    // 上一个还没消失时先收掉，页面上始终只有一个小窗
+    if (closingPanel) {
+      motion.settle(closingPanel);
+    }
     panel = document.importNode(source, true);
     panel.classList.add(WINDOW_CLASS);
     panel.setAttribute("role", "dialog");
@@ -94,6 +138,7 @@
     });
     document.body.append(panel);
     syncBackground();
+    motion?.enter(panel);
     panel.querySelector(FIRST_FIELD_SELECTOR).focus();
   }
 
@@ -104,7 +149,7 @@
     isOpening = true;
     const active = document.activeElement;
     opener = active && active !== document.body ? active : trigger;
-    setBusy(true);
+    request.setBusy(true);
     try {
       const result = await request.requestPage(trigger.href);
       const source = result.page.querySelector(SOURCE_SELECTOR);
@@ -117,7 +162,7 @@
       window.location.assign(trigger.href);
     } finally {
       isOpening = false;
-      setBusy(false);
+      request.setBusy(false);
     }
   }
 
@@ -137,31 +182,29 @@
   }
 
   function savedText(title) {
-    const characters = Array.from(title.trim());
-    const short = characters.length > TITLE_LIMIT ? characters.slice(0, TITLE_LIMIT).join("") + "…" : characters.join("");
-    return "已新建「" + short + "」，可以在「全部事务」里找到";
+    return "已新建「" + request.shorten(title.trim()) + "」，可以在「全部事务」里找到";
   }
 
   async function save(form) {
     const body = new URLSearchParams(new FormData(form));
+    body.set(IN_PLACE_FIELD, "true");
     const button = form.querySelector("[type='submit']");
     isSaving = true;
     button.disabled = true;
     form.setAttribute("aria-busy", "true");
     panel.querySelector(ERROR_SELECTOR).hidden = true;
-    setBusy(true);
+    request.setBusy(true);
     try {
       // 读属性而不是 form.action：表单里以后有同名字段也不会取错
       const result = await request.requestPage(form.getAttribute("action"), body);
       const next = result.page.querySelector(FORM_SELECTOR);
-      if (result.isOk && DETAIL_PATTERN.test(new URL(result.url).pathname)) {
+      if (result.status === HTTP_NO_CONTENT) {
         removePanel();
         document.dispatchEvent(new CustomEvent(CHANGED_EVENT, { detail: savedText(body.get("title")) }));
       } else if (next) {
         replaceForm(next);
       } else {
-        const message = result.page.querySelector(".error-message");
-        showError(message ? message.textContent.trim() : FAILED_TEXT);
+        showError(request.errorText(result.page, FAILED_TEXT));
       }
     } catch (error) {
       console.error("compose: 提交失败", error);
@@ -171,7 +214,7 @@
       isSaving = false;
       button.disabled = false;
       form.removeAttribute("aria-busy");
-      setBusy(false);
+      request.setBusy(false);
     }
   }
 
@@ -186,12 +229,15 @@
   }
 
   function onClick(event) {
+    if (!panel) {
+      return;
+    }
     if (event.target.closest(CLOSE_SELECTOR + ", " + CANCEL_SELECTOR)) {
       event.preventDefault();
       close();
     } else if (event.target.closest(MINIMIZE_SELECTOR)) {
-      setMinimized(!panel.hasAttribute(MINIMIZED_ATTRIBUTE));
-    } else if (panel.hasAttribute(MINIMIZED_ATTRIBUTE)) {
+      (isMinimized ? expand : minimize)();
+    } else if (isMinimized) {
       restore();
     }
   }
@@ -202,7 +248,7 @@
       event.preventDefault();
       event.stopPropagation();
       close();
-    } else if (!event.metaKey && !event.ctrlKey && !event.altKey && !panel.hasAttribute(MINIMIZED_ATTRIBUTE)) {
+    } else if (!event.metaKey && !event.ctrlKey && !event.altKey && !isMinimized) {
       // 焦点在展开的小窗的按钮上时，单键不能去操作后面列表里的事务；最小化之后照常
       event.stopPropagation();
     }
@@ -211,8 +257,7 @@
   // 捕获阶段先接住：否则有没交完的操作时，js/live.js 会按普通链接整页跳过去
   document.addEventListener("click", function (event) {
     const trigger = event.target.closest(OPEN_SELECTOR);
-    const isPlainClick = event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
-    if (!trigger || !isPlainClick) {
+    if (!trigger || !window.noteCueShell.isPlainClick(event)) {
       return;
     }
     event.preventDefault();

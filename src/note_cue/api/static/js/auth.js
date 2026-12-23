@@ -1,11 +1,14 @@
-// 登录、注册等账号入口页的增强，事务前台与管理后台共用。没有脚本时页面照常可用，只是没有「显示口令」。
+// 登录、注册等账号入口页的增强，事务前台与管理后台共用。没有脚本时页面照常可用，只是没有「显示口令」与提交中的转圈。
 //   button[data-reveal="输入框 id"]  显示 / 隐藏那一栏口令
 //   details[data-focus-input]        展开后把光标放进里面的输入框，收起后放回前面表单的输入框
+//   提交按钮里的 .auth-busy          提交中的转圈图标，平时由 css/auth.css 藏着
 (function () {
   "use strict";
 
   const SHOW_LABEL = "显示口令";
   const HIDE_LABEL = "隐藏口令";
+  const SHAKE_ANIMATION = "auth-shake";
+  const SHAKEN_ATTRIBUTE = "data-shaken";
 
   function setShown(button, input, isShown) {
     const text = isShown ? HIDE_LABEL : SHOW_LABEL;
@@ -34,6 +37,30 @@
     });
   }
 
+  // js/front.js（管理后台是 js/hub.js）让按钮变忙时会清掉里面的图标，换成「正在处理…」：
+  // 等它换完再把转圈放回最前面。恢复按钮时它会把原来的内容整个放回去，这里不用收拾
+  function initBusyIcon(loader) {
+    const button = loader.parentElement;
+    button.form.addEventListener("submit", function () {
+      window.setTimeout(function () {
+        if (button.getAttribute("aria-busy") === "true") {
+          button.prepend(loader);
+        }
+      }, 0);
+    });
+  }
+
+  // 出错的那一栏晃过了就记下来，免得它藏起来再显示时又晃一次
+  function initShake() {
+    document.addEventListener("animationend", function (event) {
+      if (event.animationName === SHAKE_ANIMATION) {
+        event.target.setAttribute(SHAKEN_ATTRIBUTE, "");
+      }
+    });
+  }
+
   document.querySelectorAll("[data-reveal]").forEach(initReveal);
+  document.querySelectorAll(".auth-busy").forEach(initBusyIcon);
+  initShake();
   document.querySelectorAll("details[data-focus-input]").forEach(initSwitch);
 })();

@@ -15,12 +15,14 @@ from note_cue.api.deps import get_context
 from note_cue.api.forms import MANUAL_ITEM_FIELD_MESSAGES, ManualItemForm, invalid_fields
 from note_cue.api.qq_board import QqBoardRoute, QqSelectionDep, ReturnQq, resolve_selection
 from note_cue.api.render import (
+    HTTP_NO_CONTENT,
     HTTP_TOO_MANY_REQUESTS,
     HTTP_UNPROCESSABLE_ENTITY,
     CsrfField,
     redirect,
     render_page,
 )
+from note_cue.api.return_target import parse_origin
 from note_cue.api.security import CurrentUserDep, WindowRateLimiter, require_login, verify_csrf
 from note_cue.consts.compose_consts import (
     COMPOSE_MAX_PER_HOUR,
@@ -46,11 +48,6 @@ ComposeText = Annotated[str, Form()]
 请求体总大小另有上限（``MAX_REQUEST_BODY_BYTES``）。"""
 ComposeOrigin = Annotated[str | None, Query(alias=DETAIL_ORIGIN_PARAM)]
 """从哪个页面点进来的；与详情页的 ``from`` 一样宽松，非法值按没有来源处理。"""
-
-
-def _parse_origin(raw: str | None) -> ReturnTo:
-    """来源页；没有或不认识时为 ``DETAIL``（没有可回去的列表）。"""
-    return ReturnTo(raw) if raw in RETURN_PATHS else ReturnTo.DETAIL
 
 
 async def _render_form(
@@ -87,7 +84,7 @@ async def _render_form(
 @router.get(COMPOSE_PATH, response_class=HTMLResponse)
 async def compose_page(request: Request, _qq: QqSelectionDep, origin: ComposeOrigin = None) -> HTMLResponse:
     """新建事务的空表单。``from`` 标明来源页，``qq`` 只用来在离开时带回原来的视图。"""
-    return await _render_form(request, _parse_origin(origin), EMPTY_VALUES)
+    return await _render_form(request, parse_origin(origin) or ReturnTo.DETAIL, EMPTY_VALUES)
 
 
 @router.post(COMPOSE_PATH)
@@ -105,8 +102,11 @@ async def create_item(
     summary: ComposeText = "",
     return_to: Annotated[ReturnTo, Form()] = ReturnTo.DETAIL,
     return_qq: ReturnQq = [],  # noqa: B006 - FastAPI 每次请求都会复制默认值
+    in_place: Annotated[bool, Form()] = False,
 ) -> Response:
     """新建一条事务，成功后跳到它的详情页（带上来源页与 QQ 筛选，跳转地址只由校验后的值拼出）。
+
+    ``in_place`` 由右下角的小窗（``js/compose.js``）带上：成功时只回 204，人留在原来的页面，不必为他渲染详情页。
 
     内容不合格返回 422、超过频控返回 429，都重显表单并保留已填内容。``return_to`` 不在白名单里返回 422；
     ``return_qq`` 有编号不属于当前用户时返回 404，不新建。
@@ -132,6 +132,8 @@ async def create_item(
         return await _render_form(request, return_to, values, HTTP_TOO_MANY_REQUESTS, form_error=RATE_LIMITED_MESSAGE)
     context = get_context(request)
     item_id = await context.manual_items.create(user.id, form.to_draft(context.settings.tz))
+    if in_place:
+        return Response(status_code=HTTP_NO_CONTENT)
     query: dict[str, str | list[str]] = {**qq.query()}
     if return_to in RETURN_PATHS:
         query[DETAIL_ORIGIN_PARAM] = return_to.value

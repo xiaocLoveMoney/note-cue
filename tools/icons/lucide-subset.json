@@ -1,0 +1,485 @@
+{
+  "version": "1.87.0",
+  "shapes": {
+    "alarm-clock": [
+      "<circle cx=\"12\" cy=\"13\" r=\"8\"/>",
+      "<path d=\"M12 9v4l2 2\"/>",
+      "<path d=\"M5 3 2 6\"/>",
+      "<path d=\"m22 6-3-3\"/>",
+      "<path d=\"M6.38 18.7 4 21\"/>",
+      "<path d=\"M17.64 18.67 20 21\"/>"
+    ],
+    "archive": [
+      "<rect width=\"20\" height=\"5\" x=\"2\" y=\"3\" rx=\"1\"/>",
+      "<path d=\"M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8\"/>",
+      "<path d=\"M10 12h4\"/>"
+    ],
+    "arrow-left": [
+      "<path d=\"m12 19-7-7 7-7\"/>",
+      "<path d=\"M19 12H5\"/>"
+    ],
+    "arrow-right": [
+      "<path d=\"M5 12h14\"/>",
+      "<path d=\"m12 5 7 7-7 7\"/>"
+    ],
+    "ban": [
+      "<circle cx=\"12\" cy=\"12\" r=\"10\"/>",
+      "<path d=\"M4.929 4.929 19.07 19.071\"/>"
+    ],
+    "bell": [
+      "<path d=\"M10.268 21a2 2 0 0 0 3.464 0\"/>",
+      "<path d=\"M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326\"/>"
+    ],
+    "calendar": [
+      "<path d=\"M8 2v3\"/>",
+      "<path d=\"M16 2v3\"/>",
+      "<rect x=\"3\" y=\"3\" width=\"18\" height=\"18\" rx=\"2\"/>",
+      "<path d=\"M3 9h18\"/>"
+    ],
+    "calendar-days": [
+      "<path d=\"M8 2v3\"/>",
+      "<path d=\"M16 2v3\"/>",
+      "<rect x=\"3\" y=\"3\" width=\"18\" height=\"18\" rx=\"2\"/>",
+      "<path d=\"M3 9h18\"/>",
+      "<path d=\"M8 13h.01\"/>",
+      "<path d=\"M12 13h.01\"/>",
+      "<path d=\"M16 13h.01\"/>",
+      "<path d=\"M8 17h.01\"/>",
+      "<path d=\"M12 17h.01\"/>",
+      "<path d=\"M16 17h.01\"/>"
+    ],
+    "check": [
+      "<path d=\"M20 6 9 17l-5-5\"/>"
+    ],
+    "chevron-down": [
+      "<path d=\"m6 9 6 6 6-6\"/>"
+    ],
+    "chevron-left": [
+      "<path d=\"m15 18-6-6 6-6\"/>"
+    ],
+    "chevron-right": [
+      "<path d=\"m9 18 6-6-6-6\"/>"
+    ],
+    "circle-question-mark": [
+      "<circle cx=\"12\" cy=\"12\" r=\"10\"/>",
+      "<path d=\"M9 9.5a3 2.5 0 0 1 6 0c0 2-2 2-3 3.5\"/>",
+      "<path d=\"M12 17h.01\"/>"
+    ],
+    "clock-3": [
+      "<circle cx=\"12\" cy=\"12\" r=\"10\"/>",
+      "<path d=\"M12 6v6h4\"/>"
+    ],
+    "ellipsis-vertical": [
+      "<circle cx=\"12\" cy=\"12\" r=\"1\"/>",
+      "<circle cx=\"12\" cy=\"5\" r=\"1\"/>",
+      "<circle cx=\"12\" cy=\"19\" r=\"1\"/>"
+    ],
+    "eye": [
+      "<path d=\"M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0\"/>",
+      "<circle cx=\"12\" cy=\"12\" r=\"3\"/>"
+    ],
+    "flag": [
+      "<path d=\"M4 22V4a1 1 0 0 1 .4-.8A6 6 0 0 1 8 2c3 0 5 2 7.333 2q2 0 3.067-.8A1 1 0 0 1 20 4v10a1 1 0 0 1-.4.8A6 6 0 0 1 16 16c-3 0-5-2-8-2a6 6 0 0 0-4 1.528\"/>"
+    ],
+    "inbox": [
+      "<polyline points=\"22 12 16 12 14 15 10 15 8 12 2 12\"/>",
+      "<path d=\"M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11\"/>"
+    ],
+    "layers": [
+      "<path d=\"M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z\"/>",
+      "<path d=\"M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12\"/>",
+      "<path d=\"M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17\"/>"
+    ],
+    "loader-circle": [
+      "<path d=\"M21 12a9 9 0 1 1-6.219-8.56\"/>"
+    ],
+    "lock": [
+      "<rect width=\"18\" height=\"11\" x=\"3\" y=\"11\" rx=\"2\" ry=\"2\"/>",
+      "<path d=\"M7 11V7a5 5 0 0 1 10 0v4\"/>"
+    ],
+    "log-out": [
+      "<path d=\"m16 17 5-5-5-5\"/>",
+      "<path d=\"M21 12H9\"/>",
+      "<path d=\"M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4\"/>"
+    ],
+    "mail": [
+      "<path d=\"m22 7-8.991 5.727a2 2 0 0 1-2.009 0L2 7\"/>",
+      "<rect x=\"2\" y=\"4\" width=\"20\" height=\"16\" rx=\"2\"/>"
+    ],
+    "mail-open": [
+      "<path d=\"M21.2 8.4c.5.38.8.97.8 1.6v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V10a2 2 0 0 1 .8-1.6l8-6a2 2 0 0 1 2.4 0z\"/>",
+      "<path d=\"m22 10-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 10\"/>"
+    ],
+    "map-pin": [
+      "<path d=\"M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0\"/>",
+      "<circle cx=\"12\" cy=\"10\" r=\"3\"/>"
+    ],
+    "maximize-2": [
+      "<path d=\"M15 3h6v6\"/>",
+      "<path d=\"m21 3-7 7\"/>",
+      "<path d=\"m3 21 7-7\"/>",
+      "<path d=\"M9 21H3v-6\"/>"
+    ],
+    "megaphone": [
+      "<path d=\"M11 6a13 13 0 0 0 8.4-2.8A1 1 0 0 1 21 4v12a1 1 0 0 1-1.6.8A13 13 0 0 0 11 14H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z\"/>",
+      "<path d=\"M6 14a12 12 0 0 0 2.4 7.2 2 2 0 0 0 3.2-2.4A8 8 0 0 1 10 14\"/>",
+      "<path d=\"M8 6v8\"/>"
+    ],
+    "menu": [
+      "<path d=\"M4 5h16\"/>",
+      "<path d=\"M4 12h16\"/>",
+      "<path d=\"M4 19h16\"/>"
+    ],
+    "message-square": [
+      "<path d=\"M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z\"/>"
+    ],
+    "minus": [
+      "<path d=\"M5 12h14\"/>"
+    ],
+    "moon": [
+      "<path d=\"M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401\"/>"
+    ],
+    "pencil": [
+      "<path d=\"M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z\"/>",
+      "<path d=\"m15 5 4 4\"/>"
+    ],
+    "plus": [
+      "<path d=\"M5 12h14\"/>",
+      "<path d=\"M12 5v14\"/>"
+    ],
+    "qr-code": [
+      "<rect width=\"5\" height=\"5\" x=\"3\" y=\"3\" rx=\"1\"/>",
+      "<rect width=\"5\" height=\"5\" x=\"16\" y=\"3\" rx=\"1\"/>",
+      "<rect width=\"5\" height=\"5\" x=\"3\" y=\"16\" rx=\"1\"/>",
+      "<path d=\"M21 16h-3a2 2 0 0 0-2 2v3\"/>",
+      "<path d=\"M21 21v.01\"/>",
+      "<path d=\"M12 7v3a2 2 0 0 1-2 2H7\"/>",
+      "<path d=\"M3 12h.01\"/>",
+      "<path d=\"M12 3h.01\"/>",
+      "<path d=\"M12 16v.01\"/>",
+      "<path d=\"M16 12h1\"/>",
+      "<path d=\"M21 12v.01\"/>",
+      "<path d=\"M12 21v-1\"/>"
+    ],
+    "refresh-cw": [
+      "<path d=\"M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8\"/>",
+      "<path d=\"M21 3v5h-5\"/>",
+      "<path d=\"M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16\"/>",
+      "<path d=\"M8 16H3v5\"/>"
+    ],
+    "search": [
+      "<path d=\"m21 21-4.34-4.34\"/>",
+      "<circle cx=\"11\" cy=\"11\" r=\"8\"/>"
+    ],
+    "send": [
+      "<path d=\"M10.03 15.76a3 3 0 0 0-1.8-1.8l-5.71-2.08a1 1 0 0 1 .1-1.8l17-7a1 1 0 0 1 1.3 1.3l-7 17a1 1 0 0 1-1.86-.04z\"/>",
+      "<path d=\"M20.7 3.3 9.34 14.66\"/>"
+    ],
+    "settings": [
+      "<path d=\"M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915\"/>",
+      "<circle cx=\"12\" cy=\"12\" r=\"3\"/>"
+    ],
+    "shield": [
+      "<path d=\"M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z\"/>"
+    ],
+    "sliders-horizontal": [
+      "<path d=\"M10 5H3\"/>",
+      "<path d=\"M12 19H3\"/>",
+      "<path d=\"M14 3v4\"/>",
+      "<path d=\"M16 17v4\"/>",
+      "<path d=\"M21 12h-9\"/>",
+      "<path d=\"M21 19h-5\"/>",
+      "<path d=\"M21 5h-7\"/>",
+      "<path d=\"M8 10v4\"/>",
+      "<path d=\"M8 12H3\"/>"
+    ],
+    "star": [
+      "<path d=\"M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.12 2.12 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.12 2.12 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.12 2.12 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.12 2.12 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.12 2.12 0 0 0 1.597-1.16z\"/>"
+    ],
+    "sun": [
+      "<circle cx=\"12\" cy=\"12\" r=\"4\"/>",
+      "<path d=\"M12 2v2\"/>",
+      "<path d=\"M12 20v2\"/>",
+      "<path d=\"m4.93 4.93 1.41 1.41\"/>",
+      "<path d=\"m17.66 17.66 1.41 1.41\"/>",
+      "<path d=\"M2 12h2\"/>",
+      "<path d=\"M20 12h2\"/>",
+      "<path d=\"m6.34 17.66-1.41 1.41\"/>",
+      "<path d=\"m19.07 4.93-1.41 1.41\"/>"
+    ],
+    "timer": [
+      "<line x1=\"10\" x2=\"14\" y1=\"2\" y2=\"2\"/>",
+      "<line x1=\"12\" x2=\"15\" y1=\"14\" y2=\"11\"/>",
+      "<circle cx=\"12\" cy=\"14\" r=\"8\"/>"
+    ],
+    "trash-2": [
+      "<path d=\"M10 11v6\"/>",
+      "<path d=\"M14 11v6\"/>",
+      "<path d=\"M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6\"/>",
+      "<path d=\"M3 6h18\"/>",
+      "<path d=\"M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2\"/>"
+    ],
+    "triangle-exclamation-point": [
+      "<path d=\"m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3\"/>",
+      "<path d=\"M12 9v4\"/>",
+      "<path d=\"M12 17h.01\"/>"
+    ],
+    "user": [
+      "<path d=\"M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2\"/>",
+      "<circle cx=\"12\" cy=\"7\" r=\"4\"/>"
+    ],
+    "users": [
+      "<path d=\"M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2\"/>",
+      "<path d=\"M16 3.128a4 4 0 0 1 0 7.744\"/>",
+      "<path d=\"M22 21v-2a4 4 0 0 0-3-3.87\"/>",
+      "<circle cx=\"9\" cy=\"7\" r=\"4\"/>"
+    ],
+    "x": [
+      "<path d=\"M18 6 6 18\"/>",
+      "<path d=\"m6 6 12 12\"/>"
+    ],
+    "zap": [
+      "<path d=\"M15.914 4a1.5 1.5 0 0 0-2.474-1.561l-9 9A1.5 1.5 0 0 0 5.5 14h4.002a.5.5 0 0 1 .471.666L8.086 20a1.5 1.5 0 0 0 2.475 1.56l9-9A1.5 1.5 0 0 0 18.5 10h-3.997a.5.5 0 0 1-.472-.667z\"/>"
+    ]
+  },
+  "motions": {
+    "alarm-clock": {
+      "css": "@>*{transform-origin:12px 13px;animation:%r 1.6s linear infinite}@keyframes %r{0%,45%,100%{transform:translate(0,0) rotate(0)}5%,25%{transform:translate(-.5px,0) rotate(-8deg)}10%,30%{transform:translate(.5px,-.5px) rotate(8deg)}15%,35%{transform:translate(-.5px,0) rotate(-6deg)}20%,40%{transform:translate(.5px,-.5px) rotate(6deg)}}"
+    },
+    "archive": {
+      "verb": "bounce",
+      "targets": [],
+      "direction": [],
+      "bbox": []
+    },
+    "arrow-left": {
+      "verb": "shoot",
+      "targets": [],
+      "direction": [
+        -1,
+        0
+      ],
+      "bbox": []
+    },
+    "arrow-right": {
+      "css": "@>*{animation:%n 1.6s ease-in-out infinite}@keyframes %n{0%,70%,100%{transform:translateX(0)}30%{transform:translateX(3px)}45%{transform:translateX(-1px)}58%{transform:translateX(.5px)}}"
+    },
+    "ban": {
+      "verb": "sketch",
+      "targets": [],
+      "direction": [],
+      "bbox": []
+    },
+    "bell": {
+      "css": "@ .e2{transform-origin:12px 2px;animation:%b 1.8s ease-in-out infinite}@ .e1{transform-origin:12px 2px;animation:%c 1.8s ease-in-out infinite}@keyframes %b{0%{transform:rotate(0)}8%{transform:rotate(14deg)}20%{transform:rotate(-12deg)}32%{transform:rotate(9deg)}44%{transform:rotate(-6deg)}56%{transform:rotate(3deg)}66%,100%{transform:rotate(0)}}@keyframes %c{0%,4%{transform:rotate(0)}14%{transform:rotate(20deg)}26%{transform:rotate(-16deg)}38%{transform:rotate(12deg)}50%{transform:rotate(-7deg)}62%{transform:rotate(3deg)}72%,100%{transform:rotate(0)}}"
+    },
+    "calendar": {
+      "css": "@ .e1{animation:%h 1.8s ease-in-out infinite}@ .e2{animation:%h 1.8s ease-in-out .2s infinite}@ .e3{transform-origin:12px 21px;animation:%p 1.8s ease-in-out infinite}@keyframes %h{0%,30%,100%{transform:translateY(0)}15%{transform:translateY(-1.5px)}}@keyframes %p{0%,10%,40%,100%{transform:scaleY(1)}22%{transform:scaleY(.95)}}"
+    },
+    "calendar-days": {
+      "verb": "pop",
+      "targets": [
+        6,
+        7,
+        9,
+        10
+      ],
+      "direction": [],
+      "bbox": [
+        14.01,
+        15,
+        13,
+        17
+      ]
+    },
+    "check": {
+      "css": "@ .e1{stroke-dasharray:1 2;animation:%d 1.6s ease-out infinite both}@keyframes %d{0%{stroke-dashoffset:1.02}40%,100%{stroke-dashoffset:0}}"
+    },
+    "chevron-down": {
+      "css": "@>*{animation:%c 1.6s ease-in-out infinite}@keyframes %c{0%,80%,100%{transform:translateY(0)}30%{transform:translateY(3px)}50%{transform:translateY(0)}65%{transform:translateY(1.2px)}}"
+    },
+    "chevron-left": {
+      "verb": "nudge",
+      "targets": [],
+      "direction": [
+        -1,
+        0
+      ],
+      "bbox": []
+    },
+    "chevron-right": {
+      "verb": "nudge",
+      "targets": [],
+      "direction": [
+        1,
+        0
+      ],
+      "bbox": []
+    },
+    "circle-question-mark": {
+      "verb": "wobble",
+      "targets": [
+        2,
+        3
+      ],
+      "direction": [],
+      "bbox": [
+        12,
+        12,
+        7,
+        17
+      ]
+    },
+    "clock": {
+      "css": "@ .e2{transform-origin:12px 12px;animation:%h 2.4s linear infinite}@keyframes %h{0%{transform:rotate(0)}100%{transform:rotate(360deg)}}"
+    },
+    "ellipsis-vertical": {
+      "verb": "pop",
+      "targets": [
+        3
+      ],
+      "direction": [],
+      "bbox": [
+        12,
+        19,
+        18,
+        20
+      ]
+    },
+    "eye": {
+      "css": "@ .e1{transform-origin:12px 12px;animation:%b 3s ease-in-out infinite}@ .e2{transform-origin:12px 12px;animation:%p 3s ease-in-out infinite}@keyframes %b{0%,40%,52%,100%{transform:scaleY(1)}46%{transform:scaleY(.1)}}@keyframes %p{0%,100%{transform:translateX(0) scaleY(1)}12%,20%{transform:translateX(-2.5px) scaleY(1)}28%,35%{transform:translateX(2.5px) scaleY(1)}40%{transform:translateX(0) scaleY(1)}46%{transform:translateX(0) scaleY(.1)}52%{transform:translateX(0) scaleY(1)}}"
+    },
+    "flag": {
+      "css": "@>*{transform-origin:4px 12px;animation:%f 1.6s ease-in-out infinite}@keyframes %f{0%,100%{transform:skewY(0) scaleX(1)}25%{transform:skewY(-6deg) scaleX(.94)}50%{transform:skewY(0) scaleX(1)}75%{transform:skewY(5deg) scaleX(.96)}}"
+    },
+    "inbox": {
+      "css": "@ .e1{animation:%t 1.8s ease-out infinite}@ .e2{animation:%b 1.8s ease-out infinite}@keyframes %t{0%,25%,60%,100%{transform:translateY(0)}38%{transform:translateY(1.5px)}}@keyframes %b{0%,25%,60%,100%{transform:translateY(0)}40%{transform:translateY(.5px)}}"
+    },
+    "layers": {
+      "verb": "lift",
+      "targets": [],
+      "direction": [],
+      "bbox": []
+    },
+    "loader-circle": {
+      "css": "@>*{transform-origin:12px 12px;animation:%r 1s linear infinite}@keyframes %r{0%{transform:rotate(0)}100%{transform:rotate(360deg)}}"
+    },
+    "lock": {
+      "css": "@ .e2{animation:%s 2s ease-in-out infinite}@ .e1{transform-origin:12px 16px;animation:%b 2s ease-in-out infinite}@keyframes %s{0%,20%{transform:translateY(0)}35%,65%{transform:translateY(-3px)}84%{transform:translateY(.6px)}90%,100%{transform:translateY(0)}}@keyframes %b{0%,82%{transform:scale(1)}87%{transform:scale(1.06,.94)}94%,100%{transform:scale(1)}}"
+    },
+    "log-out": {
+      "verb": "sketch",
+      "targets": [],
+      "direction": [],
+      "bbox": []
+    },
+    "mail": {
+      "css": "@ .e1{transform-origin:12px 7px;animation:%f 2.2s ease-in-out infinite}@keyframes %f{0%,10%{transform:scaleY(1)}40%,70%{transform:scaleY(-.7)}90%,100%{transform:scaleY(1)}}"
+    },
+    "mail-open": {
+      "verb": "bounce",
+      "targets": [],
+      "direction": [],
+      "bbox": []
+    },
+    "map-pin": {
+      "css": "@ .e1{transform-origin:12px 22px;animation:%d 2s ease-out infinite both}@ .e2{transform-origin:12px 10px;animation:%o 2s ease-out infinite both}@keyframes %d{0%{transform:translateY(-8px) scale(1,1);opacity:0}25%{transform:translateY(0) scale(1,1);opacity:1}30%{transform:translateY(0) scale(1.1,.88)}38%{transform:translateY(0) scale(.96,1.04)}45%,100%{transform:translateY(0) scale(1,1);opacity:1}}@keyframes %o{0%{transform:translateY(-8px) scale(1);opacity:0}25%{transform:translateY(0) scale(1);opacity:1}45%{transform:translateY(0) scale(1)}55%{transform:translateY(0) scale(1.45)}65%,100%{transform:translateY(0) scale(1);opacity:1}}"
+    },
+    "maximize-2": {
+      "verb": "sketch",
+      "targets": [],
+      "direction": [],
+      "bbox": []
+    },
+    "megaphone": {
+      "css": "@>*{transform-origin:5px 12px;animation:%m 1.8s ease-in-out infinite}@keyframes %m{0%,45%,100%{transform:rotate(0) scale(1)}10%,30%{transform:rotate(-6deg) scale(1.06)}20%{transform:rotate(4deg) scale(1.06)}}"
+    },
+    "menu": {
+      "css": "@ .e1{transform-origin:4px 5px;animation:%m 1.8s ease-in-out infinite}@ .e2{transform-origin:4px 12px;animation:%m 1.8s ease-in-out .15s infinite}@ .e3{transform-origin:4px 19px;animation:%m 1.8s ease-in-out .3s infinite}@keyframes %m{0%,60%,100%{transform:scaleX(1)}30%{transform:scaleX(.55)}}"
+    },
+    "message-square": {
+      "verb": "bounce",
+      "targets": [],
+      "direction": [],
+      "bbox": []
+    },
+    "minus": {
+      "verb": "sketch",
+      "targets": [],
+      "direction": [],
+      "bbox": []
+    },
+    "moon": {
+      "css": "@>*{transform-origin:12px 12px;animation:%r 3s ease-in-out infinite}@keyframes %r{0%,50%,100%{transform:rotate(0)}25%{transform:rotate(-16deg)}75%{transform:rotate(10deg)}}"
+    },
+    "pencil": {
+      "css": "@>*{transform-origin:3px 21px;animation:%p 1.6s ease-in-out infinite}@keyframes %p{0%,60%,100%{transform:translate(0,0) rotate(0)}15%,45%{transform:translate(2px,-1px) rotate(-4deg)}30%{transform:translate(4px,0) rotate(0)}}"
+    },
+    "plus": {
+      "css": "@>*{transform-origin:12px 12px;animation:%p 1.8s cubic-bezier(.6,0,.3,1.3) infinite}@keyframes %p{0%{transform:rotate(0) scale(1)}40%{transform:rotate(90deg) scale(1.15)}60%,100%{transform:rotate(90deg) scale(1)}}"
+    },
+    "qr-code": {
+      "verb": "lift",
+      "targets": [],
+      "direction": [],
+      "bbox": []
+    },
+    "refresh-cw": {
+      "css": "@>*{transform-origin:12px 12px;animation:%r 1.6s cubic-bezier(.6,0,.3,1) infinite}@keyframes %r{0%{transform:rotate(0)}70%,100%{transform:rotate(360deg)}}"
+    },
+    "search": {
+      "css": "@>*{animation:%o 2s ease-in-out infinite;transform-origin:11px 11px}@keyframes %o{0%{transform:rotate(0) translate(0) rotate(0)}15%{transform:rotate(0) translate(2px) rotate(0)}85%{transform:rotate(360deg) translate(2px) rotate(-360deg)}100%{transform:rotate(360deg) translate(0) rotate(-360deg)}}"
+    },
+    "send": {
+      "css": "@ .e2{stroke-dasharray:1 2;animation:%f 2.4s ease-in-out infinite,%t 2.4s ease-in infinite}@ .e1{animation:%t 2.4s ease-in infinite}@keyframes %f{0%{stroke-dashoffset:1.02}25%,100%{stroke-dashoffset:0}}@keyframes %t{0%,30%{transform:translate(0,0);opacity:1}38%{transform:translate(-1.5px,1.5px);opacity:1}60%{transform:translate(14px,-14px);opacity:0}61%{transform:translate(-10px,10px);opacity:0}85%,100%{transform:translate(0,0);opacity:1}}"
+    },
+    "settings": {
+      "css": "@ .e1{transform-origin:12px 12px;animation:%r 2s cubic-bezier(.6,0,.3,1) infinite}@keyframes %r{0%{transform:rotate(0)}60%,100%{transform:rotate(120deg)}}"
+    },
+    "shield": {
+      "verb": "drop",
+      "targets": [],
+      "direction": [],
+      "bbox": []
+    },
+    "sliders-horizontal": {
+      "verb": "bars",
+      "targets": [],
+      "direction": [],
+      "bbox": []
+    },
+    "star": {
+      "css": "@>*{transform-origin:12px 12.5px;animation:%s 2s ease-in-out infinite}@keyframes %s{0%{transform:rotate(0) scale(1)}18%{transform:rotate(-15deg) scale(.85)}55%{transform:rotate(360deg) scale(1.15)}70%,100%{transform:rotate(360deg) scale(1)}}"
+    },
+    "sun": {
+      "css": "@>:not(.e1){transform-origin:12px 12px;animation:%r 3s linear infinite}@ .e1{transform-origin:12px 12px;animation:%c 3s ease-in-out infinite}@keyframes %r{0%{transform:rotate(0) scale(1)}50%{transform:rotate(45deg) scale(.75)}100%{transform:rotate(90deg) scale(1)}}@keyframes %c{0%,100%{transform:scale(1)}50%{transform:scale(1.15)}}"
+    },
+    "timer": {
+      "css": "@ .e2{transform-origin:12px 14px;animation:%h 2.4s linear infinite}@ .e1{animation:%b 2.4s ease-in-out infinite}@keyframes %h{0%{transform:rotate(0)}100%{transform:rotate(360deg)}}@keyframes %b{0%,10%,100%{transform:translateY(0)}5%{transform:translateY(.8px)}}"
+    },
+    "trash-2": {
+      "css": "@ :is(.e4,.e5){transform-origin:21px 6px;animation:%l 2s ease-in-out infinite}@keyframes %l{0%,15%{transform:rotate(0)}35%,60%{transform:rotate(18deg)}78%{transform:rotate(0)}84%{transform:rotate(3deg)}90%,100%{transform:rotate(0)}}"
+    },
+    "triangle-exclamation-point": {
+      "verb": "lift",
+      "targets": [],
+      "direction": [],
+      "bbox": []
+    },
+    "user": {
+      "css": "@ .e2{animation:%n 1.8s ease-in-out infinite}@ .e1{transform-origin:12px 21px;animation:%b 1.8s ease-in-out infinite}@keyframes %n{0%,50%,100%{transform:translateY(0)}20%{transform:translateY(1.2px)}35%{transform:translateY(-.4px)}}@keyframes %b{0%,50%,100%{transform:scaleY(1)}20%{transform:scaleY(.95)}}"
+    },
+    "users": {
+      "verb": "hop",
+      "targets": [],
+      "direction": [],
+      "bbox": []
+    },
+    "x": {
+      "css": "@>*{transform-origin:12px 12px;animation:%x 1.6s cubic-bezier(.6,0,.3,1.3) infinite}@keyframes %x{0%{transform:rotate(0)}50%,100%{transform:rotate(90deg)}}"
+    },
+    "zap": {
+      "css": "@>*{transform-origin:12px 12px;animation:%z 1.8s linear infinite}@keyframes %z{0%,100%{opacity:1;transform:scale(1)}8%{opacity:.15}14%{opacity:1;transform:scale(1.12)}20%{opacity:.3}26%{opacity:1}40%{transform:scale(1)}}"
+    }
+  }
+}

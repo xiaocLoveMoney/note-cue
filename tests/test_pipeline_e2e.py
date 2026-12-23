@@ -87,7 +87,7 @@ async def test_replay_end_to_end(session_factory, owner_user, profile, groups_co
     assert "【新通知】补交成绩单" in titles and "【改期】班会：寒假社会实践分组" in titles
     # 邮件不看紧急度：每个新事务一封，改期再发一封；Bark 只收到紧急的
     new_mails = {m.mail_subject for m in mail.messages if m.kind == NotifyKind.IMMEDIATE}
-    assert new_mails == {f"【DEV】[note-cue][新通知] {title}" for title in items}
-    assert "【DEV】[note-cue][改期] 班会：寒假社会实践分组" in {m.mail_subject for m in mail.messages}
+    assert new_mails == {f"【DEV】[notice·cue][新通知] {title}" for title in items}
+    assert "【DEV】[notice·cue][改期] 班会：寒假社会实践分组" in {m.mail_subject for m in mail.messages}
     assert len(notifier.messages) < len(mail.messages)
     assert all("--- 来源消息（已脱敏）---" in m.mail_body for m in mail.messages)

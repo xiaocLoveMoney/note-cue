@@ -1,6 +1,6 @@
 # 部署指南：SQLite / PostgreSQL 两套方案与公网入口
 
-本文讲多用户版 note-cue 的部署：数据库怎么选、怎么从 SQLite 升到 PostgreSQL、怎么开公网入口、怎么备份，以及哪些数据是敏感数据。
+本文讲多用户版 notice·cue 的部署：数据库怎么选、怎么从 SQLite 升到 PostgreSQL、怎么开公网入口、怎么备份，以及哪些数据是敏感数据。
 
 下文命令都在部署目录（仓库根目录，或服务器上的 `~/note-cue`）执行。由 GitHub Actions 自动部署的服务器上，下文写作 `docker compose [-f ...] [--profile ...] <子命令>` 的地方一律换成：
 
@@ -69,8 +69,8 @@ DATABASE_URL=postgresql+asyncpg://note_cue:<生成的口令>@postgres:5432/note_
 docker compose --profile llbot --profile pg up -d
 ```
 
-- `POSTGRES_PASSWORD` 没配置时 `postgres` 容器直接报错退出，note-cue 也不会启动。
-- note-cue 会等 `postgres` 健康检查通过后再启动，启动时自动把库迁移到最新版本。
+- `POSTGRES_PASSWORD` 没配置时 `postgres` 容器直接报错退出，notice·cue 也不会启动。
+- notice·cue 会等 `postgres` 健康检查通过后再启动，启动时自动把库迁移到最新版本。
 - 数据在 `data/postgres/`。数据库端口不发布到宿主机，只在 compose 网络内可达；要在宿主机上查库，用：
   `docker compose --profile pg exec postgres psql -U note_cue -d note_cue`。
 - `POSTGRES_PASSWORD` / `POSTGRES_USER` / `POSTGRES_DB` 只在数据目录**第一次初始化**时生效。之后再改 `.env` 不会改掉库里的口令，要改口令先在 psql 里执行 `ALTER USER`，再同步改 `.env` 里的两处。
@@ -79,17 +79,17 @@ docker compose --profile llbot --profile pg up -d
 
 搬迁工具 `note_cue.tools.migrate_sqlite_to_pg` 做的事：把目标库迁移到最新版本，然后在**一个事务**里按外键顺序逐表分批复制、逐表核对行数、把自增序列对齐到各表最大 id。任何一步失败整个事务回滚，目标库不留半截数据；SQLite 源文件只读不改。日志只打表名和行数。
 
-前提：源库已经是当前版本的结构（用当前版本的 note-cue 至少启动过一次；版本不一致时工具会拒绝执行并提示）。
+前提：源库已经是当前版本的结构（用当前版本的 notice·cue 至少启动过一次；版本不一致时工具会拒绝执行并提示）。
 
 ### 3.1 步骤
 
-1. **停服务**（LLBot 可以不停，只停 note-cue，保证搬迁期间没人写库）：
+1. **停服务**（LLBot 可以不停，只停 notice·cue，保证搬迁期间没人写库）：
 
    ```bash
    docker compose --profile llbot stop app
    ```
 
-2. **备份 SQLite**：note-cue 停下后把数据库文件连同可能存在的 `-wal`、`-shm` 一起拷走（存放要求见第 6 节；`data/` 按第 6 节收紧权限后，宿主机上的命令可能要加 `sudo`）：
+2. **备份 SQLite**：notice·cue 停下后把数据库文件连同可能存在的 `-wal`、`-shm` 一起拷走（存放要求见第 6 节；`data/` 按第 6 节收紧权限后，宿主机上的命令可能要加 `sudo`）：
 
    ```bash
    umask 077
@@ -107,7 +107,7 @@ docker compose --profile llbot --profile pg up -d
    docker compose --profile pg up -d --wait postgres
    ```
 
-4. **跑搬迁工具**（在 note-cue 镜像里跑，经 compose 网络连数据库）：
+4. **跑搬迁工具**（在 notice·cue 镜像里跑，经 compose 网络连数据库）：
 
    ```bash
    docker compose --profile llbot --profile pg run --rm --no-deps app \
@@ -145,7 +145,7 @@ docker compose --profile llbot --profile pg up -d
 
 ## 4. 公网入口（Caddy 反向代理）
 
-默认所有端口只绑 `127.0.0.1`。要让同学从公网访问，叠加 `deploy/compose.public.yaml`：它起一个 Caddy，自动申请 HTTPS 证书，只反代 note-cue 的看板。
+默认所有端口只绑 `127.0.0.1`。要让同学从公网访问，叠加 `deploy/compose.public.yaml`：它起一个 Caddy，自动申请 HTTPS 证书，只反代 notice·cue 的看板。
 
 启用后的端口：
 
@@ -153,7 +153,7 @@ docker compose --profile llbot --profile pg up -d
 |---|---|---|
 | 80/tcp | Caddy | 是（申请证书、跳转 HTTPS） |
 | 443/tcp、443/udp | Caddy | 是（HTTPS、HTTP/3） |
-| 8000 | note-cue | 否，不再发布，只有 Caddy 经内部网络访问 |
+| 8000 | notice·cue | 否，不再发布，只有 Caddy 经内部网络访问 |
 | 3080、3001 | LLBot | 否，仍只绑 127.0.0.1 |
 | 5432 | PostgreSQL | 否，不发布 |
 
@@ -183,7 +183,7 @@ docker compose --profile llbot --profile pg up -d
 
 ### 4.2 说明
 
-- **来源地址**：Caddy 用 `X-Real-IP` 把客户端真实地址传给后端，客户端自己伪造的同名头会被覆写。note-cue 只在对端是 Caddy 固定地址（`172.30.250.2`，在单独的 `edge` 网络上）时读这个头，由环境变量 `CLIENT_IP_HEADER` 和 `TRUSTED_PROXY_CIDRS` 配置；它们会覆盖 `deploy/compose.deploy.yaml` 里 EdgeOne 用的那一组，所以同一套部署只能走一种公网入口。若 `172.30.250.0/28` 与服务器上已有网络冲突，在仓库的 `deploy/compose.public.yaml` 里把网段、`ip_range`、Caddy 地址、`TRUSTED_PROXY_CIDRS` 四处一起改。自动部署的服务器上，`deploy/` 里除 `compose.slots.yaml` 外的文件每次部署都会被仓库里的版本覆盖，直接在服务器上改会丢。
+- **来源地址**：Caddy 用 `X-Real-IP` 把客户端真实地址传给后端，客户端自己伪造的同名头会被覆写。notice·cue 只在对端是 Caddy 固定地址（`172.30.250.2`，在单独的 `edge` 网络上）时读这个头，由环境变量 `CLIENT_IP_HEADER` 和 `TRUSTED_PROXY_CIDRS` 配置；它们会覆盖 `deploy/compose.deploy.yaml` 里 EdgeOne 用的那一组，所以同一套部署只能走一种公网入口。若 `172.30.250.0/28` 与服务器上已有网络冲突，在仓库的 `deploy/compose.public.yaml` 里把网段、`ip_range`、Caddy 地址、`TRUSTED_PROXY_CIDRS` 四处一起改。自动部署的服务器上，`deploy/` 里除 `compose.slots.yaml` 外的文件每次部署都会被仓库里的版本覆盖，直接在服务器上改会丢。
 - **证书数据**：在 `data/caddy/`，含 TLS 私钥，按敏感数据处理（第 6 节）；丢了会自动重新申请，但频繁重签可能被限流。
 - **改 `deploy/Caddyfile` 后**重启 Caddy 容器生效。
 - Caddy 不记访问日志：日历订阅地址里带 token，访问日志会把它写到磁盘上。
@@ -278,12 +278,12 @@ docker compose --profile llbot --profile pg start app
 
 ## 7. 槽位：每人一个 LLBot 容器
 
-owner 用原有的 `llbot` 服务（0 号槽位）。其他用户每接一个 QQ 占一个**槽位**（默认每人 1 个，最多 3 个）：一个 LLBot 容器 `slotN-llbot`，加一个与它共用网络的出口边车 `slotN-egress`。槽位数量在部署时定好，note-cue 只负责把空闲槽位分给用户和回收，不能自己增减容器。
+owner 用原有的 `llbot` 服务（0 号槽位）。其他用户每接一个 QQ 占一个**槽位**（默认每人 1 个，最多 3 个）：一个 LLBot 容器 `slotN-llbot`，加一个与它共用网络的出口边车 `slotN-egress`。槽位数量在部署时定好，notice·cue 只负责把空闲槽位分给用户和回收，不能自己增减容器。
 
 - 槽位不发布端口，只有 compose 网络内能访问。
-- 没分配的槽位出站全部断开；分配时 note-cue 才写入直连或代理的配置。代理不通时断网，不会改走服务器 IP。
+- 没分配的槽位出站全部断开；分配时 notice·cue 才写入直连或代理的配置。代理不通时断网，不会改走服务器 IP。
 - 直连的槽位也连不到内网、其他容器和云元数据地址。服务器上装了 fake-IP 模式（`198.18.0.0/15`）的透明代理时，直连的槽位会断网，要让槽位绕开它。
-- 槽位里的 QQ 只由 note-cue 启动：容器或宿主机重启后，正常的槽位最多约 1 分钟恢复；已暂停、停用、回收中和有异常的不会自己上线。note-cue 没在运行时，重启过的槽位会一直停着。
+- 槽位里的 QQ 只由 notice·cue 启动：容器或宿主机重启后，正常的槽位最多约 1 分钟恢复；已暂停、停用、回收中和有异常的不会自己上线。notice·cue 没在运行时，重启过的槽位会一直停着。
 - 容量：每个槽位未登录时约 80–110 MiB，登录后估计 200–300 MiB（未实测）。默认生成 10 个，先少放几个人，观察内存与 QQ 风控情况再加。
 
 ### 7.1 首次启用
@@ -296,7 +296,7 @@ owner 用原有的 `llbot` 服务（0 号槽位）。其他用户每接一个 QQ
 
    生成 `deploy/compose.slots.yaml` 与清单 `data/llbot-slots/slots.json`，并建好 `data/llbot-slots/<编号>/`、`data/proxy-slots/<编号>/`。`data/` 不属于当前用户时加 `sudo` 运行。输出样例见 `deploy/compose.slots.example.yaml`。
 
-2. **改属主**：脚本会打印这条命令，Linux 上必须执行，否则 LLBot（uid 1000）写不了数据，note-cue 也写不了代理配置：
+2. **改属主**：脚本会打印这条命令，Linux 上必须执行，否则 LLBot（uid 1000）写不了数据，notice·cue 也写不了代理配置：
 
    ```bash
    sudo chown -R 1000:1000 data/llbot-slots data/proxy-slots
@@ -336,7 +336,7 @@ bash releases/<当前提交哈希>/deploy/deploy.sh <当前提交哈希>
 
 ### 7.3 看门狗
 
-边车容器被 Docker 重启后，LLBot 会留在旧的网络里、完全断网，必须重启 LLBot 才能恢复。note-cue 不接触 Docker，所以由宿主机每分钟跑一次 `deploy/slot_watchdog.py`：发现边车比 LLBot 晚启动，就重启对应的 `slotN-llbot`。
+边车容器被 Docker 重启后，LLBot 会留在旧的网络里、完全断网，必须重启 LLBot 才能恢复。notice·cue 不接触 Docker，所以由宿主机每分钟跑一次 `deploy/slot_watchdog.py`：发现边车比 LLBot 晚启动，就重启对应的 `slotN-llbot`。
 
 - 只处理清单里的槽位；人工停掉的 LLBot 不会被拉起。
 - 边车还没健康（防火墙没就位）时不重启，打印 `waiting-for-egress`，等下一轮。
@@ -365,13 +365,13 @@ journalctl -u note-cue-slot-watchdog.service --since today
 
 ### 7.4 增减槽位
 
-- **增加**：用更大的 `--count` 重新运行 `gen_slots.py`（已有槽位的内容不变），执行 `chown`，再 `up -d --no-build`，最后 `restart app` 让 note-cue 重读清单。
-- **减少**：先在管理端回收要去掉的槽位（编号最大的几个），再用更小的 `--count` 重新生成，`up -d --no-build --remove-orphans`，重启 `app`。没回收就去掉的槽位，note-cue 会标成异常。数据目录不会自动删除，确认槽位已回收后再手工删。
+- **增加**：用更大的 `--count` 重新运行 `gen_slots.py`（已有槽位的内容不变），执行 `chown`，再 `up -d --no-build`，最后 `restart app` 让 notice·cue 重读清单。
+- **减少**：先在管理端回收要去掉的槽位（编号最大的几个），再用更小的 `--count` 重新生成，`up -d --no-build --remove-orphans`，重启 `app`。没回收就去掉的槽位，notice·cue 会标成异常。数据目录不会自动删除，确认槽位已回收后再手工删。
 - 不要手工改 `deploy/compose.slots.yaml` 和 `slots.json`，下次生成会被覆盖。
 
 槽位建好后，还要在「管理 → 系统设置」打开「允许用户申请托管槽位」（默认关闭），其他用户才能申请；管理员手动分配不受这个开关限制。每人能接几个 QQ 也在这一页设（1–3，留空为 1），每个 QQ 占一个槽位，估算数量时要算进去。
 
-**只给自己用的服务器（节点模式）**：`.env` 里写 `NODE_MODE=true`，槽位用 `python3 deploy/gen_slots.py --node` 生成（默认 3 个，也最多 3 个）。这时整台服务器最多 3 个 QQ，每个账号默认就能接 3 个，不用 0 号槽位，也不看上面的开关。清单超过 3 个槽位时 note-cue 拒绝启动。一键安装与自动更新还没有做，这里只是手工部署的写法。
+**只给自己用的服务器（节点模式）**：`.env` 里写 `NODE_MODE=true`，槽位用 `python3 deploy/gen_slots.py --node` 生成（默认 3 个，也最多 3 个）。这时整台服务器最多 3 个 QQ，每个账号默认就能接 3 个，不用 0 号槽位，也不看上面的开关。清单超过 3 个槽位时 notice·cue 拒绝启动。一键安装与自动更新还没有做，这里只是手工部署的写法。
 
 ### 7.5 敏感数据与备份
 
@@ -496,10 +496,10 @@ TRUSTED_PROXY_CIDRS: 172.29.254.1/32   # 只信任 default 网络的网关，即
 - **先用原来的 QQ 登录一次，再换号。** 升级后第一次登录的号会接上原来的全部历史；如果这时换了别的号，历史会记到新号名下。
 - **「允许用户申请托管槽位」默认关闭**。要继续开放申请，由管理员到「管理 → 系统设置」打开。已经开通的不受影响。
 - 每人默认仍是 1 个 QQ。要放宽，在同一页改默认值，或在用户详情里单独设置，最多 3 个。
-- **开第 2 个 QQ 前要重新填一次 Auth Token**：以前填的只存在 LLBot 里，note-cue 读不回来。第 1 个 QQ 不受影响。
+- **开第 2 个 QQ 前要重新填一次 Auth Token**：以前填的只存在 LLBot 里，notice·cue 读不回来。第 1 个 QQ 不受影响。
 - 保存 Auth Token 后 10 秒内不能再提交。
 - 改出口代理时逐个等边车生效，每个最多 15 秒；3 个都没有响应时，保存要等 45 秒左右。
-- 不带边车的槽位（0 号）：账号不再是 owner 之后，如果他的代理指向内网，note-cue 会清掉 LLBot 里的这项代理。
+- 不带边车的槽位（0 号）：账号不再是 owner 之后，如果他的代理指向内网，notice·cue 会清掉 LLBot 里的这项代理。
 
 ### 10.3 节点模式与普通模式切换
 

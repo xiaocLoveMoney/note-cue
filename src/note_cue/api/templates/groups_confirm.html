@@ -2,8 +2,9 @@
    names（前若干个群的显示名）、back_url（取消时回到的筛选视图）。
    确认按钮提交的是筛选条件而不是群号，服务端执行时按条件重新算出集合。 #}
 {% extends "base.html" %}
+{% from "_macros.html" import csrf_field with context %}
 {% from "_qq_board.html" import qq_fields with context %}
-{% block title %}确认批量设置 · note-cue{% endblock %}
+{% block title %}确认批量设置 · notice·cue{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/groups.css">{% endblock %}
 {% block side_strip %}{% endblock %}
 {% block content %}
@@ -19,7 +20,7 @@
   {% if total > names | length %}<p class="muted">……另有 <span class="numeric">{{ total - names | length }}</span> 个群。</p>{% endif %}
   <p class="form-hint">执行时会按上面的条件重新查一遍，期间新增或改了分级的群也按条件处理。</p>
   <form method="post" action="/groups/bulk/filtered" class="bulk-confirm-actions">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
+    {{ csrf_field() }}
     {% if group_filter.query %}<input type="hidden" name="q" value="{{ group_filter.query }}">{% endif %}
     {% if group_filter.tier %}<input type="hidden" name="filter_tier" value="{{ group_filter.tier }}">{% endif %}
     <input type="hidden" name="sort" value="{{ group_filter.sort }}">

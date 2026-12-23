@@ -10,6 +10,7 @@
 .admin-tab {
   display: inline-flex; flex-shrink: 0; align-items: center; min-height: 3rem; padding: 0 var(--space-4);
   color: var(--muted-foreground); font-weight: var(--font-weight-medium); white-space: nowrap; outline: none;
+  transition: background-color var(--duration-fast) var(--ease-power2-out), color var(--duration-fast) var(--ease-power2-out);
 }
 .admin-tab:hover { background: var(--state-hover); color: var(--foreground); }
 .admin-tab[aria-current="page"] { color: var(--primary); box-shadow: inset 0 -3px 0 var(--primary); }
@@ -26,6 +27,7 @@
 .admin-search {
   display: flex; align-items: center; gap: var(--space-1); width: min(32rem, 100%); height: 2.75rem; padding: 0 var(--space-3) 0 var(--space-1);
   border-radius: var(--radius-full); background: var(--search-bg); color: var(--muted-foreground);
+  transition: background-color var(--duration-fast) var(--ease-power2-out), box-shadow var(--duration-fast) var(--ease-power2-out);
 }
 .admin-search:focus-within { background: var(--card); box-shadow: var(--shadow-menu); }
 .content .admin-search .pk-input { flex: 1; min-width: 0; min-height: 0; height: 100%; padding: 0; border: 0; box-shadow: none; }
@@ -35,11 +37,12 @@
   display: inline-flex; align-items: center; gap: var(--space-1-5); min-height: 2rem; padding: 0 var(--space-3);
   border: 1px solid var(--outline); border-radius: var(--radius-md); color: var(--muted-foreground);
   font-weight: var(--font-weight-medium); white-space: nowrap; outline: none;
+  transition: background-color var(--duration-fast) var(--ease-power2-out), border-color var(--duration-fast) var(--ease-power2-out), color var(--duration-fast) var(--ease-power2-out);
 }
 .admin-chip:hover { background: var(--state-hover); color: var(--foreground); }
 .admin-chip[aria-current] { border-color: transparent; background: var(--nav-active-bg); color: var(--nav-active-fg); }
 .admin-chip:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
-.admin-chip .icon { width: 1rem; height: 1rem; }
+.admin-chip .icon { --icon-stroke: 2; width: 1rem; height: 1rem; }
 .admin-filters { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .admin-filters > .pk-input, .admin-filters > .pk-select { flex: 0 1 12rem; min-width: 9rem; }
 .admin-hint {
@@ -59,6 +62,8 @@
 .admin-subtitle { padding-top: var(--space-gap); font-weight: var(--font-weight-medium); }
 .admin-subtitle:not(:first-child) { margin-top: var(--space-gap); padding-top: var(--space-card); border-top: 1px solid var(--border); }
 .admin-badges { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+/* 状态有变时是整页刷新：徽标比卡片晚一点淡入（pk-fade-in 在 ui.css） */
+.admin-card-head > .pk-badge, .admin-meta .pk-badge { animation: pk-fade-in var(--duration-base) var(--ease-power2-out) var(--duration-fast) backwards; }
 
 .admin-meta { display: grid; grid-template-columns: 8.5rem minmax(0, 1fr); }
 .admin-meta > dt, .admin-meta > dd { padding: var(--space-row) 0; border-top: 1px solid var(--border); }
@@ -117,11 +122,12 @@
 .admin-sensitive > summary::-webkit-details-marker { display: none; }
 .admin-sensitive > summary:hover { background: var(--state-hover); }
 .admin-sensitive > summary:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
-.admin-sensitive > summary .icon { color: var(--muted-foreground); }
+.admin-sensitive > summary .icon { color: var(--muted-foreground); transition: transform var(--duration-fast) var(--ease-power2-out); }
 .admin-sensitive[open] > summary .icon { transform: rotate(180deg); }
 .admin-danger > summary { color: var(--destructive); }
 .admin-card > form.admin-stack { max-width: 28rem; }
 .admin-sensitive > form { gap: var(--space-gap); max-width: 28rem; padding: var(--space-1) 0 var(--space-card); }
+.admin-sensitive[open] > form { animation: rise-in var(--duration-base) var(--ease-power3-out); }
 .admin-sensitive-submit { justify-self: start; }
 .admin-card > .admin-sensitive:first-child { border-top: 0; }
 
@@ -133,7 +139,6 @@
 }
 .admin-dialog::backdrop { background: var(--scrim); }
 .admin-dialog form { display: grid; gap: var(--space-4); }
-.admin-dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); }
 
 /* ---------------- 一次性明文（邀请码、重置链接）与日志 ---------------- */
 .admin-secret .pk-alert-description { display: grid; gap: var(--space-2); }
@@ -173,4 +178,9 @@
 }
 @media (pointer: coarse) {
   .admin-chip { min-height: 2.5rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .admin-tab, .admin-search, .admin-chip, .admin-sensitive > summary .icon { transition: none; }
+  .admin-card-head > .pk-badge, .admin-meta .pk-badge, .admin-sensitive[open] > form { animation: none; }
 }

@@ -1,21 +1,26 @@
 {# 列表空状态：说明为什么是空的、下一步能做什么。导入要带上下文。
    筛选条件从 urgency / status 与当前的 QQ 选择判断；没有筛选又没连上 QQ 时，先引导去接入。 #}
-{% from "_macros.html" import empty_state with context %}
+{% from "_icons.html" import icon %}
+{# 带图标的空状态，搜索结果页也用。is-playing：出现时图标播一次（css/icons-motion.css）。
+   空列表就地换成空列表时，js/live.js 会先去掉它，不重播 #}
+{% macro empty_with_icon(icon_name, text, href=none, link='') -%}
+<p class="empty-state">{{ icon(icon_name, 'is-playing') }}{{ text }}{% if href %} <a class="link" href="{{ href }}">{{ link }}</a>{% endif %}</p>
+{%- endmacro %}
 {% macro list_empty(scope) -%}
 {% set picked = (urgency if urgency is defined else none) or (status if status is defined else none) %}
 {% if picked or qq_board.selection.seqs %}
-{{ empty_state('当前筛选下没有事务。', page_url(request, urgency=none, status=none, qq=none, page=none, item=none, select=none, bulk=none, bulk_notice=none), '清除筛选，看全部') }}
+{{ empty_with_icon('search', '当前筛选下没有事务。', page_url(request, urgency=none, status=none, qq=none, page=none, item=none, select=none, bulk=none, bulk_notice=none), '清除筛选，看全部') }}
 {% elif scope == 'archive' %}
-{{ empty_state('还没有归档的事务。忽略的和过了时间的事务会放在这里，可以随时恢复。') }}
+{{ empty_with_icon('archive', '还没有归档的事务。忽略的和过了时间的事务会放在这里，可以随时恢复。') }}
 {% elif scope == 'starred' %}
-{{ empty_state('还没有加星标的事务。点事务前面的星星，重要的就能在这里找到。') }}
+{{ empty_with_icon('star', '还没有加星标的事务。点事务前面的星星，重要的就能在这里找到。') }}
 {% elif scope == 'snoozed' %}
-{{ empty_state('没有延后的事务。暂时不想处理的可以延后，到时间会回到收件箱最上面。') }}
+{{ empty_with_icon('snooze', '没有延后的事务。暂时不想处理的可以延后，到时间会回到收件箱最上面。') }}
 {% elif not onebot_connected %}
-{{ empty_state('QQ 没有连接，现在收不到群消息。连上之后，群里的通知会自动整理到这里。', '/qq', '去接入 QQ') }}
+{{ empty_with_icon('qr', 'QQ 没有连接，现在收不到群消息。连上之后，群里的通知会自动整理到这里。', '/qq', '去接入 QQ') }}
 {% elif scope == 'inbox' %}
-{{ empty_state('没有等你确认的事务，都处理完了。群里有新通知时会自动出现在这里。') }}
+{{ empty_with_icon('inbox', '没有等你确认的事务，都处理完了。群里有新通知时会自动出现在这里。') }}
 {% else %}
-{{ empty_state('还没有事务。群里出现通知后会自动整理到这里。', '/groups', '看看哪些群在分析') }}
+{{ empty_with_icon('layers', '还没有事务。群里出现通知后会自动整理到这里。', '/groups', '看看哪些群在分析') }}
 {% endif %}
 {%- endmacro %}

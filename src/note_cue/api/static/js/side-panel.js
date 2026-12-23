@@ -21,11 +21,13 @@
   // 与 css/shell.css、css/panel.css 一致
   const OVERLAY_QUERY = "(max-width: 1024px)";
   const FULLSCREEN_QUERY = "(max-width: 768px)";
-  const SWAPPED_EVENT = "note-cue:swapped";
+  // js/live.js 在服务端的数据真的变了之后发出
+  const SYNCED_EVENT = "note-cue:synced";
   const REFRESH_DELAY_MILLIS = 600;
   const LOADING_TEXT = "正在加载…";
   const ERROR_TEXT = "没能加载日程概览，请检查网络后重试。";
   const RETRY_TEXT = "重试";
+  const MOTION_OPTIONS = { from: "right" };
 
   const panel = document.querySelector(PANEL_SELECTOR);
   const openers = Array.from(document.querySelectorAll(OPENER_SELECTOR));
@@ -36,6 +38,11 @@
   const overlayMedia = window.matchMedia(OVERLAY_QUERY);
   const fullscreenMedia = window.matchMedia(FULLSCREEN_QUERY);
 
+  // 动效都经 js/motion.js；没有它时直接显示、直接收起
+  const motion = window.noteCueMotion;
+
+  // 滑出期间面板还显示着，是否打开以它为准，不看 panel.hidden
+  let isOpen = false;
   let currentUrl = openers[0].href;
   let request = null;
   let refreshTimer = null;
@@ -107,17 +114,11 @@
   };
 
   const fetchBody = async (url, signal) => {
-    const response = await window.fetch(url, {
-      credentials: "same-origin",
-      headers: { Accept: "text/html" },
-      signal,
-    });
-    // 登录过期时只在面板里说明，不刷新整页：列表里可能还有等着撤销的操作，小窗里可能有没保存的内容
-    window.noteCueRequest.checkGate(response);
-    const page = new DOMParser().parseFromString(await response.text(), "text/html");
+    // 登录过期时它抛 GateError，只在面板里说明，不刷新整页：列表里可能还有等着撤销的操作，小窗里可能有没保存的内容
+    const { isOk, status, page } = await window.noteCueRequest.requestPage(url, undefined, false, signal);
     const body = page.querySelector(BODY_SELECTOR);
-    if (!response.ok || body === null) {
-      throw new Error(`side-panel: 取不到面板内容，状态码 ${response.status}`);
+    if (!isOk || body === null) {
+      throw new Error(`side-panel: 取不到面板内容，状态码 ${status}`);
     }
     return body;
   };
@@ -152,43 +153,65 @@
   // ---------------------------------------------------------------- 开合
 
   const markBehind = () => {
-    const isCovered = !panel.hidden && fullscreenMedia.matches;
+    const isCovered = isOpen && fullscreenMedia.matches;
     document.querySelectorAll(BEHIND_SELECTOR).forEach((element) => {
       element.inert = isCovered;
     });
   };
 
-  const setOpen = (isOpen) => {
-    panel.hidden = !isOpen;
+  const syncState = () => {
     openers.forEach((opener) => opener.setAttribute("aria-expanded", String(isOpen)));
     markBehind();
-    if (isOpen) {
-      load(currentUrl);
-    }
   };
 
-  const remember = (isOpen) => {
+  const remember = () => {
     if (!overlayMedia.matches) {
       writeState(isOpen ? STATE_OPEN : STATE_CLOSED);
     }
   };
 
+  const showPanel = () => {
+    // 还在滑出时又打开：先让它收完，否则稍后的收尾会把面板藏起来
+    motion?.settle(panel);
+    isOpen = true;
+    panel.inert = false;
+    panel.hidden = false;
+    syncState();
+    load(currentUrl);
+  };
+
+  const hidePanel = () => {
+    const finish = () => {
+      panel.hidden = true;
+      panel.inert = false;
+    };
+    isOpen = false;
+    syncState();
+    if (!motion) {
+      finish();
+      return;
+    }
+    // 滑出的这一小会儿里不能再点，也不能用 Tab 走进去
+    panel.inert = true;
+    motion.leave(panel, finish, MOTION_OPTIONS);
+  };
+
   const open = () => {
-    setOpen(true);
-    remember(true);
+    showPanel();
+    motion?.enter(panel, MOTION_OPTIONS);
+    remember();
     panel.focus({ preventScroll: true });
   };
 
   // 焦点回到图标条上的入口；手机上没有图标条，回到菜单按钮
   const close = () => {
-    setOpen(false);
-    remember(false);
+    hidePanel();
+    remember();
     const opener = openers.find((element) => !element.closest(SIDEBAR_SELECTOR) && element.checkVisibility());
     (opener ?? document.querySelector("[data-nav-toggle]"))?.focus({ preventScroll: true });
   };
 
-  const isPlainClick = (event) =>
-    event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
+  const { isPlainClick } = window.noteCueShell;
 
   openers.forEach((opener) => {
     opener.setAttribute("role", "button");
@@ -201,10 +224,10 @@
       event.preventDefault();
       // 手机上入口在抽屉里，先把抽屉收起
       opener.closest(SIDEBAR_SELECTOR)?.querySelector("[data-drawer-close]")?.click();
-      if (panel.hidden) {
-        open();
-      } else {
+      if (isOpen) {
         close();
+      } else {
+        open();
       }
     });
     opener.addEventListener("keydown", (event) => {
@@ -228,7 +251,7 @@
   // app.js 与 calendar.js 先处理各自的菜单、卡片，收了什么就 preventDefault。
   // 焦点在别处输入时不抢；与内容并排时，焦点在内容里也不关，免得在列表里按 Esc 丢了面板。
   document.addEventListener("keydown", (event) => {
-    if (event.key !== "Escape" || event.isComposing || event.defaultPrevented || panel.hidden) {
+    if (event.key !== "Escape" || event.isComposing || event.defaultPrevented || !isOpen) {
       return;
     }
     const active = document.activeElement;
@@ -240,11 +263,12 @@
     }
   });
 
-  // 在列表里确认、忽略、延后之后，「下一件事」与圆点可能变了；连着处理几条只取一次
-  document.addEventListener(SWAPPED_EVENT, () => {
+  // 在列表里确认、忽略、延后之后，「下一件事」与圆点可能变了；连着处理几条只取一次。
+  // 不听 note-cue:swapped：它在打开事务、行刚收起还没提交时也会发，那时重取拿到的还是一样的内容
+  document.addEventListener(SYNCED_EVENT, () => {
     window.clearTimeout(refreshTimer);
     refreshTimer = window.setTimeout(() => {
-      if (!panel.hidden) {
+      if (isOpen) {
         load(currentUrl);
       }
     }, REFRESH_DELAY_MILLIS);
@@ -252,7 +276,8 @@
 
   fullscreenMedia.addEventListener("change", markBehind);
 
+  // 换页后保持打开不算「打开」，不播动效
   if (readState() === STATE_OPEN && !overlayMedia.matches) {
-    setOpen(true);
+    showPanel();
   }
 })();

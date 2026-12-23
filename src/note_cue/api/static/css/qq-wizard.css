@@ -23,7 +23,7 @@
   background: var(--muted); color: var(--muted-foreground);
   font-size: var(--text-xs); font-weight: var(--font-weight-medium); font-variant-numeric: tabular-nums;
 }
-.qq-stepbar-dot svg, .qq-step-marker svg { width: 1rem; height: 1rem; }
+.qq-stepbar-dot svg, .qq-step-marker svg { --icon-stroke: 2; width: 1rem; height: 1rem; }
 .qq-stepbar-item:is([data-status="done"], [data-status="current"]) .qq-stepbar-dot,
 .qq-step[data-status="current"] .qq-step-marker { background: var(--primary); color: var(--primary-foreground); }
 .qq-step[data-status="done"] .qq-step-marker,
@@ -53,6 +53,12 @@
   display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-gap); min-width: 0;
   padding: var(--space-1) var(--space-card) var(--space-card) calc(var(--space-card) + 1.5rem + var(--space-4));
 }
+/* 换到新的一步是整页刷新：外框先到，步骤内容与状态徽标跟着淡入（rise-in 在 components.css，pk-fade-in 在 ui.css） */
+.qq-step[data-expanded] > .qq-step-body { animation: rise-in var(--duration-base) var(--ease-power3-out) var(--duration-fast) backwards; }
+.qq-step-action > .pk-badge, .qq-egress > .pk-badge { animation: pk-fade-in var(--duration-base) var(--ease-power2-out) var(--duration-fast) backwards; }
+/* 后台正在处理、页面会自己刷新的一句话：前面一个转圈图标 */
+.qq-progress { display: flex; align-items: flex-start; gap: var(--space-2); }
+.qq-progress > .icon { margin-top: 0.1875rem; color: var(--primary); }
 .qq-step-intro { line-height: 1.7; }
 .qq-step-meta { color: var(--muted-foreground); }
 .qq-step-body > p { line-height: 1.7; overflow-wrap: anywhere; }
@@ -132,4 +138,8 @@ details.qq-subsection:not([open]), details.qq-admin:not([open]) { gap: 0; }
   .qq-slot-row .qq-step-action { grid-column: 2; justify-content: flex-start; }
   .qq-account-form:has(.pk-input) { flex-basis: 100%; }
   .qq-next .pk-btn { width: 100%; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .qq-step[data-expanded] > .qq-step-body, .qq-step-action > .pk-badge, .qq-egress > .pk-badge { animation: none; }
 }

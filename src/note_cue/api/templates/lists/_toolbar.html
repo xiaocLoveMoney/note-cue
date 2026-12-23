@@ -76,7 +76,7 @@
       </div>
     </details>
   </div>
-  <div class="bulk-actions" data-bulk-actions>
+  <div class="bulk-actions">
     {{ _action('relevant', '恢复' if scope == 'archive' else '确认', 'check', 'Y') }}
     {{ _action('irrelevant', '忽略', 'block', 'E') }}
     <span class="bulk-divider" aria-hidden="true"></span>
@@ -116,9 +116,9 @@
 
 {# 本页全选之后的横幅：再点一下选中全部符合当前筛选的（不止本页）。只有一页时不出现。 #}
 {% macro bulk_banner(bulk, listing) -%}
-{% if listing.total > bulk.page_count %}
+{% if listing.total > listing.views | length %}
 <p class="bulk-banner" data-bulk-banner{% if bulk.select not in ['all', 'matching'] %} hidden{% endif %}>
-  <span data-bulk-banner-page{% if bulk.is_matching %} hidden{% endif %}>已选择本页 <span class="numeric">{{ bulk.page_count }}</span> 条。<a class="link" href="{{ page_url(request, select='matching', bulk=none, bulk_notice=none) }}" data-bulk-select="matching">选择全部 <span class="numeric">{{ listing.total }}</span> 条符合当前筛选的事务</a></span>
+  <span data-bulk-banner-page{% if bulk.is_matching %} hidden{% endif %}>已选择本页 <span class="numeric">{{ listing.views | length }}</span> 条。<a class="link" href="{{ page_url(request, select='matching', bulk=none, bulk_notice=none) }}" data-bulk-select="matching">选择全部 <span class="numeric">{{ listing.total }}</span> 条符合当前筛选的事务</a></span>
   <span data-bulk-banner-matching{% if not bulk.is_matching %} hidden{% endif %}>已选择全部 <span class="numeric">{{ listing.total }}</span> 条符合当前筛选的事务（执行时按筛选条件重新计算）。<a class="link" href="{{ page_url(request, select=none, bulk=none, bulk_notice=none) }}" data-bulk-select="none">清除选择</a></span>
 </p>
 {% endif %}

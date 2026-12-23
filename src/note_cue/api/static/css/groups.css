@@ -26,6 +26,8 @@
 @media (min-width: 769px) {
   .groups:has(.bulk-check:checked) .mail-heading { display: none; }
 }
+/* 取消勾选后标题与别的按钮一起淡入；关键帧与按钮的动画在 css/list.css */
+.groups[data-bulk-switched] .mail-heading { animation: bar-in var(--duration-base) var(--ease-power3-out); }
 
 /* ---------------- 列表与右侧说明 ---------------- */
 .groups-layout { display: grid; grid-template-columns: minmax(0, 1fr) 17rem; align-items: start; min-height: calc(100% - 3.5rem); }
@@ -40,7 +42,7 @@
 /* 分级那一列的宽度跟着按钮走，表头也要占同样宽才对得齐 */
 .group-row > :last-child, .group-row-head > :last-child { width: 15.5rem; }
 .group-row-head { min-height: 2rem; color: var(--muted-foreground); font-size: var(--text-xs); font-weight: var(--font-weight-medium); }
-.group-row { --row-bg: var(--row-unread-bg); position: relative; min-height: var(--row-height); background: var(--row-bg); }
+.group-row { --row-bg: var(--row-unread-bg); position: relative; min-height: var(--row-height); background: var(--row-bg); transition: background-color var(--duration-fast) var(--ease-power2-out), box-shadow var(--duration-fast) var(--ease-power2-out); }
 .group-row[data-tier="ignore"] { --row-bg: var(--row-read-bg); }
 .group-row:has(.bulk-check:checked) { --row-bg: var(--row-selected-bg); }
 @media (hover: hover) {
@@ -59,16 +61,24 @@
 .group-cell-count { text-align: center; }
 .group-unit { display: none; }
 
-/* 三段分级按钮：每段是一个提交按钮，当前分级是实底 */
+/* 三段分级按钮：每段是一个提交按钮，当前分级是实底。底色画在 ::before 上，切换时才能只用透明度与缩放过渡。
+   保存后整个列表是新换上的，is-arriving / is-leaving 由 js/groups.js 加一下就去掉，让新列表从旧的样子过渡过来 */
 .tier-switch { display: flex; gap: 2px; width: 100%; }
 .tier-option {
-  flex: 1; height: max(1.5rem, min(2rem, calc(var(--row-height) - 0.5rem))); padding: 0 var(--space-2); border: 0; border-radius: var(--radius-full);
+  position: relative; isolation: isolate; flex: 1; height: max(1.5rem, min(2rem, calc(var(--row-height) - 0.5rem))); padding: 0 var(--space-2); border: 0; border-radius: var(--radius-full);
   background: transparent; color: var(--muted-foreground); font: inherit; font-size: var(--text-xs); white-space: nowrap; cursor: pointer; outline: none;
-  transition: background-color var(--duration-fast) ease, color var(--duration-fast) ease;
+  transition: background-color var(--duration-fast) var(--ease-power2-out), color var(--duration-fast) var(--ease-power2-out);
+}
+.tier-option::before {
+  content: ""; position: absolute; z-index: -1; inset: 0; border-radius: inherit; background: var(--nav-active-bg);
+  opacity: 0; transform: scale(0.96); transition: opacity var(--duration-fast) var(--ease-power2-out), transform var(--duration-fast) var(--ease-power2-out);
 }
 .tier-option:hover { background: var(--state-hover); color: var(--foreground); }
-.tier-option[aria-pressed="true"] { background: var(--nav-active-bg); color: var(--nav-active-fg); font-weight: var(--font-weight-medium); }
-.group-row[data-tier="ignore"] .tier-option[aria-pressed="true"] { background: var(--state-pressed); color: var(--foreground); }
+.tier-option[aria-pressed="true"] { background: transparent; font-weight: var(--font-weight-medium); }
+.tier-option:is([aria-pressed="true"]:not(.is-arriving), .is-leaving) { color: var(--nav-active-fg); }
+.tier-option:is([aria-pressed="true"]:not(.is-arriving), .is-leaving)::before { opacity: 1; transform: none; }
+.group-row[data-tier="ignore"] .tier-option[aria-pressed="true"]:not(.is-arriving) { color: var(--foreground); }
+.group-row[data-tier="ignore"] .tier-option[aria-pressed="true"]::before { background: var(--state-pressed); }
 .tier-option:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 
 .groups-side { position: sticky; top: 0; display: grid; padding: 0 var(--space-5); }
@@ -121,7 +131,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .tier-option { transition: none; }
+  .groups[data-bulk-switched] .mail-heading { animation: none; }
+  .group-row, .tier-option, .tier-option::before { transition: none; }
 }
 
 /* ---------------- 按筛选批量的确认页 ---------------- */

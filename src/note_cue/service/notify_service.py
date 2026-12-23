@@ -16,6 +16,7 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from note_cue import PRODUCT_NAME
 from note_cue.clock import day_key, format_local, from_local, is_displayable, now_millis, to_local
 from note_cue.consts.app_consts import APP_ENV_LABEL, DEFAULT_APP_ENV, AppEnv
 from note_cue.consts.compose_consts import MANUAL_SOURCE_FIELD, MANUAL_SOURCE_LABEL
@@ -84,7 +85,7 @@ MAIL_FIELD_FORMAT = "{name}: {value}"
 MAIL_ENV_FIELD = "环境"
 MAIL_SUBJECT_ENV_FORMAT = "【{label}】"
 MAIL_TEXT_ENV_FORMAT = "【{banner}】"
-TEST_BODY = "这是 note-cue 看板发出的测试邮件。收到它说明 SMTP 与收件地址配置正确。"
+TEST_BODY = f"这是 {PRODUCT_NAME} 看板发出的测试邮件。收到它说明 SMTP 与收件地址配置正确。"
 PUSH_EMPTY_TIME = "—"
 """手机推送里时间异常（超出可显示范围）时的占位。"""
 CHANNEL_SKIPPED_ERROR = "渠道已关闭或未配置收件人"
@@ -130,7 +131,7 @@ def format_item(item: NoticeItem, tz: ZoneInfo, qq_sources: str = "") -> str:
 
 
 def mail_subject(kind: NotifyKind, title: str, env: AppEnv = DEFAULT_APP_ENV) -> str:
-    """邮件主题：``【环境】[note-cue][类型] 标题``，固定前缀便于收件端按规则过滤。
+    """邮件主题：``【环境】[notice·cue][类型] 标题``，固定前缀便于收件端按规则过滤。
 
     环境标记放在最前面，醒目；主题超长被截断时只会截掉标题尾部。
 

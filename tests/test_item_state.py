@@ -287,7 +287,7 @@ async def test_lists_and_counts_follow_the_snooze(session_factory, owner_id: int
         # 上一条 / 下一条与列表的先后一致
         assert listing.neighbor_ids(visible) == (resurfaced, read)
         assert listing.neighbor_ids(resurfaced) == (None, visible) and listing.neighbor_ids(read) == (visible, None)
-        assert listing.neighbor_ids(snoozed_soon) == (None, None)
+        assert listing.neighbor_ids(snoozed_soon) is None
     counts = await dashboard.nav_counts(owner_id)
     # 收件箱只数未读；延后中的都不算
     assert counts.inbox == 2
@@ -313,9 +313,13 @@ async def test_neighbors_match_the_listing_across_pages(session_factory, owner_i
             # 页码、每页条数不影响结果
             narrow = ItemQuery((ItemStatus.PENDING,), sort, 3, 1)
             assert await dashboard.neighbors(owner_id, ListScope.ITEMS, narrow, item_id) == expected, sort
-        assert await dashboard.neighbors(owner_id, ListScope.ARCHIVE, query, order[0]) == (None, None)
+        assert await dashboard.neighbors(owner_id, ListScope.ARCHIVE, query, order[0]) is None
     found = [view.item.id for view in (await dashboard.search(owner_id, "相邻", 1, PAGE_SIZE)).views]
     assert await dashboard.search_neighbors(owner_id, "相邻", found[1]) == (found[0], found[2])
+    # 列表里只有它一条，与它不在列表里是两回事
+    assert await dashboard.search_neighbors(owner_id, "相邻3", items[3].id) == (None, None)
+    assert await dashboard.search_neighbors(owner_id, "相邻3", items[4].id) is None
+    assert await dashboard.search_neighbors(owner_id, "", items[3].id) is None
 
 
 # ---------------------------------------------------------------- 批量

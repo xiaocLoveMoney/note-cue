@@ -92,6 +92,12 @@
     return row.getAttribute("data-item");
   }
 
+  function findRow(itemId) {
+    return listRows().find(function (row) {
+      return itemIdOf(row) === itemId;
+    });
+  }
+
   function isSplit() {
     return document.querySelector(PANE_SELECTOR) !== null && !window.matchMedia(SINGLE_PANE_QUERY).matches;
   }
@@ -115,11 +121,7 @@
 
   // 还没有当前行时，以右侧打开的那一条为准
   function currentRow() {
-    const rows = listRows();
-    const found = rows.find(function (row) {
-      return itemIdOf(row) === cursorId;
-    });
-    return found || rows.find(isOpened) || null;
+    return findRow(cursorId) || listRows().find(isOpened) || null;
   }
 
   function moveTo(row) {
@@ -139,10 +141,7 @@
       return;
     }
     const rows = listRows();
-    const found = rows.find(function (row) {
-      return itemIdOf(row) === cursorId;
-    });
-    markCursor(found || rows[Math.min(cursorIndex, rows.length - 1)] || null);
+    markCursor(findRow(cursorId) || rows[Math.min(cursorIndex, rows.length - 1)] || null);
     // 等换列表的脚本先把焦点放回原来的按钮；没有地方可放时才落到当前行，免得按 Tab 从页面最前面重新开始
     window.setTimeout(focusCursor);
   }
@@ -187,9 +186,7 @@
     if (!saved || saved.path !== window.location.pathname) {
       return;
     }
-    const row = listRows().find(function (candidate) {
-      return itemIdOf(candidate) === saved.item;
-    });
+    const row = findRow(saved.item);
     if (row && document.activeElement === document.body) {
       moveTo(row);
     }
@@ -278,10 +275,12 @@
   }
 
   function openSnooze() {
-    const item = checkedRows().length ? null : currentItem();
-    const menu = item ? item.querySelector("[data-snooze]") : document.querySelector("[data-bulk-snooze]");
+    const item = currentItem();
     // 没有勾选时批量菜单是收着的，不能打开
-    if (!menu || (!item && !checkedRows().length)) {
+    const menu = checkedRows().length
+      ? document.querySelector("[data-bulk-snooze]")
+      : item && item.querySelector("[data-snooze]");
+    if (!menu) {
       return false;
     }
     menu.open = true;
@@ -313,17 +312,7 @@
   }
 
   function undo() {
-    const button = document.querySelector(SNACKBAR_UNDO_SELECTOR);
-    if (button) {
-      button.click();
-      return true;
-    }
-    const form = document.querySelector(BULK_UNDO_SELECTOR);
-    if (!form) {
-      return false;
-    }
-    form.requestSubmit(form.querySelector("[type='submit']"));
-    return true;
+    return clickFirst([SNACKBAR_UNDO_SELECTOR]) || submitBy(document.querySelector(BULK_UNDO_SELECTOR));
   }
 
   function focusSearch() {
@@ -348,14 +337,7 @@
 
   // ---------------------------------------------------------------- 快捷键表
 
-  function make(tag, className, text) {
-    const element = document.createElement(tag);
-    element.className = className;
-    if (text) {
-      element.textContent = text;
-    }
-    return element;
-  }
+  const make = window.noteCueFront.makeElement;
 
   function makeCombo(choices) {
     const isMac = /Mac|iPhone|iPad/.test(window.navigator.platform);

@@ -85,7 +85,7 @@ async def test_broken_custom_template_falls_back_to_default() -> None:
         return "{{ items[0].title.__class__.__mro__ }}"
 
     html = await MailTemplateService(broken).render(TEMPLATE_USER_ID, sample_context(TZ))
-    assert "商校访谈分组" in html and "note-cue" in html
+    assert "商校访谈分组" in html and "notice·cue" in html
 
 
 async def test_custom_template_is_used() -> None:

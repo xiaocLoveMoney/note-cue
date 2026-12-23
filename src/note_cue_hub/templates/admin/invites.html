@@ -5,7 +5,7 @@
 {% from "_macros.html" import csrf_field, pager, empty_state with context %}
 {% import "admin/_admin.html" as admin with context %}
 {% import "_ui.html" as hub with context %}
-{% block title %}邀请码 · note-cue 管理后台{% endblock %}
+{% block title %}邀请码 · notice·cue 管理后台{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/admin.css">{% endblock %}
 {% macro invite_form(is_dialog) -%}
 <form method="post" action="/admin/invites" class="admin-stack" data-busy-text="正在生成…" {% if typed %}data-page-url="/admin/invites"{% endif %}>
@@ -25,7 +25,7 @@
     <label class="pk-label" for="invite-note">备注</label>
     <input class="pk-input" id="invite-note" name="note" value="{{ typed.note if typed }}" maxlength="{{ form_limits.invite_note }}" placeholder="给谁的，方便日后辨认">
   </div>
-  <div class="admin-dialog-actions">
+  <div class="pk-dialog-footer">
     {% if is_dialog %}<button type="button" class="pk-btn" data-variant="ghost" popovertarget="invite-dialog" popovertargetaction="hide">取消</button>{% endif %}
     <button type="submit" class="pk-btn">生成</button>
   </div>

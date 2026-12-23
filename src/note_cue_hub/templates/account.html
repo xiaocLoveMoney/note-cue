@@ -7,7 +7,7 @@
 {% from "_icons.html" import icon %}
 {% from "_macros.html" import csrf_field, field_error, invalid_attrs with context %}
 {% import "_ui.html" as hub with context %}
-{% block title %}账号 · note-cue 管理后台{% endblock %}
+{% block title %}账号 · notice·cue 管理后台{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/auth.css">{% endblock %}
 {% block scripts %}<script src="/static/js/auth.js" defer></script>{% endblock %}
 {% set TABS = {
@@ -128,9 +128,9 @@
         {{ secret_field('current_password', 'profile_current', '当前口令', 'current-password', '只在修改邮箱时需要。') }}
       </form>
       <div class="account-actions">
-        <button type="submit" class="pk-btn" form="profile-form">保存</button>
+        <button type="submit" class="pk-btn" form="profile-form">{{ icon('loader', 'auth-busy') }}保存</button>
         {% if not account.is_email_verified %}
-        <form method="post" action="/account/verify-email/resend" data-busy-text="正在发送…">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline" {% if not is_mail_available %}disabled{% endif %}>{{ icon('mail') }}重发验证邮件</button></form>
+        <form method="post" action="/account/verify-email/resend" data-busy-text="正在发送…">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline" {% if not is_mail_available %}disabled{% endif %}>{{ icon('loader', 'auth-busy') }}{{ icon('mail') }}重发验证邮件</button></form>
         {% endif %}
       </div>
     </section>
@@ -145,7 +145,7 @@
         {{ secret_field('password', 'password', '新口令', 'new-password', '至少 10 位。') }}
         {{ secret_field('password_confirm', 'password_confirm', '再输一次新口令', 'new-password') }}
       </form>
-      <div class="account-actions"><button type="submit" class="pk-btn" form="password-form">修改口令</button></div>
+      <div class="account-actions"><button type="submit" class="pk-btn" form="password-form">{{ icon('loader', 'auth-busy') }}修改口令</button></div>
     </section>
     {% endif %}
 
@@ -179,7 +179,7 @@
         {{ csrf_field() }}
         {{ secret_field('current_password', 'totp_disable_current', '当前口令', 'current-password') }}
       </form>
-      <div class="account-actions"><button type="submit" class="pk-btn" data-variant="outline" form="totp-disable-form">关闭二步验证</button></div>
+      <div class="account-actions"><button type="submit" class="pk-btn" data-variant="outline" form="totp-disable-form">{{ icon('loader', 'auth-busy') }}关闭二步验证</button></div>
     </section>
     {% elif totp_setup %}
     <section class="account-section">
@@ -199,7 +199,7 @@
         <div>
           <h3 class="account-stage-title">输入验证码</h3>
           {{ code_field('code', '验证码') }}
-          <button type="submit" class="pk-btn">开启二步验证</button>
+          <button type="submit" class="pk-btn">{{ icon('loader', 'auth-busy') }}开启二步验证</button>
         </div>
       </form>
     </section>
@@ -211,7 +211,7 @@
       {{ section_head('导出数据', '下载一个 JSON 文件，包含你的账号资料与服务器清单；不含任何密钥。') }}
       <form method="post" action="/account/export" data-download data-busy-text="正在准备文件…" class="account-actions">
         {{ csrf_field() }}
-        <button type="submit" class="pk-btn" data-variant="outline">{{ icon('archive') }}导出我的数据</button>
+        <button type="submit" class="pk-btn" data-variant="outline">{{ icon('loader', 'auth-busy') }}{{ icon('archive') }}导出我的数据</button>
       </form>
     </section>
     <section class="account-section" data-danger>
@@ -224,7 +224,7 @@
         {{ secret_field('current_password', 'delete_current', '当前口令', 'current-password') }}
         {% if is_totp_enabled %}{{ code_field('delete_code', '验证码') }}{% endif %}
       </form>
-      <div class="account-actions"><button type="submit" class="pk-btn" data-variant="destructive" form="delete-form">永久注销账号</button></div>
+      <div class="account-actions"><button type="submit" class="pk-btn" data-variant="destructive" form="delete-form">{{ icon('loader', 'auth-busy') }}永久注销账号</button></div>
       {% endif %}
     </section>
     {% endif %}

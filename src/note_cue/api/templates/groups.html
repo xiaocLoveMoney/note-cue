@@ -6,8 +6,9 @@
    行里的复选框用 form 属性挂到批量表单上；有没有勾选决定工具栏显示哪一组按钮，由样式切换，不靠脚本。 #}
 {% extends "base.html" %}
 {% from "_icons.html" import icon %}
+{% from "_macros.html" import csrf_field, empty_state with context %}
 {% from "_qq_board.html" import qq_tabs, qq_fields, qq_sources with context %}
-{% block title %}群分级 · note-cue{% endblock %}
+{% block title %}群分级 · notice·cue{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/list.css"><link rel="stylesheet" href="/static/css/groups.css">{% endblock %}
 {% block scripts %}<script src="/static/js/groups.js" defer></script>{% endblock %}
 {% block content_class %} content-fill{% endblock %}
@@ -45,7 +46,7 @@
       <div class="mail-tools">
         {% if rows %}
         <form method="post" action="/groups/bulk" id="bulk-form" class="bulk-bar" aria-label="批量设置分级">
-          <input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
+          {{ csrf_field() }}
           {{ filter_fields() }}
           <input type="checkbox" class="pk-checkbox" data-bulk-select-all aria-label="全选当前列表" title="全选" hidden>
           <div class="bulk-actions" role="group" aria-label="把勾选的群设为">
@@ -61,7 +62,7 @@
           <details data-menu>
             <summary class="icon-btn" aria-label="批量设置全部" title="批量设置全部">{{ icon('more') }}</summary>
             <form method="post" action="/groups/bulk/preview" class="menu-panel" data-live="bulk-all">
-              <input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
+              {{ csrf_field() }}
               {{ filter_fields() }}
               <p class="groups-menu-title">把{% if group_filter.is_filtering %}筛选出的{% endif %}全部 <span class="numeric">{{ rows | length }}</span> 个群设为</p>
               {% for tier in tiers %}<button type="submit" class="menu-item" name="target_tier" value="{{ tier }}" data-tier="{{ tier }}"><i class="tier-dot"></i>{{ tier | label }}…</button>{% endfor %}
@@ -148,7 +149,7 @@
               <div class="group-cell-count numeric" role="cell">{{ row.item_count }}<span class="group-unit"> 件事务</span></div>
               <div class="group-cell-tier" role="cell">
                 <form method="post" action="/groups/{{ group.group_id }}/tier" class="tier-switch" data-live-form="save" data-saved-text="已改好「{{ display_name }}」的分级，新消息马上按它处理" aria-label="{{ display_name }} 的分级">
-                  <input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
+                  {{ csrf_field() }}
                   {{ filter_fields() }}
                   {% for tier in tiers %}
                   <button type="submit" name="tier" value="{{ tier }}" class="tier-option" {% if group.tier == tier %}aria-pressed="true"{% else %}aria-pressed="false"{% endif %}>{{ tier | label }}</button>
@@ -159,9 +160,9 @@
             {% endfor %}
           </div>
           {% elif groups %}
-          <p class="empty-state">没有符合条件的群。<a class="link" href="{{ clear_url }}">清除筛选，看全部</a></p>
+          {{ empty_state('没有符合条件的群。', clear_url, '清除筛选，看全部') }}
           {% else %}
-          <p class="empty-state">还没有群。连上 QQ 之后，会自动列出你加入的群。{% if not onebot_connected %}<a class="link" href="/qq">去接入 QQ</a>{% endif %}</p>
+          {{ empty_state('还没有群。连上 QQ 之后，会自动列出你加入的群。', none if onebot_connected else '/qq', '去接入 QQ') }}
           {% endif %}
         </div>
 

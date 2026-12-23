@@ -4,6 +4,7 @@
 .qq-device-option {
   display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--space-3); align-items: start;
   padding: var(--space-3) var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-lg); cursor: pointer;
+  transition: border-color var(--duration-fast) var(--ease-power2-out), background-color var(--duration-fast) var(--ease-power2-out);
 }
 .qq-device-option:hover { background: var(--state-hover); }
 .qq-device-option:has(.qq-device-radio:checked) { border-color: var(--primary); background: var(--primary-softer); }
@@ -18,3 +19,7 @@
 .qq-device-confirm { align-items: flex-start; line-height: 1.6; }
 .qq-manual > summary { color: var(--primary); font-size: var(--text-sm); cursor: pointer; }
 .qq-manual[open] > summary { margin-bottom: var(--space-gap); }
+
+@media (prefers-reduced-motion: reduce) {
+  .qq-device-option { transition: none; }
+}

@@ -4,7 +4,7 @@
 {% from "_icons.html" import icon, badge %}
 {% from "_macros.html" import csrf_field, column_attrs, column_error with context %}
 {% import "admin/_admin.html" as admin with context %}
-{% block title %}系统设置 · 管理 · note-cue{% endblock %}
+{% block title %}系统设置 · 管理 · notice·cue{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/admin.css">{% endblock %}
 {% block side_strip %}{% endblock %}
 {% block content %}
@@ -50,7 +50,7 @@
       </div>
       <label class="pk-label" for="mail_from_name">发件人显示名</label>
       <div class="admin-field">
-        <input class="pk-input" id="mail_from_name" name="mail_from_name" value="{{ typed.get('mail_from_name', overview.mail_from_name) }}" maxlength="{{ limits.from_name }}" placeholder="note-cue" {{ column_attrs(field_errors, 'mail_from_name') }}>
+        <input class="pk-input" id="mail_from_name" name="mail_from_name" value="{{ typed.get('mail_from_name', overview.mail_from_name) }}" maxlength="{{ limits.from_name }}" placeholder="notice·cue" {{ column_attrs(field_errors, 'mail_from_name') }}>
         {{ column_error(field_errors, 'mail_from_name') }}
       </div>
     </form>
