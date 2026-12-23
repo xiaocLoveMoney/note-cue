@@ -3,11 +3,18 @@
 import re
 from pathlib import Path
 
-from note_cue.api.deps import TEMPLATE_DIR, build_templates
+from note_cue.api.deps import STATIC_DIR, TEMPLATE_DIR, build_templates
 from note_cue.app_context import build_context
 from note_cue.consts.item_consts import MAX_ACTION_LENGTH, MAX_LOCATION_LENGTH, MAX_TITLE_LENGTH
 from note_cue.consts.llm_consts import MICRO_USD_PER_USD
-from note_cue.consts.web_consts import MAX_PASSWORD_LENGTH, MAX_SEARCH_LENGTH
+from note_cue.consts.snooze_consts import MAX_SNOOZE_DAYS
+from note_cue.consts.web_consts import (
+    ACCOUNT_PASSWORD_PATH,
+    ACCOUNT_TOTP_PATH,
+    LOGIN_PATH,
+    MAX_PASSWORD_LENGTH,
+    MAX_SEARCH_LENGTH,
+)
 from tests.fakes import ScriptedCompleter, make_settings
 
 LITERAL_MAXLENGTH_PATTERN = re.compile(r'maxlength="\d+"')
@@ -34,3 +41,13 @@ def test_owned_templates_have_no_literal_limits() -> None:
         source = (TEMPLATE_DIR / name).read_text(encoding="utf-8")
         assert LITERAL_MAXLENGTH_PATTERN.search(source) is None, name
         assert "1000000" not in source, name
+
+
+def test_scripts_agree_with_server_consts() -> None:
+    """脚本里抄了一份的常量：服务端改了而脚本没跟上时，就地提交会把没执行的操作当成成功。"""
+    live = (STATIC_DIR / "js" / "live.js").read_text(encoding="utf-8")
+    gates = live[live.index("GATE_REASONS = {") : live.index("};")]
+    for path in (LOGIN_PATH, ACCOUNT_PASSWORD_PATH, ACCOUNT_TOTP_PATH):
+        assert f'"{path}": ' in gates, path
+    snooze = (STATIC_DIR / "js" / "snooze.js").read_text(encoding="utf-8")
+    assert f"MAX_DAYS = {MAX_SNOOZE_DAYS};" in snooze

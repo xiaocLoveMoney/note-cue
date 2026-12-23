@@ -162,6 +162,16 @@ def test_resolve_snooze_time() -> None:
     ):
         with pytest.raises(InvalidInputError):
             resolve_snooze_time(SnoozePreset.CUSTOM, bad, now, TZ)
+    # 设备不在服务端时区：按它报的偏移解释，范围也按换算后的时刻判断；预设不受影响
+    tokyo, newyork = 9 * 60, -5 * 60
+    chosen = "2026-12-17T08:00"
+    assert resolve_snooze_time(SnoozePreset.CUSTOM, chosen, now, TZ, 8 * 60) == _at(17, 8)
+    assert resolve_snooze_time(SnoozePreset.CUSTOM, chosen, now, TZ, tokyo) == _at(17, 7)
+    assert resolve_snooze_time(SnoozePreset.CUSTOM, chosen, now, TZ, newyork) == _at(17, 21)
+    assert resolve_snooze_time(SnoozePreset.TOMORROW, "", now, TZ, newyork) == _at(17, 8)
+    assert resolve_snooze_time(SnoozePreset.CUSTOM, "2026-12-16T09:00", now, TZ, newyork) == _at(16, 22)
+    with pytest.raises(InvalidInputError):
+        resolve_snooze_time(SnoozePreset.CUSTOM, "2026-12-16T22:00", now, TZ, tokyo)
     # 夜里已经没有「今天晚些」
     with pytest.raises(InvalidInputError):
         resolve_snooze_time(SnoozePreset.LATER_TODAY, "", now, TZ)

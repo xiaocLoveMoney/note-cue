@@ -225,6 +225,8 @@ async def test_appearance_form_fields_and_current_values(pages) -> None:
     for marker in ('data-theme-choice="system"', 'data-density-choice="default"', 'data-density-choice="compact"'):
         assert marker in html
     assert "data-accent" not in html
+    # 主题与密度是一组普通按钮：role="radio" 要配方向键，这里没有
+    assert 'role="radio"' not in html and html.count('class="segmented-item" aria-pressed="false"') == 6
 
 
 async def test_groups_stats_and_tier_buttons(pages) -> None:

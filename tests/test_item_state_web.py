@@ -3,6 +3,7 @@
 import html
 import re
 import secrets
+from datetime import datetime, timedelta, timezone
 
 import httpx
 import pytest
@@ -11,8 +12,8 @@ from note_cue.api import item_routes
 from note_cue.api.render import render_page
 from note_cue.clock import now_millis, to_local
 from note_cue.consts.item_consts import ItemStatus, Urgency
-from note_cue.consts.snooze_consts import MAX_SNOOZE_DAYS
-from note_cue.consts.time_consts import MILLIS_PER_DAY, MILLIS_PER_HOUR
+from note_cue.consts.snooze_consts import MAX_SNOOZE_DAYS, MAX_UTC_OFFSET_MINUTES, MIN_UTC_OFFSET_MINUTES
+from note_cue.consts.time_consts import MILLIS_PER_DAY, MILLIS_PER_HOUR, MILLIS_PER_MINUTE
 from note_cue.consts.web_consts import DATETIME_INPUT_FORMAT, HomePage, ReadingPane
 from note_cue.model.orm import NoticeItem
 from note_cue.service.user_settings_service import UiPreferences
@@ -106,6 +107,22 @@ async def test_star_read_snooze_and_back(web: WebEnv) -> None:
     assert (item.snoozed_until, item.gmt_modified) == (None, modified)
 
 
+async def test_custom_snooze_uses_the_device_offset(web: WebEnv) -> None:
+    single, bulk = await _add(web, "单条延后"), await _add(web, "批量延后")
+    at = (now_millis() // MILLIS_PER_MINUTE) * MILLIS_PER_MINUTE + 2 * MILLIS_PER_DAY
+    for offset in (MIN_UTC_OFFSET_MINUTES, -300, 0, 330, MAX_UTC_OFFSET_MINUTES):
+        device = timezone(timedelta(minutes=offset))
+        until = datetime.fromtimestamp(at / 1000, device).strftime(DATETIME_INPUT_FORMAT)
+        form = {"preset": "custom", "until": until, "utc_offset": str(offset)}
+        assert (await _post(web, f"/items/{single}/snooze", **form)).status_code == SEE_OTHER
+        response = await _post(web, "/items/bulk", scope="items", item_ids=[bulk], action="snooze", **form)
+        assert response.status_code == SEE_OTHER
+        assert [(await _get(web, item_id)).snoozed_until for item_id in (single, bulk)] == [at, at], offset
+    # 没有脚本时按服务端时区，页面上写明是哪个
+    zone = web.context.settings.timezone
+    assert f'data-snooze-zone="{zone}">（{zone} 时间）' in (await web.client.get("/snoozed")).text
+
+
 async def test_state_routes_reject_foreign_forged_and_invalid(web: WebEnv, make_user) -> None:
     foreign = await _add(web, "别人的", user_id=(await make_user()).id)
     own = await _add(web, "自己的")
@@ -120,6 +137,7 @@ async def test_state_routes_reject_foreign_forged_and_invalid(web: WebEnv, make_
         for bad in ({"return_to": "//evil.example"}, {"return_to": "items", "return_sort": "id;drop"}):
             assert (await _post(web, f"/items/{own}/{action}", **form, **bad)).status_code == UNPROCESSABLE, action
     now = now_millis()
+    tomorrow = _until(web, now + MILLIS_PER_DAY)
     too_far = _until(web, now + (MAX_SNOOZE_DAYS + 2) * MILLIS_PER_DAY)
     for bad in (
         {"preset": "someday"},
@@ -128,6 +146,9 @@ async def test_state_routes_reject_foreign_forged_and_invalid(web: WebEnv, make_
         {"preset": "custom", "until": _until(web, now - MILLIS_PER_HOUR)},
         {"preset": "custom", "until": too_far},
         {"preset": "custom", "until": too_far + ":00.000"},
+        {"preset": "custom", "until": tomorrow, "utc_offset": str(MIN_UTC_OFFSET_MINUTES - 1)},
+        {"preset": "custom", "until": tomorrow, "utc_offset": str(MAX_UTC_OFFSET_MINUTES + 1)},
+        {"preset": "custom", "until": tomorrow, "utc_offset": "Asia/Tokyo"},
     ):
         assert (await _post(web, f"/items/{own}/snooze", **bad)).status_code == UNPROCESSABLE, bad
     assert (await _post(web, f"/items/{archived}/snooze", preset="tomorrow")).status_code == UNPROCESSABLE

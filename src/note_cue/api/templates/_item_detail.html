@@ -239,7 +239,7 @@
 </section>
 {% endset %}
 
-<div class="detail-view" data-item="{{ item.id }}" data-status="{{ item.status }}"{% if detail.view.is_unread %} data-unread{% endif %}{% if item.is_starred %} data-starred{% endif %}>
+<div class="detail-view" data-item="{{ item.id }}" data-status="{{ item.status }}"{% if detail.view.is_unread %} data-unread{% endif %}{% if item.is_starred %} data-starred{% endif %}{% if detail.view.is_snoozed %} data-snoozed{% endif %}>
   {{ toolbar_html }}
   {% if is_wide %}
   <article class="detail" data-width="wide">

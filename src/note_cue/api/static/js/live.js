@@ -16,6 +16,7 @@
 
   const REGION_SELECTOR = "[data-live]";
   const REGION_ATTRIBUTE = "data-live";
+  const PANE_REGION = "pane";
   const FORM_SELECTOR = "form[data-live-form]";
   const ITEM_SELECTOR = "[data-item]";
   const ROW_LINK_SELECTOR = "[data-row-link], .agenda-title, .pending-title";
@@ -47,7 +48,18 @@
   const BUSY_EVENT = "note-cue:busy";
   // 别的脚本（js/compose.js）存好了东西：更新页面，并显示 detail 里的文字
   const CHANGED_EVENT = "note-cue:changed";
-  const LOGIN_PATH = "/login";
+  const CSRF_FIELD = "csrf_token";
+  // 没有副作用、又一定带 CSRF token 的页面
+  const TOKEN_PAGE_PATH = "/items/new";
+  // 头像菜单里的账号名：换 token 前用它确认登录的还是同一个账号
+  const ACCOUNT_NAME_SELECTOR = ".account-name";
+  const HTTP_FORBIDDEN = 403;
+  // 被服务端带到这些页面（含子路径，如 /login/totp），说明请求没有执行；与 consts/web_consts.py 的同名路径一致
+  const GATE_REASONS = {
+    "/login": "登录已过期，需要重新登录",
+    "/account/password": "需要先修改登录口令",
+    "/account/totp": "需要先开启二步验证",
+  };
   const INBOX_PATH = "/inbox";
   // 这些参数只是「上一次操作的提示」，留在地址里会让刷新和收藏重复显示它
   const NOTICE_PARAMS = ["bulk", "bulk_notice", "select", "notice", "done", "done_tier"];
@@ -61,6 +73,100 @@
   const FAILED_TEXT = "刚才的操作没有成功，列表已经换成最新的。";
   const DISCARD_TEXT = "改的内容还没有保存，要放弃吗？";
 
+  // ---------------------------------------------------------------- 请求（js/compose.js、js/side-panel.js 也用）
+
+  class GateError extends Error {
+    constructor(reason) {
+      super(reason);
+      this.name = "GateError";
+      this.reason = reason;
+    }
+  }
+
+  // fetch 会自己跟着跳转走，登录页、改口令页回的也是 200：只看状态码会把没执行的操作当成成功
+  function checkGate(response) {
+    const path = new URL(response.url).pathname;
+    const gate = Object.keys(GATE_REASONS).find(function (prefix) {
+      return path === prefix || path.startsWith(prefix + "/");
+    });
+    if (gate) {
+      throw new GateError(GATE_REASONS[gate]);
+    }
+  }
+
+  async function send(url, body, isKeptAlive) {
+    const options = { credentials: "same-origin", headers: { Accept: "text/html" } };
+    if (body !== undefined) {
+      options.method = "POST";
+      options.body = body;
+      options.keepalive = Boolean(isKeptAlive);
+    }
+    const response = await window.fetch(url, options);
+    checkGate(response);
+    return response;
+  }
+
+  async function parse(response) {
+    return new DOMParser().parseFromString(await response.text(), "text/html");
+  }
+
+  function accountName(root) {
+    const name = root.querySelector(ACCOUNT_NAME_SELECTOR);
+    return name ? name.textContent.trim() : "";
+  }
+
+  // 在别的标签页重新登录后，这一页上的 CSRF token 就作废了：换成新的，填好的内容才不用重填。换了返回 true。
+  // 重新登录的是另一个账号时不换：这一页上的操作是给原来那个账号准备的，不能记到别人名下
+  async function renewToken(body) {
+    const page = await parse(await send(TOKEN_PAGE_PATH));
+    const field = page.querySelector("[name='" + CSRF_FIELD + "']");
+    const isSameAccount = accountName(page) === accountName(document);
+    if (!field || !isSameAccount || field.value === body.get(CSRF_FIELD)) {
+      return false;
+    }
+    document.querySelectorAll("[name='" + CSRF_FIELD + "']").forEach(function (input) {
+      input.value = field.value;
+    });
+    body.set(CSRF_FIELD, field.value);
+    return true;
+  }
+
+  /**
+   * 取一个页面；带 body 时是提交表单。
+   * @param {string} url 地址。
+   * @param {URLSearchParams=} body 表单内容。
+   * @param {boolean=} isKeptAlive 离开页面后也要发完。
+   * @returns {Promise<{isOk: boolean, url: string, page: Document}>} url 是跟着跳转之后的地址。
+   * @throws {GateError} 要先登录、改口令或开二步验证，请求没有执行。
+   */
+  async function requestPage(url, body, isKeptAlive) {
+    let response = await send(url, body, isKeptAlive);
+    if (body !== undefined && response.status === HTTP_FORBIDDEN && await renewToken(body)) {
+      response = await send(url, body, isKeptAlive);
+    }
+    return { isOk: response.ok, url: response.url, page: await parse(response) };
+  }
+
+  // 提交没有成功时怎么说；offlineText 是没连上服务器时的说法
+  function failureText(error, offlineText) {
+    return error instanceof GateError
+      ? error.reason + "。刚才的操作没有保存：请新开一个标签页完成后，回到这里再试一次。"
+      : offlineText;
+  }
+
+  // 只是取内容没有取到时怎么说
+  function loadFailureText(error, offlineText) {
+    return error instanceof GateError ? error.reason + "，请刷新页面。" : offlineText;
+  }
+
+  window.noteCueRequest = {
+    GateError: GateError,
+    checkGate: checkGate,
+    requestPage: requestPage,
+    failureText: failureText,
+    loadFailureText: loadFailureText,
+  };
+
   const snackbar = document.querySelector("[data-snackbar]");
   if (!snackbar || !document.querySelector(REGION_SELECTOR)) {
     return;
@@ -70,6 +176,10 @@
 
   // 等着提交的那一条；同一时间最多一条，下一次操作会先把它提交掉
   let staged = null;
+  // 「撤销」还在时来的提示，等它收起后再显示，免得把撤销的机会盖掉
+  let waitingNotice = null;
+  // 没成功的写操作数：换页前比较它，知道刚才等着的有没有提交成功
+  let failureCount = 0;
   // 已经改了界面、还没得到服务器答复的星标与已读，按点击顺序
   let changes = [];
   // 所有写操作排队执行，保证先后顺序与点击顺序一致
@@ -128,6 +238,28 @@
     });
   }
 
+  // 除「撤销」以外的提示都走这里；几条都在等时只留一条，出错的优先
+  function notify(text, options) {
+    if (!staged) {
+      showSnackbar(text, options);
+    } else if (!waitingNotice || (options && options.isError) || !waitingNotice.isError) {
+      waitingNotice = { text: text, isError: Boolean(options && options.isError) };
+    }
+  }
+
+  function showWaitingNotice() {
+    if (waitingNotice && !staged) {
+      const notice = waitingNotice;
+      waitingNotice = null;
+      showSnackbar(notice.text, notice);
+    }
+  }
+
+  function notifyFailure(text) {
+    failureCount += 1;
+    notify(text, { isError: true });
+  }
+
   function initNotices() {
     document.querySelectorAll(TOAST_SELECTOR).forEach(function (toast) {
       const close = toast.querySelector("[data-toast-close]");
@@ -175,8 +307,23 @@
     return {
       itemId: owner && region.contains(owner) ? owner.getAttribute("data-item") : null,
       name: active.getAttribute("name"),
+      value: active.value,
+      action: active.form ? active.form.getAttribute("action") : null,
       href: active.getAttribute("href"),
     };
+  }
+
+  // 换过内容后是新的按钮：按所在表单、名字和值找；星标、已读点过之后值会变，退一步只按名字
+  function findControl(scope, saved) {
+    if (!saved.name) {
+      return null;
+    }
+    const controls = Array.from(scope.querySelectorAll("[name='" + saved.name + "']:not([type='hidden'])")).filter(function (control) {
+      return control.form !== null && control.form.getAttribute("action") === saved.action;
+    });
+    return controls.find(function (control) {
+      return control.value === saved.value;
+    }) || controls[0] || null;
   }
 
   function restoreFocus(region, saved) {
@@ -185,12 +332,16 @@
     }
     let target = null;
     if (saved.itemId) {
-      const owner = region.querySelector("[data-item='" + saved.itemId + "']");
-      target = owner && ((saved.name && owner.querySelector("[name='" + saved.name + "']")) || owner.querySelector(ROW_LINK_SELECTOR));
+      const selector = "[data-item='" + saved.itemId + "']";
+      // 详情页与右侧分屏里，换掉的这一块自己就是那条事务的容器
+      const owner = region.matches(selector) ? region : region.querySelector(selector);
+      target = owner && (findControl(owner, saved) || owner.querySelector(ROW_LINK_SELECTOR));
     } else if (saved.href) {
       target = Array.from(region.querySelectorAll("a[href]")).find(function (link) {
         return link.getAttribute("href") === saved.href;
       });
+    } else {
+      target = findControl(region, saved);
     }
     if (target) {
       target.focus({ preventScroll: true });
@@ -268,31 +419,41 @@
     shownView = viewKey();
   }
 
+  // 同一个列表地址，右侧打开的换成现在这一条
+  function withSelected(href) {
+    const url = new URL(href);
+    const selected = selectedId();
+    if (selected === null) {
+      url.searchParams.delete(ITEM_PARAM);
+    } else {
+      url.searchParams.set(ITEM_PARAM, selected);
+    }
+    return url.href;
+  }
+
   function selectedId() {
     return new URLSearchParams(window.location.search).get(ITEM_PARAM);
   }
 
-  async function requestPage(url, body, isKeptAlive) {
-    const options = { credentials: "same-origin", headers: { Accept: "text/html" } };
-    if (body !== undefined) {
-      options.method = "POST";
-      options.body = body;
-      options.keepalive = Boolean(isKeptAlive);
-    }
-    const response = await window.fetch(url, options);
-    if (new URL(response.url).pathname === LOGIN_PATH) {
-      // 登录过期：带用户去登录，而不是把登录页塞进列表
-      window.location.assign(response.url);
-      return new Promise(function () {});
-    }
-    const page = new DOMParser().parseFromString(await response.text(), "text/html");
-    return { isOk: response.ok, url: response.url, page: page };
-  }
-
+  // 等答复时用户可能又打开了别的事务：旧地址的内容不能用，按现在的地址重新取
   async function refresh(options) {
-    const result = await requestPage(cleanUrl(window.location.href).href);
+    let result = null;
+    let view = null;
+    do {
+      view = viewKey();
+      result = await requestPage(cleanUrl(window.location.href).href);
+    } while (view !== viewKey());
     if (result.isOk) {
       swap(result.page, options);
+    }
+  }
+
+  // 只换列表这一侧，右边正开着的那条不动。它可能是在服务器答复之后才打开的，新列表里还标着未读
+  function swapBehindPane(page) {
+    swap(page, { except: PANE_REGION });
+    const selected = selectedId();
+    if (selected !== null) {
+      setItemState(selected, FIELD_READ, true);
     }
   }
 
@@ -476,7 +637,8 @@
       isCounted: elements.some(function (element) {
         // 收件箱里还有已逾期没处理的，也算在未读数里；别的列表上认不出它们，以提交后服务端的数为准
         const isInInbox = window.location.pathname === INBOX_PATH || element.getAttribute("data-status") === "pending";
-        return isInInbox && element.hasAttribute("data-unread");
+        // 延后中的不在收件箱里，本来就没算进去
+        return isInInbox && element.hasAttribute("data-unread") && !element.hasAttribute("data-snoozed");
       }),
       wasConfirmed: elements.some(function (element) {
         return Boolean(element.querySelector("[data-confirmed-mark]:not([hidden])"));
@@ -530,7 +692,7 @@
     }
   }
 
-  // 把等着的那一条交给服务器；isQuiet 为真时（马上要离开页面）不再更新页面
+  // 把等着的那一条交给服务器；isQuiet 为真时（马上要离开页面）成功后不再更新页面
   function flush(isQuiet) {
     const action = staged;
     if (!action) {
@@ -541,31 +703,39 @@
       hideSnackbar();
     }
     return enqueue(async function () {
-      let result = null;
-      syncReturnItem(action.body);
       try {
-        result = await requestPage(action.url, action.body);
-      } catch (error) {
-        console.error("live: 提交失败", error);
-        unmark(action);
-        showSnackbar(OFFLINE_TEXT, { isError: true });
-        return;
-      }
-      if (isQuiet) {
-        return;
-      }
-      if (!result.isOk) {
-        unmark(action);
-        showSnackbar(errorText(result.page), { isError: true });
-        await refresh();
-        return;
-      }
-      if (isSameView(result.url)) {
-        swap(result.page);
-      } else {
-        await refresh();
+        await submitStaged(action, isQuiet);
+      } finally {
+        showWaitingNotice();
       }
     });
+  }
+
+  async function submitStaged(action, isQuiet) {
+    let result = null;
+    syncReturnItem(action.body);
+    try {
+      result = await requestPage(action.url, action.body);
+    } catch (error) {
+      console.error("live: 提交失败", error);
+      unmark(action);
+      notifyFailure(failureText(error, OFFLINE_TEXT));
+      return;
+    }
+    if (!result.isOk) {
+      unmark(action);
+      notifyFailure(errorText(result.page));
+      await refresh();
+      return;
+    }
+    if (isQuiet) {
+      return;
+    }
+    if (isSameView(result.url)) {
+      swap(result.page);
+    } else {
+      await refresh();
+    }
   }
 
   function undoStaged() {
@@ -575,6 +745,7 @@
     }
     staged = null;
     hideSnackbar();
+    showWaitingNotice();
     unmark(action);
     const row = itemElements(action.itemId).find(function (element) {
       return element.matches("[data-live='list'] *");
@@ -670,12 +841,13 @@
   async function sendChange(change, isClosing) {
     change.isSent = true;
     syncReturnItem(change.body);
+    const sentView = viewKey();
     let result = null;
     try {
       result = await requestPage(change.url, change.body, true);
     } catch (error) {
       console.error("live: 提交失败", error);
-      failChange(change, OFFLINE_TEXT);
+      failChange(change, failureText(error, OFFLINE_TEXT));
       return;
     }
     if (!result.isOk) {
@@ -692,8 +864,13 @@
       return;
     }
     // 后面还有没提交的就先不换，免得刚点的又闪回去
-    if (changes.length === 0) {
-      swap(result.page, isClosing ? { isForced: true } : { except: "pane" });
+    if (changes.length > 0) {
+      return;
+    }
+    if (isClosing && viewKey() === sentView) {
+      swap(result.page, { isForced: true });
+    } else {
+      swapBehindPane(result.page);
     }
   }
 
@@ -704,7 +881,7 @@
     revertChange(change);
     // 同一条后面又点过的，以最后一次为准
     changes.forEach(applyChange);
-    showSnackbar(text, { isError: true });
+    notifyFailure(text);
     document.dispatchEvent(new CustomEvent(SWAPPED_EVENT));
   }
 
@@ -729,6 +906,9 @@
     const url = urlOf(form, submitter);
     const body = bodyOf(form, submitter);
     const buttons = Array.from(form.querySelectorAll("button:not(:disabled)"));
+    const region = form.closest(REGION_SELECTOR);
+    // 按钮一停用焦点就没了，要在这之前记
+    const focus = region && rememberFocus(region);
     flush();
     resetUntil(form);
     closeMenus();
@@ -747,6 +927,7 @@
       if (!isSave) {
         syncReturnItem(body);
       }
+      const sentView = viewKey();
       try {
         const result = await requestPage(url, body);
         if (!result.isOk) {
@@ -754,23 +935,31 @@
             errorBox.textContent = errorText(result.page);
             errorBox.hidden = false;
           } else {
-            showSnackbar(errorText(result.page), { isError: true });
+            notifyFailure(errorText(result.page));
             await refresh();
           }
           return;
         }
+        const hasMoved = viewKey() !== sentView;
         if (!isSave && !isSameView(result.url)) {
           // 批量处理后页码可能越界，服务端已经跳到最后一页：地址跟着变
-          setAddress(result.url);
+          setAddress(hasMoved ? withSelected(result.url) : result.url);
         }
-        hideSnackbar();
-        swap(result.page, { isForced: isSave });
+        // 等答复时又处理了一条：它的「撤销」和自动提交的计时不能收掉
+        if (!staged) {
+          hideSnackbar();
+        }
+        if (hasMoved) {
+          swapBehindPane(result.page);
+        } else {
+          swap(result.page, { isForced: isSave });
+        }
         if (savedText) {
-          showSnackbar(savedText);
+          notify(savedText);
         }
       } catch (error) {
         console.error("live: 提交失败", error);
-        showSnackbar(OFFLINE_TEXT, { isError: true });
+        notifyFailure(failureText(error, OFFLINE_TEXT));
       } finally {
         form.removeAttribute("aria-busy");
         buttons.forEach(function (button) {
@@ -778,6 +967,9 @@
         });
         if (submitter) {
           submitter.removeAttribute("data-busy");
+        }
+        if (focus && document.activeElement === document.body) {
+          restoreFocus(region, focus);
         }
         setBusy(false);
       }
@@ -823,11 +1015,16 @@
         window.location.assign(href);
         return;
       }
-      swap(result.page, { only: ["pane", "nav"], isForced: true });
+      swap(result.page, { only: [PANE_REGION, "nav"], isForced: true });
       onLoaded(document.querySelector(PANE_SELECTOR));
     } catch (error) {
+      if (error instanceof GateError && !hasUnsent()) {
+        // 要先登录：整页打开它，由服务端带过去。还有没提交的操作时不走，免得丢了也没人知道
+        window.location.assign(href);
+        return;
+      }
       console.error("live: 载入事务失败", error);
-      showSnackbar("没连上服务器，这条事务没有打开。请检查网络后再试一次。", { isError: true });
+      notify(loadFailureText(error, "没连上服务器，这条事务没有打开。请检查网络后再试一次。"), { isError: true });
     } finally {
       if (token === selectToken) {
         setBusy(false);
@@ -877,7 +1074,7 @@
       await refresh();
     } catch (error) {
       console.error("live: 刷新失败", error);
-      showSnackbar("没连上服务器，列表没有刷新。请检查网络后再试一次。", { isError: true });
+      notify(loadFailureText(error, "没连上服务器，列表没有刷新。请检查网络后再试一次。"), { isError: true });
     } finally {
       setBusy(false);
     }
@@ -890,6 +1087,16 @@
     return staged !== null || changes.length > 0;
   }
 
+  // 交完了再走；有没成功的就留下，让人看到原因，再点一次才离开
+  function leaveAfterFlush(go) {
+    const failuresBefore = failureCount;
+    flush(true).then(function () {
+      if (failureCount === failuresBefore) {
+        go();
+      }
+    });
+  }
+
   document.addEventListener("submit", function (event) {
     const form = event.target;
     if (event.defaultPrevented || !(form instanceof HTMLFormElement)) {
@@ -899,7 +1106,7 @@
       if (hasUnsent() && !form.target) {
         event.preventDefault();
         const submitter = event.submitter;
-        flush(true).then(function () {
+        leaveAfterFlush(function () {
           form.requestSubmit(submitter);
         });
       }
@@ -945,7 +1152,7 @@
     }
     if (hasUnsent()) {
       event.preventDefault();
-      flush(true).then(function () {
+      leaveAfterFlush(function () {
         window.location.assign(link.href);
       });
     }
@@ -954,7 +1161,7 @@
   document.addEventListener(CHANGED_EVENT, function (event) {
     flush();
     enqueue(reload);
-    showSnackbar(event.detail);
+    notify(event.detail);
   });
 
   snackbarUndo.addEventListener("click", undoStaged);
@@ -976,17 +1183,19 @@
     }
     staged = null;
     hideSnackbar();
-    window.fetch(action.url, { method: "POST", body: action.body, credentials: "same-origin", keepalive: true })
-      .then(function (response) {
-        if (!response.ok) {
-          throw new Error("status " + response.status);
+    requestPage(action.url, action.body, true)
+      .then(function (result) {
+        if (!result.isOk) {
+          unmark(action);
+          notifyFailure(errorText(result.page));
         }
       })
       .catch(function (error) {
         console.error("live: 离开页面时提交失败", error);
         unmark(action);
-        showSnackbar(OFFLINE_TEXT, { isError: true });
-      });
+        notifyFailure(failureText(error, OFFLINE_TEXT));
+      })
+      .finally(showWaitingNotice);
   }
   window.addEventListener("pagehide", sendNow);
   document.addEventListener("visibilitychange", function () {

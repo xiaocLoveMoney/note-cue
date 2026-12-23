@@ -104,7 +104,7 @@
 | `GET /today /inbox /items /archive /starred /snoozed` | 统一渲染 `lists/list.html`；变量 `listing` `scope` `bulk` `ui` `detail`（仅 `reading_pane=right` 且带合法 `?item=` 时有值，否则 None）及原有筛选变量。`/starred` 按创建时间倒序，含所有状态；`/snoozed` 按到点时间升序。都分页、支持 `qq` |
 | `POST /items/{id}/star` | `is_starred=true\|false` + 去向字段 |
 | `POST /items/{id}/read` | `is_read=true\|false` + 去向字段 |
-| `POST /items/{id}/snooze` | `preset=later_today\|tomorrow\|next_week\|custom\|none`；`custom` 时另带 `until`（`YYYY-MM-DDTHH:MM`，晚于现在、不超过 365 天）；`none` 取消延后；事务不活跃返回 422 |
+| `POST /items/{id}/snooze` | `preset=later_today\|tomorrow\|next_week\|custom\|none`；`custom` 时另带 `until`（`YYYY-MM-DDTHH:MM`，晚于现在、不超过 365 天）和可选的 `utc_offset`（设备比 UTC 早多少分钟，-720 到 840；没有时 `until` 按服务端时区解释）；`none` 取消延后；事务不活跃返回 422 |
 | `POST /items/bulk` | 字段 `verdict` 改为 `action`：`relevant` `irrelevant` `read` `unread` `star` `unstar` `snooze`（另带 `preset` / `until`）。前两个走原有批次与撤销；其余不建批次，用 `bulk_notice` 提示结果 |
 | `GET /items/new`、`POST /items/new` | 手动新建。字段 `title`（必填）`category` `urgency` `start_time` `deadline` `location` `action_required` `summary` + 去向字段；失败 422 重显表单并保留已填内容；按用户限频，超出 429。成功跳到 `/items/{id}` |
 | `GET /panel?month=` | 侧边面板内容 `panel.html`（下一件事、14 天、月历）；可独立打开，`side-panel.js` 取其中的 `[data-panel-body]` 放进面板 |

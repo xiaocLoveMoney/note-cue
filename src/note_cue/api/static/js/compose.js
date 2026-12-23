@@ -18,7 +18,6 @@
   const BUSY_EVENT = "note-cue:busy";
   // js/live.js 收到后更新页面上的列表与导航，并显示 detail 里的文字
   const CHANGED_EVENT = "note-cue:changed";
-  const LOGIN_PATH = "/login";
   const DETAIL_PATTERN = /^\/items\/\d+$/;
   const TITLE_LIMIT = 20;
   const FULL_SCREEN_QUERY = "(max-width: 768px)";
@@ -27,6 +26,8 @@
   const DISCARD_TEXT = "填写的内容还没有保存，要放弃吗？";
 
   const fullScreen = window.matchMedia(FULL_SCREEN_QUERY);
+  // 发请求、认出「登录已过期」都用 js/live.js 的，它在本文件之前载入
+  const request = window.noteCueRequest;
   let panel = null;
   let opener = null;
   let isOpening = false;
@@ -36,18 +37,6 @@
 
   function setBusy(isBusy) {
     document.dispatchEvent(new CustomEvent(BUSY_EVENT, { detail: isBusy }));
-  }
-
-  async function requestPage(url, options) {
-    const response = await window.fetch(url, Object.assign({ credentials: "same-origin", headers: { Accept: "text/html" } }, options));
-    const path = new URL(response.url).pathname;
-    if (path === LOGIN_PATH) {
-      isDirty = false;
-      window.location.assign(response.url);
-      return new Promise(function () {});
-    }
-    const page = new DOMParser().parseFromString(await response.text(), "text/html");
-    return { isOk: response.ok, path: path, page: page };
   }
 
   // ---------------------------------------------------------------- 开合
@@ -117,7 +106,7 @@
     opener = active && active !== document.body ? active : trigger;
     setBusy(true);
     try {
-      const result = await requestPage(trigger.href);
+      const result = await request.requestPage(trigger.href);
       const source = result.page.querySelector(SOURCE_SELECTOR);
       if (!result.isOk || !source) {
         throw new Error("compose: 没有取到新建表单");
@@ -163,9 +152,9 @@
     setBusy(true);
     try {
       // 读属性而不是 form.action：表单里以后有同名字段也不会取错
-      const result = await requestPage(form.getAttribute("action"), { method: "POST", body: body });
+      const result = await request.requestPage(form.getAttribute("action"), body);
       const next = result.page.querySelector(FORM_SELECTOR);
-      if (result.isOk && DETAIL_PATTERN.test(result.path)) {
+      if (result.isOk && DETAIL_PATTERN.test(new URL(result.url).pathname)) {
         removePanel();
         document.dispatchEvent(new CustomEvent(CHANGED_EVENT, { detail: savedText(body.get("title")) }));
       } else if (next) {
@@ -176,7 +165,8 @@
       }
     } catch (error) {
       console.error("compose: 提交失败", error);
-      showError(OFFLINE_TEXT);
+      // 登录过期也不离开：填写的内容留在小窗里，在别的标签页登录后回来还能提交
+      showError(request.failureText(error, OFFLINE_TEXT));
     } finally {
       isSaving = false;
       button.disabled = false;

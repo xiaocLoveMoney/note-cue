@@ -21,7 +21,6 @@
   // 与 css/shell.css、css/panel.css 一致
   const OVERLAY_QUERY = "(max-width: 1024px)";
   const FULLSCREEN_QUERY = "(max-width: 768px)";
-  const LOGIN_PATH = "/login";
   const SWAPPED_EVENT = "note-cue:swapped";
   const REFRESH_DELAY_MILLIS = 600;
   const LOADING_TEXT = "正在加载…";
@@ -86,7 +85,7 @@
   };
 
   // 已有的内容留着，错误说明放在最上面
-  const showError = (url) => {
+  const showError = (url, text) => {
     const box = document.createElement("div");
     box.className = "panel-error";
     box.setAttribute("data-panel-error", "");
@@ -101,7 +100,7 @@
       panel.focus({ preventScroll: true });
       load(url);
     });
-    box.append(makeText(ERROR_TEXT), retry);
+    box.append(makeText(text), retry);
     content.querySelectorAll(`${ERROR_SELECTOR}, .panel-message`).forEach((element) => element.remove());
     content.prepend(box);
     content.scrollTop = 0;
@@ -113,11 +112,8 @@
       headers: { Accept: "text/html" },
       signal,
     });
-    if (new URL(response.url).pathname === LOGIN_PATH) {
-      // 登录过期：重新打开当前页，由服务端带去登录，登录后还回到这里
-      window.location.reload();
-      return null;
-    }
+    // 登录过期时只在面板里说明，不刷新整页：列表里可能还有等着撤销的操作，小窗里可能有没保存的内容
+    window.noteCueRequest.checkGate(response);
     const page = new DOMParser().parseFromString(await response.text(), "text/html");
     const body = page.querySelector(BODY_SELECTOR);
     if (!response.ok || body === null) {
@@ -137,14 +133,14 @@
     }
     try {
       const body = await fetchBody(url, controller.signal);
-      if (body !== null && request === controller) {
+      if (request === controller) {
         currentUrl = url;
         showBody(body);
       }
     } catch (error) {
       if (request === controller) {
         console.error("side-panel: 加载失败", error);
-        showError(url);
+        showError(url, window.noteCueRequest.loadFailureText(error, ERROR_TEXT));
       }
     } finally {
       if (request === controller) {

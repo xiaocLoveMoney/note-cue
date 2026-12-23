@@ -80,14 +80,8 @@
   background: var(--card); color: var(--card-foreground);
   padding-block: var(--space-6);
 }
-.pk-card-header {
-  display: grid; grid-template-rows: auto auto; align-items: start;
-  gap: var(--space-1); padding-inline: var(--space-6);
-}
-.pk-card-header:has(.pk-card-action) { grid-template-columns: 1fr auto; }
 .pk-card-title { font-size: var(--text-base); line-height: var(--leading-base); font-weight: var(--font-weight-medium); }
 .pk-card-description { color: var(--muted-foreground); font-size: var(--text-sm); }
-.pk-card-action { grid-column: 2; grid-row: 1 / span 2; align-self: start; justify-self: end; }
 .pk-card-content { padding-inline: var(--space-6); }
 .pk-card-footer { display: flex; align-items: center; padding-inline: var(--space-6); }
 
@@ -163,29 +157,6 @@
 .pk-switch:checked::before { background: var(--primary-foreground); transform: translate(1rem, -50%); }
 .pk-switch:disabled { cursor: not-allowed; opacity: 0.5; }
 
-/* ---------------- 标签页：当前项下方一条蓝线 ---------------- */
-.pk-tabs { display: flex; flex-direction: column; gap: var(--space-4); }
-.pk-tabs-list {
-  display: flex; align-items: stretch; height: 3rem;
-  border-bottom: 1px solid var(--border); color: var(--muted-foreground);
-}
-.pk-tabs-trigger {
-  position: relative;
-  display: inline-flex; flex: none; align-items: center; justify-content: center; gap: var(--space-2);
-  padding: 0 var(--space-4); border: 0;
-  background-color: transparent; color: var(--muted-foreground);
-  font: var(--font-weight-medium) var(--text-sm)/var(--leading-sm) var(--font-sans);
-  text-decoration: none; white-space: nowrap; cursor: pointer; outline: none;
-  transition: color var(--duration-fast) ease, background-color var(--duration-fast) ease;
-}
-.pk-tabs-trigger:hover { background-color: var(--state-hover); color: var(--foreground); }
-.pk-tabs-trigger[data-state="active"], .pk-tabs-trigger[aria-selected="true"], .pk-tabs-trigger[aria-current="page"] { color: var(--primary); }
-.pk-tabs-trigger[data-state="active"]::after, .pk-tabs-trigger[aria-selected="true"]::after, .pk-tabs-trigger[aria-current="page"]::after {
-  content: ""; position: absolute; right: var(--space-2); bottom: 0; left: var(--space-2);
-  height: 3px; border-radius: 3px 3px 0 0; background: var(--primary);
-}
-.pk-tabs-trigger:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
-
 /* ---------------- 提示条 ---------------- */
 .pk-alert {
   position: relative; display: grid; width: 100%;
@@ -203,38 +174,6 @@
 .pk-alert[data-variant="destructive"] { background: var(--destructive-soft); color: var(--destructive-soft-foreground); }
 .pk-alert[data-variant="success"] { background: var(--success-soft); color: var(--success-soft-foreground); }
 .pk-alert[data-variant="warning"] { background: var(--warning-soft); color: var(--warning-soft-foreground); }
-
-/* ---------------- 进度条与骨架屏 ---------------- */
-.pk-progress {
-  position: relative; width: 100%; height: 0.25rem; overflow: hidden;
-  border-radius: var(--radius-full); background: var(--nav-active-bg);
-}
-.pk-progress-indicator {
-  width: 100%; height: 100%; background: var(--primary);
-  transition: transform var(--duration-slow) var(--ease-power2-out);
-}
-.pk-skeleton {
-  border-radius: var(--radius-sm); background: var(--muted);
-  animation: pk-pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
-}
-@keyframes pk-pulse { 50% { opacity: 0.5; } }
-
-/* ---------------- 头像 ---------------- */
-.pk-avatar {
-  position: relative; display: flex; flex-shrink: 0; overflow: hidden;
-  width: 2rem; height: 2rem; border-radius: var(--radius-full); user-select: none;
-}
-.pk-avatar[data-size="sm"] { width: 1.5rem; height: 1.5rem; }
-.pk-avatar[data-size="lg"] { width: 2.5rem; height: 2.5rem; }
-.pk-avatar img { width: 100%; height: 100%; aspect-ratio: 1; object-fit: cover; }
-.pk-avatar-fallback {
-  display: flex; align-items: center; justify-content: center; width: 100%; height: 100%;
-  border-radius: var(--radius-full); background: var(--primary); color: var(--primary-foreground);
-  font-size: var(--text-sm); font-weight: var(--font-weight-medium);
-}
-.pk-avatar-group { display: flex; }
-.pk-avatar-group .pk-avatar { box-shadow: 0 0 0 2px var(--card); }
-.pk-avatar-group > * + * { margin-left: -0.5rem; }
 
 /* ---------------- 表格 ---------------- */
 .pk-table { width: 100%; caption-side: bottom; border-collapse: collapse; font-size: var(--text-sm); }
@@ -254,10 +193,6 @@
 .pk-separator[data-orientation="vertical"] { width: 1px; height: auto; align-self: stretch; }
 
 /* ---------------- 对话框 ---------------- */
-.pk-dialog-overlay {
-  position: fixed; inset: 0; z-index: 50; background: var(--scrim);
-  animation: pk-fade-in var(--duration-fast) ease;
-}
 .pk-dialog {
   position: fixed; top: 50%; left: 50%; z-index: 50;
   display: grid; gap: var(--space-4);
@@ -271,23 +206,10 @@
 .pk-dialog-title { font-size: var(--text-xl); line-height: var(--leading-xl); font-weight: var(--font-weight-normal); }
 .pk-dialog-description { color: var(--muted-foreground); font-size: var(--text-sm); }
 .pk-dialog-footer { display: flex; flex-wrap: wrap; gap: var(--space-2); justify-content: flex-end; }
-@keyframes pk-fade-in { from { opacity: 0; } }
 @keyframes pk-zoom-in { from { opacity: 0; transform: translate(-50%, -50%) scale(0.95); } }
-
-/* ---------------- 悬停提示：深灰小方块 ---------------- */
-.pk-tooltip-wrap { position: relative; display: inline-flex; }
-.pk-tooltip {
-  position: absolute; top: calc(100% + 4px); left: 50%; z-index: 50;
-  width: fit-content; padding: var(--space-1) var(--space-2); white-space: nowrap;
-  border-radius: var(--radius-sm); background: var(--tooltip-bg); color: var(--tooltip-fg);
-  font-size: var(--text-xs); line-height: var(--leading-xs);
-  transform: translateX(-50%); opacity: 0; pointer-events: none;
-  transition: opacity var(--duration-fast) ease;
-}
-.pk-tooltip-wrap:hover .pk-tooltip, .pk-tooltip-wrap:focus-within .pk-tooltip { opacity: 1; }
 
 @media (prefers-reduced-motion: reduce) {
   .pk-btn, .pk-input, .pk-textarea, .pk-select, .pk-checkbox, .pk-switch, .pk-switch::before,
-  .pk-tabs-trigger, .pk-progress-indicator, .pk-table tbody tr, .pk-tooltip { transition: none; }
-  .pk-skeleton, .pk-dialog-overlay, .pk-dialog { animation: none; }
+  .pk-table tbody tr { transition: none; }
+  .pk-dialog { animation: none; }
 }

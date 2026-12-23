@@ -5,7 +5,7 @@
 
 import logging
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -80,11 +80,17 @@ def snooze_options(now: int, tz: ZoneInfo) -> list[SnoozeOption]:
     ]
 
 
-def resolve_snooze_time(preset: SnoozePreset, until: str, now: int, tz: ZoneInfo) -> int | None:
+def resolve_snooze_time(
+    preset: SnoozePreset, until: str, now: int, tz: ZoneInfo, utc_offset: int | None = None
+) -> int | None:
     """把提交的预设（和自己选的时间）换成到点时间。
 
     Args:
         until: ``datetime-local`` 输入框的值（``YYYY-MM-DDTHH:MM``），只有 ``CUSTOM`` 用到。
+        now: 当前毫秒时间戳。
+        tz: 预设的钟点按它算；没有 ``utc_offset`` 时 ``until`` 也按它解释。
+        utc_offset: 填 ``until`` 的那台设备在所选时刻比 UTC 早多少分钟（东八区为 480），范围由 Web 层校验；
+            没有脚本时为 None。
 
     Returns:
         到点的毫秒时间戳；``NONE``（取消延后）为 None。
@@ -100,7 +106,10 @@ def resolve_snooze_time(preset: SnoozePreset, until: str, now: int, tz: ZoneInfo
             raise InvalidInputError(f"snooze preset not available now: {preset}")
         return at
     try:
-        at = from_local(datetime.strptime(until, DATETIME_INPUT_FORMAT), tz)
+        local = datetime.strptime(until, DATETIME_INPUT_FORMAT)
+        if utc_offset is not None:
+            local = local.replace(tzinfo=timezone(timedelta(minutes=utc_offset)))
+        at = from_local(local, tz)
     except (ValueError, OverflowError) as exc:
         raise InvalidInputError("invalid snooze time") from exc
     if not now < at <= now + MAX_SNOOZE_DAYS * MILLIS_PER_DAY:

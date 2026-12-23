@@ -59,5 +59,3 @@
   border: 1px solid var(--border); border-radius: var(--radius-sm); color: var(--muted-foreground);
   font-size: var(--text-xs); line-height: 1.5; text-overflow: ellipsis; white-space: nowrap;
 }
-/* 详情页时间线的说明行里，相邻的 span 之间自动加「·」（detail.css），标签前不要 */
-.detail-timeline-meta > span:not(.pill) + .qq-sources.qq-sources::before { content: none; }

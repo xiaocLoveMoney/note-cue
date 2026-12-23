@@ -1,7 +1,7 @@
 /* 事务前台各页共用（管理后台不加载）：左下角提示条、确认弹层、忙碌状态、栏内错误、「新」标记。
    外壳本身在 shell.css。只引用 tokens.css 与 app-tokens.css 的变量。 */
 
-.back-link:focus-visible, .pk-tabs-trigger:focus-visible {
+.back-link:focus-visible {
   outline: 2px solid var(--ring); outline-offset: 2px; border-radius: var(--radius-sm);
 }
 
@@ -23,7 +23,8 @@
 .toast-close, .toast-close:hover { flex-shrink: 0; color: inherit; }
 .snackbar-undo:hover, .bulk-undo:hover, .toast-close:hover { background: color-mix(in srgb, var(--snackbar-fg) 14%, transparent); }
 .snackbar-undo:focus-visible, .bulk-undo:focus-visible, .toast-close:focus-visible { outline: 2px solid var(--snackbar-action); outline-offset: -2px; }
-.toast-slot:empty, .bulk-slot:empty { display: none; }
+/* 「撤销」还在时又来了批量结果：叠在它上面 */
+body:has(.snackbar:not([hidden])) .bulk-notice { bottom: calc(var(--space-6) + 4rem); }
 
 /* ---------------- 确认弹层 ---------------- */
 .ask-dialog {
@@ -55,6 +56,8 @@
   .snackbar, .bulk-notice { right: var(--space-3); bottom: calc(var(--space-3) + env(safe-area-inset-bottom)); left: var(--space-3); width: auto; max-width: none; }
   /* 提示条出来时，悬浮的新建按钮让到它上面 */
   body:has(.snackbar:not([hidden]), .bulk-notice) .compose-fab { bottom: calc(5rem + env(safe-area-inset-bottom)); }
+  body:has(.snackbar:not([hidden])) .bulk-notice { bottom: calc(var(--space-3) + 4rem + env(safe-area-inset-bottom)); }
+  body:has(.snackbar:not([hidden])):has(.bulk-notice) .compose-fab { bottom: calc(9rem + env(safe-area-inset-bottom)); }
   /* 小于 16px 时 iPhone 点进输入框会自动放大整个页面 */
   .content .pk-input, .content .pk-textarea, .content .pk-select { font-size: 1rem; }
   .content .pk-input, .content .pk-select { min-height: 2.75rem; }

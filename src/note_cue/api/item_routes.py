@@ -50,7 +50,13 @@ from note_cue.consts.item_consts import (
     ItemStatus,
     Urgency,
 )
-from note_cue.consts.snooze_consts import MAX_SNOOZE_DAYS, MAX_SNOOZE_UNTIL_LENGTH, SnoozePreset
+from note_cue.consts.snooze_consts import (
+    MAX_SNOOZE_DAYS,
+    MAX_SNOOZE_UNTIL_LENGTH,
+    MAX_UTC_OFFSET_MINUTES,
+    MIN_UTC_OFFSET_MINUTES,
+    SnoozePreset,
+)
 from note_cue.consts.web_consts import (
     DEFAULT_PAGE_SIZE,
     DETAIL_NEXT_PARAM,
@@ -122,6 +128,8 @@ NOT_SNOOZABLE_MESSAGE = "延后没有保存：已忽略或已过期的事务不�
 BulkItemIds = Annotated[list[Annotated[int, Field(ge=1, le=MAX_ITEM_ID)]], Form(alias="item_ids")]
 """批量表单里勾选的事务 id；非数字、0、超出 id 范围的直接 422。条数上限在路由里判断，超出时回到列表页给出提示。"""
 SnoozeUntil = Annotated[str, Form(max_length=MAX_SNOOZE_UNTIL_LENGTH)]
+UtcOffset = Annotated[int | None, Form(ge=MIN_UTC_OFFSET_MINUTES, le=MAX_UTC_OFFSET_MINUTES)]
+"""浏览器所在时区的偏移（分钟），由 ``js/snooze.js`` 附上；没有时延后时间按服务端时区解释。"""
 
 
 @dataclass(frozen=True, slots=True)
@@ -635,6 +643,7 @@ async def submit_snooze(
     preset: Annotated[SnoozePreset, Form()],
     fields: ReturnFieldsDep,
     until: SnoozeUntil = "",
+    utc_offset: UtcOffset = None,
 ) -> Response:
     """延后一条事务，或取消延后（``preset=none``），完成后回到去向字段指定的页面。
 
@@ -643,7 +652,7 @@ async def submit_snooze(
     verify_csrf(request, csrf)
     target = await resolve_return(request, user, fields)
     try:
-        at = resolve_snooze_time(preset, until, now_millis(), get_context(request).settings.tz)
+        at = resolve_snooze_time(preset, until, now_millis(), get_context(request).settings.tz, utc_offset)
         await get_item_state(request).snooze(user.id, item_id, at)
     except ItemNotFoundError:
         return await _item_not_found(request)
@@ -708,6 +717,7 @@ async def submit_bulk(
     select_all: Annotated[bool, Form()] = False,
     preset: Annotated[SnoozePreset, Form()] = SnoozePreset.CUSTOM,
     until: SnoozeUntil = "",
+    utc_offset: UtcOffset = None,
 ) -> Response:
     """批量处理当前用户的事务：勾选的（``item_ids``），或全部符合当前筛选的（``select_all``）。
 
@@ -725,7 +735,9 @@ async def submit_bulk(
     snooze_until = None
     if action == BulkAction.SNOOZE:
         try:
-            snooze_until = resolve_snooze_time(preset, until, now_millis(), get_context(request).settings.tz)
+            snooze_until = resolve_snooze_time(
+                preset, until, now_millis(), get_context(request).settings.tz, utc_offset
+            )
         except InvalidInputError:
             return await render_page(request, "error.html", {"message": SNOOZE_TIME_MESSAGE}, HTTP_UNPROCESSABLE_ENTITY)
     criteria = _bulk_criteria(scope, fields, target.qq) if select_all else None

@@ -62,8 +62,6 @@
   --checkbox-bg: #444746;
   --checkbox-mark: #ffffff;
   --scrim: rgb(32 33 36 / 0.5);
-  --tooltip-bg: #3c4043;
-  --tooltip-fg: #ffffff;
 
   /* 外壳与列表 */
   --nav-active-bg: #d3e3fd;
@@ -131,8 +129,6 @@
   --checkbox-bg: #c4c7c5;
   --checkbox-mark: #1f1f1f;
   --scrim: rgb(0 0 0 / 0.6);
-  --tooltip-bg: #e3e3e3;
-  --tooltip-fg: #303030;
 
   --nav-active-bg: #004a77;
   --nav-active-fg: #c2e7ff;

@@ -29,3 +29,7 @@ SNOOZE_MORNING_HOUR = 8
 MAX_SNOOZE_DAYS = 365
 """自己选时间时最远可以延后多少天。"""
 MAX_SNOOZE_UNTIL_LENGTH = len("2026-12-31T23:59")
+MIN_UTC_OFFSET_MINUTES = -12 * 60
+"""浏览器报来的时区偏移下限（本地时间比 UTC 晚 12 小时）。"""
+MAX_UTC_OFFSET_MINUTES = 14 * 60
+"""浏览器报来的时区偏移上限（基里巴斯 UTC+14）。"""

@@ -8,6 +8,11 @@
   const OPTION_SELECTOR = ".snooze-option";
   const UNTIL_SELECTOR = "[data-snooze-until]";
   const SCROLLER_SELECTOR = "[data-keep-scroll]";
+  const ZONE_SELECTOR = "[data-snooze-zone]";
+  const UNTIL_FIELD = "until";
+  const OFFSET_FIELD = "utc_offset";
+  const DEVICE_ZONE_TEXT = "（按这台设备的时间）";
+  const ZONE_LOCALE = "zh-CN";
   const FLIP_ATTRIBUTE = "data-flip";
   // 与服务端 consts/snooze_consts.MAX_SNOOZE_DAYS 一致
   const MAX_DAYS = 365;
@@ -38,6 +43,15 @@
     // 写成缺省值而不是填进去的值：没动过的菜单不算有未保存的内容（见 live.js 的 isDirty）
     until.defaultValue = inputText(suggested);
     until.value = until.defaultValue;
+    showZone(menu.querySelector(ZONE_SELECTOR));
+  }
+
+  // 页面上原来写的是服务端的时区（没有脚本时按它解释）。这里提交时会带上本机时区，说明也跟着改；两边相同就不必说
+  function showZone(zone) {
+    const now = new Date();
+    // 比钟点而不比名字：同一个时区可以有几个名字
+    zone.hidden = now.toLocaleString(ZONE_LOCALE) === now.toLocaleString(ZONE_LOCALE, { timeZone: zone.getAttribute("data-snooze-zone") });
+    zone.textContent = DEVICE_ZONE_TEXT;
   }
 
   function place(menu) {
@@ -68,6 +82,15 @@
     place(menu);
     menu.querySelector(OPTION_SELECTOR).focus({ preventScroll: true });
   }, true);
+
+  // 时间框里是本机时间，而服务端不知道本机时区，不说明就会按它自己的时区算。偏移按选的那一刻取，夏令时才对。
+  // js/live.js 用 new FormData 取表单、浏览器整页提交，都会触发这个事件
+  document.addEventListener("formdata", function (event) {
+    const until = event.formData.get(UNTIL_FIELD);
+    if (until && event.target.querySelector(UNTIL_SELECTOR)) {
+      event.formData.set(OFFSET_FIELD, String(-new Date(until).getTimezoneOffset()));
+    }
+  });
 
   document.addEventListener("keydown", function (event) {
     const option = event.target.closest(MENU_SELECTOR + " " + OPTION_SELECTOR);

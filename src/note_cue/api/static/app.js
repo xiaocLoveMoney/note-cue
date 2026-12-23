@@ -73,12 +73,11 @@
     return preference;
   }
 
-  // 标出当前档；role="radio" 的用 aria-checked，普通按钮用 aria-pressed
+  // 标出当前档
   function markChoices(attribute, current) {
     document.querySelectorAll("[" + attribute + "]").forEach(function (choice) {
       const isActive = choice.getAttribute(attribute) === current;
-      const stateName = choice.getAttribute("role") === "radio" ? "aria-checked" : "aria-pressed";
-      choice.setAttribute(stateName, String(isActive));
+      choice.setAttribute("aria-pressed", String(isActive));
       choice.setAttribute("data-state", isActive ? "active" : "inactive");
     });
   }

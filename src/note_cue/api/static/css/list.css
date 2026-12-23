@@ -159,6 +159,9 @@
   .mail-tools { flex: 1; min-height: 3rem; }
   .mail:has(.bulk-check:checked) .mail-range, .bulk-divider { display: none; }
   .bulk-count { margin-left: var(--space-1); }
+  /* 按钮在一行中间，菜单从按钮展开会超出屏幕：改为贴着工具栏右边 */
+  .bulk-actions details[data-menu] { position: static; }
+  .bulk-actions .menu-panel { right: var(--space-2); left: auto; }
   .mail-tab { min-width: 0; padding: 0 var(--space-3); }
   .mail-tab .icon { display: none; }
   .mail-sort { padding-right: var(--space-3); }
@@ -178,4 +181,9 @@
   .bulk-check:checked + .mail-avatar > span { display: none; }
   .bulk-check:checked + .mail-avatar .icon { display: block; }
   .bulk-check:focus-visible + .mail-avatar { outline: 2px solid var(--ring); outline-offset: 2px; }
+}
+
+/* 窄手机上工具栏放不下「已选 N 条」，会把整页撑宽：只留给读屏 */
+@media (max-width: 380px) {
+  .bulk-count { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
 }

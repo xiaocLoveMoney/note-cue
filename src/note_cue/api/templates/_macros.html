@@ -21,11 +21,6 @@
 {% if item.reschedule_count %}<span class="pill" data-kind="reschedule">改期 {{ item.reschedule_count }}</span>{% endif %}
 {%- endmacro %}
 
-{# 紧急度信号格：即时 4 格、摘要 3 格、仅看板 1 格。 #}
-{% macro urgency_mark(urgency) -%}
-<span class="urgency-mark" data-urgency="{{ urgency }}" title="{{ urgency | label }}"><i></i><i></i><i></i><i></i><span class="visually-hidden">{{ urgency | label }}</span></span>
-{%- endmacro %}
-
 {# 改期前后对比：开始、截止分别比较，只输出原定时间与现在不同的那一项；两项都没变时不输出。 #}
 {% macro reschedule_compare(item) -%}
 {% set start_moved = item.previous_start_at is not none and item.start_at is not none and item.previous_start_at != item.start_at %}
@@ -82,11 +77,6 @@ data-live-form="item" data-item-id="{{ item.id }}" data-verdict="{{ verdict }}" 
   {{ return_fields(return_to, return_item) }}
   <button type="submit" class="pk-btn" {% if variant %}data-variant="{{ variant }}"{% endif %} data-size="{{ size }}">{{ text }}{% if hotkey %}<kbd class="kbd">{{ hotkey }}</kbd>{% endif %}</button>
 </form>
-{%- endmacro %}
-
-{# 某一天的彩色圆点（最多三个），cell 是 DayCell。 #}
-{% macro day_dots(cell) -%}
-<span class="day-dots" aria-hidden="true">{% for category in cell.categories[:3] %}<i class="dot" data-category="{{ category }}"></i>{% endfor %}</span>
 {%- endmacro %}
 
 {# 分页「1–50 / 共 57 ‹ ›」；没有内容时不输出。listing 是 ListPage 或管理页的 AdminPage / Page：

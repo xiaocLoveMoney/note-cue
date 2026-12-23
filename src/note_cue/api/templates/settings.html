@@ -130,9 +130,9 @@
     <div class="setting-row">
       <div class="setting-label"><span id="theme-label">主题</span></div>
       <div class="setting-control">
-        <div class="segmented" role="radiogroup" aria-labelledby="theme-label">
+        <div class="segmented" role="group" aria-labelledby="theme-label">
           {% for value, text in [('light', '浅色'), ('dark', '深色'), ('system', '跟随系统')] %}
-          <button type="button" class="segmented-item" role="radio" aria-checked="false" data-state="inactive" data-theme-choice="{{ value }}">{{ text }}</button>
+          <button type="button" class="segmented-item" aria-pressed="false" data-theme-choice="{{ value }}">{{ text }}</button>
           {% endfor %}
         </div>
       </div>

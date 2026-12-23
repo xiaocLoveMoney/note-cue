@@ -249,6 +249,8 @@ async def test_snoozed_page_and_labels(list_web: ListWeb) -> None:
     page = (await client.get("/snoozed")).text
     assert _item_ids(page) == [ids["today"]] and "共 1 条 · 按到点时间" in page
     row = _row_of(page, ids["today"])
+    # 行首的标记给 js/live.js 用：延后中的不在收件箱未读数里，处理它时不能减
+    assert "data-snoozed" in row[: row.index(">")]
     assert "data-snoozed" in row and "延后到 " in row and until[-5:] in row
     # 可以取消延后；确认、忽略、取消延后之后都离开这一页
     assert 'value="none"' in row and 'data-vanish="relevant irrelevant unsnooze"' in row

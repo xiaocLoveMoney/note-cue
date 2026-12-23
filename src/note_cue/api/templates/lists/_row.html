@@ -1,7 +1,7 @@
 {# 列表里的一行事务，各列表页与搜索页共用。导入要带上下文（CSRF、当前地址、QQ 筛选）：
    {% from "lists/_row.html" import mail_row, row_icons, row_form with context %}
    行标记（js/live.js、bulk.js、keys.js、front.js 按它们找行）：
-     data-row  data-item  data-status  data-created  data-vanish   data-unread / data-starred 只在成立时出现
+     data-row  data-item  data-status  data-created  data-vanish   data-unread / data-starred / data-snoozed 只在成立时出现
      a[data-row-link] 整行的链接；data-bulk-row 只在能批量勾选的页面出现
    行里的按钮都挂在页面上唯一的行表单（row_form）上，用 formaction 指明是哪一条：几百行也只有一份 CSRF 与去向字段。
    图标同理，用 row_icons 里的一份 <symbol>。 #}
@@ -44,7 +44,7 @@
 {# 详情页地址带上当前筛选：那里的「上一条 / 下一条」和返回链接按它算 #}
 {% set filters = return_query(scope) | urlencode %}
 {% set href = page_url(request, item=item.id, select=none, bulk=none, bulk_notice=none) if is_split else qq_board.url('/items/' ~ item.id ~ '?from=' ~ scope ~ ('&' ~ filters if filters else '')) %}
-<li class="mail-row" data-row{% if bulk %} data-bulk-row{% endif %} data-item="{{ item.id }}" data-status="{{ item.status }}"{% if view.is_unread %} data-unread{% endif %}{% if item.is_starred %} data-starred{% endif %} data-created="{{ item.gmt_create }}" data-vanish="{{ vanish_on(item, scope, status) | trim }}"{% if view.is_overdue %} data-overdue{% endif %}>
+<li class="mail-row" data-row{% if bulk %} data-bulk-row{% endif %} data-item="{{ item.id }}" data-status="{{ item.status }}"{% if view.is_unread %} data-unread{% endif %}{% if item.is_starred %} data-starred{% endif %}{% if view.is_snoozed %} data-snoozed{% endif %} data-created="{{ item.gmt_create }}" data-vanish="{{ vanish_on(item, scope, status) | trim }}"{% if view.is_overdue %} data-overdue{% endif %}>
   <label class="mail-select">
     {% if bulk %}<input type="checkbox" class="bulk-check pk-checkbox" name="item_ids" value="{{ item.id }}" form="{{ bulk.form_id }}" data-bulk-check data-status="{{ 'confirmed' if is_confirmed else item.status }}" aria-label="选择：{{ item.title }}"{% if item.id in bulk.selected_ids %} checked{% endif %}>{% endif %}
     <span class="mail-avatar" data-category="{{ item.category }}" aria-hidden="true"><span>{{ view.group_label[:1] | upper }}</span>{{ _use('check') }}</span>
