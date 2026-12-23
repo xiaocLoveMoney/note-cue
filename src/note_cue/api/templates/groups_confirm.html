@@ -5,10 +5,11 @@
 {% from "_qq_board.html" import qq_fields with context %}
 {% block title %}确认批量设置 · note-cue{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/groups.css">{% endblock %}
+{% block side_strip %}{% endblock %}
 {% block content %}
 <section class="bulk-confirm" aria-labelledby="bulk-confirm-title">
-  <h1 class="groups-title" id="bulk-confirm-title">确认批量设置分级</h1>
-  <p class="bulk-confirm-lead">将把<strong>{% if group_filter.is_filtering %}当前筛选出的{% endif %}全部 <span class="numeric">{{ total }}</span> 个群</strong>设为「<strong>{{ target_tier | label }}</strong>」。</p>
+  <h1 class="page-title" id="bulk-confirm-title">确认批量设置分级</h1>
+  <p>将把<strong>{% if group_filter.is_filtering %}当前筛选出的{% endif %}全部 <span class="numeric">{{ total }}</span> 个群</strong>设为「<strong>{{ target_tier | label }}</strong>」。</p>
   {% if group_filter.is_filtering %}
   <p class="muted">筛选条件：{% if group_filter.query %}名称或备注包含「{{ group_filter.query }}」{% endif %}{% if group_filter.query and group_filter.tier %}，{% endif %}{% if group_filter.tier %}当前分级为「{{ group_filter.tier | label }}」{% endif %}{% if group_filter.qq_seqs %}{% if group_filter.has_group_condition %}，{% endif %}{{ qq_board.label }} 所在的群{% endif %}</p>
   {% endif %}

@@ -6,83 +6,98 @@
 {% import "admin/_admin.html" as admin with context %}
 {% block title %}QQ 槽位 · 管理 · note-cue{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/admin.css">{% endblock %}
+{% block side_strip %}{% endblock %}
 {% block content %}
-{{ admin.header('管理', '每个槽位是一个独立的 LLBot 容器，只给一个人用；一个人接了几个 QQ 就占几个。这里看不到 QQ 号和代理地址。') }}
+{{ admin.header('每个槽位是一个独立的 LLBot 容器，只给一个人用；一个人接了几个 QQ 就占几个。这里看不到 QQ 号和代理地址。') }}
 {{ admin.notice_bar(notice) }}
 {% if assign_error %}
-<div class="pk-alert admin-notice" data-variant="destructive" role="alert">
+<div class="pk-alert" data-variant="destructive" role="alert">
   {{ icon('alert') }}
   <div class="pk-alert-title">没有分配</div>
   <div class="pk-alert-description">{{ assign_error }}</div>
 </div>
 {% endif %}
 
-<section class="admin-card">
+<section class="admin-card admin-list">
   <header class="admin-card-head"><h2 class="admin-card-title">槽位</h2></header>
   <div class="table-wrap">
     <table class="pk-table admin-table">
-      <thead><tr><th>编号</th><th>状态</th><th>占用者</th><th>QQ</th><th class="admin-col-optional">最近在线</th><th class="admin-col-optional">分配 / 暂停时间</th><th class="admin-col-optional">边车</th><th>操作</th></tr></thead>
+      <thead><tr><th>编号</th><th>状态</th><th>占用者</th><th>QQ</th><th>最近在线</th><th>分配 / 暂停时间</th><th>边车</th><th><span class="visually-hidden">操作</span></th></tr></thead>
       <tbody>
       {% for row in overview.slots %}
         <tr>
-          <td class="mono">#{{ row.slot_id }}<br><span class="muted">{{ row.service_name }}</span></td>
-          <td class="admin-slot-state">
+          <td class="mono admin-name">#{{ row.slot_id }}<br><span class="muted">{{ row.service_name }}</span></td>
+          <td class="admin-wrap">
             {{ admin.slot_state_badge(row.state) }}
             {% if row.fault %}<span class="pk-badge" data-variant="destructive">{{ admin.SLOT_FAULT_LABELS.get(row.fault, row.fault) }}</span>{% if row.fault_step %} <span class="muted">步骤：{{ admin.SLOT_STEP_LABELS.get(row.fault_step, row.fault_step) }}</span>{% endif %}{% endif %}
             {% if row.is_orphaned_legacy %}<span class="muted">原占用者已删除，需人工处理</span>{% endif %}
           </td>
-          <td>{% if row.user_id %}<a class="link mono" href="/admin/users/{{ row.user_id }}">{{ row.username }}</a>{% if row.nickname %}<br><span class="muted">{{ row.nickname }}</span>{% endif %}{% if row.occupant_slot_count > 1 %}<br><span class="muted">第 {{ row.ordinal }} 个 QQ，共 {{ row.occupant_slot_count }} 个</span>{% endif %}{% else %}—{% endif %}</td>
-          <td>{{ '在线' if row.is_qq_online else ('离线' if row.user_id else '—') }}</td>
-          <td class="numeric admin-col-optional">{{ row.qq_last_online_at | display_time }}</td>
-          <td class="numeric admin-col-optional">{{ row.assigned_at | display_time }}{% if row.suspended_at %}<br><span class="muted">{{ row.suspended_at | display_time }} 暂停</span>{% endif %}</td>
-          <td class="admin-col-optional">{{ '有' if row.has_egress else '无' }}</td>
-          <td>
-            <div class="admin-slot-actions">
-              {% if row.can_view_logs %}<a class="link" href="/admin/slots/{{ row.slot_id }}/logs">日志</a>{% endif %}
-              {% if row.can_retry %}<form method="post" action="/admin/slots/{{ row.slot_id }}/retry">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">{{ '重试回收' if row.fault == 'reclaim_failed' else '重试' }}</button></form>{% endif %}
-              {% if row.can_clear_fault %}<form method="post" action="/admin/slots/{{ row.slot_id }}/clear-fault">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">清除异常</button></form>{% endif %}
-              {% if row.can_enable %}<form method="post" action="/admin/slots/{{ row.slot_id }}/enable">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">启用</button></form>{% endif %}
-              {% if row.can_disable %}<form method="post" action="/admin/slots/{{ row.slot_id }}/disable" data-confirm-title="停用槽位 #{{ row.slot_id }}？" data-confirm-text="停用后不会再分配给任何人，需要时可以重新启用。" data-confirm-action="停用">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">停用</button></form>{% endif %}
-              {% if row.can_assign %}
-              <details>
-                <summary class="link">分配</summary>
-                <form class="admin-sensitive" method="post" action="/admin/slots/{{ row.slot_id }}/assign">
-                  {{ csrf_field() }}
-                  <label class="pk-label" for="assign-{{ row.slot_id }}">用户名</label>
-                  <input class="pk-input mono" id="assign-{{ row.slot_id }}" name="username" maxlength="{{ form_limits.username }}" autocomplete="off" required>
+          <td data-label="占用者"><span>{% if row.user_id %}<a class="link mono" href="/admin/users/{{ row.user_id }}">{{ row.username }}</a>{% if row.nickname %}<br><span class="muted">{{ row.nickname }}</span>{% endif %}{% if row.occupant_slot_count > 1 %}<br><span class="muted">第 {{ row.ordinal }} 个 QQ，共 {{ row.occupant_slot_count }} 个</span>{% endif %}{% else %}—{% endif %}</span></td>
+          <td data-label="QQ">{{ '在线' if row.is_qq_online else ('离线' if row.user_id else '—') }}</td>
+          <td class="numeric" data-label="最近在线">{{ row.qq_last_online_at | display_time }}</td>
+          <td class="numeric" data-label="分配 / 暂停"><span>{{ row.assigned_at | display_time }}{% if row.suspended_at %}<br><span class="muted">{{ row.suspended_at | display_time }} 暂停</span>{% endif %}</span></td>
+          <td data-label="边车">{{ '有' if row.has_egress else '无' }}</td>
+          <td class="admin-actions-cell">
+            <div class="admin-row-actions">
+              {% if row.can_view_logs %}<a class="pk-btn" data-variant="ghost" data-size="sm" href="/admin/slots/{{ row.slot_id }}/logs">日志</a>{% endif %}
+              {% if row.can_retry %}<form method="post" action="/admin/slots/{{ row.slot_id }}/retry">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="ghost" data-size="sm">{{ '重试回收' if row.fault == 'reclaim_failed' else '重试' }}</button></form>{% endif %}
+              {% if row.can_clear_fault %}<form method="post" action="/admin/slots/{{ row.slot_id }}/clear-fault">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="ghost" data-size="sm">清除异常</button></form>{% endif %}
+              {% if row.can_enable %}<form method="post" action="/admin/slots/{{ row.slot_id }}/enable">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="ghost" data-size="sm">启用</button></form>{% endif %}
+              {% if row.can_disable %}<form method="post" action="/admin/slots/{{ row.slot_id }}/disable" data-confirm-title="停用槽位 #{{ row.slot_id }}？" data-confirm-text="停用后不会再分配给任何人，需要时可以重新启用。" data-confirm-action="停用">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="ghost" data-size="sm">停用</button></form>{% endif %}
+              {% if row.can_assign %}<button type="button" class="pk-btn" data-variant="ghost" data-size="sm" popovertarget="assign-{{ row.slot_id }}">分配</button>{% endif %}
+              {% if row.can_reclaim %}<button type="button" class="pk-btn" data-variant="ghost" data-size="sm" popovertarget="reclaim-{{ row.slot_id }}">回收</button>{% endif %}
+            </div>
+            {% if row.can_assign %}
+            <div class="admin-dialog" id="assign-{{ row.slot_id }}" popover aria-labelledby="assign-{{ row.slot_id }}-title">
+              <form method="post" action="/admin/slots/{{ row.slot_id }}/assign">
+                {{ csrf_field() }}
+                <h2 class="pk-dialog-title" id="assign-{{ row.slot_id }}-title">分配槽位 #{{ row.slot_id }}</h2>
+                <div class="admin-field">
+                  <label class="pk-label" for="assign-{{ row.slot_id }}-username">用户名</label>
+                  <input class="pk-input mono" id="assign-{{ row.slot_id }}-username" name="username" maxlength="{{ form_limits.username }}" autocomplete="off" required autofocus>
+                </div>
+                <div class="admin-dialog-actions">
+                  <button type="button" class="pk-btn" data-variant="ghost" popovertarget="assign-{{ row.slot_id }}" popovertargetaction="hide">取消</button>
                   <button type="submit" class="pk-btn">分配给对方</button>
-                </form>
-              </details>
-              {% endif %}
-              {% if row.can_reclaim %}
-              <details>
-                <summary class="link">回收</summary>
-                <form class="admin-sensitive admin-danger" method="post" action="/admin/slots/{{ row.slot_id }}/reclaim">
-                  {{ csrf_field() }}
-                  <input type="hidden" name="expected_user_id" value="{{ row.user_id if row.user_id is not none else '' }}">
-                  <p class="form-hint">会退出 {{ row.username }} {% if row.occupant_slot_count > 1 %}在这个槽位登录{% endif %}的 QQ，并清除登录会话、Auth Token 与消息库，不能恢复。</p>
+                </div>
+              </form>
+            </div>
+            {% endif %}
+            {% if row.can_reclaim %}
+            <div class="admin-dialog" id="reclaim-{{ row.slot_id }}" popover aria-labelledby="reclaim-{{ row.slot_id }}-title">
+              <form method="post" action="/admin/slots/{{ row.slot_id }}/reclaim">
+                {{ csrf_field() }}
+                <input type="hidden" name="expected_user_id" value="{{ row.user_id if row.user_id is not none else '' }}">
+                <h2 class="pk-dialog-title" id="reclaim-{{ row.slot_id }}-title">回收槽位 #{{ row.slot_id }}？</h2>
+                <p class="pk-dialog-description">会退出 {{ row.username }} {% if row.occupant_slot_count > 1 %}在这个槽位登录{% endif %}的 QQ，并清除登录会话、Auth Token 与消息库，不能恢复。</p>
+                <div class="admin-field">
                   <label class="pk-label" for="reclaim-{{ row.slot_id }}-current">你的当前口令</label>
                   <input class="pk-input" id="reclaim-{{ row.slot_id }}-current" type="password" name="password" maxlength="{{ form_limits.password }}" autocomplete="current-password" required>
-                  {% if current_user.is_totp_enabled %}
+                </div>
+                {% if current_user.is_totp_enabled %}
+                <div class="admin-field">
                   <label class="pk-label" for="reclaim-{{ row.slot_id }}-code">验证码或恢复码</label>
                   <input class="pk-input mono" id="reclaim-{{ row.slot_id }}-code" name="code" maxlength="{{ form_limits.totp_code }}" autocomplete="one-time-code" required>
-                  {% endif %}
+                </div>
+                {% endif %}
+                <div class="admin-dialog-actions">
+                  <button type="button" class="pk-btn" data-variant="ghost" popovertarget="reclaim-{{ row.slot_id }}" popovertargetaction="hide">取消</button>
                   <button type="submit" class="pk-btn" data-variant="destructive">回收槽位</button>
-                </form>
-              </details>
-              {% endif %}
+                </div>
+              </form>
             </div>
+            {% endif %}
           </td>
         </tr>
       {% else %}
-        <tr><td colspan="8">{{ empty_state('还没有槽位') }}</td></tr>
+        <tr><td class="admin-empty" colspan="8">{{ empty_state('还没有槽位') }}</td></tr>
       {% endfor %}
       </tbody>
     </table>
   </div>
 </section>
 
-<section class="admin-card">
+<section class="admin-card admin-list">
   <header class="admin-card-head"><h2 class="admin-card-title">排队</h2><p class="muted">共 {{ overview.queue_length }} 人{% if overview.queue_length > overview.queue | length %}，只列出前 {{ overview.queue | length }} 人{% endif %}</p></header>
   <div class="table-wrap">
     <table class="pk-table admin-table">
@@ -90,13 +105,13 @@
       <tbody>
       {% for row in overview.queue %}
         <tr>
-          <td class="numeric">{{ loop.index }}</td>
-          <td><a class="link mono" href="/admin/users/{{ row.user_id }}">{{ row.username }}</a></td>
-          <td>{{ row.nickname or '—' }}</td>
-          <td class="numeric">{{ row.requested_at | display_time }}</td>
+          <td class="numeric muted">{{ loop.index }}</td>
+          <td class="admin-name admin-grow"><a class="link mono" href="/admin/users/{{ row.user_id }}">{{ row.username }}</a></td>
+          <td data-label="昵称">{{ row.nickname or '—' }}</td>
+          <td class="numeric" data-label="申请时间">{{ row.requested_at | display_time }}</td>
         </tr>
       {% else %}
-        <tr><td colspan="4">{{ empty_state('没有人在排队') }}</td></tr>
+        <tr><td class="admin-empty" colspan="4">{{ empty_state('没有人在排队') }}</td></tr>
       {% endfor %}
       </tbody>
     </table>

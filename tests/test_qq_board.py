@@ -442,7 +442,7 @@ async def test_switching_on_other_pages_goes_to_a_board_page(board: Board) -> No
     assert SWITCH_PATTERN.findall(await board.html("/account"))[1][0] == "/today?qq=1"
     detail = await board.html(f"/items/{item_id}?from=inbox&qq=1")
     assert [href for href, _ in SWITCH_PATTERN.findall(detail)] == ["/inbox", "/inbox?qq=1", "/inbox?qq=2"]
-    assert '<a class="back-link detail-back" href="/inbox?qq=1">' in detail
+    assert '<a class="icon-btn detail-back" href="/inbox?qq=1"' in detail
     preview = await board.post("/groups/bulk/preview", target_tier="ignore")
     assert [href for href, _ in SWITCH_PATTERN.findall(preview.text)][1] == "/groups?qq=1"
 

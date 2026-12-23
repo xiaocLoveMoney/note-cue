@@ -1,24 +1,20 @@
-/* 「QQ 接入」页：登录设备类型与账号密码登录。颜色、间距全部取设计令牌，浅色 / 深色与三档密度自动适配。 */
-.qq-visually-hidden {
-  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden;
-  clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
-}
-.qq-device-options { display: grid; gap: var(--space-row); margin: 0; padding: 0; border: 0; min-width: 0; }
+/* 「QQ 接入」页：登录设备类型与账号密码登录。只引用 tokens.css 与 app-tokens.css 的变量。 */
+.qq-device { min-width: 0; }
+.qq-device-options { display: grid; gap: var(--space-2); min-width: 0; margin: 0; padding: 0; border: 0; }
 .qq-device-option {
   display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--space-3); align-items: start;
-  padding: var(--space-row) var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-lg);
-  background: var(--card); cursor: pointer;
+  padding: var(--space-3) var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-lg); cursor: pointer;
 }
-.qq-device-option:has(.qq-device-radio:checked) { border-color: var(--primary); box-shadow: 0 0 0 1px var(--primary); }
-.qq-device-option:has(.qq-device-radio:focus-visible) { box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 50%, transparent); }
-.qq-device-option[data-disabled] { cursor: not-allowed; background: var(--muted); }
-.qq-device-option[data-disabled]:has(.qq-device-radio:checked) { background: var(--card); }
-.qq-device-radio { margin-top: var(--space-1); accent-color: var(--primary); }
+.qq-device-option:hover { background: var(--state-hover); }
+.qq-device-option:has(.qq-device-radio:checked) { border-color: var(--primary); background: var(--primary-softer); }
+.qq-device-option:has(.qq-device-radio:focus-visible) { outline: 2px solid var(--ring); outline-offset: 2px; }
+.qq-device-option[data-disabled] { cursor: not-allowed; }
+.qq-device-option[data-disabled]:not(:has(.qq-device-radio:checked)) { background: var(--muted); }
+.qq-device-radio { width: 1.125rem; height: 1.125rem; margin: 1px 0 0; accent-color: var(--primary); outline: none; }
 .qq-device-text { display: grid; gap: var(--space-1); min-width: 0; }
-.qq-device-name { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); font-weight: var(--font-weight-semibold); }
-.qq-device-note { color: var(--muted-foreground); font-size: var(--text-sm); line-height: 1.6; overflow-wrap: anywhere; }
-.qq-device-reason { color: var(--warning); font-size: var(--text-sm); }
-.qq-device-hint { color: var(--warning); font-size: var(--text-sm); line-height: 1.6; }
+.qq-device-name { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); font-weight: var(--font-weight-medium); }
+.qq-device-note { color: var(--muted-foreground); font-size: var(--text-xs); line-height: 1.6; overflow-wrap: anywhere; }
+.qq-device-reason, .qq-device-hint { color: var(--warning); font-size: var(--text-sm); line-height: 1.6; }
 .qq-device-confirm { align-items: flex-start; line-height: 1.6; }
-.qq-manual > summary { cursor: pointer; color: var(--muted-foreground); font-size: var(--text-sm); }
+.qq-manual > summary { color: var(--primary); font-size: var(--text-sm); cursor: pointer; }
 .qq-manual[open] > summary { margin-bottom: var(--space-gap); }

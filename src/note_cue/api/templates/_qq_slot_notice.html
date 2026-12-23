@@ -19,6 +19,6 @@
 <div class="pk-alert" data-variant="{{ SLOT_NOTICES[slot_notice.value][0] }}" role="status">
   {{ icon('alert') }}
   <div class="pk-alert-title">{{ SLOT_NOTICES[slot_notice.value][1] }}</div>
-  <div class="pk-alert-description">{% if proxy_problem %}{{ proxy_problem }}。{% endif %}{{ SLOT_NOTICES[slot_notice.value][2] }}{% if proxy_settings_path %} <a href="{{ proxy_settings_path }}">去设置出口代理</a>{% endif %}</div>
+  <div class="pk-alert-description">{% if proxy_problem %}{{ proxy_problem }}。{% endif %}{{ SLOT_NOTICES[slot_notice.value][2] }}{% if proxy_settings_path %} <a class="link" href="{{ proxy_settings_path }}">去设置出口代理</a>{% endif %}</div>
 </div>
 {% endif %}

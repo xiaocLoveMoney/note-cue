@@ -45,7 +45,7 @@
   </div>
 </details>
 {% endif %}
-<p><a class="pk-btn node-primary" href="/nodes/{{ node.public_id }}/setup">我已经运行了 {{ icon('arrow-right') }}</a></p>
+<p><a class="pk-btn node-primary" href="/nodes/{{ node.public_id }}/setup">我已经运行了{{ icon('arrow-right') }}</a></p>
 {% with ignored = 'slow' %}{% include "nodes/_poll.html" %}{% endwith %}
 {% else %}
 <p>点下面的按钮，会得到一条命令和一个安装码。把它们依次粘贴到服务器上就行，不用懂里面写了什么。</p>

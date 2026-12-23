@@ -1,7 +1,7 @@
 {# 用户列表。变量：listing (AdminPage[UserListRow])、status_counts、statuses、roles、filter_status、filter_role、keyword、notice。
    只有账号元数据，邮箱已脱敏。 #}
 {% extends "base.html" %}
-{% from "_icons.html" import badge %}
+{% from "_icons.html" import badge, icon %}
 {% from "_macros.html" import csrf_field, pager, empty_state with context %}
 {% import "admin/_admin.html" as admin with context %}
 {% import "_ui.html" as hub with context %}
@@ -13,56 +13,57 @@
 {{ admin.header('用户', '审批注册申请，管理账号的状态与角色。') }}
 {{ admin.notice_bar(notice) }}
 
-<form class="admin-filters" method="get" action="/admin/users" role="search" data-list>
-  <div class="admin-filter">
-    <label class="pk-label" for="filter-status">状态</label>
-    <select class="pk-select" id="filter-status" name="status" data-autosubmit>
-      <option value="">全部</option>
-      {% for value in statuses %}<option value="{{ value }}" {{ 'selected' if filter_status == value }}>{{ value | label }}（{{ status_counts.get(value, 0) }}）</option>{% endfor %}
-    </select>
-  </div>
-  <div class="admin-filter">
-    <label class="pk-label" for="filter-role">角色</label>
-    <select class="pk-select" id="filter-role" name="role" data-autosubmit>
-      <option value="">全部</option>
-      {% for value in roles %}<option value="{{ value }}" {{ 'selected' if filter_role == value }}>{{ value | label }}</option>{% endfor %}
-    </select>
-  </div>
-  <div class="admin-filter admin-filter-grow">
-    <label class="pk-label" for="filter-q">搜索</label>
-    <input class="pk-input" id="filter-q" type="search" name="q" value="{{ keyword }}" maxlength="{{ form_limits.admin_search }}" placeholder="用户名、昵称或邮箱">
-  </div>
-  <button type="submit" class="pk-btn" data-variant="outline">搜索</button>
-  {% if is_filtered %}<a class="pk-btn" data-variant="ghost" href="/admin/users">清除筛选</a>{% endif %}
-</form>
+<div class="admin-toolbar">
+  <form class="admin-search" method="get" action="/admin/users" role="search" data-list>
+    <button type="submit" class="icon-btn" aria-label="搜索用户" title="搜索用户">{{ icon('search') }}</button>
+    <input class="pk-input" type="search" name="q" value="{{ keyword }}" maxlength="{{ form_limits.admin_search }}" placeholder="用户名、昵称或邮箱" aria-label="用户名、昵称或邮箱">
+    {% if filter_status %}<input type="hidden" name="status" value="{{ filter_status }}">{% endif %}
+    {% if filter_role %}<input type="hidden" name="role" value="{{ filter_role }}">{% endif %}
+  </form>
+  <nav class="admin-chips" aria-label="按状态筛选">
+    <span class="admin-chips-label">状态</span>
+    {{ admin.chip(page_url(request, status=none, page=none), '全部', not filter_status) }}
+    {% for value in statuses %}{{ admin.chip(page_url(request, status=value.value, page=none), value | label, filter_status == value, status_counts.get(value, 0)) }}
+    {% endfor %}
+  </nav>
+  <nav class="admin-chips" aria-label="按角色筛选">
+    <span class="admin-chips-label">角色</span>
+    {{ admin.chip(page_url(request, role=none, page=none), '全部', not filter_role) }}
+    {% for value in roles %}{{ admin.chip(page_url(request, role=value.value, page=none), value | label, filter_role == value) }}
+    {% endfor %}
+    {% if is_filtered %}<a class="pk-btn" data-variant="ghost" data-size="sm" href="/admin/users">清除筛选</a>{% endif %}
+  </nav>
+</div>
 
 {% if status_counts.get('pending', 0) and filter_status != 'pending' %}
-<p class="admin-hint"><a class="pk-btn" data-variant="outline" data-size="sm" href="/admin/users?status=pending">有 {{ status_counts.get('pending', 0) }} 个账号等待审核，去处理</a></p>
+<p class="admin-hint">有 {{ status_counts.get('pending', 0) }} 个账号等待审核 <a href="/admin/users?status=pending">去处理</a></p>
 {% endif %}
 
+<section class="admin-card admin-list" aria-label="用户列表">
 <div class="table-wrap">
   <table class="pk-table admin-table">
-    <thead><tr><th>用户名</th><th>角色</th><th>状态</th><th class="admin-col-optional">昵称</th><th class="admin-col-optional">邮箱</th><th class="admin-col-optional">二步验证</th><th class="admin-col-optional">注册时间</th><th {% if can_review %}class="admin-col-optional"{% endif %}>最近登录</th>{% if can_review %}<th><span class="visually-hidden">操作</span></th>{% endif %}</tr></thead>
+    <thead><tr><th>用户名</th><th>角色</th><th>状态</th><th class="admin-col-optional">昵称</th><th>邮箱</th><th class="admin-col-optional">二步验证</th><th class="admin-col-optional">注册时间</th><th>最近登录</th>{% if can_review %}<th><span class="visually-hidden">操作</span></th>{% endif %}</tr></thead>
     <tbody>
     {% for row in listing.rows %}
       <tr data-row>
-        <td><a class="link mono" href="/admin/users/{{ row.id }}" data-row-link>{{ row.username }}</a></td>
+        <td class="admin-name admin-grow"><a class="link mono" href="/admin/users/{{ row.id }}" data-row-link>{{ row.username }}</a></td>
         <td>{{ badge(row.role) }}</td>
         <td>{{ badge(row.status) }}</td>
         <td class="admin-col-optional">{{ row.nickname or '—' }}</td>
-        <td class="mono admin-col-optional">{{ row.masked_email }}{% if not row.is_email_verified %} <span class="muted">未验证</span>{% endif %}</td>
+        <td class="mono" data-label="邮箱">{{ row.masked_email }}{% if not row.is_email_verified %} <span class="muted">未验证</span>{% endif %}</td>
         <td class="admin-col-optional">{{ '已开启' if row.is_totp_enabled else '未开启' }}</td>
         <td class="admin-col-optional">{{ hub.when(row.gmt_create) }}</td>
-        <td {% if can_review %}class="admin-col-optional"{% endif %}>{{ hub.when(row.last_login_at) }}</td>
+        <td data-label="最近登录">{{ hub.when(row.last_login_at) }}</td>
         {% if can_review %}
-        <td>{% if row.status == 'pending' %}<form method="post" action="/admin/users/{{ row.id }}/approve">{{ csrf_field() }}<input type="hidden" name="return_to" value="{{ 'pending' if filter_status == 'pending' else 'all' }}"><button type="submit" class="pk-btn" data-size="sm" aria-label="通过 {{ row.username }} 的注册">通过</button></form>{% endif %}</td>
+        <td class="admin-actions-cell">{% if row.status == 'pending' %}<form method="post" action="/admin/users/{{ row.id }}/approve">{{ csrf_field() }}<input type="hidden" name="return_to" value="{{ 'pending' if filter_status == 'pending' else 'all' }}"><button type="submit" class="pk-btn" data-size="sm" aria-label="通过 {{ row.username }} 的注册">通过</button></form>{% endif %}</td>
         {% endif %}
       </tr>
     {% else %}
-      <tr><td colspan="9">{{ empty_state('没有等待审核的账号了' if filter_status == 'pending' and not keyword and not filter_role else '没有符合条件的账号') }}</td></tr>
+      <tr><td class="admin-empty" colspan="9">{{ empty_state('没有等待审核的账号了' if filter_status == 'pending' and not keyword and not filter_role else '没有符合条件的账号') }}</td></tr>
     {% endfor %}
     </tbody>
   </table>
 </div>
 {{ pager(listing) }}
+</section>
 {% endblock %}

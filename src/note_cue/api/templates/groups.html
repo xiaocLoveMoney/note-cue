@@ -2,13 +2,16 @@
    group_filter（GroupFilter）、tiers / sorts（枚举全部取值）、
    quota（QuotaUsage）、is_group_limit_error、clear_url（清除筛选、保留排序的地址）、notice / done / done_tier（批量操作后的提示）、max_bulk_groups、max_search_length、
    stats（DashboardStats，用今日模型用量）、daily_budget_usd（Decimal，每日费用上限，美元）。
-   批量表单和每行的分级表单是兄弟关系（表单不能嵌套），行里的复选框用 form 属性挂到批量表单上。 #}
+   版面沿用列表页（css/list.css）：工具栏、筛选标签、行。批量表单和每行的分级表单是兄弟关系（表单不能嵌套），
+   行里的复选框用 form 属性挂到批量表单上；有没有勾选决定工具栏显示哪一组按钮，由样式切换，不靠脚本。 #}
 {% extends "base.html" %}
 {% from "_icons.html" import icon %}
 {% from "_qq_board.html" import qq_tabs, qq_fields, qq_sources with context %}
 {% block title %}群分级 · note-cue{% endblock %}
-{% block styles %}<link rel="stylesheet" href="/static/css/groups.css">{% endblock %}
+{% block styles %}<link rel="stylesheet" href="/static/css/list.css"><link rel="stylesheet" href="/static/css/groups.css">{% endblock %}
 {% block scripts %}<script src="/static/js/groups.js" defer></script>{% endblock %}
+{% block content_class %} content-fill{% endblock %}
+{% block side_strip %}{% endblock %}
 {% set TIER_HINTS = {
   'full': '所有非闲聊消息都交给模型判断',
   'notice_only': '只处理 @我、@全体成员 与群公告',
@@ -16,9 +19,9 @@
 } %}
 {% set SORT_LABELS = {'activity': '近 7 天消息数', 'name': '名称'} %}
 {% set NOTICES = {
-  'empty_selection': ('destructive', '没有勾选任何群', '先在列表里勾选要修改的群，再点「应用到选中的群」。'),
+  'empty_selection': ('destructive', '没有勾选任何群', '先在列表里勾选要修改的群，再点工具栏里的分级。'),
   'empty_filter': ('destructive', '当前筛选没有匹配的群', '换个搜索词或分级再试。'),
-  'no_tier': ('destructive', '没有选择目标分级', '先在批量操作栏选好要设成的分级。'),
+  'no_tier': ('destructive', '没有选择目标分级', '请点工具栏里要设成的那个分级。'),
   'too_many': ('destructive', '一次最多设置 ' ~ max_bulk_groups ~ ' 个群', '请缩小筛选范围或少勾选一些，分几次设置。'),
 } %}
 {% macro filter_fields() -%}
@@ -27,138 +30,164 @@
   <input type="hidden" name="sort" value="{{ group_filter.sort }}">
   {{ qq_fields() }}
 {%- endmacro %}
+{# 带着当前搜索、排序与 QQ 筛选的地址，只用校验过的值拼；tier 为 none 时看全部分级 #}
+{% macro groups_url(tier) -%}
+{% set params = [('sort', group_filter.sort)] %}
+{% if group_filter.query %}{% set params = params + [('q', group_filter.query)] %}{% endif %}
+{% if tier %}{% set params = params + [('tier', tier)] %}{% endif %}
+{% for seq in group_filter.qq_seqs %}{% set _ = params.append(('qq', seq)) %}{% endfor %}
+/groups?{{ params | urlencode }}
+{%- endmacro %}
 {% block content %}
-<div class="groups-page">
-  <div class="groups-main">
-    <header class="groups-header">
-      <h1 class="groups-title">群分级</h1>
-      <p class="page-subtitle">决定每个群的消息怎么处理。共 {{ groups | length }} 个群{% if group_filter.is_filtering %}，筛选出 <span class="numeric">{{ rows | length }}</span> 个{% endif %}。</p>
+<div class="mail groups">
+  <section class="mail-main" aria-labelledby="groups-title">
+    <header class="mail-toolbar">
+      <div class="mail-tools">
+        {% if rows %}
+        <form method="post" action="/groups/bulk" id="bulk-form" class="bulk-bar" aria-label="批量设置分级">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
+          {{ filter_fields() }}
+          <input type="checkbox" class="pk-checkbox" data-bulk-select-all aria-label="全选当前列表" title="全选" hidden>
+          <div class="bulk-actions" role="group" aria-label="把勾选的群设为">
+            <span class="bulk-count" data-bulk-status aria-live="polite" hidden>已选 <strong class="numeric" data-bulk-count>0</strong> 个</span>
+            <span class="groups-bulk-label">设为</span>
+            {% for tier in tiers %}<button type="submit" name="target_tier" value="{{ tier }}" class="pk-btn groups-bulk-btn" data-variant="ghost" data-size="sm" data-tier="{{ tier }}" title="{{ TIER_HINTS.get(tier, '') }}"><i class="tier-dot"></i>{{ tier | label }}</button>{% endfor %}
+          </div>
+        </form>
+        {% endif %}
+        <div class="mail-idle">
+          <a class="icon-btn" href="{{ groups_url(group_filter.tier) | trim }}" aria-label="刷新" title="刷新">{{ icon('refresh') }}</a>
+          {% if rows %}
+          <details data-menu>
+            <summary class="icon-btn" aria-label="批量设置全部" title="批量设置全部">{{ icon('more') }}</summary>
+            <form method="post" action="/groups/bulk/preview" class="menu-panel" data-live="bulk-all">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
+              {{ filter_fields() }}
+              <p class="groups-menu-title">把{% if group_filter.is_filtering %}筛选出的{% endif %}全部 <span class="numeric">{{ rows | length }}</span> 个群设为</p>
+              {% for tier in tiers %}<button type="submit" class="menu-item" name="target_tier" value="{{ tier }}" data-tier="{{ tier }}"><i class="tier-dot"></i>{{ tier | label }}…</button>{% endfor %}
+            </form>
+          </details>
+          {% endif %}
+        </div>
+      </div>
+      <div class="mail-heading" data-always data-live="summary">
+        <h1 class="mail-heading-title" id="groups-title">群分级</h1>
+        <p class="mail-summary">共 {{ groups | length }} 个群{% if group_filter.is_filtering %}，筛选出 <span class="numeric">{{ rows | length }}</span> 个{% endif %}</p>
+      </div>
     </header>
-    {% include "_group_quota.html" %}
 
-    <div data-live="notice">
-    {% if notice == 'updated' and done_tier %}
-    <div class="pk-alert" data-variant="success" role="status">
-      {{ icon('check') }}
-      <div class="pk-alert-title">已将 {{ done }} 个群设为「{{ done_tier | label }}」</div>
-      <div class="pk-alert-description">修改立即生效，只影响你自己的看板。</div>
-    </div>
-    {% elif notice and notice in NOTICES %}
-    <div class="pk-alert" data-variant="{{ NOTICES[notice][0] }}" role="status">
-      {{ icon('alert') }}
-      <div class="pk-alert-title">{{ NOTICES[notice][1] }}</div>
-      <div class="pk-alert-description">{{ NOTICES[notice][2] }}</div>
-    </div>
-    {% endif %}
-    </div>
-
-    <ul class="tier-stats" data-live="stats" aria-label="各分级的群数">
-      {% for tier in tiers %}
-      <li class="tier-stat" data-tier="{{ tier }}"><i class="tier-dot"></i><span>{{ tier | label }}</span><strong class="numeric">{{ groups | selectattr('group.tier', 'equalto', tier) | list | length }}</strong></li>
-      {% endfor %}
-    </ul>
-
-    {{ qq_tabs() }}
-
-    {% if groups %}
-    <form method="get" action="/groups" class="group-filter" role="search" aria-label="筛选群">
-      {{ qq_fields() }}
-      <label class="visually-hidden" for="group-search">按名称或备注搜索</label>
-      <input class="pk-input group-search" id="group-search" type="search" name="q" value="{{ group_filter.query }}" maxlength="{{ max_search_length }}" placeholder="搜索群名或备注">
-      <label class="visually-hidden" for="group-tier-filter">按分级筛选</label>
-      <select class="pk-select" id="group-tier-filter" name="tier" data-autosubmit>
-        <option value="">全部分级</option>
-        {% for tier in tiers %}<option value="{{ tier }}" {{ 'selected' if group_filter.tier == tier }}>{{ tier | label }}</option>{% endfor %}
-      </select>
-      <label class="visually-hidden" for="group-sort">排序</label>
-      <select class="pk-select" id="group-sort" name="sort" data-autosubmit>
-        {% for value in sorts %}<option value="{{ value }}" {{ 'selected' if group_filter.sort == value }}>按{{ SORT_LABELS.get(value, value) }}</option>{% endfor %}
-      </select>
-      <button type="submit" class="pk-btn" data-variant="outline" data-size="sm">搜索</button>
-      {% if group_filter.has_group_condition %}<a class="pk-btn" data-variant="ghost" data-size="sm" href="{{ clear_url }}">清除筛选</a>{% endif %}
-    </form>
-
-    <form method="post" action="/groups/bulk" id="bulk-form" class="bulk-bar" aria-label="批量设置分级">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
-      {{ filter_fields() }}
-      <span class="bulk-selected" data-bulk-status hidden>已选 <strong class="numeric" data-bulk-count>0</strong> 个</span>
-      <label class="bulk-label" for="bulk-target-tier">设为</label>
-      <select class="pk-select" id="bulk-target-tier" name="target_tier" required>
-        <option value="" selected disabled>选择分级</option>
-        {% for tier in tiers %}<option value="{{ tier }}">{{ tier | label }}</option>{% endfor %}
-      </select>
-      <button type="submit" class="pk-btn" data-size="sm" data-bulk-apply>应用到选中的<span data-bulk-apply-count hidden> <span class="numeric" data-bulk-count>0</span> 个</span>群</button>
-      {% if rows %}
-      <button type="submit" class="pk-btn" data-variant="outline" data-size="sm" formaction="/groups/bulk/preview">把{% if group_filter.is_filtering %}筛选出的{% endif %}全部 <span class="numeric">{{ rows | length }}</span> 个群设为所选分级…</button>
-      {% endif %}
-    </form>
-
-    {% if rows %}
-    <div class="group-table" data-live="list" role="table" aria-label="群列表">
-      <div class="group-row group-row-head" role="row">
-        <span role="columnheader" class="group-cell-check"><input type="checkbox" class="pk-checkbox" data-bulk-select-all aria-label="全选当前列表" hidden></span>
-        <span role="columnheader">群</span>
-        <span role="columnheader">近 7 天消息</span>
-        <span role="columnheader" class="group-cell-count">生成事务</span>
-        <span role="columnheader">分级</span>
+    <div class="mail-scroll" data-keep-scroll>
+      {% if groups %}
+      <div class="mail-filters groups-filters">
+        <nav class="mail-tabs" aria-label="按分级筛选" data-live="stats">
+          <a class="mail-tab" href="{{ groups_url(none) | trim }}"{% if not group_filter.tier %} aria-current="true"{% endif %}><span>全部</span><strong class="numeric">{{ groups | length }}</strong></a>
+          {% for tier in tiers %}
+          <a class="mail-tab" href="{{ groups_url(tier) | trim }}"{% if group_filter.tier == tier %} aria-current="true"{% endif %} data-tier="{{ tier }}"><i class="tier-dot"></i><span>{{ tier | label }}</span><strong class="numeric">{{ groups | selectattr('group.tier', 'equalto', tier) | list | length }}</strong></a>
+          {% endfor %}
+        </nav>
+        <form method="get" action="/groups" class="group-filter" role="search" aria-label="筛选群">
+          {{ qq_fields() }}
+          {% if group_filter.tier %}<input type="hidden" name="tier" value="{{ group_filter.tier }}">{% endif %}
+          <label class="visually-hidden" for="group-search">按名称或备注搜索</label>
+          <input class="pk-input group-search" id="group-search" type="search" name="q" value="{{ group_filter.query }}" maxlength="{{ max_search_length }}" placeholder="搜索群名或备注">
+          <button type="submit" class="icon-btn" aria-label="搜索群" title="搜索群">{{ icon('search') }}</button>
+          <label class="visually-hidden" for="group-sort">排序</label>
+          <select class="pk-select" id="group-sort" name="sort" data-autosubmit>
+            {% for value in sorts %}<option value="{{ value }}" {{ 'selected' if group_filter.sort == value }}>按{{ SORT_LABELS.get(value, value) }}</option>{% endfor %}
+          </select>
+          {% if group_filter.has_group_condition %}<a class="pk-btn" data-variant="ghost" data-size="sm" href="{{ clear_url }}">清除筛选</a>{% endif %}
+        </form>
       </div>
-      {% for row in rows %}
-      {% set group = row.group %}
-      {% set display_name = group.note or group.name or '未命名群' %}
-      <div class="group-row" role="row" data-tier="{{ group.tier }}">
-        <div class="group-cell-check" role="cell">
-          <input type="checkbox" class="pk-checkbox" name="group_ids" value="{{ group.group_id }}" form="bulk-form" data-bulk-item aria-label="选中 {{ display_name }}">
-        </div>
-        <div class="group-name" role="cell">
-          <strong>{{ display_name }}</strong>
-          <span class="muted">群 <span class="numeric">{{ group.group_id | mask_id }}</span>{% if group.note and group.name %} · {{ group.name }}{% endif %}</span>
-          {{ qq_sources(row.qq_seqs, '也在') }}
-        </div>
-        <div class="group-activity" role="cell">
-          <span class="bars" aria-hidden="true">{% for level in row.bar_levels %}<i class="bar-h-{{ level }}"></i>{% endfor %}</span>
-          <span class="numeric">{{ row.message_total }}</span>
-        </div>
-        <div class="group-cell-count numeric" role="cell">{{ row.item_count }}</div>
-        <div role="cell">
-          <form method="post" action="/groups/{{ group.group_id }}/tier" class="tier-switch" data-live-form="save" data-saved-text="已改好「{{ display_name }}」的分级，新消息马上按它处理" aria-label="{{ display_name }} 的分级">
-            <input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
-            {{ filter_fields() }}
-            {% for tier in tiers %}
-            <button type="submit" name="tier" value="{{ tier }}" class="tier-option" {% if group.tier == tier %}aria-pressed="true"{% else %}aria-pressed="false"{% endif %}>{{ tier | label }}</button>
+      {% endif %}
+      {{ qq_tabs() }}
+
+      <div class="groups-layout">
+        <div class="groups-main">
+          <div class="groups-notices" data-live="notice">
+            {% if notice == 'updated' and done_tier %}
+            <div class="pk-alert" data-variant="success" role="status">
+              {{ icon('check') }}
+              <div class="pk-alert-title">已将 {{ done }} 个群设为「{{ done_tier | label }}」</div>
+              <div class="pk-alert-description">修改立即生效，只影响你自己的看板。</div>
+            </div>
+            {% elif notice and notice in NOTICES %}
+            <div class="pk-alert" data-variant="{{ NOTICES[notice][0] }}" role="status">
+              {{ icon('alert') }}
+              <div class="pk-alert-title">{{ NOTICES[notice][1] }}</div>
+              <div class="pk-alert-description">{{ NOTICES[notice][2] }}</div>
+            </div>
+            {% endif %}
+            {% include "_group_quota.html" %}
+          </div>
+
+          {% if rows %}
+          <div class="group-table" data-live="list" role="table" aria-label="群列表">
+            <div class="group-row-head" role="row">
+              <span role="columnheader"><span class="visually-hidden">选择</span></span>
+              <span role="columnheader">群</span>
+              <span role="columnheader">近 7 天消息</span>
+              <span role="columnheader" class="group-cell-count">生成事务</span>
+              <span role="columnheader">分级</span>
+            </div>
+            {% for row in rows %}
+            {% set group = row.group %}
+            {% set display_name = group.note or group.name or '未命名群' %}
+            <div class="group-row" role="row" data-tier="{{ group.tier }}">
+              <label class="group-cell-check" role="cell">
+                <input type="checkbox" class="pk-checkbox bulk-check" name="group_ids" value="{{ group.group_id }}" form="bulk-form" data-bulk-item aria-label="选中 {{ display_name }}">
+              </label>
+              <div class="group-name" role="cell">
+                <strong>{{ display_name }}</strong>
+                <span class="group-meta">群 <span class="numeric">{{ group.group_id | mask_id }}</span>{% if group.note and group.name %} · {{ group.name }}{% endif %}</span>
+                {{ qq_sources(row.qq_seqs, '也在') }}
+              </div>
+              <div class="group-activity" role="cell">
+                <span class="bars" aria-hidden="true">{% for level in row.bar_levels %}<i class="bar-h-{{ level }}"></i>{% endfor %}</span>
+                <span class="numeric">{{ row.message_total }}</span><span class="group-unit"> 条消息</span>
+              </div>
+              <div class="group-cell-count numeric" role="cell">{{ row.item_count }}<span class="group-unit"> 件事务</span></div>
+              <div class="group-cell-tier" role="cell">
+                <form method="post" action="/groups/{{ group.group_id }}/tier" class="tier-switch" data-live-form="save" data-saved-text="已改好「{{ display_name }}」的分级，新消息马上按它处理" aria-label="{{ display_name }} 的分级">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
+                  {{ filter_fields() }}
+                  {% for tier in tiers %}
+                  <button type="submit" name="tier" value="{{ tier }}" class="tier-option" {% if group.tier == tier %}aria-pressed="true"{% else %}aria-pressed="false"{% endif %}>{{ tier | label }}</button>
+                  {% endfor %}
+                </form>
+              </div>
+            </div>
             {% endfor %}
-          </form>
+          </div>
+          {% elif groups %}
+          <p class="empty-state">没有符合条件的群。<a class="link" href="{{ clear_url }}">清除筛选，看全部</a></p>
+          {% else %}
+          <p class="empty-state">还没有群。连上 QQ 之后，会自动列出你加入的群。{% if not onebot_connected %}<a class="link" href="/qq">去接入 QQ</a>{% endif %}</p>
+          {% endif %}
         </div>
-      </div>
-      {% endfor %}
-    </div>
-    {% else %}
-    <p class="empty-state">没有符合条件的群。<a class="link" href="{{ clear_url }}">清除筛选，看全部</a></p>
-    {% endif %}
-    {% else %}
-    <p class="empty-state">还没有群。连上 QQ 之后，会自动列出你加入的群。{% if not onebot_connected %}<a class="link" href="/qq">去接入 QQ</a>{% endif %}</p>
-    {% endif %}
-    <p class="form-hint">分级只作用于你自己的看板，保存后立即生效。</p>
-  </div>
 
-  <aside class="groups-side">
-    <section class="side-card">
-      <h2 class="side-card-title">分级说明</h2>
-      <dl class="tier-legend">
-        {% for tier in tiers %}
-        <div data-tier="{{ tier }}"><dt><i class="tier-dot"></i>{{ tier | label }}</dt><dd>{{ TIER_HINTS.get(tier, '') }}</dd></div>
-        {% endfor %}
-      </dl>
-    </section>
-    <section class="side-card">
-      <h2 class="side-card-title">今日模型调用</h2>
-      {% set usage = stats.usage_today %}
-      <p class="usage-figure numeric"><span>{{ usage.calls }} 次</span><span class="muted">·</span><span>{{ usage.cost_micro_usd | usd }}</span></p>
-      {% set budget_micro = (daily_budget_usd * MICRO_USD_PER_USD) | int %}
-      {% if budget_micro > 0 %}
-      <progress class="usage-progress" max="{{ budget_micro }}" value="{{ [usage.cost_micro_usd, budget_micro] | min }}" aria-label="今日费用占每日预算"></progress>
-      {% endif %}
-      <p class="form-hint numeric">预算 ${{ '%.2f' % daily_budget_usd }} / 天</p>
-    </section>
-  </aside>
+        <aside class="groups-side" aria-label="说明与用量">
+          <section class="side-block">
+            <h2 class="side-title">分级说明</h2>
+            <p class="form-hint">决定每个群的消息怎么处理。只作用于你自己的看板，保存后立即生效。</p>
+            <dl class="tier-legend">
+              {% for tier in tiers %}
+              <div data-tier="{{ tier }}"><dt><i class="tier-dot"></i>{{ tier | label }}</dt><dd>{{ TIER_HINTS.get(tier, '') }}</dd></div>
+              {% endfor %}
+            </dl>
+          </section>
+          <section class="side-block">
+            <h2 class="side-title">今日模型调用</h2>
+            {% set usage = stats.usage_today %}
+            <p class="usage-figure numeric"><span>{{ usage.calls }} 次</span><span class="muted">·</span><span>{{ usage.cost_micro_usd | usd }}</span></p>
+            {% set budget_micro = (daily_budget_usd * MICRO_USD_PER_USD) | int %}
+            {% if budget_micro > 0 %}
+            <progress class="usage-progress" max="{{ budget_micro }}" value="{{ [usage.cost_micro_usd, budget_micro] | min }}" aria-label="今日费用占每日预算"></progress>
+            {% endif %}
+            <p class="form-hint numeric">预算 ${{ '%.2f' % daily_budget_usd }} / 天，可在<a class="link" href="/settings?tab=llm">设置</a>里改</p>
+          </section>
+        </aside>
+      </div>
+    </div>
+  </section>
 </div>
 {% endblock %}

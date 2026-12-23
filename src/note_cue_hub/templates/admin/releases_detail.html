@@ -1,6 +1,5 @@
 {# 一个版本。变量：detail (ReleaseDetail)、release (Release)、plan (RolloutPlan)、limits、notice。更新说明按纯文本转义。 #}
 {% extends "base.html" %}
-{% from "_icons.html" import icon %}
 {% from "_macros.html" import csrf_field with context %}
 {% import "admin/_admin.html" as admin with context %}
 {% import "_ui.html" as hub with context %}
@@ -11,13 +10,19 @@
 {% endcall %}
 {%- endmacro %}
 {% block title %}{{ release.version }} · 版本发布 · note-cue 管理后台{% endblock %}
-{% block styles %}<link rel="stylesheet" href="/static/css/admin.css">{% endblock %}
+{% block styles %}<link rel="stylesheet" href="/static/css/admin.css"><link rel="stylesheet" href="/static/css/auth.css">{% endblock %}
 {% block content %}
-{{ admin.header(release.version) }}
-<p><a class="link admin-back" data-back href="/admin/releases">{{ icon('arrow-left') }} 返回全部版本</a></p>
+{% call admin.header(release.version, '', ('/admin/releases', '返回全部版本')) %}{{ labels.state_badge(release, detail.results) }}{% endcall %}
 {{ admin.notice_bar(notice) }}
+{# 暂停的版本停在它暂停时的那一步；撤回、被取代的不再往下走，不显示。 #}
+{% set stage = labels.STAGES.index(release.state) + 1 if release.state in labels.STAGES else ((3 if release.rollout_started_at else 2) if release.state == 'paused' else 0) %}
+{% if stage %}
+<ol class="auth-steps" data-row aria-label="发布进度：第 {{ stage }} 步，共 {{ labels.STAGES | length }} 步">
+  {% for key in labels.STAGES %}<li {% if loop.index < stage or release.state == 'completed' %}data-done{% elif loop.index == stage %}aria-current="step"{% endif %}>{{ labels.STAGE_LABELS[key] }}</li>{% endfor %}
+</ol>
+{% endif %}
 <section class="admin-card">
-  <header class="admin-card-head"><h2 class="admin-card-title">版本信息</h2>{{ labels.state_badge(release, detail.results) }}</header>
+  <header class="admin-card-head"><h2 class="admin-card-title">版本信息</h2></header>
   <dl class="admin-meta">
     <dt>序号</dt><dd class="numeric">{{ release.sequence }}</dd>
     {% if release.pause_reason %}<dt>暂停原因</dt><dd>{{ labels.PAUSE_REASONS[release.pause_reason] }}</dd>{% endif %}
@@ -34,6 +39,8 @@
 <section class="admin-card">
   <header class="admin-card-head"><h2 class="admin-card-title">进度</h2></header>
   {% if plan.hold %}<p data-testid="canary-hold">{{ labels.HOLDS[plan.hold] }}{% if plan.observe_until and plan.hold == 'observing' %} 到 {{ plan.observe_until | display_time }} 为止。{% endif %}</p>{% endif %}
+  <p class="admin-progress-text"><span>已更新成功 <span class="numeric">{{ plan.updated }}</span> 台</span><span class="muted">共 <span class="numeric">{{ plan.total }}</span> 台</span></p>
+  <progress class="admin-progress" value="{{ plan.updated }}" max="{{ [plan.total, 1] | max }}" aria-label="已更新成功的服务器"></progress>
   <dl class="admin-meta">
     <dt>{{ '灰度服务器' if release.state == 'canary' else '自动更新的服务器' }}</dt><dd class="numeric">{{ plan.total }} 台</dd>
     <dt>已更新成功</dt><dd class="numeric">{{ plan.updated }} 台</dd>

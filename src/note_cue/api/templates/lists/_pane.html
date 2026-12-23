@@ -1,12 +1,11 @@
 {# 右侧分屏：选中事务的详情。变量：detail (ItemDetail 或 None)、scope (ListScope)。
    这里只管容器与滚动；内容是详情页共用的 _item_detail.html，操作后回到当前列表页（return_to=scope）。
-   窄屏只显示列表或详情中的一个，「返回列表」只在那时出现；js/live.js 就地换掉整块，不整页跳转。 #}
+   「返回列表」在详情自己的工具栏里，窄屏只显示列表或详情中的一个；js/live.js 就地换掉整块，不整页跳转。 #}
 {% from "_icons.html" import icon %}
 <aside class="mail-pane" aria-label="事务详情" data-pane data-live="pane" data-keep-scroll tabindex="-1"{% if detail %} data-item="{{ detail.item.id }}"{% endif %}>
   {% if detail %}
   {% set return_to = scope %}
-  <div class="mail-pane-bar"><a class="icon-btn" href="{{ page_url(request, item=none, select=none, bulk=none, bulk_notice=none) }}" data-pane-close aria-label="返回列表" title="返回列表（U）">{{ icon('arrow-left') }}</a></div>
-  <div class="mail-pane-body">{% include "_item_detail.html" %}</div>
+  {% include "_item_detail.html" %}
   {% else %}
   <div class="mail-pane-empty">
     {{ icon('mail') }}

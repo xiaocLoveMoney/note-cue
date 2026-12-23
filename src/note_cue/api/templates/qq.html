@@ -12,7 +12,6 @@
   'login': '登录 QQ',
   'done': '完成',
 } %}
-{% set STEP_SHORT_TITLES = {'connect': '连接', 'token': 'Token', 'device': '设备', 'login': '登录', 'done': '完成'} %}
 {% set POLLING_STAGES = ('checking_auth_token', 'need_scan', 'unreachable', 'webui_locked') %}
 {% set PASSWORD_PROBLEM_STAGES = ('webui_password_required', 'webui_password_rejected', 'webui_locked') %}
 {% set lock_minutes = view.locked_minutes or view.password.locked_minutes %}
@@ -30,10 +29,11 @@
         </div>
 {% endif %}
 {%- endmacro %}
+{% block side_strip %}{% endblock %}
 {% block content %}
 <header class="page-header">
   <div class="page-heading">
-    {% if is_multi %}<a class="link" href="/qq">{{ icon('arrow-left') }} 全部 QQ</a>{% endif %}
+    {% if is_multi %}<a class="back-link" href="/qq">{{ icon('arrow-left') }}全部 QQ</a>{% endif %}
     <h1 class="settings-title">QQ 接入{% if is_multi %} · 第 {{ slot.ordinal }} 个{% if account %}（{{ account.name }}）{% endif %}{% endif %}</h1>
     <p class="page-subtitle">note-cue 借助 LuckyLilliaBot（下面简称 LLBot）登录一个 QQ 号，只读接收它所在群的消息。按下面的步骤一步步来，做完一步会自动进入下一步。QQ 号和 Auth Token 都不写进配置文件，可以随时退出换号。</p>
   </div>
@@ -54,7 +54,7 @@
     <li class="qq-stepbar-item" data-status="{{ 'done' if is_finished else item.status.value }}"{% if item.status.value == 'current' %} aria-current="step"{% endif %}>
       <span class="qq-stepbar-dot">{% if is_finished %}{{ icon('check') }}{% else %}{{ item.number }}{% endif %}</span>
       <span class="qq-stepbar-label">{{ STEP_TITLES[item.step.value] }}</span>
-      <span class="qq-visually-hidden">（{{ '已完成' if is_finished else ('当前步骤' if item.status.value == 'current' else '未开始') }}）</span>
+      <span class="visually-hidden">（{{ '已完成' if is_finished else ('当前步骤' if item.status.value == 'current' else '未开始') }}）</span>
     </li>
     {% endfor %}
   </ol>
@@ -69,7 +69,7 @@
     <div class="qq-step-head">
       <span class="qq-step-marker" aria-hidden="true">{% if is_finished %}{{ icon('check') }}{% else %}{{ item.number }}{% endif %}</span>
       <div class="qq-step-heading">
-        <h2 class="qq-step-title" id="qq-step-{{ step }}-title"><span class="qq-visually-hidden">第 {{ item.number }} 步：</span>{{ STEP_TITLES[step] }}</h2>
+        <h2 class="qq-step-title" id="qq-step-{{ step }}-title"><span class="visually-hidden">第 {{ item.number }} 步：</span>{{ STEP_TITLES[step] }}</h2>
         <p class="qq-step-summary">
           {%- if step == 'connect' -%}
             {%- if status == 'done' -%}已连上 LLBot 的管理接口{% if slot.is_legacy %}，管理口令：{{ password_source_label }}{% endif %}
@@ -265,7 +265,7 @@
           <p class="settings-prose">不用重新{{ '输密码' if view.is_password_device else '扫码' }}，点「登录」直接登录。</p>
           <div class="table-wrap">
             <table class="pk-table">
-              <thead><tr><th>账号</th><th>昵称</th><th><span class="qq-visually-hidden">操作</span></th></tr></thead>
+              <thead><tr><th>账号</th><th>昵称</th><th><span class="visually-hidden">操作</span></th></tr></thead>
               <tbody>
               {% for account in view.quick_accounts %}
                 <tr>
@@ -297,16 +297,16 @@
           </div>
           <a class="pk-btn" href="/groups">{{ icon('users') }} 去设置群分级</a>
         </div>
-        <details class="qq-manage" id="qq-manage"{% if wizard.is_manage_open %} open{% endif %}>
+        <details class="qq-admin" id="qq-manage"{% if wizard.is_manage_open %} open{% endif %}>
           <summary class="qq-subsection-title">{{ icon('settings') }} 管理：退出登录、更换 Auth Token、设备类型</summary>
-          <div class="qq-manage-body">
-            <div class="qq-manage-item">
-              <h3 class="qq-manage-title">退出登录</h3>
+          <div class="qq-admin-body">
+            <div class="qq-admin-item">
+              <h3 class="qq-admin-title">退出登录</h3>
               <p class="settings-prose">退出后 note-cue 收不到群消息，直到重新登录。想换号或换设备类型时先退出。</p>
               <form method="post" action="/qq/logout{{ slot_suffix }}" data-confirm-title="退出这个 QQ？" data-confirm-text="退出后收不到新的群消息，直到重新登录。已经整理好的事务都还在。" data-confirm-action="退出登录">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">{{ icon('log-out') }} 退出并换号</button></form>
             </div>
-            <div class="qq-manage-item" id="auth-token">
-              <h3 class="qq-manage-title">更换 Auth Token <span class="pk-badge" data-variant="{{ 'success' if view.token_validation == 'valid' else 'secondary' }}">{{ token_validation_label or '有效' }}</span></h3>
+            <div class="qq-admin-item" id="auth-token">
+              <h3 class="qq-admin-title">更换 Auth Token <span class="pk-badge" data-variant="{{ 'success' if view.token_validation == 'valid' else 'secondary' }}">{{ token_validation_label or '有效' }}</span></h3>
               <p class="settings-prose">更换后 LLBot 会保存新 Token 并重新校验。已登录时不会断开当前登录，也不需要重新扫码；新 Token 在下次登录或断线重连时才用上。新 Token 如果无效，当前登录暂时不受影响，但之后断线重连可能失败，需要再换一个有效的 Token。</p>
               {% if is_multi %}
               <p class="settings-prose">全部 QQ 共用一个 Auth Token，<a class="link" href="/qq#auth-token">在 QQ 列表页更换</a>。</p>
@@ -314,8 +314,8 @@
               {% with is_replacing = true, needs_confirm = true %}{% include "_qq_token_form.html" %}{% endwith %}
               {% endif %}
             </div>
-            <div class="qq-manage-item">
-              <h3 class="qq-manage-title">设备类型</h3>
+            <div class="qq-admin-item">
+              <h3 class="qq-admin-title">设备类型</h3>
               {% if device and device.is_available and device.is_direct %}
               <p class="settings-prose">当前类型：{{ device.current_label }}。退出登录后才能更改，之后回到「选择登录设备」重新选。</p>
               {% elif device and device.is_available %}
@@ -325,8 +325,8 @@
               {% endif %}
             </div>
             {% if slot.is_legacy %}
-            <div class="qq-manage-item">
-              <h3 class="qq-manage-title">LLBot 管理口令</h3>
+            <div class="qq-admin-item">
+              <h3 class="qq-admin-title">LLBot 管理口令</h3>
               <p class="settings-prose">当前使用：{{ password_source_label }}。<a class="link" href="/qq?{{ slot_prefix }}step=connect#qq-step-connect">查看或更换</a></p>
             </div>
             {% endif %}

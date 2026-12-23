@@ -1,6 +1,7 @@
 {# 日历页。变量：calendar (CalendarPage)、views（CalendarView 的全部取值）。
    页面不允许内联样式：块的位置全部是 calendar.css 里预定义的 class（slot-start-N / slot-span-N / lane-C-L），
-   由 calendar_view_service 算好。点击块用 <details> 展开卡片，不需要 JS。 #}
+   由 calendar_view_service 算好。点击块用 <details> 展开卡片，不需要 JS。
+   .cal-frame 是唯一的根元素：布局按它的宽度变，右侧面板打开、侧栏展开后变窄也跟着变。 #}
 {% extends "base.html" %}
 {% from "_macros.html" import live_item_attrs, category_pill, time_chip, reschedule_pill, reschedule_compare, csrf_field, empty_state with context %}
 {% from "_icons.html" import icon, badge %}
@@ -53,35 +54,39 @@
 data-category="{{ entry.view.item.category }}"{% if entry.is_ignored %} data-ignored{% endif %}{% if entry.is_late_column %} data-late{% endif %}
 {%- endmacro %}
 
+{# 日程视图左侧的日期：大号日子加「12月 · 周三」；读屏念完整日期。 #}
+{% macro agenda_day_title(day) -%}
+<h2 class="agenda-day-title"><b class="day-number numeric" aria-hidden="true">{{ day.day.day }}</b><span class="agenda-day-name" aria-hidden="true">{{ day.day.month }}月 · {{ day.weekday_text }}</span><span class="visually-hidden">{{ day.date_text }} {{ day.weekday_text }}{% if day.is_today %}（今天）{% endif %}</span></h2>
+{%- endmacro %}
+
+{# 上一周 / 下一周；到了允许的年份边界时箭头留在原位但不能点。 #}
+{% macro week_arrow(day, icon_name, text) -%}
+{% if day %}<a class="icon-btn" href="{{ page_url(request, date=day.isoformat()) }}" aria-label="{{ text }}" title="{{ text }}">{{ icon(icon_name) }}</a>
+{%- else %}<span class="icon-btn" aria-disabled="true">{{ icon(icon_name) }}</span>{% endif %}
+{%- endmacro %}
+
 {% block content %}
 {% set cal = calendar %}
+<div class="cal-frame">
 <div class="cal-page" data-view="{{ cal.view }}">
   <header class="cal-header">
+    <a class="pk-btn cal-today" data-variant="outline" href="{{ page_url(request, date=none) }}" {% if cal.is_current_week %}aria-current="date"{% endif %}>今天</a>
     <div class="cal-nav">
-      {% if cal.previous_day %}
-      <a class="cal-nav-btn" href="{{ page_url(request, date=cal.previous_day.isoformat()) }}" aria-label="上一周" title="上一周">{{ icon('chevron-left') }}</a>
-      {% else %}
-      <span class="cal-nav-btn" aria-disabled="true">{{ icon('chevron-left') }}</span>
-      {% endif %}
-      {% if cal.next_day %}
-      <a class="cal-nav-btn" href="{{ page_url(request, date=cal.next_day.isoformat()) }}" aria-label="下一周" title="下一周">{{ icon('chevron-right') }}</a>
-      {% else %}
-      <span class="cal-nav-btn" aria-disabled="true">{{ icon('chevron-right') }}</span>
-      {% endif %}
+      {{ week_arrow(cal.previous_day, 'chevron-left', '上一周') }}
+      {{ week_arrow(cal.next_day, 'chevron-right', '下一周') }}
     </div>
     <div class="cal-heading">
       <h1 class="cal-title numeric">{{ cal.title }}</h1>
-      <p class="cal-range muted numeric">{{ cal.range_text }}</p>
+      <p class="cal-range numeric">{{ cal.range_text }}</p>
     </div>
-    <a class="pk-btn" data-variant="outline" data-size="sm" href="{{ page_url(request, date=none) }}" {% if cal.is_current_week %}aria-current="date"{% endif %}>今天</a>
-    <nav class="pk-tabs-list cal-views" aria-label="视图">
-      {% for option in views %}
-      <a class="pk-tabs-trigger" href="{{ page_url(request, view=option.value) }}" {% if option == cal.view %}aria-selected="true" aria-current="page"{% endif %}>{{ '周' if option == 'week' else '日程' }}</a>
-      {% endfor %}
-    </nav>
     <ul class="cal-legend" aria-label="分类图例">
       {% for category in cal.legend %}<li><i class="dot" data-category="{{ category }}"></i>{{ category | label }}</li>{% endfor %}
     </ul>
+    <nav class="cal-views" aria-label="视图">
+      {% for option in views %}
+      <a class="cal-view" href="{{ page_url(request, view=option.value) }}" {% if option == cal.view %}aria-current="page"{% endif %}>{{ '周' if option == 'week' else '日程' }}</a>
+      {% endfor %}
+    </nav>
     {{ qq_tabs() }}
   </header>
 
@@ -91,7 +96,7 @@ data-category="{{ entry.view.item.category }}"{% if entry.is_ignored %} data-ign
       <div class="cal-row cal-head">
         <span class="cal-corner"></span>
         {% for day in cal.week %}
-        <span class="cal-day-head" {% if day.is_today %}data-today{% endif %}>{{ day.weekday_text }} <b class="numeric">{{ day.day.day }}</b></span>
+        <span class="cal-day-head" {% if day.is_today %}data-today aria-current="date"{% endif %}><span>{{ day.weekday_text }}</span><b class="day-number numeric">{{ day.day.day }}</b></span>
         {% endfor %}
       </div>
       <div class="cal-row cal-allday">
@@ -163,11 +168,12 @@ data-category="{{ entry.view.item.category }}"{% if entry.is_ignored %} data-ign
       {% for day in cal.week %}
       {% if day.entries %}
       <section class="agenda-day" {% if day.is_today %}data-today{% endif %}>
-        <h2 class="agenda-day-title"><span>{{ day.weekday_text }}</span> <span class="numeric">{{ day.date_text }}</span>{% if day.is_today %}<span class="agenda-today">今天</span>{% endif %}</h2>
+        {{ agenda_day_title(day) }}
         <ul class="agenda-list">
           {% for entry in day.entries %}
           {% set item = entry.view.item %}
           <li class="agenda-entry" data-item="{{ item.id }}" data-vanish="irrelevant" data-category="{{ item.category }}"{% if entry.is_ignored %} data-ignored{% endif %}>
+            <i class="dot" aria-hidden="true"></i>
             <span class="agenda-time numeric">{% if entry.is_deadline %}{{ icon('flag') }}{% endif %}{{ entry.time_text }}</span>
             <span class="agenda-body">
               <a class="agenda-title" href="{{ qq_board.url('/items/' ~ item.id ~ '?from=calendar') }}">{{ item.title }}</a>
@@ -182,7 +188,10 @@ data-category="{{ entry.view.item.category }}"{% if entry.is_ignored %} data-ign
         </ul>
       </section>
       {% else %}
-      <p class="agenda-empty-day muted"><span>{{ day.weekday_text }}</span> <span class="numeric">{{ day.date_text }}</span> · 没有事务</p>
+      <section class="agenda-day agenda-empty-day" {% if day.is_today %}data-today{% endif %}>
+        {{ agenda_day_title(day) }}
+        <p class="agenda-empty muted">没有事务</p>
+      </section>
       {% endif %}
       {% endfor %}
     </div>
@@ -232,5 +241,6 @@ data-category="{{ entry.view.item.category }}"{% if entry.is_ignored %} data-ign
       {% endif %}
     </p>
   </section>
+</div>
 </div>
 {% endblock %}

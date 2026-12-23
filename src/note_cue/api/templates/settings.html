@@ -6,6 +6,7 @@
 {% extends "base.html" %}
 {% from "_icons.html" import icon, badge %}
 {% block title %}设置 · note-cue{% endblock %}
+{% block side_strip %}{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/settings.css">{% endblock %}
 {% set NOTICES = {
   'saved': ('success', '已保存', '新的设置立即生效，不需要重启。'),
@@ -55,11 +56,10 @@
   </div>
 </div>
 {%- endmacro %}
-{% set LAYOUT_HINTS = {
+{% set PANE_HINTS = {
   'none': '列表占满宽度，点开一条进入它的详情页。',
   'right': '列表收窄，详情在右侧打开，适合连续处理。',
 } %}
-{% set ACCENT_NAMES = {'neutral': '中性', 'blue': '蓝', 'violet': '紫', 'cyan': '青', 'green': '绿', 'amber': '琥珀', 'orange': '橙', 'rose': '玫红'} %}
 {% set TAB_LABELS = {'appearance': '外观', 'llm': '模型', 'mail': '邮件', 'bark': 'Bark', 'profile': '画像', 'calendar': '日历', 'network': '网络'} %}
 {% set ENV_CLEAR_HINT = '（.env 里的值也不再使用）' if overview.is_trusted else '' %}
 {% set PROFILE_SECTIONS = [
@@ -104,28 +104,29 @@
 {% if tab == 'appearance' %}
 <form method="post" action="/settings/appearance" class="settings-form" id="appearance-form">
   {{ csrf_field() }}
-  <fieldset class="settings-group layout-group">
-    <legend class="settings-group-title">阅读窗格</legend>
-    <p class="settings-group-hint">决定在列表里点开一条事务时怎么显示，随时可以切换。</p>
-    <div class="layout-choices">
-      {% for value in reading_panes %}
-      <label class="layout-card">
-        <input class="layout-radio" type="radio" name="reading_pane" value="{{ value }}" {{ 'checked' if ui.reading_pane == value }}>
-        <span class="layout-thumb" data-layout-thumb="{{ value }}" aria-hidden="true">
-          <i class="thumb-side"><b></b><b></b><b></b><b></b></i>
-          <i class="thumb-list"><b></b><b></b><b></b><b></b><b></b></i>
-          <i class="thumb-rail"><b></b><b></b><b></b></i>
-        </span>
-        <span class="layout-text">
-          <span class="layout-name">{{ value | reading_pane_label }}</span>
-          <span class="layout-hint">{{ LAYOUT_HINTS.get(value, '') }}</span>
-        </span>
-        <span class="layout-check" aria-hidden="true">{{ icon('check') }}</span>
-      </label>
-      {% endfor %}
-    </div>
-  </fieldset>
   <div class="settings-group">
+    <div class="setting-row">
+      <div class="setting-label"><span id="reading-pane-label">阅读窗格</span></div>
+      <div class="setting-control">
+        <div class="layout-choices" role="radiogroup" aria-labelledby="reading-pane-label">
+          {% for value in reading_panes %}
+          <label class="layout-card">
+            <input class="layout-radio" type="radio" name="reading_pane" value="{{ value }}" {{ 'checked' if ui.reading_pane == value }}>
+            <span class="layout-thumb" data-layout-thumb="{{ value }}" aria-hidden="true">
+              <i class="thumb-side"><b></b><b></b><b></b></i>
+              <i class="thumb-list"><b></b><b></b><b></b><b></b></i>
+              {% if value == 'right' %}<i class="thumb-detail"><b></b><b></b><b></b></i>{% endif %}
+            </span>
+            <span class="layout-text">
+              <span class="layout-name">{{ value | reading_pane_label }}</span>
+              <span class="layout-hint">{{ PANE_HINTS.get(value, '') }}</span>
+            </span>
+          </label>
+          {% endfor %}
+        </div>
+        <p class="form-hint">决定在列表里点开一条事务时怎么显示，随时可以切换。</p>
+      </div>
+    </div>
     <div class="setting-row">
       <div class="setting-label"><span id="theme-label">主题</span></div>
       <div class="setting-control">
@@ -137,24 +138,15 @@
       </div>
     </div>
     <div class="setting-row">
-      <div class="setting-label"><span id="density-label">排列密度</span></div>
+      <div class="setting-label"><span id="density-label">显示密度</span></div>
       <div class="setting-control">
         <div class="segmented" role="group" aria-labelledby="density-label">
-          {% for value, text in [('compact', '紧凑'), ('comfortable', '适中'), ('spacious', '宽敞')] %}
+          {% for value, text in [('default', '默认'), ('comfortable', '适中'), ('compact', '紧凑')] %}
           <button type="button" class="segmented-item" aria-pressed="false" data-density-choice="{{ value }}">{{ text }}</button>
           {% endfor %}
         </div>
-      </div>
-    </div>
-    <div class="setting-row">
-      <div class="setting-label"><span id="accent-label">强调色</span></div>
-      <div class="setting-control">
-        <div class="accent-picker" role="radiogroup" aria-labelledby="accent-label">
-          {% for accent in ['neutral', 'blue', 'violet', 'cyan', 'green', 'amber', 'orange', 'rose'] %}
-          <button type="button" class="accent-swatch" role="radio" aria-checked="false" data-accent-value="{{ accent }}" title="{{ ACCENT_NAMES[accent] }}" aria-label="{{ ACCENT_NAMES[accent] }}"></button>
-          {% endfor %}
-        </div>
-        <p class="form-hint">主题和强调色只影响这个浏览器，点选即生效，不需要保存。</p>
+        <p class="form-hint">主题和显示密度只影响这个浏览器，点选即生效，不需要保存。</p>
+        <noscript><p class="form-hint">浏览器停用了脚本，主题和显示密度暂时不能切换。</p></noscript>
       </div>
     </div>
     <div class="setting-row">
@@ -174,7 +166,7 @@
     </div>
   </div>
   <div class="settings-actions">
-    <button type="submit" class="pk-btn">保存</button>
+    <button type="submit" class="pk-btn">保存更改</button>
     <span class="form-hint">保存后立即生效，无需重启。</span>
   </div>
 </form>
@@ -206,7 +198,7 @@
     </div>
   </form>
   <div class="settings-actions">
-    <button type="submit" class="pk-btn" form="llm-form">保存</button>
+    <button type="submit" class="pk-btn" form="llm-form">保存更改</button>
     <form method="post" action="/settings/llm/test" data-busy-text="正在连接…">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">{{ icon('zap') }} 测试连接</button></form>
   </div>
 </section>
@@ -237,7 +229,7 @@
     </div>
   </form>
   <div class="settings-actions">
-    <button type="submit" class="pk-btn" form="mail-form">保存</button>
+    <button type="submit" class="pk-btn" form="mail-form">保存更改</button>
     <form method="post" action="/settings/mail/test" data-busy-text="正在发送…">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">{{ icon('send') }} 发送测试邮件</button></form>
   </div>
 </section>
@@ -275,7 +267,7 @@
     {{ secret_input('smtp_password', '授权码', overview.smtp_auth_code_origin, 'clear_smtp_password', '清除授权码') }}
   </form>
   <div class="settings-actions">
-    <button type="submit" class="pk-btn" form="smtp-form">保存</button>
+    <button type="submit" class="pk-btn" form="smtp-form">保存更改</button>
   </div>
 </section>
 
@@ -341,14 +333,14 @@ env_banner         顶部环境色条（HTML，原样输出）。模板里没写
 items              事务列表（即时邮件 1 条，每日摘要多条），每条有：
   title kind kind_color category summary
   start deadline location action          （没有时为「—」）
-  fields             [(标签, 值), …] 开始、截止、地点、需要做
+  fields             [(标签, 值), …] 开始、截止、地点、需要做；手动新建的事务末尾多一项「来源」，值为「手动新建」
   urgency status confidence id reschedule_count
-  sources            来源消息与讨论（每日摘要里为空），每条有：
+  sources            来源消息与讨论（每日摘要和手动新建的事务里为空），每条有：
     time group speaker text is_announcement is_initiator</pre>
     <p class="form-hint">变量会自动转义；模板在沙箱里渲染，只能使用这些数据。邮箱大多不支持 &lt;style&gt; 和脚本，样式请写在 style 属性里。</p>
   </details>
   <div class="settings-actions">
-    <button type="submit" class="pk-btn" form="template-form">保存</button>
+    <button type="submit" class="pk-btn" form="template-form">保存更改</button>
     <button type="submit" class="pk-btn" data-variant="outline" form="template-form" formaction="/settings/mail/template/preview" formtarget="_blank">{{ icon('eye') }} 在新标签页预览</button>
     <form method="post" action="/settings/mail/template/reset" data-confirm-title="恢复默认模板？" data-confirm-text="你自己写的模板会被删掉，找不回来。需要的话先把编辑框里的内容复制一份。" data-confirm-action="恢复默认">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="ghost">恢复默认</button></form>
   </div>
@@ -370,7 +362,7 @@ items              事务列表（即时邮件 1 条，每日摘要多条），�
     </div>
   </form>
   <div class="settings-actions">
-    <button type="submit" class="pk-btn" form="bark-form">保存</button>
+    <button type="submit" class="pk-btn" form="bark-form">保存更改</button>
     <form method="post" action="/settings/bark/test" data-busy-text="正在发送…">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">{{ icon('bell') }} 发送测试推送</button></form>
   </div>
 </section>
@@ -395,7 +387,7 @@ items              事务列表（即时邮件 1 条，每日摘要多条），�
     {% endfor %}
   </form>
   <div class="settings-actions">
-    <button type="submit" class="pk-btn" form="profile-form">保存</button>
+    <button type="submit" class="pk-btn" form="profile-form">保存更改</button>
   </div>
 </section>
 {% endif %}
@@ -476,7 +468,7 @@ items              事务列表（即时邮件 1 条，每日摘要多条），�
     </div>
   </form>
   <div class="settings-actions">
-    <button type="submit" class="pk-btn" form="proxy-form">保存</button>
+    <button type="submit" class="pk-btn" form="proxy-form">保存更改</button>
     <form method="post" action="/settings/proxy/test" data-busy-text="正在连接…">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">{{ icon('zap') }} 测试出口连接</button></form>
     {% if overview.proxy_masked %}
     <form method="post" action="/settings/proxy/clear" data-confirm-title="清除代理？" data-confirm-text="之后会用服务器自己的网络直接连接，QQ 会断开重连一次。代理地址删掉后要重新填写。" data-confirm-action="清除代理">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="ghost">清除代理</button></form>
@@ -504,7 +496,7 @@ items              事务列表（即时邮件 1 条，每日摘要多条），�
   {% set account = qq_accounts.get(item.ordinal) %}
   <div class="setting-row" data-slot-egress>
     <div class="setting-label"><span>{{ account.name if account else '第 %d 个位置' | format(item.ordinal) }}</span>{% if account and account.masked_id %} <span class="mono">{{ account.masked_id }}</span>{% endif %}</div>
-    <div class="setting-control">
+    <div class="setting-control setting-inline">
       {% if item.has_egress %}<span class="pk-badge" data-variant="{{ 'success' if item.is_healthy else 'warning' }}">{{ item.hint }}</span>{% else %}<span class="pk-badge" data-variant="secondary">连接不走代理</span>{% endif %}
       {% if item.is_suspended %}<span class="pk-badge" data-variant="secondary">已暂停</span>{% endif %}
     </div>

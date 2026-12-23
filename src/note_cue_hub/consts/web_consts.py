@@ -55,8 +55,8 @@ SHARED_STATIC_FILES = frozenset(
         "css/app-tokens.css",
         "css/shell.css",
         "css/components.css",
+        "css/admin.css",
         "css/auth.css",
-        "css/settings.css",
         "js/auth.js",
     }
 )

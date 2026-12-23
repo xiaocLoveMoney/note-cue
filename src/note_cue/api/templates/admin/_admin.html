@@ -108,23 +108,47 @@
 <span class="pk-badge" data-variant="{{ STATUS_VARIANTS.get(status, 'outline') }}">{{ STATUS_LABELS.get(status, status) }}</span>
 {%- endmacro %}
 
-{% macro header(title, hint='') -%}
-<header class="page-header admin-header">
-  <div class="page-heading">
-    <h1 class="admin-title">{{ title }}</h1>
-    {% if hint %}<p class="muted">{{ hint }}</p>{% endif %}
-  </div>
-</header>
+{# 页头：分区标签、标题、说明。标题缺省用分区名；back 是（地址, 读屏文字），详情页用；
+   主操作按钮放在 call 块里：{% call admin.header('说明') %}…{% endcall %}。 #}
+{% macro header(hint='', title='', back=none) -%}
 <nav class="admin-tabs" aria-label="管理分区">
   {% for value in sections %}<a class="admin-tab" href="{{ SECTION_PATHS[value] }}" {% if section == value %}aria-current="page"{% endif %}>{{ SECTION_LABELS[value] }}</a>{% endfor %}
 </nav>
+<header class="page-header admin-header">
+  <div class="admin-heading">
+    {% if back %}<a class="icon-btn" href="{{ back[0] }}" aria-label="{{ back[1] }}" title="{{ back[1] }}">{{ icon('arrow-left') }}</a>{% endif %}
+    <div class="page-heading">
+      <h1 class="page-title">{{ title or SECTION_LABELS[section] }}</h1>
+      {% if hint %}<p class="page-subtitle">{{ hint }}</p>{% endif %}
+    </div>
+  </div>
+  {% if caller %}<div class="page-actions">{{ caller() }}</div>{% endif %}
+</header>
+{%- endmacro %}
+
+{# 筛选片：点一下就筛选，不用脚本。选中的带对勾。 #}
+{% macro chip(href, text, is_active, count=none) -%}
+<a class="admin-chip" href="{{ href }}" {% if is_active %}aria-current="true"{% endif %}>{% if is_active %}{{ icon('check') }}{% endif %}{{ text }}{% if count is not none %} <span class="numeric">{{ count }}</span>{% endif %}</a>
+{%- endmacro %}
+
+{# 折叠起来的敏感操作：点标题才展开。调用处用 call 块给出说明与额外的输入框。 #}
+{% macro sensitive(prefix, action, title, button, variant='destructive') -%}
+<details class="admin-sensitive{% if variant == 'destructive' %} admin-danger{% endif %}" name="sensitive">
+  <summary>{{ title }}{{ icon('chevron-down') }}</summary>
+  <form class="admin-stack" method="post" action="{{ action }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
+    {{ caller() }}
+    {{ reauth_fields(prefix) }}
+    <button type="submit" class="pk-btn admin-sensitive-submit" {% if variant %}data-variant="{{ variant }}"{% endif %}>{{ button }}</button>
+  </form>
+</details>
 {%- endmacro %}
 
 {% macro notice_bar(notice) -%}
 {% if notice and notice in NOTICES %}
 {% set variant, title, text = NOTICES[notice] %}
-<div class="pk-alert admin-notice" data-variant="{{ variant }}" role="status">
-  {{ icon('alert') }}
+<div class="pk-alert" data-variant="{{ variant }}" role="status" data-notice>
+  {{ icon('check' if variant == 'success' else 'alert') }}
   <div class="pk-alert-title">{{ title }}</div>
   {% if text %}<div class="pk-alert-description">{{ text }}</div>{% endif %}
 </div>
@@ -138,7 +162,7 @@
 
 {# 敏感动作的二次验证字段：当前口令；操作者开了 TOTP 时再要验证码或恢复码。 #}
 {% macro reauth_fields(prefix) -%}
-<div class="admin-reauth">
+<div class="admin-stack">
   <label class="pk-label" for="{{ prefix }}-current">当前口令</label>
   <input class="pk-input" id="{{ prefix }}-current" type="password" name="current_password" maxlength="{{ form_limits.password }}" autocomplete="current-password" required>
   {% if current_user.is_totp_enabled %}

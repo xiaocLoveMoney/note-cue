@@ -3,12 +3,11 @@
 {% set group_min, group_max = quota_ranges['quota_group_limit'] %}
 {% set days_min, days_max = quota_ranges['quota_message_retention_days'] %}
 {% set slot_min, slot_max = quota_ranges['quota_slot_limit'] %}
-<form method="post" action="/admin/system/quota" id="quota-form">
-  {{ csrf_field() }}
-  <section class="admin-card">
+<section class="admin-card">
     <header class="admin-card-head"><h2 class="admin-card-title">默认配额</h2></header>
     <p class="muted">对没有单独设置配额的用户生效，包括所有者；单个用户的配额在用户详情页修改。群数与天数填 0 表示不限制。</p>
-    <div class="admin-form-grid">
+    <form method="post" action="/admin/system/quota" id="quota-form" class="admin-form-grid">
+      {{ csrf_field() }}
       <label class="pk-label" for="quota_group_limit">每人关注的群数上限</label>
       <div class="admin-field">
         <input class="pk-input numeric" id="quota_group_limit" name="group_limit" type="number" min="0" max="{{ group_max }}" value="{{ typed.get('group_limit', quota.group_limit) }}" required {{ column_attrs(field_errors, 'group_limit') }}>
@@ -27,9 +26,6 @@
         {{ column_error(field_errors, 'slot_limit') }}
         <p class="form-hint">{{ slot_min }}–{{ slot_max }}，留空为 {{ slot_limit_fallback }}。每个 QQ 占一个槽位；调低后已接入的不受影响，只是不能再增加。</p>
       </div>
-    </div>
-  </section>
-</form>
-<div class="admin-actions">
-  <button type="submit" class="pk-btn" form="quota-form">保存配额</button>
-</div>
+    </form>
+    <div class="admin-actions"><button type="submit" class="pk-btn" form="quota-form">保存配额</button></div>
+</section>

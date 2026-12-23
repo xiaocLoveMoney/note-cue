@@ -72,7 +72,7 @@
   </form>
   <div class="admin-actions">
     <button type="submit" class="pk-btn" form="smtp-form">保存发件服务器</button>
-    <form method="post" action="/admin/system/smtp/test" data-busy-text="正在发送…">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">{{ icon('mail') }} 发一封测试邮件给自己</button></form>
+    <form method="post" action="/admin/system/smtp/test" data-busy-text="正在发送…">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">{{ icon('mail') }}发一封测试邮件给自己</button></form>
     <span class="form-hint">测试用的是已经保存的设置，改了要先保存。</span>
   </div>
 </section>
@@ -82,7 +82,7 @@
 <section class="admin-card">
   <header class="admin-card-head"><h2 class="admin-card-title">版本灰度</h2><a class="link" href="/admin/releases">查看版本</a></header>
   <p class="muted">灰度先把新版本推荐给初始所有者名下自动更新的服务器，观察期满且都正常，再分批推荐给其他自动更新的服务器。</p>
-  <form method="post" action="/admin/system/rollout" id="rollout-form" class="admin-stack">
+  <form method="post" action="/admin/system/rollout" id="rollout-form" class="admin-field">
     {{ csrf_field() }}
     <label class="admin-switch"><span>发现新版本后自动开始灰度（关闭时要逐个版本放行）</span><input class="pk-switch" type="checkbox" name="rollout_enabled" {{ 'checked' if (typed_rollout or rollout).is_enabled }}></label>
     <div class="admin-form-grid">

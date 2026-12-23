@@ -370,6 +370,35 @@ async def test_feedback_returns_to_same_view_and_week(web, view: str, anchor: st
     assert f"view={view}" in location and f"date={expected_date}" in location
 
 
+async def test_toolbar_marks_current_view_and_today(web) -> None:
+    client, _ = web
+    html = (await client.get("/calendar?view=agenda&date=2026-12-16")).text
+    assert re.findall(r'<a class="cal-view"[^>]*aria-current="page"[^>]*>([^<]+)</a>', html) == ["日程"]
+    assert re.search(r'<a class="pk-btn cal-today"[^>]*href="/calendar\?view=agenda"', html)
+    assert "（今天）" in html
+    assert 'aria-label="上一周"' in html and 'aria-label="下一周"' in html
+
+
+async def test_week_arrow_at_year_limit_is_not_a_link(web) -> None:
+    client, _ = web
+    html = (await client.get("/calendar?date=2000-01-05")).text
+    assert 'aria-label="上一周"' not in html and 'aria-label="下一周"' in html
+    assert '<span class="icon-btn" aria-disabled="true">' in html
+
+
+async def test_side_panel_opener_is_plain_link_without_js(web) -> None:
+    """没有脚本时，图标条与手机抽屉里的「日程概览」都是到 /panel 整页的链接；面板默认收着。"""
+    client, _ = web
+    html = (await client.get("/calendar")).text
+    openers = re.findall(r'<a [^>]*data-panel-open="agenda"[^>]*>', html)
+    assert len(openers) == 2
+    assert all('href="/panel"' in opener for opener in openers)
+    assert re.search(r"<aside [^>]*data-side-panel[^>]*\shidden>", html)
+    assert "/static/js/side-panel.js" in html and "/static/css/panel.css" in html
+    panel_page = (await client.get("/panel")).text
+    assert "data-panel-body" in panel_page and "data-side-panel" not in panel_page
+
+
 # ---------------- 审查修复：C-8 / C-12 / P-4 / P-9 / R-2 ----------------
 
 

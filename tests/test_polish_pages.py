@@ -30,7 +30,9 @@ CSRF_PATTERN = re.compile(r'name="csrf_token" value="([^"]+)"')
 ROW_PATTERN = re.compile(r'<li class="mail-row" [^>]*data-item="(\d+)"')
 HEADING_PATTERN = re.compile(r'<h2 class="mail-section-title">([^<]+)</h2>')
 MONTH_TITLE_PATTERN = re.compile(r'id="rail-month-title">([^<]+)</h2>')
-BACK_LINK_PATTERN = re.compile(r'<a class="back-link detail-back" href="([^"]*)">.*?</svg>\s*([^<]+?)\s*</a>', re.S)
+BACK_LINK_PATTERN = re.compile(r'<a class="icon-btn detail-back" href="([^"]*)" data-back-link aria-label="([^"]*)"')
+TOOLBAR_PATTERN = re.compile(r'<div class="detail-toolbar".*?(?=<article class="detail")', re.S)
+VIEW_PATTERN = re.compile(r'<div class="detail-view" [^>]*>')
 LOW_CONFIDENCE = CALENDAR_CONFIDENCE_THRESHOLD / 2
 HIGH_CONFIDENCE = (CALENDAR_CONFIDENCE_THRESHOLD + 1) / 2
 DAYS_AHEAD = 3
@@ -353,12 +355,12 @@ async def test_calendar_card_matches_ics_export(polish) -> None:
 @pytest.mark.parametrize(
     ("origin", "href", "text"),
     [
-        ("today", "/today", "今天"),
-        ("inbox", "/inbox", "收件箱"),
-        ("items", "/items", "全部事务"),
-        ("archive", "/archive", "已归档"),
-        ("calendar", "/calendar", "日历"),
-        ("search", "/search", "搜索"),
+        ("today", "/today", "返回今天"),
+        ("inbox", "/inbox", "返回收件箱"),
+        ("items", "/items", "返回全部事务"),
+        ("archive", "/archive", "返回已归档"),
+        ("calendar", "/calendar", "返回日历"),
+        ("search", "/search", "返回搜索"),
         (None, "/", "返回"),
         ("detail", "/", "返回"),
         ("//evil.example", "/", "返回"),
@@ -386,3 +388,128 @@ async def test_list_links_carry_origin(polish) -> None:
     assert f'href="/items/{item_id}?from=search&amp;q={quote(Titles.SOON)}"' in search
     calendar = (await client.get("/calendar", params={"view": "agenda"})).text
     assert f'href="/items/{item_id}?from=calendar"' in calendar
+
+
+# ---------------- 6. 详情页工具栏 ----------------
+
+
+def _toolbar(page: str) -> str:
+    return TOOLBAR_PATTERN.search(page).group(0)
+
+
+async def test_detail_toolbar_offers_every_action(polish) -> None:
+    client, _, _, ids = polish
+    item_id = ids[Titles.SOON]
+    page = (await client.get(f"/items/{item_id}?from=inbox&urgency=digest")).text
+    toolbar = _toolbar(page)
+    assert re.findall(r'data-verdict="(\w+)"', toolbar) == ["relevant", "irrelevant"]
+    # 打开即已读，提交的值与当前状态相反
+    assert f'formaction="/items/{item_id}/read" name="is_read" value="false"' in toolbar
+    assert f'formaction="/items/{item_id}/star" name="is_starred" value="true"' in toolbar
+    assert f'action="/items/{item_id}/snooze"' in toolbar and 'name="preset"' in toolbar
+    # 按钮共用的表单带着来源列表与筛选，操作后还能算出上一条 / 下一条
+    form = re.search(r'<form [^>]*id="detail-form".*?</form>', page, re.S).group(0)
+    for name, value in (("return_to", "detail"), ("return_from", "inbox"), ("return_urgency", "digest")):
+        assert f'name="{name}" value="{value}"' in form
+
+
+@pytest.mark.parametrize(("title", "verdict"), [(Titles.CONFIRMED, "irrelevant"), (Titles.IGNORED, "relevant")])
+async def test_detail_toolbar_hides_done_verdict(polish, title: str, verdict: str) -> None:
+    client, _, _, ids = polish
+    toolbar = _toolbar((await client.get(f"/items/{ids[title]}")).text)
+    assert re.findall(r'data-verdict="(\w+)"', toolbar) == [verdict]
+    # 已忽略的不能延后
+    assert ("data-snooze" in toolbar) is (title == Titles.CONFIRMED)
+
+
+async def test_detail_neighbors_follow_origin_list(polish) -> None:
+    client, _, _, ids = polish
+    first = _toolbar((await client.get(f"/items/{ids[Titles.SOON]}?from=inbox")).text)
+    assert f'href="/items/{ids[Titles.LOW]}?from=inbox" data-next-item' in first
+    # 到头的箭头还在，但不能点
+    assert "data-previous-item" not in first and 'aria-disabled="true"' in first
+    second = _toolbar((await client.get(f"/items/{ids[Titles.LOW]}?from=inbox")).text)
+    assert f'href="/items/{ids[Titles.SOON]}?from=inbox" data-previous-item' in second
+    alone = _toolbar((await client.get(f"/items/{ids[Titles.SOON]}")).text)
+    assert "detail-neighbors" not in alone
+
+
+async def test_star_and_unread_from_detail_without_script(polish) -> None:
+    client, _, _, ids = polish
+    item_id = ids[Titles.SOON]
+    page = (await client.get(f"/items/{item_id}?from=today")).text
+    assert "data-starred" not in VIEW_PATTERN.search(page).group(0)
+    data = {"csrf_token": CSRF_PATTERN.search(page).group(1), "return_to": "detail", "return_from": "today"}
+    starred = await client.post(f"/items/{item_id}/star", data={**data, "is_starred": "true"})
+    assert starred.status_code == 303 and starred.headers["location"] == f"/items/{item_id}?from=today"
+    page = (await client.get(starred.headers["location"])).text
+    assert "data-starred" in VIEW_PATTERN.search(page).group(0)
+    assert 'name="is_starred" value="false"' in _toolbar(page)
+    # 标为未读后回到来源列表，不再打开它
+    unread = await client.post(f"/items/{item_id}/read", data={**data, "is_read": "false"})
+    assert unread.status_code == 303 and unread.headers["location"] == "/today"
+
+
+async def test_right_pane_shares_toolbar_and_returns_to_list(polish) -> None:
+    client, context, _, ids = polish
+    await _use_pane(context, ReadingPane.RIGHT)
+    item_id = ids[Titles.SOON]
+    page = (await client.get(f"/inbox?item={item_id}")).text
+    toolbar = _toolbar(page)
+    assert 'href="/inbox" data-pane-close data-back-link' in toolbar
+    assert page.count("data-pane-close") == 1
+    assert 'data-verdict="relevant"' in toolbar and 'name="is_starred"' in toolbar and "data-snooze" in toolbar
+    assert "detail-neighbors" not in toolbar
+    form = re.search(r'<form [^>]*id="detail-form".*?</form>', page, re.S).group(0)
+    assert 'name="return_to" value="inbox"' in form and f'name="return_item" value="{item_id}"' in form
+    # 同一条在列表行与右栏各有一个延后菜单，输入框的 id 不能重复
+    identifiers = re.findall(r'\sid="([^"]+)"', page)
+    assert len(identifiers) == len(set(identifiers))
+
+
+# ---------------- 7. 手动新建：详情里的来源、小窗与整页表单 ----------------
+
+
+async def _create_manual(client: httpx.AsyncClient, **fields: str) -> httpx.Response:
+    token = CSRF_PATTERN.search((await client.get("/items/new")).text).group(1)
+    return await client.post("/items/new", data={"csrf_token": token, **fields})
+
+
+@pytest.mark.parametrize("pane", list(ReadingPane))
+async def test_manual_item_names_its_source(polish, pane: ReadingPane) -> None:
+    client, context, _, _ = polish
+    await _use_pane(context, pane)
+    location = (await _create_manual(client, title="自己记的事", summary="第一行")).headers["location"]
+    path = location if pane == ReadingPane.NONE else f"/items?item={location.rsplit('/', 1)[1]}"
+    page = (await client.get(path)).text
+    view = page.split('<article class="detail"', 1)[1]
+    assert "<dt>来源</dt><dd>手动新建</dd>" in view and "<dt>备注</dt>" in view
+    for text in ("None", "群 *", "来源消息", "判断理由", "置信度"):
+        assert text not in view, text
+
+
+async def test_compose_page_works_alone_and_feeds_the_window(polish) -> None:
+    """整页表单不靠脚本；js/compose.js 取的是同一页里的 data-compose，小窗专用的按钮平时不显示。"""
+    client, _, _, _ = polish
+    page = (await client.get("/items/new?from=inbox")).text
+    section = re.search(r'<section class="compose" [^>]*data-compose>.*?</section>', page, re.S).group(0)
+    assert '<form method="post" action="/items/new" class="compose-form" data-compose-form>' in section
+    assert section.count("<form") == 1 and 'type="submit"' in section
+    for marker in ("data-compose-minimize", "data-compose-close", "data-compose-error"):
+        assert re.search(rf"<(button|p) [^>]*{marker}[^>]* hidden>", section), marker
+    assert 'href="/inbox" data-compose-cancel' in section
+
+
+async def test_compose_failure_returns_replaceable_form(polish) -> None:
+    client, _, _, _ = polish
+    response = await _create_manual(client, title="", location="A301")
+    assert response.status_code == 422
+    form = re.search(r"<form [^>]*data-compose-form>.*?</form>", response.text, re.S).group(0)
+    assert 'aria-invalid="true" aria-describedby="title-error"' in form and 'value="A301"' in form
+
+
+@pytest.mark.parametrize("path", ["/static/css/compose.css", "/static/js/compose.js"])
+async def test_compose_assets_exist(polish, path: str) -> None:
+    client, _, _, _ = polish
+    assert path in (await client.get("/inbox")).text
+    assert (await client.get(path)).status_code == 200

@@ -1,11 +1,13 @@
 {# 侧边面板。变量：rail (RailView)、stats (DashboardStats)。可以单独打开；js/side-panel.js 取 [data-panel-body] 放进右侧面板。
+   样式在 css/panel.css，由 base.html 引入（面板在每个有图标条的页面里都会出现）。
    月历用 ?month=YYYY-MM 翻月：链接由 page_url 生成，保留 qq 等其他查询参数；日期链到日历页那一天。 #}
 {% extends "base.html" %}
 {% from "_icons.html" import icon %}
 {% block title %}日程概览 · note-cue{% endblock %}
 {% block side_strip %}{% endblock %}
 {% block content %}
-<h1 class="visually-hidden">日程概览</h1>
+<div class="panel-page">
+<h1 class="page-title">日程概览</h1>
 <div class="rail" data-panel-body>
   <section class="rail-card rail-next" aria-labelledby="rail-next-title">
     <h2 class="rail-title" id="rail-next-title">下一件事</h2>
@@ -45,8 +47,8 @@
       <h2 class="rail-title rail-month-title" id="rail-month-title">{{ rail.month.title }}</h2>
       <nav class="rail-month-nav" aria-label="切换月份">
         {% if not rail.month.is_current %}<a class="rail-month-today" href="{{ page_url(request, month=none) }}">回到本月</a>{% endif %}
-        {% if rail.month.previous_key %}<a class="icon-btn" href="{{ page_url(request, month=rail.month.previous_key) }}" aria-label="上一月" title="上一月">{{ icon('chevron-left') }}</a>{% endif %}
-        {% if rail.month.next_key %}<a class="icon-btn" href="{{ page_url(request, month=rail.month.next_key) }}" aria-label="下一月" title="下一月">{{ icon('chevron-right') }}</a>{% endif %}
+        {% if rail.month.previous_key %}<a class="icon-btn" href="{{ page_url(request, month=rail.month.previous_key) }}" aria-label="上一月" aria-describedby="rail-month-title" title="上一月">{{ icon('chevron-left') }}</a>{% endif %}
+        {% if rail.month.next_key %}<a class="icon-btn" href="{{ page_url(request, month=rail.month.next_key) }}" aria-label="下一月" aria-describedby="rail-month-title" title="下一月">{{ icon('chevron-right') }}</a>{% endif %}
       </nav>
     </div>
     <table class="mini-month">
@@ -71,6 +73,7 @@
     </table>
   </section>
 
-  <p class="rail-card rail-stats numeric">已收消息 {{ '{:,}'.format(stats.message_count) }} · 今日模型调用 {{ '{:,}'.format(stats.usage_today.calls) }} · {{ stats.usage_today.cost_micro_usd | usd }}</p>
+  <p class="rail-stats numeric">已收消息 {{ '{:,}'.format(stats.message_count) }} · 今日模型调用 {{ '{:,}'.format(stats.usage_today.calls) }} · {{ stats.usage_today.cost_micro_usd | usd }}</p>
+</div>
 </div>
 {% endblock %}

@@ -102,23 +102,6 @@
   font: 0.8125rem/1.6 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere;
 }
 
-/* ---------------- 强调色色板（设置页用） ---------------- */
-.accent-picker { display: flex; align-items: center; gap: var(--space-2); }
-.accent-swatch {
-  width: 22px; height: 22px; padding: 0; border: 2px solid var(--border);
-  border-radius: var(--radius-full); cursor: pointer; outline: none;
-}
-.accent-swatch[aria-checked="true"] { border-color: var(--foreground); }
-.accent-swatch:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
-.accent-swatch[data-accent-value="neutral"] { background: var(--foreground); }
-.accent-swatch[data-accent-value="blue"] { background: oklch(0.6 0.16 252); }
-.accent-swatch[data-accent-value="violet"] { background: oklch(0.6 0.16 293); }
-.accent-swatch[data-accent-value="cyan"] { background: oklch(0.6 0.16 215); }
-.accent-swatch[data-accent-value="green"] { background: oklch(0.6 0.16 152); }
-.accent-swatch[data-accent-value="amber"] { background: oklch(0.6 0.16 75); }
-.accent-swatch[data-accent-value="orange"] { background: oklch(0.6 0.16 50); }
-.accent-swatch[data-accent-value="rose"] { background: oklch(0.6 0.16 16); }
-
 /* 入场：很短的淡入，列表页（content-fill）不做 */
 @keyframes rise-in { from { opacity: 0; transform: translateY(4px); } }
 .content:not(.content-fill) > * { animation: rise-in var(--duration-base) var(--ease-power2-out) backwards; }
@@ -149,4 +132,3 @@
 .qq-qrcode img { image-rendering: pixelated; background: #fff; padding: var(--space-2); border-radius: var(--radius-md); }
 
 .template-editor { min-height: 420px; font-family: var(--font-mono); font-size: var(--text-xs); line-height: 1.5; white-space: pre; tab-size: 2; }
-#mail-template { margin-top: var(--space-section); }

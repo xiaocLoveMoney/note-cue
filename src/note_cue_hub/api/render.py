@@ -64,7 +64,7 @@ BADGE_VARIANTS: dict[str, str] = {
     UserStatus.DISABLED: "destructive",
     UserStatus.REJECTED: "secondary",
 }
-"""枚举值对应的 ProtoKit 徽章样式；没列出的用描边样式。"""
+"""枚举值对应的徽章样式（``.pk-badge`` 的 ``data-variant``）；没列出的用描边样式。"""
 
 
 @dataclass(frozen=True, slots=True)

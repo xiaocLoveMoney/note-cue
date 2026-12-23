@@ -17,7 +17,7 @@
   const LAST_VISIT_KEY = "note-cue:last-visit";
   const NEW_SINCE_KEY = "note-cue:new-since";
   const DETAIL_PATTERN = /^\/items\/\d+$/;
-  const ROW_TITLE_SELECTOR = "[data-row-text], .row-title";
+  const ROW_TITLE_SELECTOR = "[data-row-text]";
 
   // ---------------------------------------------------------------- 提交
 

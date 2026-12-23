@@ -6,19 +6,19 @@
 {% import "admin/_admin.html" as admin with context %}
 {% block title %}系统设置 · 管理 · note-cue{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/admin.css">{% endblock %}
+{% block side_strip %}{% endblock %}
 {% block content %}
-{{ admin.header('管理') }}
+{{ admin.header('对整个站点生效。') }}
 {{ admin.notice_bar(notice) }}
 {% if can_manage_smtp %}
-<form method="post" action="/admin/system/smtp" id="smtp-form">
-  {{ csrf_field() }}
-  <section class="admin-card">
+<section class="admin-card">
     <header class="admin-card-head">
       <h2 class="admin-card-title">系统发件服务器</h2>
       {% if overview.is_smtp_ready %}<span class="pk-badge" data-variant="success">可用</span>{% else %}<span class="pk-badge" data-variant="warning">未配置</span>{% endif %}
     </header>
     <p class="muted">验证邮箱、找回口令、审批结果等账号邮件只经它发出；用户没配自己的发件服务器时，事务提醒也用它。它永远不走用户的出口代理。</p>
-    <div class="admin-form-grid">
+    <form method="post" action="/admin/system/smtp" id="smtp-form" class="admin-form-grid">
+      {{ csrf_field() }}
       <label class="pk-label" for="smtp_host">服务器</label>
       <div class="admin-field">
         <input class="pk-input mono" id="smtp_host" name="smtp_host" value="{{ typed.get('smtp_host', overview.smtp_host) }}" maxlength="{{ limits.hostname }}" placeholder="smtp.example.com" {{ column_attrs(field_errors, 'smtp_host') }}>
@@ -53,23 +53,21 @@
         <input class="pk-input" id="mail_from_name" name="mail_from_name" value="{{ typed.get('mail_from_name', overview.mail_from_name) }}" maxlength="{{ limits.from_name }}" placeholder="note-cue" {{ column_attrs(field_errors, 'mail_from_name') }}>
         {{ column_error(field_errors, 'mail_from_name') }}
       </div>
-    </div>
-  </section>
-</form>
+    </form>
 <div class="admin-actions">
   <button type="submit" class="pk-btn" form="smtp-form">保存发件服务器</button>
-  <form method="post" action="/admin/system/smtp/test">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">{{ icon('mail') }} 发一封测试邮件给自己</button></form>
+  <form method="post" action="/admin/system/smtp/test">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">{{ icon('mail') }}发一封测试邮件给自己</button></form>
 </div>
+</section>
 {% endif %}
 
-<form method="post" action="/admin/system" id="system-form">
-  {{ csrf_field() }}
-  <section class="admin-card">
-    <header class="admin-card-head"><h2 class="admin-card-title">注册</h2></header>
+<section class="admin-card">
+  <header class="admin-card-head"><h2 class="admin-card-title">注册与 QQ 槽位</h2></header>
+  <form method="post" action="/admin/system" id="system-form" class="admin-field">
+    {{ csrf_field() }}
+    <h3 class="visually-hidden">注册</h3>
     <label class="admin-switch"><span>开放注册（仍然必须有邀请码，并经过审批）</span><input class="pk-switch" type="checkbox" name="registration_open" {{ 'checked' if typed.get('registration_open', overview.is_registration_open) }}></label>
-  </section>
-  <section class="admin-card">
-    <header class="admin-card-head"><h2 class="admin-card-title">QQ 槽位</h2></header>
+    <h3 class="admin-subtitle">QQ 槽位</h3>
     <label class="admin-switch"><span>允许用户申请托管槽位</span><input class="pk-switch" type="checkbox" name="hosted_slots_enabled" {{ 'checked' if typed.get('hosted_slots_enabled', is_hosted_slots_enabled) }}></label>
     <p class="form-hint">{% if is_node_mode %}这是自带服务器节点，这个开关不起作用：用户总是可以接入 QQ。{% else %}关闭后用户不能再申请，已在排队的保留但不分配；已分配的槽位不受影响，你仍可以在「QQ 槽位」页手动分配。{% endif %}</p>
     <p class="muted">长期不用的槽位先暂停、再回收，让给排队的人。所有者原有的 0 号槽位不受影响。</p>
@@ -87,10 +85,8 @@
         <p class="form-hint">0（不回收）–{{ slot_day_limits.max }}。回收会清除对方的 QQ 登录会话，<strong>不能恢复</strong>；回收前会发邮件提醒。</p>
       </div>
     </div>
-  </section>
-</form>
-<div class="admin-actions">
-  <button type="submit" class="pk-btn" form="system-form">保存</button>
-</div>
+  </form>
+  <div class="admin-actions"><button type="submit" class="pk-btn" form="system-form">保存</button></div>
+</section>
 {% include "admin/_quota_defaults.html" %}
 {% endblock %}

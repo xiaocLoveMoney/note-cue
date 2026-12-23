@@ -6,6 +6,7 @@
 {% import "admin/_admin.html" as admin with context %}
 {% block title %}系统更新 · 管理 · note-cue{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/admin.css">{% endblock %}
+{% block side_strip %}{% endblock %}
 {% block scripts %}<script src="/static/js/poll.js" defer></script><script src="/static/js/node-update.js" defer></script>{% endblock %}
 {% block content %}
 {% set POLICY_LABELS = {'auto': '自动', 'manual': '手动'} %}
@@ -20,11 +21,11 @@
   'backup_failed': '备份数据失败', 'migrate_failed': '升级数据库失败', 'start_failed': '新版本没能启动', 'health_failed': '新版本启动后不正常',
   'restore_failed': '没能恢复到原来的版本，请在服务器上运行 sudo note-cue-node doctor 检查', 'interrupted': '更新中途被打断', 'internal': '更新程序出错',
 } %}
-{{ admin.header('管理', '这里只管这一台服务器。安装由服务器上的更新程序完成。') }}
+{{ admin.header('这里只管这一台服务器。安装由服务器上的更新程序完成。') }}
 {{ admin.notice_bar(notice) }}
 
 {% if not view.is_updater_running %}
-<div class="pk-alert admin-notice" data-variant="warning" role="status">
+<div class="pk-alert" data-variant="warning" role="status">
   {{ icon('alert') }}
   <div class="pk-alert-title">更新程序没有在运行</div>
   <div class="pk-alert-description">{% if status %}下面是 {{ status.checked_at | display_time }} 的情况，可能已经过时。{% else %}读不到它的状态。{% endif %}note-cue 本身不受影响。请在服务器上运行 <code class="mono">sudo note-cue-node doctor</code> 查看原因。</div>
@@ -33,13 +34,18 @@
 {# 正在更新或等待处理时，脚本每隔几秒看一次这个标记，变了就换成新页面 #}
 {% if view.is_updating or view.has_pending_request %}<div data-update-state="{{ status.running_step if view.is_updating else 'pending' }}" hidden></div>{% endif %}
 {% if view.is_updating %}
-<div class="pk-alert admin-notice" role="status">
+<div class="pk-alert" role="status">
   {{ icon('refresh') }}
   <div class="pk-alert-title">正在更新：{{ STEP_LABELS[status.running_step] }}</div>
   <div class="pk-alert-description">期间页面会短暂打不开，不用操作，有进展时本页会自动刷新。</div>
 </div>
+{% set step_names = STEP_LABELS.keys() | list %}
+<div class="admin-card">
+  <p class="admin-progress-text"><span>{{ STEP_LABELS[status.running_step] }}</span><span class="muted numeric">第 {{ step_names.index(status.running_step) + 1 }} 步，共 {{ step_names | length }} 步</span></p>
+  <progress class="admin-progress" value="{{ step_names.index(status.running_step) + 1 }}" max="{{ step_names | length }}" aria-label="更新进度"></progress>
+</div>
 {% elif view.has_pending_request and not notice %}
-<div class="pk-alert admin-notice" role="status">
+<div class="pk-alert" role="status">
   {{ icon('clock') }}
   <div class="pk-alert-title">请求已提交，等待更新程序处理</div>
   <div class="pk-alert-description">通常不到一分钟，处理完本页会自动刷新。</div>
@@ -47,14 +53,14 @@
 {% endif %}
 {% set is_restore_failed = status and status.last_update and status.last_update.error_code == 'restore_failed' %}
 {% if is_restore_failed %}
-<div class="pk-alert admin-notice" data-variant="destructive" role="status">
+<div class="pk-alert" data-variant="destructive" role="status">
   {{ icon('alert') }}
   <div class="pk-alert-title">上次的操作没有做完，也没能恢复</div>
   <div class="pk-alert-description">更新程序每隔几分钟会再试一次。恢复之前不能更新，QQ 断网后也不会自动重连。请在服务器上运行 <code class="mono">sudo note-cue-node doctor</code> 查看原因，仍不行就联系管理员。</div>
 </div>
 {% endif %}
 {% for item in (status.notices if status else []) %}
-<div class="pk-alert admin-notice" data-variant="warning" role="status">
+<div class="pk-alert" data-variant="warning" role="status">
   {{ icon('alert') }}
   {% if item.code == 'withheld' %}
   <div class="pk-alert-title">有新版本 {{ item.version }} 已发布 {{ item.days }} 天，但管理后台一直没有推荐</div>
@@ -72,7 +78,7 @@
 <section class="admin-card">
   <header class="admin-card-head">
     <h2 class="admin-card-title">当前版本</h2>
-    <form method="post" action="/admin/update/check">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">{{ icon('refresh') }} 立即检查</button></form>
+    <form method="post" action="/admin/update/check">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">{{ icon('refresh') }}立即检查</button></form>
   </header>
   <dl class="admin-meta">
     <dt>版本</dt><dd class="mono">{{ (status.version if status else '') or '—' }}</dd>
@@ -105,13 +111,13 @@
   <p>上次安装这个版本没有成功，已恢复到原来的版本，所以不会再自动安装。可以点「重试」，也可以等下一个版本。</p>
   {% endif %}
   {% if not is_restore_failed and not view.is_updating and not view.has_pending_request %}
-  <form class="admin-sensitive" method="post" action="/admin/update/approve">
+  <h3 class="admin-subtitle">{{ '重试安装' if status.is_blocked else '安装' }} {{ offered.version }}</h3>
+  <form class="admin-stack" method="post" action="/admin/update/approve">
     {{ csrf_field() }}
     <input type="hidden" name="sequence" value="{{ offered.sequence }}">
-    <h3 class="admin-sensitive-title">{{ '重试安装' if status.is_blocked else '安装' }} {{ offered.version }}</h3>
     <p class="form-hint">会先备份数据再更新，页面会短暂打不开；失败会自动恢复到现在的版本。</p>
     {{ admin.reauth_fields('approve') }}
-    <button type="submit" class="pk-btn">{{ '重试' if status.is_blocked else '同意更新' }}</button>
+    <button type="submit" class="pk-btn admin-sensitive-submit">{{ '重试' if status.is_blocked else '同意更新' }}</button>
   </form>
   {% endif %}
   {% else %}
@@ -128,15 +134,9 @@
   {% if status and status.update_policy == 'auto' %}
   <form method="post" action="/admin/update/policy">{{ csrf_field() }}<input type="hidden" name="policy" value="manual"><button type="submit" class="pk-btn" data-variant="outline">改为手动</button></form>
   {% elif status %}
-  <details>
-    <summary class="link">改为自动</summary>
-    <form class="admin-sensitive" method="post" action="/admin/update/policy">
-      {{ csrf_field() }}
-      <input type="hidden" name="policy" value="auto">
-      {{ admin.reauth_fields('policy') }}
-      <button type="submit" class="pk-btn">改为自动</button>
-    </form>
-  </details>
+  {% call admin.sensitive('policy', '/admin/update/policy', '改为自动', '改为自动', '') %}
+    <input type="hidden" name="policy" value="auto">
+  {% endcall %}
   {% endif %}
 </section>
 
@@ -150,7 +150,7 @@
 </section>
 
 {% if status and status.history %}
-<section class="admin-card">
+<section class="admin-card admin-list">
   <header class="admin-card-head"><h2 class="admin-card-title">最近的更新</h2></header>
   <div class="table-wrap">
     <table class="pk-table admin-table">
@@ -158,10 +158,10 @@
       <tbody>
       {% for record in status.history %}
         <tr>
-          <td class="numeric">{{ record.finished_at | display_time }}</td>
-          <td>{{ OPERATION_LABELS[record.operation] }}</td>
+          <td class="numeric muted">{{ record.finished_at | display_time }}</td>
+          <td class="admin-name">{{ OPERATION_LABELS[record.operation] }}</td>
           <td class="mono">{{ record.version or '—' }}</td>
-          <td class="admin-detail"><span class="pk-badge" data-variant="{{ RESULT_VARIANTS[record.result] }}">{{ RESULT_LABELS[record.result] }}</span>{% if record.error_code %} <span class="muted">{{ ERROR_LABELS[record.error_code] }}</span>{% endif %}</td>
+          <td class="admin-wrap"><span class="pk-badge" data-variant="{{ RESULT_VARIANTS[record.result] }}">{{ RESULT_LABELS[record.result] }}</span>{% if record.error_code %} <span class="muted">{{ ERROR_LABELS[record.error_code] }}</span>{% endif %}</td>
         </tr>
       {% endfor %}
       </tbody>

@@ -1,6 +1,7 @@
 {# 手动新建事务。变量：values（输入框名 → 显示的内容）、errors（输入框名 → 说明）、form_error（不属于某一栏的错误）、
    categories、urgencies、return_to（ReturnTo 的值）、cancel_path（取消时去的站内路径）、summary_limit。
-   出错时原样重显已填的内容。没有 JS 时整页提交。 #}
+   出错时原样重显已填的内容。没有 JS 时整页提交；有 JS 时 js/compose.js 把 [data-compose] 整块取进右下角的小窗，
+   出错时只换 [data-compose-form]。样式在 css/compose.css（base.html 已引入）。 #}
 {% extends "base.html" %}
 {% from "_icons.html" import icon %}
 {% from "_macros.html" import csrf_field, return_fields, column_attrs, column_error with context %}
@@ -12,43 +13,54 @@
   {{ column_error(errors, name) }}
 </div>
 {%- endmacro %}
-{% macro select_field(name, text, choices, hint='') -%}
+{% macro select_field(name, text, choices) -%}
 <div class="form-field">
   <label class="pk-label" for="compose-{{ name }}">{{ text }}</label>
   <select class="pk-select" id="compose-{{ name }}" name="{{ name }}" {{ column_attrs(errors, name) }}>
     {% for choice in choices %}<option value="{{ choice }}"{% if values.get(name) == choice %} selected{% endif %}>{{ choice | label }}</option>{% endfor %}
   </select>
   {{ column_error(errors, name) }}
-  {% if hint %}<p class="form-hint">{{ hint }}</p>{% endif %}
 </div>
 {%- endmacro %}
 {% block title %}新建事务 · note-cue{% endblock %}
 {% block side_strip %}{% endblock %}
 {% block content %}
 <a class="back-link" href="{{ cancel_href }}">{{ icon('chevron-left') }} 返回</a>
-<section aria-labelledby="compose-heading" data-compose>
-  <h1 id="compose-heading">新建事务</h1>
-  <form method="post" action="/items/new" class="form-grid" data-compose-form>
-    {% if form_error %}<p class="form-error" role="alert">{{ form_error }}</p>{% endif %}
-    {{ csrf_field() }}
-    {{ return_fields(return_to) }}
-    {{ input_field('title', '标题', limit=form_limits.title, is_required=true) }}
-    {{ input_field('start_time', '开始', type='datetime-local') }}
-    {{ input_field('deadline', '截止', type='datetime-local') }}
-    {{ input_field('location', '地点', limit=form_limits.location) }}
-    {{ input_field('action_required', '需要做', limit=form_limits.action) }}
-    {{ select_field('category', '分类', categories) }}
-    {{ select_field('urgency', '紧急度', urgencies, '「即时」和「摘要」会出现在每日摘要里。不管选哪个，开始前和截止前都会提醒。') }}
-    <div class="form-field">
-      <label class="pk-label" for="compose-summary">备注</label>
-      {# 开头的换行会被浏览器吃掉，所以内容前固定放一个 #}
-      <textarea class="pk-textarea" id="compose-summary" name="summary" rows="4" maxlength="{{ summary_limit }}" {{ column_attrs(errors, 'summary') }}>
+<section class="compose" aria-labelledby="compose-heading" data-compose>
+  <header class="compose-bar">
+    <h1 class="compose-title" id="compose-heading">新建事务</h1>
+    {# 只在小窗里用，由 js/compose.js 显示出来 #}
+    <button type="button" class="icon-btn" data-compose-minimize aria-expanded="true" aria-label="最小化" title="最小化" hidden>{{ icon('minimize', 'when-open') }}{{ icon('expand', 'when-minimized') }}</button>
+    <button type="button" class="icon-btn" data-compose-close aria-label="关闭" title="关闭（Esc）" hidden>{{ icon('x') }}</button>
+  </header>
+  <form method="post" action="/items/new" class="compose-form" data-compose-form>
+    <div class="compose-fields">
+      <p class="form-error" role="alert" data-compose-error{% if not form_error %} hidden{% endif %}>{{ form_error }}</p>
+      {{ csrf_field() }}
+      {{ return_fields(return_to) }}
+      {{ input_field('title', '标题', limit=form_limits.title, is_required=true) }}
+      <div class="compose-pair">
+        {{ input_field('start_time', '开始', type='datetime-local') }}
+        {{ input_field('deadline', '截止', type='datetime-local') }}
+      </div>
+      {{ input_field('location', '地点', limit=form_limits.location) }}
+      {{ input_field('action_required', '需要做', limit=form_limits.action) }}
+      <div class="compose-pair">
+        {{ select_field('category', '分类', categories) }}
+        {{ select_field('urgency', '紧急度', urgencies) }}
+      </div>
+      <p class="form-hint">「即时」和「摘要」会出现在每日摘要里。不管选哪个，开始前和截止前都会提醒。</p>
+      <div class="form-field">
+        <label class="pk-label" for="compose-summary">备注</label>
+        {# 开头的换行会被浏览器吃掉，所以内容前固定放一个 #}
+        <textarea class="pk-textarea" id="compose-summary" name="summary" rows="4" maxlength="{{ summary_limit }}" {{ column_attrs(errors, 'summary') }}>
 {{ values.get('summary', '') }}</textarea>
-      {{ column_error(errors, 'summary') }}
+        {{ column_error(errors, 'summary') }}
+      </div>
     </div>
-    <div class="form-actions">
+    <div class="compose-actions">
       <button type="submit" class="pk-btn">保存</button>
-      <a class="pk-btn" data-variant="outline" href="{{ cancel_href }}">取消</a>
+      <a class="pk-btn" data-variant="ghost" href="{{ cancel_href }}" data-compose-cancel>取消</a>
     </div>
   </form>
 </section>

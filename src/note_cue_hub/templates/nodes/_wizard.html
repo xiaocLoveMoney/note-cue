@@ -5,7 +5,7 @@
 {% import "nodes/_nodes.html" as ui with context %}
 {% set STEP_LABELS = ['起个名字', '复制命令', '等它报到', '填域名', '创建账号'] %}
 {% block title %}第 {{ step }} 步 · 接入服务器 · note-cue 管理后台{% endblock %}
-{% block styles %}<link rel="stylesheet" href="/static/css/nodes.css">{% endblock %}
+{% block styles %}<link rel="stylesheet" href="/static/css/auth.css"><link rel="stylesheet" href="/static/css/nodes.css">{% endblock %}
 {% block scripts %}<script src="/static/js/node-wizard.js" defer></script>{% endblock %}
 {% block content %}
 <header class="page-header">
@@ -15,14 +15,8 @@
   </div>
 </header>
 <div class="node-wizard">
-  <ol class="node-steps" aria-label="进度">
-    {% for text in STEP_LABELS %}
-    {% set position = 'done' if loop.index < step else ('current' if loop.index == step else 'later') %}
-    <li class="node-step" data-position="{{ position }}" {% if position == 'current' %}aria-current="step"{% endif %}>
-      <span class="node-step-dot">{% if position == 'done' %}{{ icon('check') }}{% else %}{{ loop.index }}{% endif %}</span>
-      <span class="node-step-label">{{ text }}</span>
-    </li>
-    {% endfor %}
+  <ol class="auth-steps node-steps" data-row aria-label="进度">
+    {% for text in STEP_LABELS %}<li {% if loop.index < step %}data-done{% elif loop.index == step %}aria-current="step"{% endif %}><span>{{ text }}</span></li>{% endfor %}
   </ol>
   <section class="node-card" data-testid="wizard-step-{{ step }}">
     <h2 class="node-card-title">{% block step_title %}{% endblock %}</h2>
@@ -30,12 +24,12 @@
     {% block step_body %}{% endblock %}
   </section>
   <nav class="node-wizard-nav" aria-label="接入步骤">
-    {% if step in (3, 4) %}<a class="back-link" href="/nodes/{{ node.public_id }}/setup?step=2">{{ icon('arrow-left') }} 上一步</a>{% endif %}
-    {% if step == 2 and state and state.step > step and not command %}<a class="back-link" href="/nodes/{{ node.public_id }}/setup">{{ icon('arrow-left') }} 不用重新生成，回去接着等</a>{% endif %}
+    {% if step in (3, 4) %}<a class="back-link" href="/nodes/{{ node.public_id }}/setup?step=2">{{ icon('arrow-left') }}上一步</a>{% endif %}
+    {% if step == 2 and state and state.step > step and not command %}<a class="back-link" href="/nodes/{{ node.public_id }}/setup">{{ icon('arrow-left') }}不用重新生成，回去接着等</a>{% endif %}
     <a class="back-link" href="/nodes">{{ '先退出，下次接着做' if node else '取消' }}</a>
   </nav>
   <details class="node-help">
-    <summary>卡住了？</summary>
+    <summary>{{ icon('help') }}卡住了？</summary>
     <div class="node-help-body">{% block step_help %}{% endblock %}</div>
   </details>
 </div>

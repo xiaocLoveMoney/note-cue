@@ -548,7 +548,7 @@ async def test_requests_are_rate_limited(env: UpdateEnv, monkeypatch: pytest.Mon
 async def test_every_notice_has_text(env: UpdateEnv) -> None:
     for notice in node_update_routes.UpdateNotice:
         page = (await env.client.get(PAGE, params={"notice": notice.value})).text
-        assert "admin-notice" in page, notice
+        assert "data-notice" in page, notice
     assert (await env.client.get(PAGE, params={"notice": "whatever"})).status_code == 422
 
 

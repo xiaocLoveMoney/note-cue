@@ -45,6 +45,8 @@
   const RANGE_PATTERN = /^(\d+)–(\d+) \/ 共 (\d+)$/;
   const SWAPPED_EVENT = "note-cue:swapped";
   const BUSY_EVENT = "note-cue:busy";
+  // 别的脚本（js/compose.js）存好了东西：更新页面，并显示 detail 里的文字
+  const CHANGED_EVENT = "note-cue:changed";
   const LOGIN_PATH = "/login";
   const INBOX_PATH = "/inbox";
   // 这些参数只是「上一次操作的提示」，留在地址里会让刷新和收藏重复显示它
@@ -947,6 +949,12 @@
         window.location.assign(link.href);
       });
     }
+  });
+
+  document.addEventListener(CHANGED_EVENT, function (event) {
+    flush();
+    enqueue(reload);
+    showSnackbar(event.detail);
   });
 
   snackbarUndo.addEventListener("click", undoStaged);

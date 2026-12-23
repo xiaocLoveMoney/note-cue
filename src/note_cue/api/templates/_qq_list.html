@@ -21,6 +21,7 @@
   'reclaiming': ('secondary', '回收中', '正在清理，完成后这个位置会空出来。'),
   'maintenance': ('destructive', '维护中', '请联系管理员。'),
 } %}
+{% block side_strip %}{% endblock %}
 {% block content %}
 <header class="page-header">
   <div class="page-heading">
@@ -37,7 +38,7 @@
     <li class="pk-card qq-slot-row" data-row-status="vacant" data-ordinal="{{ row.ordinal }}">
       <span class="qq-step-marker" aria-hidden="true">{{ row.ordinal }}</span>
       <div class="qq-slot-row-text">
-        <h2 class="qq-step-title"><span class="qq-visually-hidden">第 {{ row.ordinal }} 个位置：</span>空位</h2>
+        <h2 class="qq-step-title"><span class="visually-hidden">第 {{ row.ordinal }} 个位置：</span>空位</h2>
         {% if slots_view.queue_position is not none and row.ordinal == first_vacant %}
         <p class="qq-step-summary">排在第 {{ slots_view.queue_position }} 位，共 {{ slots_view.queue_length }} 人。{% if not is_request_open %}这个站点暂不提供 QQ 托管，现在不会分配，排队位置保留。{% else %}{% if node_slot_limit %}这台服务器总共最多接 {{ node_slot_limit }} 个 QQ。{% endif %}轮到你时会自动开通。{% endif %}</p>
         {% elif not is_request_open %}
@@ -69,14 +70,14 @@
     <li class="pk-card qq-slot-row" data-row-status="{{ row.status.value }}" data-ordinal="{{ row.ordinal }}">
       <span class="qq-step-marker" aria-hidden="true">{{ row.ordinal }}</span>
       <div class="qq-slot-row-text">
-        <h2 class="qq-step-title"><span class="qq-visually-hidden">第 {{ row.ordinal }} 个位置：</span>{{ row.account.name if row.account else '还没有登录 QQ' }}</h2>
+        <h2 class="qq-step-title"><span class="visually-hidden">第 {{ row.ordinal }} 个位置：</span>{{ row.account.name if row.account else '还没有登录 QQ' }}</h2>
         <p class="qq-step-summary">{% if row.account and row.account.masked_id %}<span class="mono">{{ row.account.masked_id }}</span> · {% endif %}{% if row.duplicate_ordinal is not none %}登录的 QQ 已在第 {{ row.duplicate_ordinal }} 个位置登录，这里不接收消息。请退出其中一个。{% else %}{{ status[2] }}{% endif %}</p>
         {% if row.message %}<p class="qq-device-hint">LLBot 的提示：{{ row.message }}</p>{% endif %}
       </div>
       <div class="qq-step-action">
         <span class="pk-badge" data-variant="{{ status[0] }}">{{ status[1] }}</span>
         {% if row.slot.is_token_sync_pending %}<span class="pk-badge" data-variant="warning">Token 待下发</span>{% endif %}
-        <a class="pk-btn" data-variant="outline" data-size="sm" href="/qq?slot={{ row.ordinal }}">{{ '去登录' if row.status.value == 'need_login' else '查看' }}<span class="qq-visually-hidden">第 {{ row.ordinal }} 个 QQ</span></a>
+        <a class="pk-btn" data-variant="outline" data-size="sm" href="/qq?slot={{ row.ordinal }}">{{ '去登录' if row.status.value == 'need_login' else '查看' }}<span class="visually-hidden">第 {{ row.ordinal }} 个 QQ</span></a>
       </div>
       {% if row.ordinal >= min_releasable_ordinal and row.status.value != 'reclaiming' and not row.slot.is_legacy %}
       <details class="qq-slot-row-more">

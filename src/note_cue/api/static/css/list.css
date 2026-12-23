@@ -134,8 +134,6 @@
 
 /* ---------------- 右侧分屏 ---------------- */
 .mail-pane { min-width: 0; min-height: 0; overflow-y: auto; border-left: 1px solid var(--border); outline: none; scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
-.mail-pane-bar { display: none; }
-.mail-pane-body { padding: var(--space-5) var(--space-6) var(--space-6); }
 .mail-pane-empty { display: grid; place-content: center; justify-items: center; gap: var(--space-2); height: 100%; min-height: 16rem; padding: var(--space-6); text-align: center; }
 .mail-pane-empty .icon { width: 3rem; height: 3rem; color: var(--muted-foreground); }
 
@@ -144,8 +142,6 @@
   .mail[data-split] { grid-template-columns: minmax(0, 1fr); }
   .mail:has(.mail-pane[data-item]) .mail-main, .mail-pane:not([data-item]) { display: none; }
   .mail-pane { border-left: 0; }
-  .mail-pane-bar { position: sticky; z-index: 10; top: 0; display: flex; align-items: center; min-height: 3rem; padding: 0 var(--space-2); background: var(--card); }
-  .mail-pane-body { padding: var(--space-2) var(--space-4) var(--space-6); }
 }
 
 @media (max-width: 768px) {
@@ -182,5 +178,4 @@
   .bulk-check:checked + .mail-avatar > span { display: none; }
   .bulk-check:checked + .mail-avatar .icon { display: block; }
   .bulk-check:focus-visible + .mail-avatar { outline: 2px solid var(--ring); outline-offset: 2px; }
-  .mail-pane-bar { top: var(--topbar-height); }
 }

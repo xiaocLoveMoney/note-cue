@@ -10,7 +10,7 @@
   <label class="pk-label" for="node-name">名字</label>
   <input class="pk-input" id="node-name" name="name" value="{{ name }}" maxlength="{{ max_name_length }}" required autofocus autocomplete="off" {% if error %}aria-invalid="true" aria-describedby="node-name-error"{% endif %}>
   {% if error %}<p class="field-error" id="node-name-error" role="alert">{{ ui.SETUP_ERRORS[error] }}</p>{% endif %}
-  <button type="submit" class="pk-btn node-primary">保存，下一步 {{ icon('arrow-right') }}</button>
+  <button type="submit" class="pk-btn node-primary">保存，下一步{{ icon('arrow-right') }}</button>
 </form>
 {% else %}
 <p>想接入新的，先到<a class="link" href="/nodes">我的服务器</a>里删掉一台不用的。</p>

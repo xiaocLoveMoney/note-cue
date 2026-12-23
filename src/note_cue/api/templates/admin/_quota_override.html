@@ -1,4 +1,5 @@
 {# 用户详情页 · 配额。变量：detail (UserDetail)、quota (UserQuotaView)、quota_ranges（键名到 (最小, 最大)）。 #}
+{% from "_icons.html" import icon %}
 {% from "_macros.html" import csrf_field with context %}
 {% set group_min, group_max = quota_ranges['quota_group_limit'] %}
 {% set days_min, days_max = quota_ranges['quota_message_retention_days'] %}
@@ -11,9 +12,10 @@
     <dt>可接入的 QQ 数量</dt><dd class="numeric">{{ quota.slot_limit }} <span class="muted">{{ '跟随默认' if quota.override.slot_limit is none else '单独设置' }}</span></dd>
   </dl>
   {% if quota.can_edit %}
-  <form class="admin-sensitive" method="post" action="/admin/users/{{ detail.id }}/quota">
+  <details class="admin-sensitive">
+    <summary>单独设置配额{{ icon('chevron-down') }}</summary>
+    <form class="admin-stack" method="post" action="/admin/users/{{ detail.id }}/quota">
     {{ csrf_field() }}
-    <h3 class="admin-sensitive-title">单独设置配额</h3>
     <label class="pk-label" for="user_group_limit">关注的群数上限（0 或 {{ group_min }}–{{ group_max }}）</label>
     <input class="pk-input numeric" id="user_group_limit" name="group_limit" type="number" min="0" max="{{ group_max }}" value="{{ '' if quota.override.group_limit is none else quota.override.group_limit }}" placeholder="默认：{{ quota.default.group_limit or '不限制' }}">
     <label class="pk-label" for="user_retention_days">原始消息保留天数（0 或 {{ days_min }}–{{ days_max }}）</label>
@@ -21,7 +23,8 @@
     <label class="pk-label" for="user_slot_limit">可接入的 QQ 数量（{{ slot_min }}–{{ slot_max }}）</label>
     <input class="pk-input numeric" id="user_slot_limit" name="slot_limit" type="number" min="{{ slot_min }}" max="{{ slot_max }}" value="{{ '' if quota.override.slot_limit is none else quota.override.slot_limit }}" placeholder="默认：{{ quota.default_slot_limit }}">
     <p class="form-hint">留空跟随系统默认值；群数与天数填 0 表示不限制。缩短保留天数后，更早的原始消息会被删除，不能恢复。调低 QQ 数量后，已接入的不受影响，只是不能再增加。</p>
-    <button type="submit" class="pk-btn" data-variant="outline">保存配额</button>
+    <button type="submit" class="pk-btn admin-sensitive-submit" data-variant="outline">保存配额</button>
   </form>
+  </details>
   {% endif %}
 </section>

@@ -7,10 +7,11 @@
 {% block styles %}<link rel="stylesheet" href="/static/css/settings.css"><link rel="stylesheet" href="/static/css/qq-wizard.css">{% endblock %}
 {% block scripts %}<script src="/static/js/poll.js" defer></script><script src="/static/js/qq-slot.js" defer></script>{% endblock %}
 {% set kind = panel.value %}
+{% block side_strip %}{% endblock %}
 {% block content %}
 <header class="page-header">
   <div class="page-heading">
-    {% if is_multi %}<a class="link" href="/qq">{{ icon('arrow-left') }} 全部 QQ</a>{% endif %}
+    {% if is_multi %}<a class="back-link" href="/qq">{{ icon('arrow-left') }}全部 QQ</a>{% endif %}
     <h1 class="settings-title">QQ 接入{% if is_multi %} · 第 {{ slot.ordinal }} 个{% if account %}（{{ account.name }}）{% endif %}{% endif %}</h1>
     <p class="page-subtitle">note-cue 借助 LuckyLilliaBot（下面简称 LLBot）登录一个 QQ 号，只读接收它所在群的消息并整理成事务。每个人用自己单独的一个 LLBot，称为「槽位」。</p>
   </div>

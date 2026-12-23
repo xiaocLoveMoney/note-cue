@@ -27,15 +27,15 @@
 {%- endmacro %}
 
 {# 一条事务的延后菜单。return_to、return_item 同 _macros.return_fields；title 用在提示「已延后…」里；
-   is_snoozed 为真时多一项「取消延后」。 #}
-{% macro snooze_menu(item_id, return_to, return_item=none, title='', is_snoozed=false) -%}
+   is_snoozed 为真时多一项「取消延后」；同一条在页面上出现两次（列表行与右侧分屏）时用 place 区分输入框的 id。 #}
+{% macro snooze_menu(item_id, return_to, return_item=none, title='', is_snoozed=false, place='') -%}
 <details class="snooze" data-menu data-snooze>
   <summary class="icon-btn" aria-label="延后" title="延后（B）">{{ icon('snooze') }}</summary>
   <form method="post" action="/items/{{ item_id }}/snooze" class="menu-panel snooze-panel" data-live-form="state" data-item-id="{{ item_id }}" data-item-title="{{ title }}">
     {{ _default_submit() }}
     {{ csrf_field() }}
     {{ return_fields(return_to, return_item) }}
-    {{ _choices('snooze-until-' ~ item_id, is_snoozed) }}
+    {{ _choices('snooze-until-' ~ place ~ item_id, is_snoozed) }}
   </form>
 </details>
 {%- endmacro %}

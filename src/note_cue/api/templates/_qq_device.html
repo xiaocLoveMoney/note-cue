@@ -46,7 +46,7 @@
     {% if device.can_change %}<form method="post" action="/qq/device{{ slot_suffix }}" class="form-grid">
       {{ csrf_field() }}{% endif %}
       <fieldset class="qq-device-options">
-        <legend class="qq-visually-hidden">设备类型</legend>
+        <legend class="visually-hidden">设备类型</legend>
         {% for option in device.options %}
         <label class="qq-device-option"{% if not option.is_selectable %} data-disabled{% endif %}>
           <input class="qq-device-radio" type="radio" name="protocol" value="{{ option.protocol.value }}"{% if option.is_current %} checked{% endif %}{% if not option.is_selectable %} disabled{% endif %}{% if device.can_change and option.is_selectable %} required{% endif %}>

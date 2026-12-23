@@ -7,12 +7,38 @@
 {% import "_ui.html" as hub with context %}
 {% block title %}邀请码 · note-cue 管理后台{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/admin.css">{% endblock %}
+{% macro invite_form(is_dialog) -%}
+<form method="post" action="/admin/invites" class="admin-stack" data-busy-text="正在生成…" {% if typed %}data-page-url="/admin/invites"{% endif %}>
+  {{ csrf_field() }}
+  <h2 class="{{ 'pk-dialog-title' if is_dialog else 'admin-card-title' }}" id="invite-form-title">生成邀请码</h2>
+  <div class="admin-pair">
+    <div class="admin-stack">
+      <label class="pk-label" for="invite-uses">可用次数</label>
+      <input class="pk-input numeric" id="invite-uses" type="number" name="max_uses" min="1" max="{{ limits.max_uses }}" value="{{ typed.max_uses if typed else defaults.uses }}" required>
+    </div>
+    <div class="admin-stack">
+      <label class="pk-label" for="invite-days">有效天数</label>
+      <input class="pk-input numeric" id="invite-days" type="number" name="valid_days" min="1" max="{{ limits.max_days }}" value="{{ typed.valid_days if typed else defaults.days }}" required>
+    </div>
+  </div>
+  <div class="admin-stack">
+    <label class="pk-label" for="invite-note">备注</label>
+    <input class="pk-input" id="invite-note" name="note" value="{{ typed.note if typed }}" maxlength="{{ form_limits.invite_note }}" placeholder="给谁的，方便日后辨认">
+  </div>
+  <div class="admin-dialog-actions">
+    {% if is_dialog %}<button type="button" class="pk-btn" data-variant="ghost" popovertarget="invite-dialog" popovertargetaction="hide">取消</button>{% endif %}
+    <button type="submit" class="pk-btn">生成</button>
+  </div>
+</form>
+{%- endmacro %}
 {% block content %}
-{{ admin.header('邀请码', '注册必须有邀请码，注册后还要经过审批；注册出的账号一律是普通用户。') }}
+{% call admin.header('邀请码', '注册必须有邀请码，注册后还要经过审批；注册出的账号一律是普通用户。') %}
+{% if not typed %}<button type="button" class="pk-btn" popovertarget="invite-dialog">{{ icon('plus') }}生成邀请码</button>{% endif %}
+{% endcall %}
 {{ admin.notice_bar(notice) }}
 
 {% if created %}
-<div class="pk-alert admin-notice" data-variant="warning" role="status">
+<div class="pk-alert admin-secret" data-variant="warning" role="status">
   {{ icon('alert') }}
   <div class="pk-alert-title">邀请码已生成，只显示这一次</div>
   <div class="pk-alert-description">
@@ -23,27 +49,13 @@
 </div>
 {% endif %}
 
-<section class="admin-card">
-  <header class="admin-card-head"><h2 class="admin-card-title">生成邀请码</h2></header>
-  <form class="admin-filters" method="post" action="/admin/invites" data-busy-text="正在生成…" {% if typed %}data-page-url="/admin/invites"{% endif %}>
-    {{ csrf_field() }}
-    <div class="admin-filter">
-      <label class="pk-label" for="invite-uses">可用次数</label>
-      <input class="pk-input numeric" id="invite-uses" type="number" name="max_uses" min="1" max="{{ limits.max_uses }}" value="{{ typed.max_uses if typed else defaults.uses }}" required>
-    </div>
-    <div class="admin-filter">
-      <label class="pk-label" for="invite-days">有效天数</label>
-      <input class="pk-input numeric" id="invite-days" type="number" name="valid_days" min="1" max="{{ limits.max_days }}" value="{{ typed.valid_days if typed else defaults.days }}" required>
-    </div>
-    <div class="admin-filter admin-filter-grow">
-      <label class="pk-label" for="invite-note">备注</label>
-      <input class="pk-input" id="invite-note" name="note" value="{{ typed.note if typed }}" maxlength="{{ form_limits.invite_note }}" placeholder="给谁的，方便日后辨认">
-    </div>
-    <button type="submit" class="pk-btn">{{ icon('send') }} 生成</button>
-  </form>
-</section>
-
-<section class="admin-card">
+{# 没有生成成功时直接展开在页面上，刚填的内容和上面的提示都看得到 #}
+{% if typed %}
+<section class="admin-card" aria-labelledby="invite-form-title">{{ invite_form(false) }}</section>
+{% else %}
+<div class="admin-dialog" id="invite-dialog" popover aria-labelledby="invite-form-title">{{ invite_form(true) }}</div>
+{% endif %}
+<section class="admin-card admin-list">
   <header class="admin-card-head"><h2 class="admin-card-title">已生成的邀请码</h2>{% if current_user.role == 'staff' %}<p class="muted">这里只列出你自己生成的。</p>{% endif %}</header>
   <div class="table-wrap">
     <table class="pk-table admin-table">
@@ -52,16 +64,16 @@
       {% for row in listing.rows %}
         <tr>
           <td class="mono admin-col-optional">#{{ row.id }}</td>
-          <td class="admin-wrap">{{ row.note or '—' }}</td>
-          <td class="numeric">{{ row.used_count }} / {{ row.max_uses }}</td>
-          <td>{{ admin.pair_badge(admin.INVITE_STATES[row.state]) }}</td>
-          <td>{{ hub.when(row.expires_at) }}</td>
+          <td class="admin-name admin-wrap admin-grow">{{ row.note or '—' }}</td>
+          <td class="numeric" data-label="使用">{{ row.used_count }} / {{ row.max_uses }}</td>
+          <td data-label="状态">{{ admin.pair_badge(admin.INVITE_STATES[row.state]) }}</td>
+          <td data-label="到期">{{ hub.when(row.expires_at) }}</td>
           <td class="mono admin-col-optional">{{ row.creator_name or '—' }}</td>
           <td class="admin-col-optional">{{ hub.when(row.gmt_create) }}</td>
-          <td>{% if row.state == 'active' %}<form method="post" action="/admin/invites/{{ row.id }}/revoke" {{ hub.confirm('吊销邀请码 #%d%s？' % (row.id, '（%s）' % row.note if row.note else ''), '还没用它注册的人就不能再用了，不能恢复。已经用它注册的账号不受影响。', '吊销') }}>{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline" data-size="sm">吊销</button></form>{% endif %}</td>
+          <td class="admin-actions-cell">{% if row.state == 'active' %}<form method="post" action="/admin/invites/{{ row.id }}/revoke" {{ hub.confirm('吊销邀请码 #%d%s？' % (row.id, '（%s）' % row.note if row.note else ''), '还没用它注册的人就不能再用了，不能恢复。已经用它注册的账号不受影响。', '吊销') }}>{{ csrf_field() }}<button type="submit" class="icon-btn" aria-label="吊销邀请码 #{{ row.id }}" title="吊销">{{ icon('block') }}</button></form>{% endif %}</td>
         </tr>
       {% else %}
-        <tr><td colspan="8">{{ empty_state('还没有邀请码。在上面生成一个，发给想加入的人。') }}</td></tr>
+        <tr><td class="admin-empty" colspan="8">{{ empty_state('还没有邀请码。点「生成邀请码」，发给想加入的人。') }}</td></tr>
       {% endfor %}
       </tbody>
     </table>

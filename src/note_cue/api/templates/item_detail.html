@@ -1,12 +1,15 @@
 {# 事务详情页。变量：detail (ItemDetail)、calendar_sync（CalendarSyncState）、back_href / back_label（返回链接，
-   由路由按 ?from= 的 ReturnTo 值给出，缺省回首页、文字「返回」）。
-   内容在 _item_detail.html（与分诊板式右栏共用），这里排成宽版两列。 #}
+   由路由按 ?from= 的 ReturnTo 值给出，缺省回首页、文字「返回」）、previous_href / next_href（来源列表里的上一条 / 下一条，
+   没有为 None）。内容在 _item_detail.html（与列表右侧分屏共用），这里排成宽版两列。 #}
 {% extends "base.html" %}
-{% from "_icons.html" import icon %}
 {% block title %}{{ detail.item.title }} · note-cue{% endblock %}
-{% block styles %}<link rel="stylesheet" href="/static/css/detail.css">{% endblock %}
+{% block styles %}
+<link rel="stylesheet" href="/static/css/snooze.css">
+<link rel="stylesheet" href="/static/css/detail.css">
+{% endblock %}
+{% block scripts %}<script src="/static/js/snooze.js" defer></script>{% endblock %}
+{% block content_class %} detail-content{% endblock %}
 {% block content %}
-<a class="back-link detail-back" href="{{ qq_board.url(back_href) if back_href != '/' else back_href }}">{{ icon('chevron-left') }} {{ back_label }}</a>
 {% set return_to = 'detail' %}
 {% set detail_wide = true %}
 <div data-live="detail" data-item="{{ detail.item.id }}">{% include "_item_detail.html" %}</div>

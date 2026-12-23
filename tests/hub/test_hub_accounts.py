@@ -22,7 +22,7 @@ from tests.hub.conftest import HUB_PUBLIC_BASE_URL, HubWebEnv, MakeHubUser, Make
 
 CSRF_PATTERN = re.compile(r'name="csrf_token" value="([^"]+)"')
 LINK_TOKEN_PATTERN = re.compile(r"\?token=([A-Za-z0-9_\-]+)")
-SEED_PATTERN = re.compile(r'<code class="totp-seed">([A-Z2-7]+)</code>')
+SEED_PATTERN = re.compile(r'<code id="totp-seed" class="totp-seed">([A-Z2-7]+)</code>')
 SECRET_BYTES = 24
 DIGEST_BYTES = 32
 INVITE_DAYS = 7

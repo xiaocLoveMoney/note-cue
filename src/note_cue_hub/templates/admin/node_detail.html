@@ -1,15 +1,13 @@
 {# 服务器详情。变量：node (Node)、owner (AppUser)、status (NodeStatus)、stale_minutes、can_revoke、notice。不输出令牌摘要。 #}
 {% extends "base.html" %}
-{% from "_icons.html" import icon %}
 {% import "admin/_admin.html" as admin with context %}
 {% import "_ui.html" as hub with context %}
 {% import "nodes/_nodes.html" as ui with context %}
 {% block title %}{{ node.name }} · 全部服务器 · note-cue 管理后台{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/admin.css">{% endblock %}
 {% block content %}
-{{ admin.header(node.name) }}
+{% call admin.header(node.name, ui.STATUSES[status][2], ('/admin/nodes', '返回全部服务器')) %}{{ ui.status_badge(status) }}{% endcall %}
 {{ admin.notice_bar(notice) }}
-<p><a class="link admin-back" data-back href="/admin/nodes">{{ icon('arrow-left') }} 返回全部服务器</a></p>
 <section class="admin-card">
   <header class="admin-card-head"><h2 class="admin-card-title">登记信息</h2></header>
   <dl class="admin-meta">
@@ -23,7 +21,7 @@
 </section>
 
 <section class="admin-card">
-  <header class="admin-card-head"><h2 class="admin-card-title">运行状态</h2>{{ ui.status_badge(status) }}</header>
+  <header class="admin-card-head"><h2 class="admin-card-title">运行状态</h2></header>
   {% if status == 'revoked' %}
   <p class="form-hint">已经断开，下面是断开之前最后一次的内容。</p>
   {% elif status == 'stale' %}

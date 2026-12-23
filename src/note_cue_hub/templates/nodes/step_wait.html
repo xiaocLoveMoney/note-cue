@@ -5,7 +5,7 @@
 {% block step_body %}
 {% if is_expired %}
 {{ ui.alert('destructive', '安装码过期了，请回上一步重新生成', '名字还在，不用从头填。') }}
-<p><a class="pk-btn node-primary" href="/nodes/{{ node.public_id }}/setup?step=2">{{ icon('arrow-left') }} 回上一步重新生成</a></p>
+<p><a class="pk-btn node-primary" href="/nodes/{{ node.public_id }}/setup?step=2">{{ icon('arrow-left') }}回上一步重新生成</a></p>
 {% else %}
 <div class="node-waiting" role="status">
   <span class="node-pulse" aria-hidden="true"></span>

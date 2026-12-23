@@ -8,9 +8,11 @@
 {% import "admin/_admin.html" as admin with context %}
 {% block title %}{{ detail.username }} · 用户 · 管理 · note-cue{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/admin.css">{% endblock %}
+{% block side_strip %}{% endblock %}
 {% block content %}
-{{ admin.header('管理') }}
-<p><a class="link" href="/admin/users">{{ icon('arrow-left') }} 返回用户列表</a></p>
+{% call admin.header(detail.nickname or '', detail.username, ('/admin/users', '返回用户列表')) %}
+<div class="admin-badges">{{ admin.role_badge(detail.role) }} {{ admin.status_badge(detail.status) }}</div>
+{% endcall %}
 {{ admin.notice_bar(notice) }}
 
 {% if reset_link %}
@@ -25,11 +27,10 @@
 </div>
 {% endif %}
 
+<div{% if can_operate or can_transfer %} class="split"{% endif %}>
+<div class="stack">
 <section class="admin-card">
-  <header class="admin-card-head">
-    <h2 class="admin-card-title">{{ detail.username }}{% if detail.nickname %} <span class="muted">· {{ detail.nickname }}</span>{% endif %}</h2>
-    <div class="admin-badges">{{ admin.role_badge(detail.role) }} {{ admin.status_badge(detail.status) }}</div>
-  </header>
+  <header class="admin-card-head"><h2 class="admin-card-title">账号资料</h2></header>
   <dl class="admin-meta">
     <dt>编号</dt><dd class="mono">#{{ detail.id }}</dd>
     <dt>邮箱</dt><dd class="mono">{{ detail.email }} {% if detail.is_email_verified %}<span class="pk-badge" data-variant="success">已验证</span>{% else %}<span class="pk-badge" data-variant="outline">未验证</span>{% endif %}</dd>
@@ -67,13 +68,16 @@
 
 {% if quota %}{% include "admin/_quota_override.html" %}{% endif %}
 
+</div>
+{% if can_operate or can_transfer %}
+<div class="stack">
 {% if can_operate %}
 <section class="admin-card">
   <header class="admin-card-head"><h2 class="admin-card-title">操作</h2></header>
   <div class="admin-actions">
     {% if detail.status == 'pending' and current_user.can('user.approve') %}
-    <form method="post" action="/admin/users/{{ detail.id }}/approve">{{ csrf_field() }}<button type="submit" class="pk-btn">{{ icon('check') }} 审批通过</button></form>
-    <form method="post" action="/admin/users/{{ detail.id }}/reject" data-confirm-title="拒绝 {{ detail.username }} 的注册？" data-confirm-text="对方不能用这个账号登录，系统会尽量发邮件告诉对方结果。拒绝后不能再改成通过。" data-confirm-action="拒绝注册">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">{{ icon('x') }} 拒绝</button></form>
+    <form method="post" action="/admin/users/{{ detail.id }}/approve">{{ csrf_field() }}<button type="submit" class="pk-btn">{{ icon('check') }}审批通过</button></form>
+    <form method="post" action="/admin/users/{{ detail.id }}/reject" data-confirm-title="拒绝 {{ detail.username }} 的注册？" data-confirm-text="对方不能用这个账号登录，系统会尽量发邮件告诉对方结果。拒绝后不能再改成通过。" data-confirm-action="拒绝注册">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">{{ icon('x') }}拒绝</button></form>
     {% endif %}
     {% if detail.status == 'active' and current_user.can('user.disable') %}
     <form method="post" action="/admin/users/{{ detail.id }}/disable" data-confirm-title="禁用 {{ detail.username }}？" data-confirm-text="对方会马上从所有设备退出，之后也不能登录。数据都保留，随时可以再启用。" data-confirm-action="禁用">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">禁用</button></form>
@@ -91,54 +95,43 @@
     {% endif %}
     {% endif %}
     {% if current_user.can('user.force_logout') %}
-    <form method="post" action="/admin/users/{{ detail.id }}/force-logout" data-confirm-title="让 {{ detail.username }} 从所有设备退出？" data-confirm-text="对方需要重新输入口令登录，数据不受影响。" data-confirm-action="强制下线">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">{{ icon('log-out') }} 强制下线</button></form>
+    <form method="post" action="/admin/users/{{ detail.id }}/force-logout" data-confirm-title="让 {{ detail.username }} 从所有设备退出？" data-confirm-text="对方需要重新输入口令登录，数据不受影响。" data-confirm-action="强制下线">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">{{ icon('log-out') }}强制下线</button></form>
     {% endif %}
   </div>
 
   {% if current_user.can('user.change_role') and assignable_roles %}
-  <form class="admin-sensitive" method="post" action="/admin/users/{{ detail.id }}/role">
-    {{ csrf_field() }}
-    <h3 class="admin-sensitive-title">修改角色</h3>
-    <div class="admin-reauth">
-      <label class="pk-label" for="role-select">新角色</label>
-      <select class="pk-select" id="role-select" name="role">
-        {% for value in assignable_roles %}<option value="{{ value }}">{{ admin.ROLE_LABELS[value] }}</option>{% endfor %}
-      </select>
-    </div>
-    {{ admin.reauth_fields('role') }}
+  {% call admin.sensitive('role', '/admin/users/%d/role' % detail.id, '修改角色', '修改角色', 'outline') %}
     <p class="form-hint">改角色后对方需要重新登录。协管及以上必须开启二步验证才能使用看板。</p>
-    <button type="submit" class="pk-btn" data-variant="outline">修改角色</button>
-  </form>
+    <label class="pk-label" for="role-select">新角色</label>
+    <select class="pk-select" id="role-select" name="role">
+      {% for value in assignable_roles %}<option value="{{ value }}">{{ admin.ROLE_LABELS[value] }}</option>{% endfor %}
+    </select>
+  {% endcall %}
   {% endif %}
 
   {% if current_user.can('user.delete') %}
-  <form class="admin-sensitive admin-danger" method="post" action="/admin/users/{{ detail.id }}/delete">
-    {{ csrf_field() }}
-    <h3 class="admin-sensitive-title">删除账号</h3>
+  {% call admin.sensitive('delete', '/admin/users/%d/delete' % detail.id, '删除账号', '删除账号') %}
     <p class="form-hint">删除后该账号的事务、消息、画像、设置全部删除，名下的 QQ 槽位全部回收，不能恢复；审计记录保留。</p>
-    {{ admin.reauth_fields('delete') }}
-    <button type="submit" class="pk-btn" data-variant="destructive">删除账号</button>
-  </form>
+  {% endcall %}
   {% endif %}
 </section>
 {% endif %}
 
 {% if can_transfer %}
 <section class="admin-card">
-  <form class="admin-sensitive admin-danger" method="post" action="/admin/owner/transfer">
-    {{ csrf_field() }}
+  {% call admin.sensitive('transfer', '/admin/owner/transfer', '转让所有者', '转让所有者') %}
     <input type="hidden" name="target_user_id" value="{{ detail.id }}">
-    <h3 class="admin-sensitive-title">转让所有者</h3>
     <p class="form-hint">{{ detail.username }} 将成为唯一的所有者，你会降为管理员；双方都需要重新登录。</p>
     <p class="form-hint">环境变量里的个人配置（收件地址、Bark、模型 Key、日历订阅 token）与 QQ 接入留在原部署者的账号，不会转给新所有者。</p>
-    {{ admin.reauth_fields('transfer') }}
-    <button type="submit" class="pk-btn" data-variant="destructive">转让所有者</button>
-  </form>
+  {% endcall %}
 </section>
 {% endif %}
+</div>
+{% endif %}
+</div>
 
 {% if current_user.can('audit.view') %}
-<section class="admin-card">
+<section class="admin-card admin-list">
   <header class="admin-card-head"><h2 class="admin-card-title">最近的相关记录</h2><a class="link" href="/admin/audit?target={{ detail.username }}">全部</a></header>
   <div class="table-wrap">
     <table class="pk-table admin-table">
@@ -146,13 +139,13 @@
       <tbody>
       {% for log in history %}
         <tr>
-          <td class="numeric">{{ log.gmt_create | display_time }}</td>
-          <td>{{ admin.ACTION_LABELS.get(log.action, log.action) }}</td>
-          <td class="mono">{{ log.actor_name or '—' }}</td>
-          <td class="mono muted">{{ log.client_ip or '—' }}</td>
+          <td class="numeric muted">{{ log.gmt_create | display_time }}</td>
+          <td class="admin-name">{{ admin.ACTION_LABELS.get(log.action, log.action) }}</td>
+          <td class="mono" data-label="操作者">{{ log.actor_name or '—' }}</td>
+          <td class="mono muted" data-label="来源">{{ log.client_ip or '—' }}</td>
         </tr>
       {% else %}
-        <tr><td colspan="4">{{ empty_state('还没有记录') }}</td></tr>
+        <tr><td class="admin-empty" colspan="4">{{ empty_state('还没有记录') }}</td></tr>
       {% endfor %}
       </tbody>
     </table>

@@ -6,8 +6,35 @@
 {% import "admin/_admin.html" as admin with context %}
 {% block title %}邀请码 · 管理 · note-cue{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/admin.css">{% endblock %}
+{% block side_strip %}{% endblock %}
 {% block content %}
-{{ admin.header('管理', '注册必须有邀请码，注册后还要经过审批。用邀请码注册出的账号一律是普通用户。') }}
+{% call admin.header('注册必须有邀请码，注册后还要经过审批。用邀请码注册出的账号一律是普通用户。') %}
+<button type="button" class="pk-btn" popovertarget="invite-dialog">{{ icon('plus') }}生成邀请码</button>
+{% endcall %}
+<div class="admin-dialog" id="invite-dialog" popover aria-labelledby="invite-dialog-title">
+  <form method="post" action="/admin/invites">
+    {{ csrf_field() }}
+    <h2 class="pk-dialog-title" id="invite-dialog-title">生成邀请码</h2>
+    <div class="admin-pair">
+      <div class="admin-field">
+        <label class="pk-label" for="invite-uses">可用次数</label>
+        <input class="pk-input numeric" id="invite-uses" type="number" name="max_uses" min="1" max="{{ limits.max_uses }}" value="{{ defaults.uses }}" required>
+      </div>
+      <div class="admin-field">
+        <label class="pk-label" for="invite-days">有效天数</label>
+        <input class="pk-input numeric" id="invite-days" type="number" name="valid_days" min="1" max="{{ limits.max_days }}" value="{{ defaults.days }}" required>
+      </div>
+    </div>
+    <div class="admin-field">
+      <label class="pk-label" for="invite-note">备注</label>
+      <input class="pk-input" id="invite-note" name="note" maxlength="{{ limits.note }}" placeholder="给谁的，方便日后辨认">
+    </div>
+    <div class="admin-dialog-actions">
+      <button type="button" class="pk-btn" data-variant="ghost" popovertarget="invite-dialog" popovertargetaction="hide">取消</button>
+      <button type="submit" class="pk-btn">生成</button>
+    </div>
+  </form>
+</div>
 {{ admin.notice_bar(notice) }}
 
 {% if created %}
@@ -22,45 +49,25 @@
 </div>
 {% endif %}
 
-<section class="admin-card">
-  <header class="admin-card-head"><h2 class="admin-card-title">生成邀请码</h2></header>
-  <form class="admin-filters" method="post" action="/admin/invites">
-    {{ csrf_field() }}
-    <div class="admin-filter">
-      <label class="pk-label" for="invite-uses">可用次数</label>
-      <input class="pk-input numeric" id="invite-uses" type="number" name="max_uses" min="1" max="{{ limits.max_uses }}" value="{{ defaults.uses }}" required>
-    </div>
-    <div class="admin-filter">
-      <label class="pk-label" for="invite-days">有效天数</label>
-      <input class="pk-input numeric" id="invite-days" type="number" name="valid_days" min="1" max="{{ limits.max_days }}" value="{{ defaults.days }}" required>
-    </div>
-    <div class="admin-filter admin-filter-grow">
-      <label class="pk-label" for="invite-note">备注</label>
-      <input class="pk-input" id="invite-note" name="note" maxlength="{{ limits.note }}" placeholder="给谁的，方便日后辨认">
-    </div>
-    <button type="submit" class="pk-btn">{{ icon('send') }} 生成</button>
-  </form>
-</section>
-
-<section class="admin-card">
+<section class="admin-card admin-list">
   <header class="admin-card-head"><h2 class="admin-card-title">{{ '我生成的邀请码' if is_own_only else '全部邀请码' }}</h2></header>
   <div class="table-wrap">
     <table class="pk-table admin-table">
-      <thead><tr><th>编号</th><th>备注</th><th>使用</th><th>状态</th><th>有效期至</th><th>生成人</th><th>生成时间</th><th></th></tr></thead>
+      <thead><tr><th>编号</th><th>备注</th><th>使用</th><th>状态</th><th>有效期至</th><th>生成人</th><th>生成时间</th><th><span class="visually-hidden">操作</span></th></tr></thead>
       <tbody>
       {% for row in listing.rows %}
         <tr>
-          <td class="mono">#{{ row.id }}</td>
-          <td>{{ row.note or '—' }}</td>
-          <td class="numeric">{{ row.used_count }} / {{ row.max_uses }}</td>
-          <td><span class="pk-badge" data-variant="{{ admin.INVITE_STATE_VARIANTS[row.state] }}">{{ admin.INVITE_STATE_LABELS[row.state] }}</span></td>
-          <td class="numeric">{{ row.expires_at | display_time }}</td>
-          <td class="mono">{{ row.creator_name or '—' }}</td>
-          <td class="numeric">{{ row.gmt_create | display_time }}</td>
-          <td>{% if row.state == 'active' %}<form method="post" action="/admin/invites/{{ row.id }}/revoke" data-confirm-title="吊销邀请码 #{{ row.id }}？" data-confirm-text="之后不能再用它注册，也不能恢复；已经用它注册的账号不受影响。" data-confirm-action="吊销">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline" data-size="sm">吊销</button></form>{% endif %}</td>
+          <td class="mono muted">#{{ row.id }}</td>
+          <td class="admin-name admin-grow">{{ row.note or '—' }}</td>
+          <td class="numeric" data-label="使用">{{ row.used_count }} / {{ row.max_uses }}</td>
+          <td data-label="状态"><span class="pk-badge" data-variant="{{ admin.INVITE_STATE_VARIANTS[row.state] }}">{{ admin.INVITE_STATE_LABELS[row.state] }}</span></td>
+          <td class="numeric" data-label="有效期至">{{ row.expires_at | display_time }}</td>
+          <td class="mono" data-label="生成人">{{ row.creator_name or '—' }}</td>
+          <td class="numeric" data-label="生成时间">{{ row.gmt_create | display_time }}</td>
+          <td class="admin-actions-cell">{% if row.state == 'active' %}<form method="post" action="/admin/invites/{{ row.id }}/revoke" data-confirm-title="吊销邀请码 #{{ row.id }}？" data-confirm-text="之后不能再用它注册，也不能恢复；已经用它注册的账号不受影响。" data-confirm-action="吊销">{{ csrf_field() }}<button type="submit" class="icon-btn" aria-label="吊销邀请码 #{{ row.id }}" title="吊销">{{ icon('block') }}</button></form>{% endif %}</td>
         </tr>
       {% else %}
-        <tr><td colspan="8">{{ empty_state('还没有邀请码') }}</td></tr>
+        <tr><td class="admin-empty" colspan="8">{{ empty_state('还没有邀请码') }}</td></tr>
       {% endfor %}
       </tbody>
     </table>

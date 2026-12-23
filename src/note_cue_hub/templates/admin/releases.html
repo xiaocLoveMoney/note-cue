@@ -17,24 +17,26 @@
     <dd>{{ '开启' if settings.is_enabled else '关闭，新版本要由所有者放行' }}，观察 {{ settings.canary_hours }} 小时</dd>
   </dl>
 </section>
+<section class="admin-card admin-list" aria-label="版本列表">
 <div class="table-wrap">
   <table class="pk-table admin-table">
-    <thead><tr><th>版本</th><th>序号</th><th>状态</th><th class="admin-col-optional">最低可升级序号</th><th class="admin-col-optional">发布时间</th></tr></thead>
+    <thead><tr><th>版本</th><th>序号</th><th>状态</th><th>最低可升级序号</th><th>发布时间</th></tr></thead>
     <tbody>
     {% for release in listing.rows %}
       {% set result = results.get(release.sequence) %}
       <tr data-row>
-        <td><a class="link mono" href="/admin/releases/{{ release.sequence }}" data-row-link>{{ release.version }}</a></td>
-        <td class="numeric">{{ release.sequence }}</td>
-        <td>{{ labels.state_badge(release, result) }}{% if result %} <span class="muted numeric">成功 {{ result.succeeded }} 台，失败 {{ result.failed }} 台</span>{% endif %}</td>
-        <td class="numeric admin-col-optional">{{ release.min_sequence or '不限' }}</td>
-        <td class="admin-col-optional">{{ hub.when(release.created_at) }}</td>
+        <td class="admin-name"><a class="link mono" href="/admin/releases/{{ release.sequence }}" data-row-link>{{ release.version }}</a></td>
+        <td class="numeric" data-label="序号">{{ release.sequence }}</td>
+        <td data-label="状态"><span>{{ labels.state_badge(release, result) }}{% if result %} <span class="muted numeric">成功 {{ result.succeeded }} 台，失败 {{ result.failed }} 台</span>{% endif %}</span></td>
+        <td class="numeric" data-label="最低可升级">{{ release.min_sequence or '不限' }}</td>
+        <td data-label="发布时间">{{ hub.when(release.created_at) }}</td>
       </tr>
     {% else %}
-      <tr><td colspan="5">{{ empty_state('还没有发现版本') }}</td></tr>
+      <tr><td class="admin-empty" colspan="5">{{ empty_state('还没有发现版本') }}</td></tr>
     {% endfor %}
     </tbody>
   </table>
 </div>
 {{ pager(listing) }}
+</section>
 {% endblock %}

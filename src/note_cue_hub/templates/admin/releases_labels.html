@@ -1,5 +1,8 @@
 {# 版本页共用的文案。 #}
 {% set STATES = {'available': ('待放行', 'outline'), 'canary': ('灰度中', 'warning'), 'rolling': ('分批推荐中', 'warning'), 'paused': ('已暂停', 'destructive'), 'completed': ('已完成', 'success'), 'withdrawn': ('已撤回', 'destructive'), 'superseded': ('已被取代', 'secondary')} %}
+{# 一个版本依次经过的几步，状态名 → 步骤名 #}
+{% set STAGES = ['available', 'canary', 'rolling', 'completed'] %}
+{% set STAGE_LABELS = {'available': '发现', 'canary': '灰度', 'rolling': '分批推荐', 'completed': '完成'} %}
 {% set COMPLETED_WITH_FAILURES = ('已完成，有失败', 'warning') %}
 {# 版本的状态徽章。results 是推荐完成的版本的 ReleaseResults，其余状态不看它。 #}
 {% macro state_badge(release, results=none) -%}

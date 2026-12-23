@@ -1,27 +1,23 @@
 {# 管理后台 · QQ 槽位的实例日志。变量：slot_id、lines、is_unavailable、section、sections。
-   内容含 QQ 号、昵称、消息摘要，只在这里显示；每次打开都写审计。 #}
+ 内容含 QQ 号、昵称、消息摘要，只在这里显示；每次打开都写审计。 #}
 {% extends "base.html" %}
 {% from "_icons.html" import icon %}
 {% from "_macros.html" import empty_state with context %}
 {% import "admin/_admin.html" as admin with context %}
 {% block title %}槽位 #{{ slot_id }} 日志 · 管理 · note-cue{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/admin.css">{% endblock %}
+{% block side_strip %}{% endblock %}
 {% block content %}
-{{ admin.header('管理') }}
-<p><a class="link" href="/admin/slots">{{ icon('arrow-left') }} 返回槽位列表</a></p>
-<section class="admin-card">
-  <header class="admin-card-head"><h2 class="admin-card-title">槽位 #{{ slot_id }} 的实例日志</h2></header>
-  <p class="muted">日志里可能有 QQ 号、昵称和消息摘要，请不要外传。每次查看都会记入审计日志。</p>
-  {% if is_unavailable %}
-  <div class="pk-alert" data-variant="destructive" role="alert">
-    {{ icon('alert') }}
-    <div class="pk-alert-title">取不到日志</div>
-    <div class="pk-alert-description">LLBot 没有响应，或实例不存在。请确认该槽位的容器在运行后重试。</div>
-  </div>
-  {% elif lines %}
-  <pre class="admin-log mono" tabindex="0">{{ lines | join('\n') }}</pre>
-  {% else %}
-  {{ empty_state('还没有日志') }}
-  {% endif %}
-</section>
+{{ admin.header('日志里可能有 QQ 号、昵称和消息摘要，请不要外传。每次查看都会记入审计日志。', '槽位 #%d 的实例日志' % slot_id, ('/admin/slots', '返回槽位列表')) }}
+{% if is_unavailable %}
+<div class="pk-alert" data-variant="destructive" role="alert">
+  {{ icon('alert') }}
+  <div class="pk-alert-title">取不到日志</div>
+  <div class="pk-alert-description">LLBot 没有响应，或实例不存在。请确认该槽位的容器在运行后重试。</div>
+</div>
+{% elif lines %}
+<pre class="admin-log mono" tabindex="0">{{ lines | join('\n') }}</pre>
+{% else %}
+{{ empty_state('还没有日志') }}
+{% endif %}
 {% endblock %}

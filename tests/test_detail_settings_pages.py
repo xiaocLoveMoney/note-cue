@@ -168,7 +168,7 @@ async def test_detail_sections_and_hotkeys(pages) -> None:
     ):
         assert text in html, text
     assert 'data-width="wide"' in html and "detail-feedback" in html and "detail-actions" in html
-    assert sorted(HOTKEY_PATTERN.findall(html)) == sorted(["⏎", "E", "C"])
+    assert sorted(HOTKEY_PATTERN.findall(html)) == sorted(["Y", "E", "R"])
     # 外壳里「快速设置」的阅读窗格表单回到列表，不算详情内容；详情里的表单都回到详情页
     detail_html = READING_PANE_FORM_PATTERN.sub("", html)
     assert detail_html != html
@@ -222,8 +222,9 @@ async def test_appearance_form_fields_and_current_values(pages) -> None:
     assert not re.search(r'name="reading_pane" value="none"\s+checked', html)
     assert re.search(r'value="inbox"\s+selected', html)
     assert re.search(r'name="calendar_show_ignored"\s+checked', html)
-    for marker in ('data-theme-choice="system"', 'data-accent-value="blue"', 'data-density-choice="compact"'):
+    for marker in ('data-theme-choice="system"', 'data-density-choice="default"', 'data-density-choice="compact"'):
         assert marker in html
+    assert "data-accent" not in html
 
 
 async def test_groups_stats_and_tier_buttons(pages) -> None:

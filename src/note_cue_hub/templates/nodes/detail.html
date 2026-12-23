@@ -14,19 +14,13 @@
 </form>
 {% endmacro %}
 {% block content %}
-<header class="page-header">
-  <div class="page-heading">
-    <h1 class="page-title">{{ node.name }}</h1>
-    <p class="page-subtitle">{{ ui.STATUSES[status][2] }}</p>
-  </div>
-</header>
-<p><a class="back-link" href="/nodes">{{ icon('arrow-left') }} 返回我的服务器</a></p>
+<div class="node-page">{% call admin.header(node.name, ui.STATUSES[status][2], ('/nodes', '返回我的服务器')) %}{{ ui.status_badge(status) }}{% endcall %}</div>
 {% if notice %}<div data-notice>{{ ui.notice_bar(notice) }}</div>{% endif %}
 
 {% if status == 'not_ready' %}
 <section class="node-card">
   <h2 class="node-card-title">还差几步就能用了</h2>
-  <p><a class="pk-btn node-primary" href="/nodes/{{ node.public_id }}/setup">继续接入 {{ icon('arrow-right') }}</a></p>
+  <p><a class="pk-btn node-primary" href="/nodes/{{ node.public_id }}/setup">继续接入{{ icon('arrow-right') }}</a></p>
 </section>
 {% endif %}
 
@@ -44,8 +38,8 @@
 {% endif %}
 
 <section class="node-card">
-  <header class="node-card-head"><h2 class="node-card-title">运行情况</h2>{{ ui.status_badge(status) }}</header>
-  <dl class="field-list">
+  <header class="node-card-head"><h2 class="node-card-title">运行情况</h2></header>
+  <dl class="admin-meta">
     <dt>最近消息</dt><dd>{{ hub.when_full(node.last_seen_at) }}</dd>
     <dt>版本</dt><dd class="numeric">{{ node.version or '—' }}</dd>
     {% if node.version %}
@@ -83,7 +77,7 @@
 
 {% if status != 'revoked' and node.registered_at %}
 <details class="node-card node-danger" name="danger">
-  <summary class="node-card-title">断开这台服务器</summary>
+  <summary>断开这台服务器{{ icon('chevron-down') }}</summary>
   <p>断开后这里不再接收它的消息，也不再推荐新版本。服务器上的 note-cue 照常运行，以后可以重新接入。</p>
   <form method="post" action="/nodes/{{ node.public_id }}/revoke" class="node-form">
     {{ csrf_field() }}
@@ -94,7 +88,7 @@
 {% endif %}
 
 <details class="node-card node-danger" name="danger">
-  <summary class="node-card-title">从列表里删除</summary>
+  <summary>从列表里删除{{ icon('chevron-down') }}</summary>
   <p>这台服务器会从本站消失，不能撤销。服务器上的 note-cue 和里面的数据不会被删，照常运行。</p>
   <form method="post" action="/nodes/{{ node.public_id }}/delete" class="node-form">
     {{ csrf_field() }}

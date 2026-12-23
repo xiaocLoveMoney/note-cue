@@ -1,14 +1,12 @@
 // 群分级页的增强（没有 JS 时复选框照样能勾选提交）：
-// 表头「全选」勾选 / 取消当前列表里的全部群；勾选变化时实时显示已选数量。
+// 工具栏「全选」勾选 / 取消当前列表里的全部群；勾选变化时实时显示已选数量。按钮的显隐由 css/list.css 决定。
 (() => {
   "use strict";
 
   const ITEM_SELECTOR = "input[data-bulk-item]";
   const SELECT_ALL_SELECTOR = "input[data-bulk-select-all]";
   const COUNT_SELECTOR = "[data-bulk-count]";
-  const REVEAL_SELECTOR = "[data-bulk-status], [data-bulk-apply-count]";
-
-  const APPLY_SELECTOR = "[data-bulk-apply]";
+  const REVEAL_SELECTOR = "[data-bulk-status]";
   const SWAPPED_EVENT = "note-cue:swapped";
 
   const items = () => Array.from(document.querySelectorAll(ITEM_SELECTOR));
@@ -18,10 +16,6 @@
     const checked = all.filter((item) => item.checked).length;
     document.querySelectorAll(COUNT_SELECTOR).forEach((element) => {
       element.textContent = String(checked);
-    });
-    // 一个都没勾时按钮点了也没用，直接变灰
-    document.querySelectorAll(APPLY_SELECTOR).forEach((button) => {
-      button.disabled = checked === 0;
     });
     const selectAll = document.querySelector(SELECT_ALL_SELECTOR);
     if (selectAll instanceof HTMLInputElement) {

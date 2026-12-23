@@ -544,7 +544,7 @@ async def test_pages_show_every_slot_of_a_user(env, make_user, make_slot_user, m
         assert "1/2" in page and "已暂停" in page and "使用中" in page
     assert "第 1 个 QQ" in detail and "第 2 个 QQ" in detail
     # 在线状态按槽位取：只有 2 号在线，不会因为同一个人而两行都显示在线
-    assert re.findall(r"<td>(在线|离线)</td>", slots) == ["离线", "在线"]
+    assert re.findall(r'<td data-label="QQ">(在线|离线)</td>', slots) == ["离线", "在线"]
     assert "第 1 个 QQ，共 2 个" in slots and "第 2 个 QQ，共 2 个" in slots
     for page in (detail, listing, slots):
         assert QQ_NUMBER not in page and QQ_NUMBER[-4:] not in page and label not in page

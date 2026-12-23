@@ -1,23 +1,71 @@
-{# 事务详情的内容片段：详情页与分诊板式右栏共用。
-   变量：detail (ItemDetail)、return_to（ReturnTo 的值，决定反馈后回到哪里；详情页传 'detail'）、
-   detail_wide（可选，真值时排成「主列 + 右栏」两列，详情页用；缺省单列，分诊右栏用）、
-   calendar_sync（可选，CalendarSyncState；只在宽版右栏显示「日历」卡片）。
-   宽版时所在周的周条在右栏成「本周」卡片，时间块里那份只在窄屏（两列收成一列）时显示，由 detail.css 二选一。
-   单列时 .detail-feedback 是 <article> 的直接子元素，分诊板式把它做成贴底操作条；
-   里面带 data-hotkey 的三个元素（确认 ⏎、忽略 E、纠正字段 C）供键盘脚本使用；
-   已确认的事务没有「确认」按钮、已忽略的没有「忽略」按钮，对应热键随之不存在。 #}
+{# 事务详情，仿 Gmail 的邮件阅读页：详情页与列表右侧分屏（lists/_pane.html）共用。样式在 css/detail.css 与 css/snooze.css。
+   变量：detail (ItemDetail)、return_to（ReturnTo 的值，决定操作后回到哪里；详情页传 'detail'，分屏传所在列表）、
+   detail_wide（可选，真值时排成「主列 + 右栏」两列，详情页用；缺省单列，分屏用）、
+   calendar_sync（可选，CalendarSyncState；只在宽版右栏显示「日历」卡片）、
+   back_href、back_label、previous_href、next_href（只有详情页有，见 item_detail.html；分屏的返回是收起右栏）。
+   宽版时所在周的周条在右栏成「本周」卡片，时间块里那份只在两列收成一列时显示，由 detail.css 二选一。
+   工具栏的按钮都挂在最前面那个看不见的表单上，用 formaction 指明做什么，写法与列表行一致（lists/_row.html）。
+   最外层的 data-item、data-status、data-unread、data-starred 由 js/live.js 读写；js/keys.js 按 data-verdict、is_starred、is_read、
+   data-snooze、data-back-link、data-next-item、data-previous-item 与 data-hotkey="R" 找按钮。
+   已确认的事务没有「确认」按钮、已忽略的没有「忽略」按钮，对应快捷键随之不起作用。 #}
 {% from "_icons.html" import icon, badge %}
 {% from "_macros.html" import csrf_field, category_pill, time_chip, reschedule_pill, reschedule_compare, feedback_button, return_fields with context %}
 {% from "_qq_board.html" import qq_sources with context %}
+{% from "_snooze.html" import snooze_menu with context %}
 {% set item = detail.item %}
 {% set is_wide = detail_wide is defined and detail_wide %}
+{% set is_page = return_to == 'detail' %}
+{% set is_manual = detail.view.is_manual %}
 {% set anchor_at = detail.view.anchor_at %}
 {% set is_deadline_anchor = detail.view.is_deadline_anchor %}
-{# 在分诊板式右栏里（return_to 是列表页）反馈后仍选中这一条；它离开列表时页面自动回落到第一条 #}
-{% set return_item = item.id if return_to != 'detail' else none %}
+{% set DETAIL_FORM_ID = 'detail-form' %}
+{# 在分屏里（return_to 是列表页）操作后仍选中这一条；它离开列表时页面自动收起右栏 #}
+{% set return_item = item.id if not is_page else none %}
 {# 按 QQ 筛选时是所选 QQ 收到的那条来源所在的群，否则是首个来源的群 #}
-{% set group_id = detail.view.source_group_id or item.group_id %}
-{% set group_text = detail.group_names.get(group_id) or ('群 ' ~ (group_id | mask_id)) %}
+{% macro group_name(group_id) -%}
+{{ detail.group_names.get(group_id) or ('群 ' ~ (group_id | mask_id)) }}
+{%- endmacro %}
+{% set group_text = detail.view.group_label if is_manual else group_name(detail.view.source_group_id or item.group_id) %}
+
+{% macro verdict_button(verdict, text, key, icon_name) -%}
+<button type="submit" class="icon-btn" form="{{ DETAIL_FORM_ID }}" formaction="/items/{{ item.id }}/feedback" name="verdict" value="{{ verdict }}" data-live-form="item" data-verdict="{{ verdict }}" data-item-id="{{ item.id }}" data-item-title="{{ item.title }}" aria-label="{{ text }}" title="{{ text }}（{{ key }}）">{{ icon(icon_name) }}</button>
+{%- endmacro %}
+
+{# 星标 / 已读的开关：提交的值与当前状态相反，js/live.js 改完状态会把值和文字一起换掉 #}
+{% macro toggle_button(action, field, is_on, label_on, label_off, icon_on, icon_off, class='') -%}
+<button type="submit" class="icon-btn {{ class }}" form="{{ DETAIL_FORM_ID }}" formaction="/items/{{ item.id }}/{{ action }}" name="{{ field }}" value="{{ 'false' if is_on else 'true' }}" data-live-form="state" data-item-id="{{ item.id }}" data-item-title="{{ item.title }}" data-label-on="{{ label_on }}" data-label-off="{{ label_off }}" aria-label="{{ label_on if is_on else label_off }}" title="{{ label_on if is_on else label_off }}">{{ icon(icon_on, 'when-on') }}{{ icon(icon_off, 'when-off') }}</button>
+{%- endmacro %}
+
+{# 上一条 / 下一条；到头的箭头留在原位但不能点 #}
+{% macro neighbor_link(href, marker, icon_name, text, key) -%}
+{% if href %}<a class="icon-btn" href="{{ href }}" {{ marker }} aria-label="{{ text }}" title="{{ text }}（{{ key }}）">{{ icon(icon_name) }}</a>
+{%- else %}<span class="icon-btn" aria-disabled="true">{{ icon(icon_name) }}</span>{% endif %}
+{%- endmacro %}
+
+{% set toolbar_html %}
+<form method="post" action="/items/{{ item.id }}/feedback" id="{{ DETAIL_FORM_ID }}" data-live-form="state" hidden>{{ csrf_field() }}{{ return_fields(return_to, return_item) }}</form>
+<div class="detail-toolbar" role="toolbar" aria-label="事务操作">
+  {% if is_page %}
+  {% set back_text = back_label if back_href == '/' else '返回' ~ back_label %}
+  <a class="icon-btn detail-back" href="{{ qq_board.url(back_href) if back_href != '/' else back_href }}" data-back-link aria-label="{{ back_text }}" title="{{ back_text }}（U）">{{ icon('arrow-left') }}</a>
+  {% else %}
+  <a class="icon-btn detail-back" href="{{ page_url(request, item=none, select=none, bulk=none, bulk_notice=none) }}" data-pane-close data-back-link aria-label="返回列表" title="返回列表（U）">{{ icon('arrow-left') }}</a>
+  {% endif %}
+  <span class="detail-toolbar-divider" aria-hidden="true"></span>
+  {% if not detail.is_confirmed %}{{ verdict_button('relevant', '恢复' if detail.is_ignored else '确认', 'Y', 'check') }}{% endif %}
+  {% if not detail.is_ignored %}{{ verdict_button('irrelevant', '忽略', 'E', 'block') }}{% endif %}
+  <span class="detail-toolbar-divider" aria-hidden="true"></span>
+  {{ toggle_button('read', 'is_read', not detail.view.is_unread, '标为未读', '标为已读', 'mark-unread', 'mark-read') }}
+  {% if item.status in ['pending', 'confirmed'] %}{{ snooze_menu(item.id, return_to, return_item, item.title, detail.view.is_snoozed, 'detail-') }}{% endif %}
+  {{ toggle_button('star', 'is_starred', item.is_starred, '取消星标', '加星标', 'star-filled', 'star', 'detail-star') }}
+  {% if is_page and (previous_href or next_href) %}
+  <span class="detail-neighbors">
+    {{ neighbor_link(previous_href, 'data-previous-item', 'chevron-left', '上一条', 'K') }}
+    {{ neighbor_link(next_href, 'data-next-item', 'chevron-right', '下一条', 'J') }}
+  </span>
+  {% endif %}
+</div>
+{% endset %}
 
 {% set header_html %}
 <header class="detail-header">
@@ -28,7 +76,10 @@
     {{ badge(item.status) }}
     {% if detail.view.is_confirmed_expired %}<span class="pk-badge" data-variant="outline">已确认相关</span>{% endif %}
     {% if item.is_direct %}<span class="pk-badge" data-variant="outline">直通</span>{% endif %}
-    <span class="detail-confidence numeric">置信度 {{ '%.2f' % item.confidence }}</span>
+    {{ reschedule_pill(item) }}
+    {% if detail.view.is_snoozed %}<span class="pk-badge" data-variant="warning">延后到 {{ detail.view.snooze_text }}</span>
+    {% elif detail.view.is_resurfaced %}<span class="pk-badge" data-variant="warning">延后到点</span>{% endif %}
+    {% if not is_manual %}<span class="detail-confidence numeric">置信度 {{ '%.2f' % item.confidence }}</span>{% endif %}
   </div>
 </header>
 {% endset %}
@@ -53,14 +104,9 @@
     {% if item.location %}<span class="detail-when-place">{{ icon('map-pin') }}<span>{{ item.location }}</span></span>{% endif %}
     {{ time_chip(detail.view) }}
   </div>
-  {% if item.reschedule_count %}
-  <div class="detail-reschedule">
-    {% if item.previous_start_at or item.previous_deadline_at %}
-    <span class="muted">改期 {{ item.reschedule_count }}</span>{{ reschedule_compare(item) }}
-    {% else %}
-    {{ reschedule_pill(item) }}
-    {% endif %}
-  </div>
+  {# 改过几次写在标题下的标签里，这里只列原定时间；旧数据没记原定时间，就只有标签 #}
+  {% if item.reschedule_count and (item.previous_start_at or item.previous_deadline_at) %}
+  <div class="detail-reschedule"><span class="muted">原定</span>{{ reschedule_compare(item) }}</div>
   {% endif %}
   {% if detail.week %}{{ week_strip('inline' if is_wide else 'pane') }}{% endif %}
 </section>
@@ -92,28 +138,35 @@
   {% else %}<div><dt>截止</dt><dd class="numeric">{{ item.deadline_at | moment }}</dd></div>{% endif %}
   {% endif %}
   <div><dt>需要做</dt><dd>{{ item.action_required or '—' }}</dd></div>
+  {% if is_manual %}
+  <div><dt>备注</dt><dd class="detail-notes">{{ item.summary or '—' }}</dd></div>
+  <div><dt>来源</dt><dd>{{ group_text }}</dd></div>
+  {% else %}
   <div><dt>摘要</dt><dd>{{ item.summary or '—' }}</dd></div>
   <div><dt>判断理由</dt><dd>{{ item.reason or '—' }}</dd></div>
   <div><dt>来源群</dt><dd>{{ group_text }} {{ qq_sources(detail.view.qq_seqs) }}</dd></div>
+  {% endif %}
 </dl>
 {% endset %}
 
+{# 来源消息按会话卡片排列，早的在前 #}
 {% set sources_html %}
-<section class="detail-section">
-  <h2 class="detail-section-title">来源消息 <span class="muted numeric">· {{ item.sources | length }}</span></h2>
+{% if not is_manual %}
+<section class="detail-section" aria-labelledby="detail-sources-title">
+  <h2 class="detail-section-title" id="detail-sources-title">来源消息 <span class="muted numeric">· {{ item.sources | length }}</span></h2>
   {% if item.sources %}
-  <ol class="detail-timeline">
+  <ol class="detail-thread">
   {% for source in item.sources | sort(attribute='raw_message.sent_at') %}
     {% set message = source.raw_message %}
-    <li class="detail-timeline-item">
-      <div class="detail-timeline-meta numeric">
-        <span>{{ message.sent_at | short_time }}</span>
-        <span>{{ detail.group_names.get(message.group_id) or ('群 ' ~ (message.group_id | mask_id)) }}</span>
-        <span>{{ message.sender_name or ('发送者 ' ~ (message.sender_id | mask_id)) }}</span>
+    <li class="detail-message">
+      <span class="detail-message-avatar" aria-hidden="true">{% if message.sender_name %}{{ message.sender_name[:1] | upper }}{% else %}{{ icon('user') }}{% endif %}</span>
+      <div class="detail-message-head">
+        <span class="detail-message-sender">{{ message.sender_name or ('发送者 ' ~ (message.sender_id | mask_id)) }}</span>
         {% if message.is_announcement %}<span class="pill" data-kind="announcement">群公告</span>{% endif %}
-        {{ qq_sources(detail.message_qq_seqs.get(message.id, ())) }}
+        <span class="detail-message-time numeric">{{ message.sent_at | short_time }}</span>
+        <span class="detail-message-group">发到 {{ group_name(message.group_id) }} {{ qq_sources(detail.message_qq_seqs.get(message.id, ())) }}</span>
       </div>
-      <p class="detail-quote">{{ message.plain_text }}</p>
+      <p class="detail-message-text">{{ message.plain_text }}</p>
     </li>
   {% endfor %}
   </ol>
@@ -121,21 +174,27 @@
   <p class="muted">没有关联的来源消息。</p>
   {% endif %}
 </section>
+{% endif %}
 {% endset %}
 
 {% set feedback_html %}
 <section class="detail-feedback">
   <div class="detail-feedback-head">
+    {% if is_manual %}
+    <h2 class="detail-section-title">还需要这件事吗？</h2>
+    <p class="form-hint">这是你自己新建的，已经在日程里。不需要了就点「忽略」，会收进已归档，随时能恢复。</p>
+    {% else %}
     <h2 class="detail-section-title">这件事和你有关吗？</h2>
     <p class="form-hint">点「确认」会留在日程里，点「忽略」会收进已归档。你的选择也会帮助以后判断得更准。</p>
+    {% endif %}
   </div>
   <div class="form-actions detail-actions">
-    {# 已确认的不再显示「确认」、已忽略的不再显示「忽略」；没有对应按钮时热键也不存在，分诊板式回车不会提交 #}
-    {% if not detail.is_confirmed %}{{ feedback_button(item.id, 'relevant', return_to, '恢复' if detail.is_ignored else '确认', '', 'default', '⏎', return_item, item) }}{% endif %}
+    {# 已确认的不再显示「确认」、已忽略的不再显示「忽略」；和工具栏一致 #}
+    {% if not detail.is_confirmed %}{{ feedback_button(item.id, 'relevant', return_to, '恢复' if detail.is_ignored else '确认', '', 'default', 'Y', return_item, item) }}{% endif %}
     {% if not detail.is_ignored %}{{ feedback_button(item.id, 'irrelevant', return_to, '忽略', 'outline', 'default', 'E', return_item, item) }}{% endif %}
   </div>
-  <details class="detail-correct" data-hotkey="C">
-    <summary><span>改时间、标题等</span>{{ icon('chevron-right', 'detail-correct-chevron') }}</summary>
+  <details class="detail-correct" data-hotkey="R">
+    <summary><span>改时间、标题等</span><kbd class="kbd js-only" aria-hidden="true">R</kbd>{{ icon('chevron-right', 'detail-correct-chevron') }}</summary>
     <form method="post" action="/items/{{ item.id }}/feedback" class="form-grid" data-live-form="save" data-saved-text="已保存修改，并标为已确认">
       <p class="form-error" role="alert" data-form-error hidden></p>
       {{ csrf_field() }}
@@ -180,13 +239,16 @@
 </section>
 {% endset %}
 
-{% if is_wide %}
-<article class="detail" data-width="wide">
-  <div class="detail-main">{{ header_html }}{{ when_html }}{{ fields_html }}{{ sources_html }}</div>
-  <aside class="detail-side">{{ feedback_html }}{{ week_card_html }}{{ log_html }}{{ calendar_card_html }}</aside>
-</article>
-{% else %}
-<article class="detail" data-width="narrow">
-  {{ header_html }}{{ when_html }}{{ fields_html }}{{ sources_html }}{{ feedback_html }}{{ log_html }}
-</article>
-{% endif %}
+<div class="detail-view" data-item="{{ item.id }}" data-status="{{ item.status }}"{% if detail.view.is_unread %} data-unread{% endif %}{% if item.is_starred %} data-starred{% endif %}>
+  {{ toolbar_html }}
+  {% if is_wide %}
+  <article class="detail" data-width="wide">
+    <div class="detail-main">{{ header_html }}{{ when_html }}{{ fields_html }}{{ sources_html }}</div>
+    <aside class="detail-side">{{ feedback_html }}{{ week_card_html }}{{ log_html }}{{ calendar_card_html }}</aside>
+  </article>
+  {% else %}
+  <article class="detail" data-width="narrow">
+    {{ header_html }}{{ when_html }}{{ fields_html }}{{ sources_html }}{{ feedback_html }}{{ log_html }}
+  </article>
+  {% endif %}
+</div>

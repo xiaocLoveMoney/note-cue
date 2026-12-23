@@ -6,40 +6,41 @@
 {% import "admin/_admin.html" as admin with context %}
 {% block title %}公告 · 管理 · note-cue{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/admin.css">{% endblock %}
+{% block side_strip %}{% endblock %}
 {% block content %}
-{{ admin.header('管理', '生效中的公告显示在每个人每个页面的顶部；同时生效的超过 ' ~ max_active ~ ' 条时只显示最新的 ' ~ max_active ~ ' 条。') }}
+{{ admin.header('生效中的公告显示在每个人每个页面的顶部；同时生效的超过 ' ~ max_active ~ ' 条时只显示最新的 ' ~ max_active ~ ' 条。') }}
 {{ admin.notice_bar(notice) }}
 
 <section class="admin-card">
   <header class="admin-card-head"><h2 class="admin-card-title">发布公告</h2></header>
   <form method="post" action="/admin/announcements" class="admin-stack">
     {{ csrf_field() }}
-    <label class="pk-label" for="announcement-body">正文（纯文本）</label>
-    <textarea class="pk-textarea" id="announcement-body" name="body" maxlength="{{ max_length }}" rows="3" required>{{ draft }}</textarea>
-    <div class="admin-actions"><button type="submit" class="pk-btn">{{ icon('megaphone') }} 发布</button></div>
+    <label class="visually-hidden" for="announcement-body">正文（纯文本）</label>
+    <textarea class="pk-textarea" id="announcement-body" name="body" maxlength="{{ max_length }}" rows="3" placeholder="写给所有人看的一段话，纯文本" required>{{ draft }}</textarea>
+    <div class="admin-actions"><button type="submit" class="pk-btn">{{ icon('megaphone') }}发布</button></div>
   </form>
 </section>
 
-<section class="admin-card">
+<section class="admin-card admin-list">
   <header class="admin-card-head"><h2 class="admin-card-title">全部公告</h2></header>
   <div class="table-wrap">
     <table class="pk-table admin-table">
-      <thead><tr><th>正文</th><th>状态</th><th>发布时间</th><th></th></tr></thead>
+      <thead><tr><th>正文</th><th>状态</th><th>发布时间</th><th><span class="visually-hidden">操作</span></th></tr></thead>
       <tbody>
       {% for row in listing.rows %}
         <tr>
-          <td class="admin-announcement-body">{{ row.body }}</td>
+          <td class="admin-wrap admin-grow">{{ row.body }}</td>
           <td>{% if row.is_active %}<span class="pk-badge" data-variant="success">生效中</span>{% else %}<span class="pk-badge" data-variant="outline">已停用</span>{% endif %}</td>
-          <td class="numeric">{{ row.gmt_create | display_time }}</td>
-          <td>
+          <td class="numeric" data-label="发布时间">{{ row.gmt_create | display_time }}</td>
+          <td class="admin-actions-cell">
             <div class="admin-row-actions">
-              <form method="post" action="/admin/announcements/{{ row.id }}/toggle">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline" data-size="sm">{{ '停用' if row.is_active else '启用' }}</button></form>
-              <form method="post" action="/admin/announcements/{{ row.id }}/delete" data-confirm-title="删除这条公告？" data-confirm-text="删掉后找不回来。只是暂时不想显示的话，点「停用」就行。" data-confirm-action="删除">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="ghost" data-size="sm">删除</button></form>
+              <form method="post" action="/admin/announcements/{{ row.id }}/toggle">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="ghost" data-size="sm">{{ '停用' if row.is_active else '启用' }}</button></form>
+              <form method="post" action="/admin/announcements/{{ row.id }}/delete" data-confirm-title="删除这条公告？" data-confirm-text="删掉后找不回来。只是暂时不想显示的话，点「停用」就行。" data-confirm-action="删除">{{ csrf_field() }}<button type="submit" class="icon-btn" data-tone="danger" aria-label="删除这条公告" title="删除">{{ icon('trash') }}</button></form>
             </div>
           </td>
         </tr>
       {% else %}
-        <tr><td colspan="4">{{ empty_state('还没有公告') }}</td></tr>
+        <tr><td class="admin-empty" colspan="4">{{ empty_state('还没有公告') }}</td></tr>
       {% endfor %}
       </tbody>
     </table>

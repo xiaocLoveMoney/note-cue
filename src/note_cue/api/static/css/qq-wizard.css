@@ -1,172 +1,135 @@
-/* 「QQ 接入」页的步骤引导：顶部步骤条 + 一步一张卡。
-   颜色只取 ProtoKit 与 css/app-tokens.css 的变量，间距用密度 token，浅色 / 深色与三档密度自动适配。 */
+/* 「QQ 接入」页：顶部步骤条、一步一张卡、几个 QQ 的列表与备注名。只引用 tokens.css 与 app-tokens.css 的变量。
+   类名避开 .qq-manage、.qq-menu 等：它们归侧栏切换器（css/qq-board.css），两份样式会同时加载。 */
 
-.qq-wizard { gap: var(--space-gap); }
+.qq-wizard { gap: var(--space-gap); max-width: 54rem; }
 
 /* ---------------- 顶部步骤条 ---------------- */
-.qq-stepbar {
-  display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--space-2);
-  margin: 0 0 var(--space-row); padding: 0; list-style: none; counter-reset: none;
-}
+.qq-stepbar { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); margin: var(--space-2) 0; }
 .qq-stepbar-item {
-  position: relative; display: grid; justify-items: center; gap: var(--space-1-5);
-  color: var(--muted-foreground); font-size: var(--text-sm); text-align: center; min-width: 0;
+  position: relative; display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; gap: var(--space-2); min-width: 0;
+  color: var(--muted-foreground); font-size: var(--text-xs); text-align: center;
 }
 /* 两个圆点之间的连线：画在每一项左侧，第一项不画 */
 .qq-stepbar-item + .qq-stepbar-item::before {
-  content: ""; position: absolute; top: 0.875rem; right: calc(50% + 1.125rem); left: calc(-50% + 1.125rem);
-  height: 2px; border-radius: 2px; background: var(--border);
+  content: ""; position: absolute; top: 0.75rem; right: calc(50% + 1.25rem); left: calc(-50% + 1.25rem); height: 1px; background: var(--input);
 }
-.qq-stepbar-item[data-status="done"]::before,
-.qq-stepbar-item[data-status="current"]::before { background: var(--primary); }
-.qq-stepbar-dot {
-  display: inline-grid; place-items: center; width: 1.75rem; height: 1.75rem; border-radius: var(--radius-full);
-  border: 1.5px solid var(--border); background: var(--card); color: var(--muted-foreground);
-  font-size: var(--text-xs); font-weight: var(--font-weight-semibold); font-variant-numeric: tabular-nums;
-}
-.qq-stepbar-dot svg { width: 0.875rem; height: 0.875rem; }
+.qq-stepbar-item[data-status="done"]::before, .qq-stepbar-item[data-status="current"]::before { background: var(--primary); }
 .qq-stepbar-label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.qq-stepbar-item[data-status="done"] { color: var(--foreground); }
-.qq-stepbar-item[data-status="done"] .qq-stepbar-dot { border-color: var(--primary); background: var(--primary); color: var(--primary-foreground); }
-.qq-stepbar-item[data-status="current"] { color: var(--primary); font-weight: var(--font-weight-semibold); }
-.qq-stepbar-item[data-status="current"] .qq-stepbar-dot {
-  border-color: var(--primary); background: var(--primary-soft); color: var(--primary);
-  box-shadow: 0 0 0 3px var(--primary-softer);
+.qq-stepbar-item[data-status="current"] { color: var(--foreground); font-weight: var(--font-weight-medium); }
+
+/* 圆形步骤号：没做到的灰底，当前的蓝底，做完的打勾 */
+.qq-stepbar-dot, .qq-step-marker {
+  display: inline-grid; flex: none; place-items: center; width: 1.5rem; height: 1.5rem; border-radius: var(--radius-full);
+  background: var(--muted); color: var(--muted-foreground);
+  font-size: var(--text-xs); font-weight: var(--font-weight-medium); font-variant-numeric: tabular-nums;
 }
+.qq-stepbar-dot svg, .qq-step-marker svg { width: 1rem; height: 1rem; }
+.qq-stepbar-item:is([data-status="done"], [data-status="current"]) .qq-stepbar-dot,
+.qq-step[data-status="current"] .qq-step-marker { background: var(--primary); color: var(--primary-foreground); }
+.qq-step[data-status="done"] .qq-step-marker,
+.qq-slot-row[data-row-status="online"] .qq-step-marker { background: var(--success-soft); color: var(--success-soft-foreground); }
 
 /* ---------------- 每一步 ---------------- */
-.qq-step {
-  gap: 0; padding: 0; border-radius: var(--radius-xl); box-shadow: none;
-  transition: border-color var(--duration-fast) var(--ease-power2-out);
-}
-.qq-step[data-expanded] { border-color: color-mix(in oklab, var(--primary) 45%, var(--border)); }
-.qq-step[data-status="locked"] { background: var(--surface); border-style: dashed; }
+.qq-step { gap: 0; padding: 0; overflow: clip; }
+.qq-step[data-status="locked"] { background: var(--surface); }
 .qq-step-head {
-  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--space-3);
-  padding: var(--space-row) var(--space-card); min-height: calc(var(--row-min-height) + var(--space-row) * 2);
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--space-4);
+  min-height: 3.5rem; padding: var(--space-row) var(--space-card);
 }
-.qq-step-marker {
-  display: inline-grid; place-items: center; width: 1.75rem; height: 1.75rem; flex: none;
-  border-radius: var(--radius-full); border: 1.5px solid var(--border);
-  font-size: var(--text-xs); font-weight: var(--font-weight-semibold); font-variant-numeric: tabular-nums;
-  color: var(--muted-foreground);
-}
-.qq-step-marker svg { width: 0.875rem; height: 0.875rem; }
-.qq-step[data-status="done"] .qq-step-marker { border-color: var(--success); background: var(--success); color: var(--success-foreground); }
-.qq-step[data-status="current"] .qq-step-marker { border-color: var(--primary); background: var(--primary); color: var(--primary-foreground); }
 .qq-step-heading { display: grid; gap: 2px; min-width: 0; }
-.qq-step-title { font-size: var(--text-base); font-weight: var(--font-weight-semibold); line-height: 1.4; }
-.qq-step[data-expanded] .qq-step-title { font-size: var(--text-lg); }
-.qq-step-summary { color: var(--muted-foreground); font-size: var(--text-sm); line-height: 1.5; overflow-wrap: anywhere; }
-.qq-step[data-status="locked"] .qq-step-title,
-.qq-step[data-status="locked"] .qq-step-summary { color: color-mix(in oklab, var(--muted-foreground) 75%, transparent); }
+.qq-step-title { font-size: var(--text-sm); line-height: var(--leading-sm); font-weight: var(--font-weight-medium); }
+.qq-step[data-expanded] .qq-step-title, .qq-slot-card .qq-step-title { font-size: var(--text-base); line-height: var(--leading-base); }
+.qq-step-summary { color: var(--muted-foreground); font-size: var(--text-xs); line-height: 1.5; overflow-wrap: anywhere; }
+.qq-step[data-status="locked"] .qq-step-title { color: var(--muted-foreground); }
 .qq-step-action { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-2); }
 .qq-step-note {
-  margin: 0 var(--space-card) var(--space-row) calc(var(--space-card) + 1.75rem + var(--space-3));
-  color: var(--warning-foreground); background: color-mix(in oklab, var(--warning) 18%, var(--card));
-  border-radius: var(--radius-md); padding: var(--space-1-5) var(--space-3); font-size: var(--text-sm);
+  margin: 0 var(--space-card) var(--space-3) calc(var(--space-card) + 1.5rem + var(--space-4)); padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md); background: var(--warning-soft); color: var(--warning-soft-foreground);
 }
-[data-theme="dark"] .qq-step-note { color: var(--warning); background: color-mix(in oklab, var(--warning) 12%, var(--card)); }
+.qq-step-note .link { color: inherit; text-decoration: underline; }
 
+/* 展开的内容与标题对齐，步骤号独占左边一列 */
 .qq-step-body {
-  display: grid; gap: var(--space-gap); min-width: 0;
-  padding: var(--space-gap) var(--space-card) var(--space-card);
-  border-top: 1px solid var(--border);
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-gap); min-width: 0;
+  padding: var(--space-1) var(--space-card) var(--space-card) calc(var(--space-card) + 1.5rem + var(--space-4));
 }
-.qq-step-intro {
-  color: var(--foreground); font-size: var(--text-sm); line-height: 1.75;
-  padding: var(--space-row) var(--space-3); border-left: 3px solid var(--primary);
-  background: var(--primary-softer); border-radius: 0 var(--radius-md) var(--radius-md) 0;
-}
-.qq-step-meta { color: var(--muted-foreground); font-size: var(--text-sm); }
+.qq-step-intro { line-height: 1.7; }
+.qq-step-meta { color: var(--muted-foreground); }
 .qq-step-body > p { line-height: 1.7; overflow-wrap: anywhere; }
-.qq-howto { display: grid; gap: var(--space-1-5); margin: 0; padding-left: 1.5rem; list-style: decimal; font-size: var(--text-sm); line-height: 1.7; }
-.qq-command {
-  padding: var(--space-row) var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-md);
-  background: var(--muted); overflow-x: auto; white-space: pre;
-}
+.qq-howto { display: grid; gap: var(--space-1-5); padding-left: 1.25rem; list-style: decimal; line-height: 1.7; }
+.qq-command { padding: var(--space-3) var(--space-4); overflow-x: auto; border-radius: var(--radius-md); background: var(--muted); white-space: pre; }
 
-/* 步骤内的小节：管理口令（可折叠）、二维码、登录过的账号 */
-.qq-subsection, .qq-subsection-static, .qq-manage, .qq-password-login {
-  display: grid; gap: var(--space-gap); min-width: 0;
-  padding: var(--space-gap); border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--card);
+/* 步骤内的小节：管理口令（可折叠）、二维码、登录过的账号、密码登录 */
+.qq-subsection, .qq-subsection-static, .qq-admin, .qq-password-login {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-gap); min-width: 0; padding: var(--space-4);
+  border: 1px solid var(--border); border-radius: var(--radius-lg);
 }
-.qq-subsection-title {
-  display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2);
-  font-size: var(--text-sm); font-weight: var(--font-weight-semibold);
-}
-.qq-subsection-title svg { width: 1rem; height: 1rem; color: var(--muted-foreground); }
+.qq-subsection-title { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); font-weight: var(--font-weight-medium); }
+.qq-subsection-title svg { color: var(--muted-foreground); }
 /* 折叠标题保留浏览器自带的展开三角（display: list-item），不用 flex，否则三角会消失 */
-details.qq-subsection > summary, details.qq-manage > summary { display: list-item; cursor: pointer; line-height: 1.6; }
+details.qq-subsection > summary, details.qq-admin > summary { display: list-item; line-height: 1.6; cursor: pointer; }
 details > summary.qq-subsection-title > * { vertical-align: middle; }
 details > summary.qq-subsection-title > svg { margin-right: var(--space-1); }
-details.qq-subsection:not([open]), details.qq-manage:not([open]) { gap: 0; }
-.qq-qrcode-caption { text-align: center; font-size: var(--text-sm); }
+details.qq-subsection:not([open]), details.qq-admin:not([open]) { gap: 0; }
+.qq-qrcode-caption { text-align: center; }
 .qq-qrcode-actions { justify-content: center; }
 
 /* 完成页：下一步提示与管理区 */
 .qq-next {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-gap);
-  padding: var(--space-gap); border-radius: var(--radius-lg);
-  background: color-mix(in oklab, var(--success) 10%, var(--card));
-  border: 1px solid color-mix(in oklab, var(--success) 35%, var(--border));
+  padding: var(--space-4); border-radius: var(--radius-lg); background: var(--primary-soft);
 }
-.qq-next-text { display: grid; gap: var(--space-1); min-width: 0; flex: 1 1 18rem; font-size: var(--text-sm); line-height: 1.6; }
-.qq-manage-body { display: grid; gap: 0; padding-top: var(--space-row); }
-.qq-manage-item { display: grid; gap: var(--space-2); padding: var(--space-gap) 0; border-top: 1px solid var(--border); justify-items: start; }
-.qq-manage-item > form.form-grid { width: 100%; }
-.qq-manage-title { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); font-size: var(--text-sm); font-weight: var(--font-weight-semibold); }
-
-/* 第 3 步里的设备列表不再是独立卡片 */
-.qq-device { min-width: 0; }
+.qq-next-text { display: grid; flex: 1 1 18rem; gap: var(--space-1); min-width: 0; line-height: 1.6; }
+.qq-next-text strong { font-weight: var(--font-weight-medium); }
+.qq-admin-item { display: grid; justify-items: start; gap: var(--space-2); padding: var(--space-4) 0; border-top: 1px solid var(--border); }
+.qq-admin-item:last-child { padding-bottom: 0; }
+.qq-admin-item > div.form-grid { width: 100%; }
+.qq-admin-title { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); font-weight: var(--font-weight-medium); }
 
 /* 没有可用向导时的说明卡片，与各分支共有的「网络出口」一行 */
-.qq-slot-card { gap: var(--space-gap); padding: var(--space-card); box-shadow: none; line-height: 1.7; overflow-wrap: anywhere; }
-.qq-slot-card .qq-step-title { font-size: var(--text-lg); }
-.qq-slot-points { display: grid; gap: var(--space-gap); margin: 0; padding-left: 1.25rem; list-style: disc; font-size: var(--text-sm); }
-.qq-egress {
-  display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); min-width: 0;
-  color: var(--muted-foreground); font-size: var(--text-sm); line-height: 1.6;
-}
+.qq-slot-card { gap: var(--space-gap); padding: var(--space-card); line-height: 1.7; overflow-wrap: anywhere; }
+.qq-slot-points { display: grid; gap: var(--space-gap); padding-left: 1.25rem; list-style: disc; }
+.qq-slot-points strong { font-weight: var(--font-weight-medium); }
+.qq-egress { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); min-width: 0; color: var(--muted-foreground); line-height: 1.6; }
 .qq-egress strong { color: var(--foreground); font-weight: var(--font-weight-medium); }
 
 /* ---------------- 几个 QQ 的列表与备注名 ---------------- */
-.qq-slots, .qq-accounts { display: grid; gap: var(--space-gap); margin: 0; padding: 0; list-style: none; min-width: 0; }
+.qq-slots, .qq-accounts { display: grid; min-width: 0; }
+.qq-slots { overflow: clip; border: 1px solid var(--border); border-radius: var(--radius-xl); }
 .qq-slot-row {
-  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center;
-  gap: var(--space-row) var(--space-3); padding: var(--space-gap) var(--space-card); box-shadow: none;
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--space-2) var(--space-4);
+  min-height: 4.5rem; padding: var(--space-3) var(--space-card); border: 0; border-radius: 0;
 }
-.qq-slot-row[data-row-status="vacant"] { background: var(--surface); border-style: dashed; }
-.qq-slot-row[data-row-status="online"] .qq-step-marker { border-color: var(--success); background: var(--success); color: var(--success-foreground); }
+.qq-slot-row + .qq-slot-row { border-top: 1px solid var(--border); }
+.qq-slot-row[data-row-status="vacant"] { background: var(--surface); }
 .qq-slot-row .qq-step-action { flex-wrap: wrap; }
-.qq-slot-row-text { display: grid; gap: var(--space-1); min-width: 0; overflow-wrap: anywhere; }
-.qq-slot-row-more { grid-column: 2 / -1; min-width: 0; }
-.qq-slot-row-more > summary { cursor: pointer; color: var(--muted-foreground); font-size: var(--text-sm); }
-.qq-slot-row-more[open] > summary { margin-bottom: var(--space-row); }
+.qq-slot-row-text { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.qq-slot-row-more { grid-column: 2 / -1; min-width: 0; line-height: 1.7; }
+.qq-slot-row-more > summary { width: fit-content; color: var(--muted-foreground); font-size: var(--text-xs); cursor: pointer; }
+.qq-slot-row-more > summary:hover { color: var(--foreground); }
+.qq-slot-row-more[open] > summary { margin-bottom: var(--space-2); }
 .qq-account {
-  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-row) var(--space-gap);
-  padding-top: var(--space-row); border-top: 1px solid var(--border);
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-gap);
+  padding: var(--space-3) 0; border-top: 1px solid var(--border);
 }
-.qq-account-text { display: grid; gap: var(--space-1); min-width: 0; font-size: var(--text-sm); overflow-wrap: anywhere; }
-.qq-account-form { display: flex; align-items: center; gap: var(--space-2); flex: 0 1 20rem; min-width: 0; }
-.qq-account-form .pk-input { min-width: 0; flex: 1 1 auto; }
-.qq-account-form .pk-btn { flex: none; }
+.qq-account:last-child { padding-bottom: 0; }
+.qq-account-text { display: grid; flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; line-height: 1.5; }
+.qq-account-text strong { font-weight: var(--font-weight-medium); }
+.qq-account-form { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.qq-account-form:has(.pk-input) { flex: 0 1 20rem; }
+.qq-account-form .pk-input { flex: 1 1 auto; min-width: 0; }
 
 /* ---------------- 窄屏 ---------------- */
-@media (max-width: 720px) {
-  .qq-stepbar { gap: var(--space-1); }
-  .qq-stepbar-label { font-size: var(--text-xs); }
+@media (max-width: 768px) {
   .qq-stepbar-item:not([data-status="current"]) .qq-stepbar-label { visibility: hidden; }
-  .qq-step-head { gap: var(--space-2); padding-inline: var(--space-gap); }
-  .qq-step-action .pk-badge { white-space: nowrap; }
-  .qq-step-body { padding-inline: var(--space-gap); }
-  .qq-step-note { margin-left: var(--space-gap); margin-right: var(--space-gap); }
+  .qq-stepbar-label { max-width: none; }
+  .qq-step-head { gap: var(--space-3); padding-inline: var(--space-4); }
+  .qq-step-body { padding: var(--space-1) var(--space-4) var(--space-4); }
+  .qq-step-note { margin: 0 var(--space-4) var(--space-3); }
   .qq-fields { grid-template-columns: 5.5rem minmax(0, 1fr); }
-  .qq-slot-row { grid-template-columns: auto minmax(0, 1fr); padding-inline: var(--space-gap); }
+  .qq-slot-card { padding: var(--space-4); }
+  .qq-slot-row { grid-template-columns: auto minmax(0, 1fr); gap: var(--space-2) var(--space-3); padding-inline: var(--space-4); }
   .qq-slot-row .qq-step-action { grid-column: 2; justify-content: flex-start; }
-  .qq-account-form { flex-basis: 100%; }
-  .qq-next .pk-btn { width: 100%; justify-content: center; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .qq-step { transition: none; }
+  .qq-account-form:has(.pk-input) { flex-basis: 100%; }
+  .qq-next .pk-btn { width: 100%; }
 }

@@ -9,43 +9,36 @@
 {{ admin.header('审计日志', '账号与管理动作的记录，不能修改或删除；账号删除后记录仍保留。') }}
 
 <form class="admin-filters" method="get" action="/admin/audit" role="search" data-list>
-  <div class="admin-filter">
-    <label class="pk-label" for="filter-action">动作</label>
-    <select class="pk-select" id="filter-action" name="action" data-autosubmit>
-      <option value="">全部</option>
-      {% for value in actions %}<option value="{{ value }}" {{ 'selected' if filter_action == value }}>{{ admin.ACTION_LABELS[value] }}</option>{% endfor %}
-    </select>
-  </div>
-  <div class="admin-filter">
-    <label class="pk-label" for="filter-actor">操作者</label>
-    <input class="pk-input mono" id="filter-actor" name="actor" value="{{ filter_actor }}" maxlength="{{ form_limits.username }}" placeholder="用户名">
-  </div>
-  <div class="admin-filter">
-    <label class="pk-label" for="filter-target">目标</label>
-    <input class="pk-input mono" id="filter-target" name="target" value="{{ filter_target }}" maxlength="{{ form_limits.username }}" placeholder="用户名">
-  </div>
-  <button type="submit" class="pk-btn" data-variant="outline">搜索</button>
+  <select class="pk-select" name="action" aria-label="动作" data-autosubmit>
+    <option value="">全部动作</option>
+    {% for value in actions %}<option value="{{ value }}" {{ 'selected' if filter_action == value }}>{{ admin.ACTION_LABELS[value] }}</option>{% endfor %}
+  </select>
+  <input class="pk-input" name="actor" value="{{ filter_actor }}" maxlength="{{ form_limits.username }}" placeholder="操作者用户名" aria-label="操作者用户名">
+  <input class="pk-input" name="target" value="{{ filter_target }}" maxlength="{{ form_limits.username }}" placeholder="目标用户名" aria-label="目标用户名">
+  <button type="submit" class="pk-btn" data-variant="secondary">筛选</button>
   {% if filter_action or filter_actor or filter_target %}<a class="pk-btn" data-variant="ghost" href="/admin/audit">清除筛选</a>{% endif %}
 </form>
 
+<section class="admin-card admin-list" aria-label="审计记录">
 <div class="table-wrap">
   <table class="pk-table admin-table">
-    <thead><tr><th>时间</th><th>动作</th><th>操作者</th><th>目标</th><th>详情</th><th class="admin-col-optional">来源</th></tr></thead>
+    <thead><tr><th>时间</th><th>动作</th><th>操作者</th><th>目标</th><th>详情</th><th>来源</th></tr></thead>
     <tbody>
     {% for log in listing.rows %}
       <tr>
-        <td>{{ hub.when(log.gmt_create) }}</td>
-        <td>{{ admin.ACTION_LABELS.get(log.action, log.action) }}</td>
-        <td class="mono">{{ log.actor_name or '—' }}</td>
-        <td class="mono">{% if log.target_user_id %}<a class="link" href="/admin/users/{{ log.target_user_id }}">{{ log.target_name or ('#' ~ log.target_user_id) }}</a>{% else %}{{ log.target_name or '—' }}{% endif %}</td>
-        <td class="mono muted admin-wrap admin-detail">{% for key, value in (log.detail or {}).items() %}{{ key }}={{ value }}{% if not loop.last %}, {% endif %}{% else %}—{% endfor %}</td>
-        <td class="mono muted admin-col-optional">{{ log.client_ip or '—' }}</td>
+        <td class="muted">{{ hub.when(log.gmt_create) }}</td>
+        <td class="admin-name">{{ admin.ACTION_LABELS.get(log.action, log.action) }}</td>
+        <td class="mono" data-label="操作者">{{ log.actor_name or '—' }}</td>
+        <td class="mono" data-label="目标">{% if log.target_user_id %}<a class="link" href="/admin/users/{{ log.target_user_id }}">{{ log.target_name or ('#' ~ log.target_user_id) }}</a>{% else %}{{ log.target_name or '—' }}{% endif %}</td>
+        <td class="mono muted admin-wrap" data-label="详情"><span>{% for key, value in (log.detail or {}).items() %}{{ key }}={{ value }}{% if not loop.last %}, {% endif %}{% else %}—{% endfor %}</span></td>
+        <td class="mono muted" data-label="来源">{{ log.client_ip or '—' }}</td>
       </tr>
     {% else %}
-      <tr><td colspan="6">{{ empty_state('没有符合条件的记录') }}</td></tr>
+      <tr><td class="admin-empty" colspan="6">{{ empty_state('没有符合条件的记录') }}</td></tr>
     {% endfor %}
     </tbody>
   </table>
 </div>
 {{ pager(listing) }}
+</section>
 {% endblock %}

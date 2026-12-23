@@ -1,0 +1,45 @@
+/* 新建事务（item_new.html）：整页表单，以及 js/compose.js 放在右下角的小窗（仿 Gmail 的写邮件窗口），手机上小窗铺满屏幕。
+   只引用 tokens.css 与 app-tokens.css 的变量。 */
+
+.compose { display: flex; flex-direction: column; width: 100%; max-width: 42rem; min-height: 0; }
+.compose-bar { display: flex; flex-shrink: 0; align-items: center; gap: var(--space-1); }
+.compose-title { flex: 1; min-width: 0; font-size: var(--text-xl); line-height: var(--leading-xl); }
+.compose-form { display: flex; flex-direction: column; gap: var(--space-5); min-height: 0; padding-top: var(--space-4); }
+.compose-fields { display: grid; gap: var(--space-gap); align-content: start; }
+.compose-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-gap); align-items: start; }
+.compose-actions { display: flex; flex-shrink: 0; align-items: center; gap: var(--space-2); }
+
+/* ---------------- 小窗 ---------------- */
+.compose-window {
+  position: fixed; z-index: 28; right: calc(var(--side-strip-width) + var(--space-4)); bottom: 0;
+  width: 34rem; max-width: calc(100vw - 2rem); max-height: calc(100dvh - var(--topbar-height) - var(--space-4)); overflow: hidden;
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0; background: var(--popover); color: var(--popover-foreground); box-shadow: var(--shadow-xl);
+}
+.compose-window .compose-bar { min-height: 2.5rem; padding: 0 var(--space-2) 0 var(--space-4); background: var(--search-bg); }
+.compose-window .compose-title { font-size: var(--text-sm); line-height: var(--leading-sm); font-weight: var(--font-weight-medium); }
+.compose-window .compose-bar .icon-btn { width: 2rem; height: 2rem; }
+.compose-window .compose-form { flex: 1; gap: 0; padding: 0; }
+.compose-window .compose-fields { flex: 1; min-height: 0; padding: var(--space-4); overflow-y: auto; scrollbar-width: thin; }
+.compose-window .compose-actions { padding: var(--space-3) var(--space-4); border-top: 1px solid var(--border); }
+.compose-window[data-minimized] { width: 17rem; }
+.compose-window[data-minimized] .compose-form { display: none; }
+.compose-window[data-minimized] .when-open, .compose-window:not([data-minimized]) .when-minimized { display: none; }
+
+@media (max-width: 768px) {
+  .compose-window {
+    z-index: 60; inset: 0; width: 100%; max-width: none; max-height: none; border-radius: 0;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .compose-window .compose-bar { min-height: 3.5rem; }
+  .compose-window .compose-title { font-size: var(--text-lg); }
+  .compose-window .compose-bar .icon-btn { width: 2.75rem; height: 2.75rem; }
+  .compose-window [data-compose-minimize] { display: none; }
+  body:has(> .compose-window) { overflow: hidden; }
+  /* 小于 16px 时 iPhone 点进输入框会自动放大整个页面 */
+  .compose-window :is(.pk-input, .pk-textarea, .pk-select) { font-size: 1rem; }
+  .compose-window :is(.pk-input, .pk-select) { min-height: 2.75rem; }
+  .compose-window .compose-actions .pk-btn { min-height: 2.75rem; }
+}
+@media (max-width: 480px) {
+  .compose-pair { grid-template-columns: minmax(0, 1fr); }
+}

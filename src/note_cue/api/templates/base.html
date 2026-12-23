@@ -134,7 +134,7 @@
         </nav>
         <hr class="pk-separator">
         {# 手机上没有右侧图标条，日程概览从这里进 #}
-        <nav class="nav narrow-only" aria-label="日程"><a class="nav-item" href="{{ board_url('/panel') }}">{{ icon('calendar-month') }}<span class="nav-text">日程概览</span></a></nav>
+        <nav class="nav narrow-only" aria-label="日程"><a class="nav-item" href="{{ board_url('/panel') }}" data-panel-open="agenda">{{ icon('calendar-month') }}<span class="nav-text">日程概览</span></a></nav>
         <nav class="nav nav-secondary" aria-label="配置">
           {{ nav_link('groups', board_url('/groups'), 'users', '群分级') }}
           {{ nav_link('qq', '/qq', 'qr', 'QQ 接入') }}
@@ -193,7 +193,7 @@
   <div class="snackbar" data-snackbar hidden>
     <span role="status" data-snackbar-text></span>
     <button type="button" class="snackbar-undo" data-snackbar-undo hidden>撤销</button>
-    <button type="button" class="icon-btn toast-close" data-snackbar-close aria-label="关闭提示">{{ icon('x') }}</button>
+    <button type="button" class="icon-btn toast-close" data-snackbar-close aria-label="关闭提示" title="关闭提示">{{ icon('x') }}</button>
   </div>
   {% endif %}
 </body>

@@ -1,0 +1,81 @@
+/* 侧边面板的内容（panel.html）：下一件事、未来 14 天、月历、用量。右侧面板与 /panel 整页共用；
+   面板的外框在 shell.css。只引用 tokens.css 与 app-tokens.css 的变量。 */
+
+.rail { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; }
+.rail-card { display: grid; gap: var(--space-2); min-width: 0; padding: var(--space-4) 0; }
+.rail-card + .rail-card { border-top: 1px solid var(--border); }
+.rail-card-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.rail-title { color: var(--muted-foreground); font-size: var(--text-xs); font-weight: var(--font-weight-medium); }
+.rail-empty { color: var(--muted-foreground); }
+
+/* ---------------- 下一件事 ---------------- */
+.side-panel .rail-next { padding-top: var(--space-1); }
+.rail-next { gap: var(--space-1); }
+.rail-next-name { overflow-wrap: anywhere; border-radius: var(--radius-sm); font-size: var(--text-base); line-height: var(--leading-base); font-weight: var(--font-weight-medium); outline: none; }
+.rail-next-name:hover { text-decoration: underline; }
+.countdown { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-1); color: var(--primary); }
+.countdown-value { font-size: var(--text-3xl); line-height: var(--leading-3xl); }
+.countdown-unit { margin-right: var(--space-1); }
+.countdown-unit:only-child { font-size: var(--text-xl); line-height: var(--leading-xl); }
+.rail-next-meta { color: var(--muted-foreground); }
+
+/* ---------------- 未来 14 天：一天一格，有事的填上当天第一类的颜色 ---------------- */
+.timeline { display: grid; grid-template-columns: repeat(14, minmax(0, 1fr)); gap: 2px; }
+.timeline-day { position: relative; display: grid; justify-items: center; gap: var(--space-1); }
+.timeline-mark { width: 100%; height: 1.25rem; border-radius: var(--radius-sm); background: var(--state-pressed); }
+.timeline-mark[data-category] { background: var(--cat-color); }
+.timeline-date {
+  display: grid; place-content: center; min-width: 1.125rem; height: 1.125rem; border-radius: var(--radius-full);
+  color: var(--muted-foreground); font-size: 0.6875rem; line-height: 1;
+}
+.timeline-day[aria-current="date"] .timeline-date { background: var(--primary); color: var(--primary-foreground); font-weight: var(--font-weight-medium); }
+
+/* ---------------- 月历 ---------------- */
+.rail-month-title { color: var(--foreground); font-size: var(--text-sm); }
+.rail-month-nav { display: flex; align-items: center; margin-right: calc(-1 * var(--space-1)); }
+.rail-month-nav .icon-btn { width: 2rem; height: 2rem; min-width: 0; min-height: 0; }
+.rail-month-today { margin-right: var(--space-1); padding: var(--space-1) var(--space-2); border-radius: var(--radius-full); color: var(--primary); font-size: var(--text-xs); font-weight: var(--font-weight-medium); white-space: nowrap; outline: none; }
+.rail-month-today:hover { background: var(--state-hover); }
+.mini-month { width: 100%; border-collapse: collapse; table-layout: fixed; text-align: center; }
+.mini-month th { padding-bottom: var(--space-1); color: var(--muted-foreground); font-size: 0.6875rem; font-weight: var(--font-weight-medium); }
+.mini-day { padding: 0; }
+.mini-day-link { position: relative; display: grid; justify-items: center; padding: 1px 0 0.4375rem; outline: none; }
+.mini-day-number { display: grid; place-content: center; width: 1.75rem; height: 1.75rem; border-radius: var(--radius-full); font-size: var(--text-xs); }
+.mini-day-link:hover .mini-day-number { background: var(--state-hover); }
+.mini-day.is-outside .mini-day-number { color: var(--muted-foreground); opacity: 0.7; }
+.mini-day[aria-current="date"] .mini-day-number { background: var(--primary); color: var(--primary-foreground); font-weight: var(--font-weight-medium); }
+.mini-day-dots { position: absolute; bottom: 0.125rem; display: flex; justify-content: center; gap: 2px; }
+.mini-day-dots .dot { width: 0.25rem; height: 0.25rem; }
+
+.rail-stats { padding: var(--space-3) 0 0; border-top: 1px solid var(--border); color: var(--muted-foreground); font-size: var(--text-xs); }
+
+.rail-next-name:focus-visible, .rail-month-today:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.mini-day-link:focus-visible .mini-day-number { outline: 2px solid var(--ring); outline-offset: 1px; }
+
+/* ---------------- 放在右侧面板里时：加载中与出错 ---------------- */
+.side-panel-content[aria-busy="true"] > .rail { opacity: 0.6; }
+.panel-message { color: var(--muted-foreground); }
+.panel-error { display: grid; justify-items: start; gap: var(--space-2); margin-bottom: var(--space-3); padding: var(--space-3); border-radius: var(--radius-md); background: var(--destructive-soft); }
+.panel-error .panel-message { color: var(--destructive-soft-foreground); }
+
+/* ---------------- 整页 /panel：左边月历，右边下一件事与未来 14 天 ---------------- */
+.panel-page { display: grid; gap: var(--space-2); width: 100%; max-width: 56rem; margin: 0 auto; }
+@media (min-width: 900px) {
+  .panel-page .rail { grid-template-columns: minmax(0, 24rem) minmax(0, 1fr); column-gap: var(--space-10); }
+  .panel-page .rail-card[aria-labelledby="rail-month-title"] { grid-column: 1; grid-row: 1 / span 2; }
+  .panel-page .rail-next, .panel-page .rail-card[aria-labelledby="rail-timeline-title"] { grid-column: 2; }
+  .panel-page .rail-card[aria-labelledby="rail-month-title"] { border-top: 0; }
+  .panel-page .rail-stats { grid-column: 1 / -1; margin-top: var(--space-4); }
+}
+
+/* ---------------- 手机：面板占满屏幕 ---------------- */
+@media (max-width: 768px) {
+  .side-panel { position: fixed; z-index: 60; inset: 0; display: flex; width: 100%; margin: 0; border-radius: 0; }
+  body:has(.side-panel:not([hidden])) { overflow: hidden; }
+  .side-panel .side-panel-content { padding-bottom: calc(var(--space-4) + env(safe-area-inset-bottom)); }
+}
+/* 触屏：日期与箭头够手指点 */
+@media (pointer: coarse) {
+  .rail-month-nav .icon-btn { width: 2.75rem; height: 2.75rem; }
+  .mini-day-number { width: 2.25rem; height: 2.25rem; }
+}
