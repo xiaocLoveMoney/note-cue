@@ -29,7 +29,7 @@ from note_cue.consts.quota_consts import (
     QuotaKey,
 )
 from note_cue.consts.time_consts import MILLIS_PER_DAY
-from note_cue.dao import app_setting_dao, quota_dao, user_setting_dao
+from note_cue.dao import app_setting_dao, quota_dao, user_dao, user_setting_dao
 from note_cue.dao.database import SessionFactory
 from note_cue.service.errors import ServiceError
 
@@ -159,7 +159,7 @@ async def apply_group_limit(session: AsyncSession, user_id: int, new_group_ids: 
     limit = (await load_quota(session, user_id)).group_limit
     if limit == QUOTA_UNLIMITED:
         return set()
-    await quota_dao.lock_user(session, user_id)
+    await user_dao.lock_user(session, user_id)
     overflow = await quota_dao.count_followed_groups(session, user_id) - limit
     if overflow <= 0:
         return set()
@@ -181,7 +181,7 @@ async def ensure_group_limit(session: AsyncSession, user_id: int) -> None:
     limit = (await load_quota(session, user_id)).group_limit
     if limit == QUOTA_UNLIMITED:
         return
-    await quota_dao.lock_user(session, user_id)
+    await user_dao.lock_user(session, user_id)
     if await quota_dao.count_followed_groups(session, user_id) > limit:
         raise GroupLimitReachedError(f"group limit reached: {limit}")
 

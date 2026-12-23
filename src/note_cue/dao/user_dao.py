@@ -341,3 +341,18 @@ async def delete_user(session: AsyncSession, user_id: int) -> bool:
     """
     statement = delete(AppUser).where(AppUser.id == user_id, AppUser.role != Role.OWNER)
     return (await session.execute(statement)).rowcount > 0
+
+
+@wrap_dao_errors
+async def lock_user(session: AsyncSession, user_id: int) -> None:
+    """占住该用户的账号行直到事务结束，让「先数数量再写入」（群数上限、邀请码上限）在并发下串行。
+
+    用不改变任何值的 UPDATE，而不是 ``SELECT ... FOR UPDATE``：后者在 SQLite 上不起作用。
+    """
+    statement = (
+        update(AppUser)
+        .where(AppUser.id == user_id)
+        .values(gmt_modified=AppUser.gmt_modified)
+        .execution_options(synchronize_session=False)
+    )
+    await session.execute(statement)

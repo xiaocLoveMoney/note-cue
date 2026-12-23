@@ -26,6 +26,7 @@ from note_cue.consts.time_consts import MILLIS_PER_DAY, MILLIS_PER_SECOND
 from note_cue.consts.web_consts import OVERDUE_LOOKBACK_DAYS, ItemSortField, ListScope
 from note_cue.dao import bulk_dao, feedback_dao, item_dao
 from note_cue.dao.database import SessionFactory
+from note_cue.dao.dialect import begin_write
 from note_cue.dao.item_dao import ALL_QQ, ItemQuery, ItemState, QqFilter
 from note_cue.model.orm import BulkBatch, BulkBatchItem, Feedback
 from note_cue.service.dashboard_service import AGENDA_SCOPES, agenda_statuses, scoped_query
@@ -122,6 +123,7 @@ class BulkService:
         """对该用户全部符合筛选条件的事务执行批量反馈：集合在服务端按条件重新计算，不信任页面上的勾选。
 
         页面载入之后新进来、或已被别处处理掉的事务都以执行这一刻的库为准，避免过期页面误改。
+        已经是目标状态、再处理一次也不会变的不算在内：它们处理后仍符合条件，算进来会一直占着前面的名额。
         超过 ``MAX_BULK_ITEMS`` 时按页面同样的先后顺序只处理前面的，``remaining_count`` 报出还剩多少条。
 
         Raises:
@@ -131,7 +133,10 @@ class BulkService:
         _check_verdict(verdict)
         now = now_millis()
         async with self._session_factory() as session:
-            item_ids, total = await self._matching_ids(session, user_id, criteria, now, MAX_BULK_ITEMS)
+            await begin_write(session)
+            item_ids, total = await self._matching_ids(
+                session, user_id, criteria, now, MAX_BULK_ITEMS, unjudged_as=verdict == FeedbackVerdict.RELEVANT
+            )
             summary = await self._apply(session, user_id, verdict, item_ids, max(0, total - len(item_ids)), now)
             await session.commit()
         return summary
@@ -224,12 +229,24 @@ class BulkService:
             return _summarize(batch, now_millis()) if batch is not None else None
 
     async def _matching_ids(
-        self, session: AsyncSession, user_id: int, criteria: BulkCriteria, now: int, limit: int | None
+        self,
+        session: AsyncSession,
+        user_id: int,
+        criteria: BulkCriteria,
+        now: int,
+        limit: int | None,
+        *,
+        unjudged_as: bool | None = None,
     ) -> tuple[list[int], int]:
-        """按列表页同样的条件算出事务 id（最多 ``limit`` 条，None 不限）与总数。"""
+        """按列表页同样的条件算出事务 id（最多 ``limit`` 条，None 不限）与总数。
+
+        Args:
+            unjudged_as: 给出时只算按这个相关性判断后还会变化的。
+        """
         scope = criteria.scope
         if scope in AGENDA_SCOPES:
-            # 与看板快照同口径：没有延后的活跃事务（收件箱只看待确认）加上最近自动过期、从未处理过的；已逾期的排在前面
+            # 与看板快照同口径：没有延后的活跃事务（收件箱只看待确认）加上最近自动过期、从未处理过的；已逾期的排在前面。
+            # 从未处理过的一定会变化，不用再按 unjudged_as 筛
             statuses = agenda_statuses(scope)
             urgency = criteria.urgency if scope == ListScope.INBOX else None
             overdue_after = now - OVERDUE_LOOKBACK_DAYS * MILLIS_PER_DAY
@@ -237,12 +254,25 @@ class BulkService:
                 session, user_id, overdue_after, limit, urgency=urgency, qq=criteria.qq
             )
             active = await item_dao.list_active_ids(
-                session, user_id, limit, statuses=statuses, urgency=urgency, qq=criteria.qq, visible_at=now
+                session,
+                user_id,
+                limit,
+                statuses=statuses,
+                urgency=urgency,
+                qq=criteria.qq,
+                visible_at=now,
+                unjudged_as=unjudged_as,
             )
             if limit is None:
                 return [*overdue, *active], len(overdue) + len(active)
             total = await item_dao.count_active(
-                session, user_id, statuses=statuses, urgency=urgency, qq=criteria.qq, visible_at=now
+                session,
+                user_id,
+                statuses=statuses,
+                urgency=urgency,
+                qq=criteria.qq,
+                visible_at=now,
+                unjudged_as=unjudged_as,
             )
             total += await item_dao.count_recent_expired_unhandled(
                 session, user_id, overdue_after, urgency=urgency, qq=criteria.qq
@@ -250,7 +280,9 @@ class BulkService:
             return [*overdue, *active][:limit], total
         statuses = (criteria.status,) if criteria.status is not None else ()
         query = ItemQuery(statuses, criteria.sort, FIRST_PAGE, MAX_BULK_ITEMS, criteria.qq)
-        return await item_dao.list_filtered_ids(session, user_id, scoped_query(scope, query, now), limit)
+        return await item_dao.list_filtered_ids(
+            session, user_id, scoped_query(scope, query, now), limit, unjudged_as=unjudged_as
+        )
 
     async def _apply(
         self,

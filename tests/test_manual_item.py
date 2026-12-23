@@ -348,3 +348,36 @@ async def test_export_includes_manual_item(web: WebEnv) -> None:
     (item,) = payload["items"]
     assert (item["title"], item["summary"], item["deadline_at"]) == (TITLE, "备注", tomorrow)
     assert item["group_id"] is None and item["qq_seqs"] == []
+
+
+@pytest.mark.parametrize("character", ["\x00", "\x07", "\x1b", "\x7f", "\x9f"])
+@pytest.mark.parametrize("field", ["title", "location", "action_required", "summary"])
+async def test_control_characters_are_rejected(web: WebEnv, field: str, character: str) -> None:
+    """NUL 写不进 PostgreSQL 的文本列，其他控制字符也不该出现在这些栏里：新建返回 422，纠正返回 400，都不落库。"""
+    text = f"前{character}后"
+    form = {"csrf_token": web.csrf, "title": TITLE}
+    created = await web.client.post(COMPOSE, data={**form, field: text})
+    assert created.status_code == 422
+    async with web.context.session_factory() as session:
+        assert await session.scalar(select(NoticeItem.id)) is None
+    if field == "summary":
+        return
+    location = (await web.client.post(COMPOSE, data=form)).headers["location"]
+    corrected = await web.client.post(f"{location}/feedback", data={**form, "verdict": "corrected", field: text})
+    assert corrected.status_code == 400
+    async with web.context.session_factory() as session:
+        assert await session.scalar(select(Feedback.id)) is None
+
+
+async def test_multiline_summary_keeps_line_breaks_and_tabs(web: WebEnv) -> None:
+    form = {"csrf_token": web.csrf, "title": TITLE, "summary": "第一行\r\n\t第二行"}
+    assert (await web.client.post(COMPOSE, data=form)).status_code == HTTP_FOUND
+    async with web.context.session_factory() as session:
+        assert await session.scalar(select(NoticeItem.summary)) == "第一行\n\t第二行"
+
+
+async def test_search_rejects_nul(web: WebEnv) -> None:
+    assert (await web.client.get("/search", params={"q": "a\x00b"})).status_code == 422
+    assert (await web.client.get("/search", params={"q": "a b"})).status_code == 200
+    location = (await web.client.post(COMPOSE, data={"csrf_token": web.csrf, "title": TITLE})).headers["location"]
+    assert (await web.client.get(f"{location}?from=search&q=a%00b")).status_code == 200

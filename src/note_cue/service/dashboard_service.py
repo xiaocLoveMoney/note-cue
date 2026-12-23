@@ -596,6 +596,15 @@ class DashboardService:
         async with self._session_factory() as session:
             return await item_dao.get_search_neighbors(session, user_id, keyword, item_id, qq=qq)
 
+    async def owned_item_ids(self, user_id: int, item_ids: Sequence[int]) -> set[int]:
+        """这些 id 里确实属于该用户的；其余的不存在或是别人的，不区分。
+
+        Raises:
+            DAOError: 查询失败。
+        """
+        async with self._session_factory() as session:
+            return await item_dao.list_owned_ids(session, user_id, item_ids)
+
     async def item_detail(self, user_id: int, item_id: int, qq: QqFilter = ALL_QQ) -> ItemDetail:
         """该用户的事务详情。
 

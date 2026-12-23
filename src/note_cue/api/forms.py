@@ -44,6 +44,8 @@ HTTP_URL_PATTERN = re.compile(r"https?://[A-Za-z0-9.-]{1,253}(?::[0-9]{1,5})?(?:
 """只接受 http(s)，主机与路径的字符类不含冒号和斜杠以外的分隔符，无回溯风险。"""
 HOSTNAME_PATTERN = re.compile(r"[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){0,8}")
 MODEL_NAME_PATTERN = re.compile(r"[A-Za-z0-9._:-]{1,64}")
+CONTROL_CHARACTER_PATTERN = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
+"""文本里不该出现的控制字符（换行、回车、制表符除外）。其中 NUL 写不进 PostgreSQL 的文本列。"""
 PRINTABLE_TOKEN_PATTERN = re.compile(r"[\x21-\x7e]+")
 """账号、密钥：可见 ASCII，不含空白与换行。"""
 
@@ -54,6 +56,12 @@ def _check_pattern(value: str, pattern: re.Pattern[str], name: str, *, allow_emp
         return value
     if pattern.fullmatch(value) is None:
         raise ValueError(f"invalid {name}")
+    return value
+
+
+def _reject_control_characters(value: str) -> str:
+    if CONTROL_CHARACTER_PATTERN.search(value):
+        raise ValueError("control character")
     return value
 
 
@@ -69,7 +77,7 @@ class CorrectionForm(BaseModel):
     @field_validator("title", "location", "action_required", "start_time", "deadline")
     @classmethod
     def _strip(cls, value: str) -> str:
-        return value.strip()
+        return _reject_control_characters(value.strip())
 
     @field_validator("title")
     @classmethod
@@ -112,7 +120,7 @@ class ManualItemForm(CorrectionForm):
     @classmethod
     def _normalize_summary(cls, value: str) -> str:
         # 浏览器提交多行文本时把换行写成 CRLF，输入框的 maxlength 却按一个字算，先统一再检查长度
-        return value.replace("\r\n", "\n").strip()
+        return _reject_control_characters(value.replace("\r\n", "\n").strip())
 
     @field_validator("start_time", "deadline")
     @classmethod

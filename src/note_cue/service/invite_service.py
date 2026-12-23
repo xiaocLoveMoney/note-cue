@@ -136,10 +136,6 @@ class InviteService:
         actor_row = await load_actor(self._session_factory, actor.id, Permission.INVITE_MANAGE)
         plain = new_token(INVITE_CODE_BYTES)
         now = now_millis()
-        async with self._session_factory() as session:
-            usable = await invite_dao.count_usable_by_creator(session, actor_row.id, now)
-        if usable >= MAX_USABLE_INVITES_PER_CREATOR:
-            raise InviteLimitError(f"usable invites limit reached: {MAX_USABLE_INVITES_PER_CREATOR}")
         invite = InviteCode(
             code_hash=token_digest(plain),
             note=clean_note,
@@ -152,6 +148,10 @@ class InviteService:
             gmt_modified=now,
         )
         async with self._session_factory() as session:
+            # 先占住操作者的账号行再数：同一个人并发生成时依次执行，不会都数到「还差一个」
+            await user_dao.lock_user(session, actor_row.id)
+            if await invite_dao.count_usable_by_creator(session, actor_row.id, now) >= MAX_USABLE_INVITES_PER_CREATOR:
+                raise InviteLimitError(f"usable invites limit reached: {MAX_USABLE_INVITES_PER_CREATOR}")
             invite = await invite_dao.insert_invite(session, invite)
             await self._audit.record_in(
                 session,

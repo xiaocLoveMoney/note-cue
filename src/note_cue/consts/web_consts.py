@@ -230,10 +230,9 @@ RETURN_QUERY_KEYS: dict[ReturnTo, tuple[str, ...]] = {
     ReturnTo.SNOOZED: ("page",),
     ReturnTo.INBOX: ("urgency", "sort"),
     ReturnTo.SEARCH: ("q", "page"),
-    ReturnTo.DETAIL: ("from", "status", "sort", "urgency", "q", "page"),
 }
 """提交后回到列表页时可以带回去的查询参数（白名单）。表单字段名为 ``return_`` 加参数名，服务端校验后重新拼接。
-详情页带着来源列表与它的筛选条件，用来算上一条 / 下一条和返回链接。"""
+详情页带的是来源列表的那几个（加上 ``DETAIL_ORIGIN_PARAM``），用来算上一条 / 下一条和返回链接。"""
 RETURN_ITEM_TARGETS: frozenset[ReturnTo] = frozenset(ReturnTo(scope.value) for scope in LIST_PATHS)
 """可以带回右侧分屏选中项（``item`` 参数）的去向：全部列表页。"""
 RETURN_ITEM_KEY = "item"
@@ -246,6 +245,9 @@ MAX_SORT_FIELD_LENGTH = 16
 """``return_sort`` 表单字段进入白名单校验前的粗上限。"""
 DETAIL_ORIGIN_PARAM = "from"
 """详情页地址里标明来源列表的查询参数，取值为 ``ReturnTo``（``DETAIL`` 除外），决定返回链接去哪。"""
+DETAIL_PREVIOUS_PARAM = "prev"
+DETAIL_NEXT_PARAM = "next"
+"""详情页地址里记着的上一条 / 下一条 id：在详情页处理之后，这条事务可能已离开来源列表，算不出位置，就用处理前的。"""
 MAX_DETAIL_ORIGIN_LENGTH = 16
 """``from`` 参数的粗上限，超长按没有来源处理。"""
 RAIL_MONTH_PARAM = "month"
@@ -266,6 +268,9 @@ CALENDAR_HEATMAP_WEEKS = 4
 MAX_CALENDAR_ITEMS = 500
 MAX_SEARCH_LENGTH = 60
 """搜索词长度上限，与事务标题长度上限一致。"""
+NUL = "\x00"
+"""PostgreSQL 的文本列与文本参数不接受 NUL，浏览器正常提交也不会有；用户输入里出现就拒绝。"""
+NUL_FREE_PATTERN = r"^[^\x00]*$"
 GROUP_ACTIVITY_DAYS = 7
 """群分级页「近 N 天消息」柱状图的天数。"""
 ACTIVITY_BAR_LEVELS = 10

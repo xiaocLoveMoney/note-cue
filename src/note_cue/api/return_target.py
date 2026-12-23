@@ -17,7 +17,9 @@ from note_cue.api.render import HTTP_UNPROCESSABLE_ENTITY, MAX_ITEM_ID, redirect
 from note_cue.api.security import CurrentUser
 from note_cue.consts.item_consts import ItemStatus, Urgency
 from note_cue.consts.web_consts import (
+    DETAIL_NEXT_PARAM,
     DETAIL_ORIGIN_PARAM,
+    DETAIL_PREVIOUS_PARAM,
     ISO_DATE_LENGTH,
     MAX_PAGE_NUMBER,
     MAX_SEARCH_LENGTH,
@@ -59,6 +61,9 @@ class ReturnFields:
     view: CalendarView | None
     day: str
     qq_seqs: tuple[int, ...]
+    previous_id: int | None = None
+    """回到详情页时，提交前显示的上一条；它是不是该用户的由详情页显示时核对。"""
+    next_id: int | None = None
 
     def without_item(self) -> "ReturnFields":
         """回去时不再打开任何一条：标为未读后如果仍打开它，又会被自动标为已读。"""
@@ -77,6 +82,8 @@ def _return_fields(
     return_view: Annotated[CalendarView | None, Form()] = None,
     return_date: Annotated[str, Form(max_length=ISO_DATE_LENGTH)] = "",
     return_qq: ReturnQq = [],  # noqa: B006 - FastAPI 每次请求都会复制默认值
+    return_prev: Annotated[int | None, Form(ge=1, le=MAX_ITEM_ID)] = None,
+    return_next: Annotated[int | None, Form(ge=1, le=MAX_ITEM_ID)] = None,
 ) -> ReturnFields:
     """从表单收集去向字段；类型、范围、长度不对的由 FastAPI 返回 422。"""
     return ReturnFields(
@@ -91,6 +98,8 @@ def _return_fields(
         view=return_view,
         day=return_date,
         qq_seqs=tuple(return_qq),
+        previous_id=return_prev,
+        next_id=return_next,
     )
 
 
@@ -140,12 +149,13 @@ def _calendar_query(fields: ReturnFields) -> dict[str, str]:
 
 
 def _query_keys(fields: ReturnFields) -> tuple[str, ...]:
-    """去向可以带的筛选参数。详情页带的是来源列表的那几个；没有来源时它们没有意义，都不带。"""
+    """去向可以带的筛选参数。详情页带的是来源列表的那几个和上一条 / 下一条；没有来源时它们没有意义，都不带。"""
     if fields.return_to != ReturnTo.DETAIL:
         return RETURN_QUERY_KEYS.get(fields.return_to, ())
     if fields.origin is None or fields.origin not in RETURN_PATHS:
         return ()
-    return (DETAIL_ORIGIN_PARAM, *RETURN_QUERY_KEYS.get(fields.origin, ()))
+    filters = RETURN_QUERY_KEYS.get(fields.origin, ())
+    return (DETAIL_ORIGIN_PARAM, *filters, DETAIL_PREVIOUS_PARAM, DETAIL_NEXT_PARAM)
 
 
 async def resolve_return(request: Request, user: CurrentUser, fields: ReturnFields) -> ReturnTarget:
@@ -169,6 +179,8 @@ async def resolve_return(request: Request, user: CurrentUser, fields: ReturnFiel
         "urgency": fields.urgency,
         "q": fields.keyword,
         DETAIL_ORIGIN_PARAM: fields.origin,
+        DETAIL_PREVIOUS_PARAM: fields.previous_id,
+        DETAIL_NEXT_PARAM: fields.next_id,
     }
     query: dict[str, str | list[str]] = {key: str(values[key]) for key in _query_keys(fields) if values[key]}
     query.update(calendar_query)

@@ -8,22 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from note_cue.consts.group_consts import GroupTier
 from note_cue.consts.quota_consts import UNKNOWN_SENT_AT
 from note_cue.dao.errors import wrap_dao_errors
-from note_cue.model.orm import AppUser, GroupInfo, ItemSource, NoticeItem, RawMessage
-
-
-@wrap_dao_errors
-async def lock_user(session: AsyncSession, user_id: int) -> None:
-    """占住该用户的账号行直到事务结束，让「先数群数再改分级」在并发下串行。
-
-    用不改变任何值的 UPDATE，而不是 ``SELECT ... FOR UPDATE``：后者在 SQLite 上不起作用。
-    """
-    statement = (
-        update(AppUser)
-        .where(AppUser.id == user_id)
-        .values(gmt_modified=AppUser.gmt_modified)
-        .execution_options(synchronize_session=False)
-    )
-    await session.execute(statement)
+from note_cue.model.orm import GroupInfo, ItemSource, NoticeItem, RawMessage
 
 
 @wrap_dao_errors

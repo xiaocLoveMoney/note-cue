@@ -4,7 +4,6 @@
 状态码、``CsrfField``、``redirect`` 在 ``web_common``，这里转出，原有的导入路径不变。
 """
 
-import re
 from typing import Any
 
 from fastapi import Request
@@ -34,25 +33,19 @@ from note_cue.service.item_state_service import snooze_options
 from note_cue.service.user_settings_service import UiPreferences
 
 MAX_ITEM_ID = 2**31 - 1
-ITEM_DETAIL_PATTERN = re.compile(r"/items/[0-9]+")
-
-
-def _is_page_of(path: str, target: ReturnTo) -> bool:
-    if target == ReturnTo.DETAIL:
-        return ITEM_DETAIL_PATTERN.fullmatch(path) is not None
-    return path == RETURN_PATHS[target]
 
 
 def return_query(request: Request, return_to: str) -> dict[str, str]:
-    """表单要带回去的查询参数：只在当前页面就是 ``return_to`` 指向的列表页（或详情页）时，取白名单内的那几个。
+    """表单要带回去的查询参数：只在当前页面就是 ``return_to`` 指向的列表页时，取白名单内的那几个。
 
-    这里只是把当前地址里的值原样放进隐藏字段，提交时服务端还会逐个校验再拼接。
+    列表页的参数不合法时页面本身就打不开，所以把当前地址里的值原样放进隐藏字段；提交时服务端还会逐个校验再拼接。
+    详情页宽松解析自己的参数，隐藏字段由它另外给出（见 ``item_routes.item_detail``）。
     """
     if return_to not in ReturnTo:
         return {}
     target = ReturnTo(return_to)
     keys = RETURN_QUERY_KEYS.get(target, ())
-    if not keys or not _is_page_of(request.url.path, target):
+    if not keys or request.url.path != RETURN_PATHS[target]:
         return {}
     params = request.query_params
     return {key: params[key] for key in keys if params.get(key)}

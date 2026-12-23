@@ -27,7 +27,7 @@ from sqlalchemy.orm import selectinload
 from note_cue.consts.item_consts import ACTIVE_STATUSES, ItemStatus
 from note_cue.consts.message_consts import PrefilterResult
 from note_cue.consts.web_consts import ItemSortField
-from note_cue.dao.dialect import least
+from note_cue.dao.dialect import begin_write, least
 from note_cue.dao.errors import wrap_dao_errors
 from note_cue.model.orm import Feedback, ItemSource, NoticeItem, RawMessage, RawMessageQq, UserQq
 
@@ -182,14 +182,31 @@ async def lock_item(session: AsyncSession, user_id: int, item_id: int) -> bool:
 
     「先判断状态有没有变、再写」的操作（反馈）先调它：PostgreSQL 默认读已提交，带子查询的条件 UPDATE
     在等行锁之后只重新检查目标行本身，子查询仍按语句开始时的快照，看不到对方刚提交的反馈，并发的相同反馈
-    会各写一条；先拿到行锁再执行 UPDATE，语句的快照就包含了对方已提交的内容。SQLite 不支持也不需要
-    ``FOR UPDATE``（写事务本身串行），SQLAlchemy 在 SQLite 上不渲染它。
+    会各写一条；先拿到行锁再执行 UPDATE，语句的快照就包含了对方已提交的内容。SQLite 没有行锁，SQLAlchemy 不渲染
+    ``FOR UPDATE``，改为先取整个库的写锁（见 ``begin_write``）。
 
     Returns:
         是否锁到了；False 表示事务不存在或不是该用户的。
     """
+    await begin_write(session)
     statement = select(NoticeItem.id).where(_owned(user_id), NoticeItem.id == item_id).with_for_update()
     return await session.scalar(statement) is not None
+
+
+@wrap_dao_errors
+async def refresh_locked(session: AsyncSession, user_id: int, item: NoticeItem) -> None:
+    """锁住该用户的这条事务，并用库里最新的内容覆盖会话里的对象，直到提交或回滚。
+
+    合并、改期要拿原来的时间与地点算出新值再写回：对象读出来之后用户可能刚提交了纠正，不重读就会把它盖掉。
+    须在修改对象之前调用。SQLite 上调用方已经用 ``begin_write`` 取得写锁，这里只是重读一次。
+    """
+    statement = (
+        select(NoticeItem)
+        .where(_owned(user_id), NoticeItem.id == item.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    await session.scalar(statement)
 
 
 @wrap_dao_errors
@@ -401,6 +418,17 @@ def _has_feedback() -> ColumnElement[bool]:
     return exists().where(Feedback.item_id == NoticeItem.id, Feedback.user_id == NoticeItem.user_id)
 
 
+def _is_judged(is_relevant: bool) -> ColumnElement[bool]:
+    """已经是这个判断的结果：再判断一次不会有任何变化（``mark_relevance`` 不更新它）。"""
+    target_statuses = (ItemStatus.CONFIRMED, ItemStatus.EXPIRED) if is_relevant else (ItemStatus.IGNORED,)
+    return and_(
+        NoticeItem.status.in_(target_statuses),
+        NoticeItem.is_relevant.is_(is_relevant),
+        NoticeItem.snoozed_until.is_(None),
+        _has_feedback(),
+    )
+
+
 @wrap_dao_errors
 async def mark_relevance(session: AsyncSession, user_id: int, item_id: int, *, is_relevant: bool, now: int) -> bool:
     """按人工判断更新该用户事务的状态（调用方负责提交）。
@@ -419,19 +447,11 @@ async def mark_relevance(session: AsyncSession, user_id: int, item_id: int, *, i
             (NoticeItem.status == ItemStatus.EXPIRED, literal(ItemStatus.EXPIRED.value)),
             else_=literal(ItemStatus.CONFIRMED.value),
         )
-        is_target_status = NoticeItem.status.in_((ItemStatus.CONFIRMED, ItemStatus.EXPIRED))
     else:
         new_status = literal(ItemStatus.IGNORED.value)
-        is_target_status = NoticeItem.status == ItemStatus.IGNORED
-    is_unchanged = and_(
-        is_target_status,
-        NoticeItem.is_relevant.is_(is_relevant),
-        NoticeItem.snoozed_until.is_(None),
-        _has_feedback(),
-    )
     statement = (
         update(NoticeItem)
-        .where(_owned(user_id), NoticeItem.id == item_id, ~is_unchanged)
+        .where(_owned(user_id), NoticeItem.id == item_id, ~_is_judged(is_relevant))
         .values(status=new_status, is_relevant=is_relevant, snoozed_until=None, gmt_modified=now)
         .execution_options(synchronize_session=False)
     )
@@ -630,13 +650,17 @@ async def count_active(
     qq: QqFilter = ALL_QQ,
     visible_at: int | None = None,
     unread_at: int | None = None,
+    unjudged_as: bool | None = None,
 ) -> int:
     """该用户的活跃事务总数，条件同 ``list_active``（不受条数上限影响）。
 
     Args:
         unread_at: 「现在」；给出时只数这一刻未读的。
+        unjudged_as: 给出时只数按这个相关性判断后还会变化的，口径同 ``mark_relevance``。
     """
     conditions = _active_where(user_id, statuses, urgency, qq, visible_at)
+    if unjudged_as is not None:
+        conditions.append(~_is_judged(unjudged_as))
     if unread_at is not None:
         conditions.append(unread_condition(unread_at))
     return int(await session.scalar(select(func.count()).select_from(NoticeItem).where(*conditions)) or 0)
@@ -829,10 +853,11 @@ async def lock_states(session: AsyncSession, user_id: int, item_ids: Sequence[in
     """锁住该用户的这些事务并读取状态快照；不存在或不是该用户的 id 不在结果里。直接读库，不取会话里可能过期的对象。
 
     行锁保持到提交或回滚：PostgreSQL 下快照与随后的 UPDATE 之间不会插进别的反馈（理由同 ``lock_item``），
-    按 id 顺序加锁，两个批量操作不会互相死锁；SQLite 写事务本身串行，不渲染 ``FOR UPDATE``。
+    按 id 顺序加锁，两个批量操作不会互相死锁。SQLite 没有行锁，改为先取写锁（见 ``begin_write``）。
     """
     if not item_ids:
         return {}
+    await begin_write(session)
     statement = (
         select(
             NoticeItem.id,
@@ -873,14 +898,17 @@ async def list_active_ids(
     urgency: str | None = None,
     qq: QqFilter = ALL_QQ,
     visible_at: int | None = None,
+    unjudged_as: bool | None = None,
 ) -> list[int]:
-    """``list_active`` 同条件、同顺序的事务 id（批量操作按筛选条件重新计算集合时用）；``limit`` 为 None 不限条数。"""
-    statement = (
-        select(NoticeItem.id)
-        .where(*_active_where(user_id, statuses, urgency, qq, visible_at))
-        .order_by(*_active_order(session, visible_at))
-        .limit(limit)
-    )
+    """``list_active`` 同条件、同顺序的事务 id（批量操作按筛选条件重新计算集合时用）；``limit`` 为 None 不限条数。
+
+    Args:
+        unjudged_as: 同 ``count_active``。
+    """
+    conditions = _active_where(user_id, statuses, urgency, qq, visible_at)
+    if unjudged_as is not None:
+        conditions.append(~_is_judged(unjudged_as))
+    statement = select(NoticeItem.id).where(*conditions).order_by(*_active_order(session, visible_at)).limit(limit)
     return list(await session.scalars(statement))
 
 
@@ -906,14 +934,19 @@ async def list_recent_expired_unhandled_ids(
 
 @wrap_dao_errors
 async def list_filtered_ids(
-    session: AsyncSession, user_id: int, query: ItemQuery, limit: int | None
+    session: AsyncSession, user_id: int, query: ItemQuery, limit: int | None, *, unjudged_as: bool | None = None
 ) -> tuple[list[int], int]:
     """``list_page`` 同条件、同顺序的事务 id，从第一条起最多 ``limit`` 条（不分页）；``limit`` 为 None 不限条数。
+
+    Args:
+        unjudged_as: 同 ``count_active``。
 
     Returns:
         (事务 id, 符合条件的总数)。
     """
     base = _filtered(user_id, query)
+    if unjudged_as is not None:
+        base = base.where(~_is_judged(unjudged_as))
     total = int(await session.scalar(select(func.count()).select_from(base.subquery())) or 0)
     statement = base.with_only_columns(NoticeItem.id).order_by(*_filtered_order(query)).limit(limit)
     return list(await session.scalars(statement)), total

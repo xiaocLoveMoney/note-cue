@@ -24,6 +24,7 @@ from note_cue.api.render import (
     CsrfField,
     redirect,
     render_page,
+    return_query,
 )
 from note_cue.api.return_target import ReturnFields, ReturnFieldsDep, ReturnRoute, resolve_return
 from note_cue.api.security import CurrentUser, CurrentUserDep, require_login, verify_csrf
@@ -52,7 +53,9 @@ from note_cue.consts.item_consts import (
 from note_cue.consts.snooze_consts import MAX_SNOOZE_DAYS, MAX_SNOOZE_UNTIL_LENGTH, SnoozePreset
 from note_cue.consts.web_consts import (
     DEFAULT_PAGE_SIZE,
+    DETAIL_NEXT_PARAM,
     DETAIL_ORIGIN_PARAM,
+    DETAIL_PREVIOUS_PARAM,
     HOME_PATHS,
     LIST_PATHS,
     MAX_DETAIL_ORIGIN_LENGTH,
@@ -60,6 +63,8 @@ from note_cue.consts.web_consts import (
     MAX_PAGE_NUMBER,
     MAX_PAGE_SIZE,
     MAX_SEARCH_LENGTH,
+    NUL,
+    NUL_FREE_PATTERN,
     RETURN_PATHS,
     RETURN_QUERY_KEYS,
     RETURN_SORT_FIELDS,
@@ -413,7 +418,7 @@ async def search_page(
     request: Request,
     user: CurrentUserDep,
     qq: QqSelectionDep,
-    keyword: Annotated[str, Query(alias="q", max_length=MAX_SEARCH_LENGTH)] = "",
+    keyword: Annotated[str, Query(alias="q", max_length=MAX_SEARCH_LENGTH, pattern=NUL_FREE_PATTERN)] = "",
     page: PageNumber = 1,
     page_size: PageSize = DEFAULT_PAGE_SIZE,
 ) -> HTMLResponse:
@@ -432,7 +437,7 @@ def _origin_filters(request: Request, origin: ReturnTo | None) -> dict[str, str]
         "status": _parse_enum(params.get("status"), ItemStatus),
         "sort": _parse_enum(params.get("sort"), sort_fields) if sort_fields is not None else None,
         "urgency": _parse_enum(params.get("urgency"), Urgency),
-        "q": params.get("q", "").strip()[:MAX_SEARCH_LENGTH],
+        "q": params.get("q", "").replace(NUL, "").strip()[:MAX_SEARCH_LENGTH],
         PAGE_PARAM: _parse_page(params.get(PAGE_PARAM)),
     }
     return {key: str(parsed[key]) for key in RETURN_QUERY_KEYS.get(origin, ()) if parsed[key]}
@@ -459,6 +464,17 @@ async def _neighbor_ids(
     return await dashboard.neighbors(user.id, scope, query, item_id)
 
 
+async def _remembered_neighbor_ids(request: Request, user: CurrentUser) -> tuple[int | None, int | None]:
+    """地址里记着的上一条与下一条（提交前那一刻的）；写法不对、不存在或不是该用户的都是 None。"""
+    params = request.query_params
+    previous_id, next_id = (_parse_item_id(params.get(key)) for key in (DETAIL_PREVIOUS_PARAM, DETAIL_NEXT_PARAM))
+    wanted = [item_id for item_id in (previous_id, next_id) if item_id is not None]
+    if not wanted:
+        return None, None
+    owned = await get_context(request).dashboard.owned_item_ids(user.id, wanted)
+    return previous_id if previous_id in owned else None, next_id if next_id in owned else None
+
+
 @router.get("/items/{item_id}", response_class=HTMLResponse)
 async def item_detail(
     request: Request, user: CurrentUserDep, qq: QqSelectionDep, item_id: ItemId, origin: DetailOrigin = None
@@ -466,7 +482,9 @@ async def item_detail(
     """事务详情：字段、来源消息溯源、反馈表单、推送记录、ICS 同步情况。打开即标为已读。
 
     ``from`` 标明从哪个列表点进来（``ReturnTo`` 的值），返回链接回到那里；缺省或不合法时回首页。地址里还可带着
-    那个列表的筛选参数（``RETURN_QUERY_KEYS`` 里的那几个），返回链接与上一条 / 下一条都按它们算。
+    那个列表的筛选参数（``RETURN_QUERY_KEYS`` 里的那几个），返回链接与上一条 / 下一条都按它们算；
+    不合法的丢掉，表单带回去的也是校验过的值。
+    在这里确认、忽略或延后之后，这条事务可能已不在来源列表里，上一条 / 下一条改用提交前记下的（``prev`` ``next``）。
     别人的事务与不存在的事务一样返回 404。``qq`` 只记住从哪个视图来的，不限制能看哪条；
     在这里切换 QQ 会回到来源列表：换了 QQ 之后这条事务未必还在那个视图里。
     """
@@ -479,7 +497,15 @@ async def item_detail(
     back_to = _parse_origin(origin)
     filters = _origin_filters(request, back_to)
     origin_query = {DETAIL_ORIGIN_PARAM: back_to.value, **filters} if back_to else {}
-    previous_id, next_id = await _neighbor_ids(request, user, back_to, filters, item_id, qq)
+    neighbor_ids = await _neighbor_ids(request, user, back_to, filters, item_id, qq)
+    if back_to and neighbor_ids == (None, None):
+        neighbor_ids = await _remembered_neighbor_ids(request, user)
+    previous_id, next_id = neighbor_ids
+    remembered = {DETAIL_PREVIOUS_PARAM: previous_id, DETAIL_NEXT_PARAM: next_id}
+    detail_query = {**origin_query, **{key: str(value) for key, value in remembered.items() if value is not None}}
+
+    def detail_return_query(return_to: str) -> dict[str, str]:
+        return detail_query if return_to == ReturnTo.DETAIL else return_query(request, return_to)
 
     def neighbor_href(neighbor_id: int | None) -> str | None:
         if neighbor_id is None:
@@ -495,6 +521,7 @@ async def item_detail(
         "back_label": ORIGIN_LABELS[back_to] if back_to else DEFAULT_BACK_LABEL,
         "previous_href": neighbor_href(previous_id),
         "next_href": neighbor_href(next_id),
+        "return_query": detail_return_query,
     }
     switch_path = RETURN_PATHS[back_to] if back_to else DEFAULT_SWITCH_PATH
     return await render_page(request, "item_detail.html", values, qq_switch_path=switch_path)

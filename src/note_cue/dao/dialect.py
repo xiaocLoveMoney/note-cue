@@ -7,12 +7,15 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
-from sqlalchemy import ColumnElement, func
+from sqlalchemy import ColumnElement, func, text
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from note_cue.dao.errors import wrap_dao_errors
+
 SQLITE_DIALECT = "sqlite"
 POSTGRESQL_DIALECT = "postgresql"
+BEGIN_IMMEDIATE = text("BEGIN IMMEDIATE")
 
 
 class UnsupportedDialectError(Exception):
@@ -40,6 +43,27 @@ def upsert_insert(session: AsyncSession, table: Any) -> sqlite.Insert | postgres
     if name == POSTGRESQL_DIALECT:
         return postgresql.insert(table)
     raise UnsupportedDialectError(f"unsupported dialect: {name}")
+
+
+@wrap_dao_errors
+async def begin_write(session: AsyncSession) -> None:
+    """SQLite：让当前事务一开始就拿到写锁，给「先读、在 Python 里算、再写回」的操作用；PostgreSQL 什么也不做。
+
+    SQLite 没有行锁，驱动又只在第一条写语句之前才发 ``BEGIN``：在那之前的 SELECT 不属于任何事务，读完到写入之间
+    别的会话可以提交，写回去的就是过期的值。先取写锁，读和写就在同一个串行的写事务里。PostgreSQL 靠
+    ``SELECT ... FOR UPDATE`` 锁住要改的行。
+
+    须在事务的第一条查询之前调用；事务里已经写过（已持有写锁）时什么也不做。调用后到提交之前，不得等待网络请求，
+    也不得在别的会话里写库，否则对方要一直等到 ``busy_timeout``。
+
+    Raises:
+        DAOError: 等了 ``busy_timeout`` 仍拿不到写锁。
+    """
+    if dialect_name(session) != SQLITE_DIALECT:
+        return
+    raw_connection = await (await session.connection()).get_raw_connection()
+    if not raw_connection.driver_connection.in_transaction:
+        await session.execute(BEGIN_IMMEDIATE)
 
 
 @asynccontextmanager

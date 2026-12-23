@@ -1,5 +1,6 @@
 """已读、星标、延后、阅读窗格的页面与接口：跳转、校验、越权、打开即已读、上一条 / 下一条、批量。"""
 
+import html
 import re
 import secrets
 
@@ -210,6 +211,69 @@ async def test_detail_neighbors_follow_the_origin_list(web: WebEnv, monkeypatch:
     # 没有来源、来源不合法或是日历时没有上一条 / 下一条
     for query in ("", "?from=nowhere", "?from=calendar"):
         assert await neighbors(middle, query) == (None, None), query
+
+
+async def _detail_page(web: WebEnv, url: str) -> tuple[dict[str, str], str | None, str | None]:
+    """打开详情页，返回（反馈表单的去向字段, 上一条地址, 下一条地址）。"""
+    response = await web.client.get(url)
+    assert response.status_code == OK, url
+    form = next(form for form in re.findall(r"<form.*?</form>", response.text, re.S) if "/feedback" in form)
+    fields = dict(re.findall(r'name="(return_\w+)" value="([^"]*)"', form))
+    steps = {
+        key: re.search(rf'<a [^>]*href="([^"]+)"[^>]*aria-label="{key}"|<a [^>]*aria-label="{key}"[^>]*href="([^"]+)"',
+                       response.text)
+        for key in ("上一条", "下一条")
+    }  # fmt: skip
+    previous, following = (html.unescape(m.group(1) or m.group(2)) if m else None for m in steps.values())
+    return fields, previous, following
+
+
+@pytest.mark.parametrize(
+    ("query", "kept"),
+    [
+        ("from=bogus", ""),
+        ("from=detail", ""),
+        ("from=items&page=0", "?from=items"),
+        ("from=items&status=bogus&sort=start", "?from=items&sort=start"),
+        ("from=inbox&sort=bogus", "?from=inbox"),
+        ("from=inbox&sort=start&urgency=digest", "?from=inbox&urgency=digest"),
+        ("from=items&status=pending&page=2", "?from=items&status=pending&page=2"),
+        ("from=inbox&prev=0&next=bogus", "?from=inbox"),
+    ],
+)
+async def test_detail_forms_work_with_any_origin_query(web: WebEnv, query: str, kept: str) -> None:
+    """详情页能打开，页面上的表单就能提交：不合法的来源参数在渲染时就丢掉。"""
+    item_id = await _add(web, "来源参数")
+    fields, _, _ = await _detail_page(web, f"/items/{item_id}?{query}")
+    response = await _post(web, f"/items/{item_id}/feedback", verdict="relevant", **fields)
+    assert (response.status_code, response.headers["location"]) == (SEE_OTHER, f"/items/{item_id}{kept}")
+    assert (await _post(web, f"/items/{item_id}/read", is_read="false", **fields)).status_code == SEE_OTHER
+
+
+async def test_detail_keeps_neighbors_after_item_leaves_the_origin_list(web: WebEnv, make_user) -> None:
+    now = now_millis()
+    first, middle, last = [await _add(web, f"第 {day} 天", start_at=now + day * MILLIS_PER_DAY) for day in range(2, 5)]
+    foreign = await _add(web, "别人的", user_id=(await make_user()).id)
+    around = (f"/items/{first}?from=inbox", f"/items/{last}?from=inbox")
+    fields, *steps = await _detail_page(web, f"/items/{middle}?from=inbox")
+    assert tuple(steps) == around
+
+    response = await _post(web, f"/items/{middle}/feedback", verdict="irrelevant", **fields)
+    assert response.status_code == SEE_OTHER
+    fields, *steps = await _detail_page(web, response.headers["location"])
+    assert tuple(steps) == around
+    # 接着再操作一次，仍然记得
+    response = await _post(web, f"/items/{middle}/star", is_starred="true", **fields)
+    _, *steps = await _detail_page(web, response.headers["location"])
+    assert tuple(steps) == around
+    # 还在列表里的按现在的位置算，不看地址里记的；相邻的是别人的或不存在的不显示
+    _, *steps = await _detail_page(web, f"/items/{first}?from=inbox&prev={middle}&next={middle}")
+    assert steps == [None, f"/items/{last}?from=inbox"]
+    _, *steps = await _detail_page(web, f"/items/{middle}?from=inbox&prev={foreign}&next={MISSING_ID}")
+    assert steps == [None, None]
+    # 提交伪造的越界 id 直接拒绝
+    forged = {**fields, "return_prev": "0"}
+    assert (await _post(web, f"/items/{middle}/star", is_starred="true", **forged)).status_code == UNPROCESSABLE
 
 
 # ---------------------------------------------------------------- 批量、阅读窗格

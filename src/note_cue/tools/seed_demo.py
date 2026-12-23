@@ -63,9 +63,9 @@ SOURCE_GAP_MINUTES = 3
 CREATED_AFTER_SOURCE_MINUTES = 2
 """事务在最后一条来源消息之后多久整理出来。"""
 DEFAULT_LEAD_DAYS = 2
+"""事务默认在锚点时间之前多少天整理出来（不会晚于现在）。"""
 RESURFACED_MINUTES_AGO = 20
 """「已到点」的那条事务是多久之前到点的；要比最近一条事务的整理时间晚，才会重新算未读。"""
-"""事务默认在锚点时间之前多少天整理出来（不会晚于现在）。"""
 DEFAULT_CONFIDENCE = 0.9
 DEMO_MODEL = "deepseek-chat"
 SELF_SENDER_ID = 800000001

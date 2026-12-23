@@ -33,19 +33,19 @@ from note_cue.consts.item_consts import (
 from note_cue.consts.time_consts import LLM_DATETIME_FORMAT, MILLIS_PER_DAY, MILLIS_PER_HOUR
 from note_cue.dao import item_dao
 from note_cue.dao.database import SessionFactory
+from note_cue.dao.dialect import begin_write
 from note_cue.model.orm import NoticeItem
 from note_cue.model.schemas import Candidate
 from note_cue.service.aggregate_service import render_discussion
 from note_cue.service.classify_service import ClassifyOutcome
 from note_cue.service.correction_service import is_future_or_untimed
-from note_cue.service.prefilter_service import meaningful_length
+from note_cue.service.prefilter_service import letters_and_numbers, meaningful_length
 from note_cue.service.sanitizer import mask_text
 
 logger = logging.getLogger(__name__)
 
 DISCUSSION_SEPARATOR = "\n--- 群内讨论 ---\n"
 UNREADABLE_NOTICE_HINT = "（通知只有图片 / 文件 / 转发，内容需到群里查看原消息）"
-_NORMALIZE_PATTERN = re.compile(r"[\s\W_]+", re.UNICODE)
 _CHINESE_DIGITS = {**{char: value for value, char in enumerate("零一二三四五六七八九")}, "〇": 0, "两": 2}
 _CHINESE_UNITS = {"十": 10, "百": 100, "千": 1000}
 _CHINESE_NUMERAL = "[零〇一二两三四五六七八九十百千]+"
@@ -69,8 +69,11 @@ class UpsertResult:
 
 
 def fingerprint(text: str) -> str:
-    """去掉空白与标点后的文本哈希，用于识别多群转发的同一通知。"""
-    normalized = _NORMALIZE_PATTERN.sub("", text).lower()
+    """去掉空白与标点后的文本哈希，用于识别多群转发的同一通知。
+
+    指纹存在库里用来去重，算法不能变；去掉哪些字符见 ``letters_and_numbers``。
+    """
+    normalized = letters_and_numbers(text).lower()
     return hashlib.sha256(normalized.encode("utf-8")).hexdigest()[:FINGERPRINT_LENGTH]
 
 
@@ -207,6 +210,8 @@ class ItemService:
         )
         now = now_millis()
         async with self._session_factory() as session:
+            # 查重与合并都是先读后写，读之前就取写锁
+            await begin_write(session)
             if is_confident_irrelevant and not candidate.is_direct:
                 result = UpsertResult(None, UpsertChange.SKIPPED)
             else:
@@ -389,6 +394,7 @@ class ItemService:
                 仅凭标题相似找到的事务只认时间变化，或安排变更类通知里的地点变化，
                 以免同一通知在别的群被转述得略有不同就重复通知。
         """
+        await item_dao.refresh_locked(session, user_id, target)
         # 新判断没给的时间沿用原值；只有合并后的时间与原来不同才算改期（只重复了原有截止不算）
         new_start_at = draft.start_at if draft.start_at is not None else target.start_at
         new_deadline_at = draft.deadline_at if draft.deadline_at is not None else target.deadline_at

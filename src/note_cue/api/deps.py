@@ -59,7 +59,7 @@ BADGE_VARIANTS: dict[str, str] = {
     SecretSource.UNSET: "warning",
     SecretSource.UNREADABLE: "destructive",
 }
-"""枚举值对应的 ProtoKit 徽章样式；未列出的用描边样式。"""
+"""枚举值对应的徽章样式；未列出的用描边样式。"""
 FORM_LIMITS: dict[str, int] = {
     **ACCOUNT_FORM_LIMITS,
     "announcement": MAX_ANNOUNCEMENT_LENGTH,
