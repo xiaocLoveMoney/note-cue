@@ -166,6 +166,7 @@ class SettingsNotice(StrEnum):
     LLM_TEST_SKIPPED = "llm_test_skipped"
     LLM_TEST_FAILED = "llm_test_failed"
     TEMPLATE_INVALID = "template_invalid"
+    TEMPLATE_RATE_LIMITED = "template_rate_limited"
     TEMPLATE_RESET = "template_reset"
     EGRESS_DENIED = "egress_denied"
     """服务地址或代理地址指向内网 / 不允许的协议与端口。"""
@@ -311,6 +312,8 @@ MAIL_TEST_ACCOUNT_MAX_PER_HOUR = 5
 """设置页发信测试每个账号每小时的上限（另有上面的冷却）：多个账号叠加也不能把站点邮箱刷进黑名单。"""
 MAIL_TEST_IP_MAX_PER_HOUR = 10
 """设置页发信测试每个来源 IP 每小时的上限。"""
+MAIL_TEMPLATE_RENDER_MAX_PER_HOUR = 120
+"""邮件模板的保存与预览合计每个账号每小时的上限：两者都要在沙箱里渲染一遍，单次最长占一个渲染线程数秒。"""
 CHECKBOX_ON = "on"
 """浏览器提交已勾选复选框时的默认值。"""
 

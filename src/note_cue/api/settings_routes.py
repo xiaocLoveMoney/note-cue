@@ -25,6 +25,7 @@ from note_cue.api.forms import (
 )
 from note_cue.api.render import (
     HTTP_BAD_REQUEST,
+    HTTP_TOO_MANY_REQUESTS,
     CsrfField,
     redirect,
     render_page,
@@ -58,6 +59,7 @@ from note_cue.consts.web_consts import (
     CHECKBOX_ON,
     CSP_HEADER,
     MAIL_PREVIEW_CSP,
+    MAIL_TEMPLATE_RENDER_MAX_PER_HOUR,
     MAIL_TEST_ACCOUNT_MAX_PER_HOUR,
     MAIL_TEST_IP_MAX_PER_HOUR,
     NO_STORE,
@@ -88,6 +90,7 @@ protected = APIRouter(dependencies=[Depends(require_login)], route_class=ReturnR
 test_mail_limiter = CooldownLimiter(TEST_ACTION_COOLDOWN_SECONDS)
 test_mail_account_limiter = WindowRateLimiter(MAIL_TEST_ACCOUNT_MAX_PER_HOUR)
 test_mail_ip_limiter = WindowRateLimiter(MAIL_TEST_IP_MAX_PER_HOUR)
+mail_template_limiter = WindowRateLimiter(MAIL_TEMPLATE_RENDER_MAX_PER_HOUR)
 test_bark_limiter = CooldownLimiter(TEST_ACTION_COOLDOWN_SECONDS)
 test_llm_limiter = CooldownLimiter(TEST_ACTION_COOLDOWN_SECONDS)
 test_proxy_limiter = CooldownLimiter(TEST_ACTION_COOLDOWN_SECONDS)
@@ -111,6 +114,9 @@ INVALID_TITLE = "有内容填得不对，没有保存"
 INVALID_DETAIL = "请改好下面标红的地方再保存。其他内容还在；密钥出于安全不会留在页面上，填过的话要重新填一次。"
 FIX_FIELD_DETAIL = "请改好下面标红的地方再保存。"
 URL_INVALID_MESSAGE = "请填写以 http:// 或 https:// 开头的完整地址"
+TEMPLATE_RATE_LIMITED_MESSAGE = (
+    f"操作太频繁：邮件模板的保存和预览每小时合计最多 {MAIL_TEMPLATE_RENDER_MAX_PER_HOUR} 次，请过一会儿再试。"
+)
 FIELD_MESSAGES: dict[SettingsTab, dict[str, tuple[str, str]]] = {
     SettingsTab.LLM: {
         "base_url": ("base_url", URL_INVALID_MESSAGE),
@@ -446,8 +452,20 @@ TemplateField = Annotated[str, Form(max_length=MAX_MAIL_TEMPLATE_LENGTH)]
 async def update_mail_template(
     request: Request, user: CurrentUserDep, csrf: CsrfField, template: TemplateField = ""
 ) -> RedirectResponse | HTMLResponse:
-    """保存 HTML 邮件模板。先用示例数据在沙箱里渲染一遍，出错则不保存并把错误和草稿留在页面上。"""
+    """保存 HTML 邮件模板。先用示例数据在沙箱里渲染一遍，出错则不保存并把错误和草稿留在页面上。
+
+    与预览共用按账号的次数上限；超限时不渲染、不保存，草稿留在页面上。
+    """
     verify_csrf(request, csrf)
+    if not mail_template_limiter.try_acquire(_user_key(user)):
+        return await _render_settings(
+            request,
+            user,
+            SettingsTab.MAIL,
+            SettingsNotice.TEMPLATE_RATE_LIMITED,
+            template,
+            status_code=HTTP_TOO_MANY_REQUESTS,
+        )
     context = get_context(request)
     try:
         normalized = await normalize_template_async(template, context.settings.tz)
@@ -474,8 +492,13 @@ async def preview_mail_template(
     """用当前用户最新一条事务（没有则用示例）渲染编辑框里的模板，在新标签页里预览，不保存。
 
     预览页是用户自己写的 HTML，单独下发更严的 CSP：禁止脚本、表单、外部资源，只放行内联样式。
+    与保存共用按账号的次数上限；超限时不渲染，返回 429 的说明页。
     """
     verify_csrf(request, csrf)
+    if not mail_template_limiter.try_acquire(_user_key(user)):
+        return await render_page(
+            request, "error.html", {"message": TEMPLATE_RATE_LIMITED_MESSAGE}, HTTP_TOO_MANY_REQUESTS
+        )
     context = get_context(request)
     try:
         html = await render_mail_async(template or default_template(), await context.notify.preview_context(user.id))
