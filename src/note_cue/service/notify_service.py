@@ -274,6 +274,11 @@ class NotifyService:
         self._mail_templates = mail_templates or MailTemplateService()
         self._env = env
 
+    @property
+    def mail_templates(self) -> MailTemplateService:
+        """HTML 邮件渲染；设置页的预览与保存校验也用它，与真实发信共用渲染名额。"""
+        return self._mail_templates
+
     def has_channel(self, channel: NotifyChannel) -> bool:
         """该渠道是否已启用。"""
         return any(notifier.channel == channel for notifier in self._notifiers)

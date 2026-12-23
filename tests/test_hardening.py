@@ -34,7 +34,6 @@ from note_cue.service.mail_template_service import (
     MailTemplateService,
     default_template,
     render_template,
-    render_template_async,
     sample_context,
 )
 from note_cue.service.user_settings_service import (
@@ -392,7 +391,7 @@ def test_template_output_is_bounded(source: str) -> None:
 async def test_slow_template_times_out_and_falls_back(tmp_path: Path) -> None:
     started = time.monotonic()
     with pytest.raises(MailTemplateError):
-        await render_template_async(SLOW_TEMPLATE, {})
+        await MailTemplateService().render_source(OWNERLESS_USER_ID, SLOW_TEMPLATE, {})
 
     async def provider(_user_id: int) -> str:
         return SLOW_TEMPLATE

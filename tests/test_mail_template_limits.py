@@ -11,18 +11,17 @@ from note_cue.consts.mail_template_consts import MAX_ERROR_LENGTH, MAX_RENDERED_
 from note_cue.service.mail_template_service import (
     MailTemplateError,
     MailTemplateService,
-    TemplateBudgetError,
-    normalize_template_async,
-    render_mail_async,
     render_template,
     sample_context,
 )
+from note_cue.service.template_sandbox import TemplateBudgetError
 
 TZ = ZoneInfo("Asia/Shanghai")
 USER_ID = 1
 MAX_PEAK_BYTES = 40_000_000
 """攻击模板渲染时的内存峰值上限；没有拦截时，下面多数模板会用掉几百 MB 甚至更多。"""
-TIMEOUT_SLACK_SECONDS = 1.0
+TIMEOUT_SLACK_SECONDS = 3.0
+"""``tracemalloc`` 会让渲染慢好几倍，机器慢时更明显；渲染时长的硬保证在 ``test_mail_template_isolation.py`` 里测。"""
 DOUBLING = 40
 """翻倍次数：没有拦截时远远超出内存。"""
 
@@ -76,6 +75,15 @@ GROWING_TEMPLATES = {
     "batch": "{% for i in range(1000) %}{% set x = [1] | batch(1900000, 0) | list %}{% endfor %}",
     "slice": "{{ [1] | slice(1900000) | list | length }}",
     "sum_lists": "{{ ([[1] * 100000] * 100000) | sum(start=[]) | length }}",
+    "reverse_find": "{{ ('a' * 1900000).rfind('ab' + 'a' * 950000) }}",
+    "reverse_index": "{{ ('a' * 1900000).rindex('ab' + 'a' * 950000) }}",
+    "reverse_partition": "{{ ('a' * 1900000).rpartition('ab' + 'a' * 950000) }}",
+    "reverse_split": "{{ ('a' * 199000).rsplit('ab' + 'a' * 100000) }}",
+    "reverse_split_named": "{{ ('a' * 199000).rsplit(sep='ab' + 'a' * 100000) }}",
+    "huge_integer": "{% set a = ('f' * 1900000) | int(0, 16) %}{% set b = ('f' * 950000) | int(0, 16) %}{{ a % b }}",
+    "huge_integer_test": "{{ (('f' * 1900000) | int(0, 16)) is divisibleby(('f' * 950000) | int(0, 16)) }}",
+    "select_in": "{% set l = range(99999) | list %}{{ ([-1] * 99999) | select('in', l) | first }}",
+    "reject_equal": BIG + "{{ ([b] * 20) | map('upper') | reject('==', b | upper) | first }}",
     "power": "{{ (1999999 ** 1999999) % 7 }}",
     "capture": (
         f"{{% set ns = namespace(s='a' * 1000) %}}{{% for i in range({DOUBLING}) %}}"
@@ -165,6 +173,9 @@ ORDINARY_TEMPLATES = [
     "{{ missing }}{{ missing | default('无') }}{{ none }}{{ 2 ** 10 }}{{ 7 % 3 }}{{ 'ab' * 3 }}{{ -items[0].id }}",
     "{% set a, b = 1, '<2>' %}{{ a }}{{ b }}{% if a in [1, 2] and b is string %}ok{% endif %}"
     "{% with c = [a] %}{{ c }}{% endwith %}",
+    "{{ 'a.b.c'.rsplit('.', 1) }}{{ 'a.b'.rpartition('.') }}{{ 'abab'.rfind('b') }}{{ 'a b'.rsplit() }}"
+    "{{ [1, 2, 3] | select('in', [2, 3]) | list }}{{ items | selectattr('id', 'ge', 0) | list | length }}"
+    "{{ 2147483647 is divisibleby(3) }}{{ 'b' is in 'abc' }}",
     "{% for i in range(3) recursive %}{{ i }}{{ loop.cycle('x', 'y') }}{{ loop([]) }}{% endfor %}"
     "{% set c = cycler('o', 'e') %}{{ c.next() }}{{ c.next() }}",
 ]
@@ -191,10 +202,11 @@ def test_large_but_allowed_template_still_renders() -> None:
 async def test_save_preview_and_send_share_the_limits() -> None:
     source = GROWING_TEMPLATES["concat"]
     context = sample_context(TZ)
+    service = MailTemplateService()
     with pytest.raises(TemplateBudgetError):
-        await normalize_template_async(source, TZ)
+        await service.normalize(USER_ID, source, TZ)
     with pytest.raises(TemplateBudgetError):
-        await render_mail_async(source, context)
+        await service.render_source(USER_ID, source, context)
 
     async def custom(_user_id: int) -> str:
         return source

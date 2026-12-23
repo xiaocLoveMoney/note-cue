@@ -14,7 +14,6 @@ from note_cue.manager.notifier import EmailNotifier, NotifyMessage
 from note_cue.service.mail_template_service import (
     MailTemplateService,
     default_template,
-    render_mail_async,
     render_template,
     sample_context,
 )
@@ -244,5 +243,5 @@ async def test_template_using_env_banner_is_not_injected_twice() -> None:
 
 
 async def test_preview_render_injects_banner_for_legacy_template() -> None:
-    html = await render_mail_async(LEGACY_TEMPLATE, sample_context(TZ, AppEnv.PROD))
+    html = await MailTemplateService().render_source(TEMPLATE_USER_ID, LEGACY_TEMPLATE, sample_context(TZ, AppEnv.PROD))
     assert _banner_at_top(html) == _banner_text(AppEnv.PROD)

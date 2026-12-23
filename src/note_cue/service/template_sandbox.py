@@ -7,6 +7,9 @@
 * 每次运算、调用、过滤器、循环体都检查渲染时长。
 
 ``~``、切片、列表 / 字典字面量、``{% set %}`` 块和循环体不经过 Jinja 的沙箱回调，由自定义的代码生成器接入检查。
+
+这些检查是第一道防线，也给出看得懂的报错；它们不可能列全，一次 C 调用中途也停不下来。真正的保证是用户模板只在
+可以强杀的子进程里渲染（见 ``template_runner``）。
 """
 
 import functools
@@ -18,7 +21,7 @@ from contextvars import ContextVar
 from types import BuiltinMethodType, MethodType
 from typing import Any, NamedTuple
 
-from jinja2 import nodes, pass_environment
+from jinja2 import Template, TemplateError, nodes, pass_environment
 from jinja2.compiler import CodeGenerator, Frame
 from jinja2.filters import make_attrgetter
 from jinja2.runtime import Context
@@ -35,14 +38,17 @@ from note_cue.consts.mail_template_consts import (
     FLOAT_TEXT_LENGTH,
     ITEM_COST,
     LIPSUM_WORD_LENGTH,
+    MAX_ERROR_LENGTH,
     MAX_POWER_BITS,
     MAX_RENDERED_LENGTH,
+    MAX_REVERSE_SEARCH_COST,
     MAX_SHARED_CHARS,
     MAX_SLOW_INPUT_LENGTH,
     MAX_TEMPLATE_ITEMS,
     MAX_TEMPLATE_NUMBER,
     MAX_TOTAL_COST,
     NODE_TEXT_COST,
+    RENDER_TIMEOUT_SECONDS,
     URLIZE_LINK_OVERHEAD,
 )
 
@@ -70,6 +76,13 @@ PRINTF_DYNAMIC = "*"
 NUMBER_PATTERN = re.compile(r"[0-9]+")
 DEFAULT_TAB_SIZE = 8
 JOIN_METHOD = "join"
+COMPARING_TESTS = frozenset(
+    {
+        "in", "==", "eq", "equalto", "!=", "ne", "<", "lt", "lessthan", "<=", "le",
+        ">", "gt", "greaterthan", ">=", "ge",
+    }
+)  # fmt: skip
+"""会逐个比较元素的测试（``is xxx``、``select('xxx')``），按参与比较的内容多少计费。"""
 JINJA_CALL_ARGUMENTS = frozenset({"_loop_vars", "_block_vars"})
 
 
@@ -138,6 +151,12 @@ def _check_number(value: object) -> None:
         raise TemplateBudgetError("数值过大")
 
 
+def _check_bits(value: object) -> None:
+    """整数的位数：大整数的除法与取余是平方复杂度，在一次 C 调用里完成。"""
+    if isinstance(value, int) and value.bit_length() > MAX_POWER_BITS:
+        raise TemplateBudgetError("数值过大")
+
+
 def _children(value: Any) -> Iterable[object]:
     """容器的直接元素。"""
     if isinstance(value, Mapping):
@@ -192,6 +211,8 @@ def _settle(result: Any, char_limit: int = MAX_RENDERED_LENGTH) -> Any:
     elif isinstance(result, CONTAINER_TYPES):
         _measure(result, char_limit)
         _spend(ITEM_COST * (1 + len(result)))
+    else:
+        _check_bits(result)
     return result
 
 
@@ -349,10 +370,20 @@ def _check_method_join(separator: str, iterable: Any) -> None:
     _check_join(iterable, separator)
 
 
+def _check_reverse_search(text: str, sep: Any = None, *_args: Any, **_kwargs: Any) -> None:
+    """从右往左查找没有线性算法兜底，最坏要比较「两段长度之积」次。"""
+    if isinstance(sep, str) and len(text) * len(sep) > MAX_REVERSE_SEARCH_COST:
+        raise TemplateBudgetError("查找的内容过长")
+
+
 METHOD_CHECKS: Mapping[str, Callable[..., None]] = {
     "expandtabs": _check_expandtabs,
     "join": _check_method_join,
     "replace": _check_replace,
+    "rfind": _check_reverse_search,
+    "rindex": _check_reverse_search,
+    "rpartition": _check_reverse_search,
+    "rsplit": _check_reverse_search,
     "translate": _check_translate,
 }
 
@@ -404,6 +435,22 @@ def _bounded_filter(name: str, function: Callable[..., Any]) -> Callable[..., An
             # 把字符串拆成元素时，每一段都是新的文本
             _spend(sum(len(value) for value in values if isinstance(value, str)))
         return _settle(result, result_limit)
+
+    return wrapper
+
+
+def _bounded_test(name: str, function: Callable[..., bool]) -> Callable[..., bool]:
+    """包装测试（``is xxx``）：每次调用计费并检查时长，操作数里的整数不能过大。"""
+    is_comparing = name in COMPARING_TESTS
+
+    @functools.wraps(function)
+    def wrapper(*args: Any, **kwargs: Any) -> bool:
+        values = (*args, *kwargs.values())
+        for value in values:
+            _check_bits(value)
+        compared = sum(len(value) for value in values if isinstance(value, (str, *CONTAINER_TYPES)))
+        _spend(ITEM_COST + (compared if is_comparing else 0))
+        return function(*args, **kwargs)
 
     return wrapper
 
@@ -528,6 +575,7 @@ class BoundedSandboxedEnvironment(ImmutableSandboxedEnvironment):
         self.filters = {
             name: _bounded_filter(name, function) for name, function in {**self.filters, "sum": _bounded_sum}.items()
         }
+        self.tests = {name: _bounded_test(name, function) for name, function in self.tests.items()}
 
     def _generate(self, source: nodes.Template, *args: Any, **kwargs: Any) -> str:
         """``f(*values)`` 改成 ``f(*(values | list))``，让展开的参数个数也受限。"""
@@ -671,3 +719,55 @@ class BoundedSandboxedEnvironment(ImmutableSandboxedEnvironment):
         if not isinstance(result, str):
             _spend(len(owner))
         return _settle(result)
+
+
+_environment = BoundedSandboxedEnvironment()
+
+
+@functools.lru_cache(maxsize=1)
+def _compile(source: str) -> Template:
+    # 主进程里只渲染内置的默认模板，缓存一份就够；子进程渲染一次就退出
+    return _environment.from_string(source)
+
+
+def _render_bounded(source: str, context: Mapping[str, Any], budget: RenderBudget) -> str:
+    parts: list[str] = []
+    length = 0
+    for chunk in _compile(source).generate(**context):
+        length += len(chunk)
+        if length > MAX_RENDERED_LENGTH:
+            raise TemplateBudgetError(f"渲染结果过长，超过 {MAX_RENDERED_LENGTH} 个字符")
+        budget.spend(ITEM_COST)
+        parts.append(chunk)
+    return "".join(parts)
+
+
+def _shorten(message: str) -> str:
+    """异常文字里可能带着整段变量内容，只留开头，避免撑大页面和日志。"""
+    return message if len(message) <= MAX_ERROR_LENGTH else f"{message[:MAX_ERROR_LENGTH]}…"
+
+
+def render_template(source: str, context: Mapping[str, Any]) -> str:
+    """在沙箱中同步渲染模板，输出长度与时长有上限。
+
+    在主进程里只能用来渲染内置的默认模板；用户写的模板走 ``template_runner.TemplateRunner``。
+
+    Raises:
+        MailTemplateError: 语法错误、访问了不允许的属性、渲染时出错、超出长度或时长上限。
+    """
+    budget = RenderBudget(RENDER_TIMEOUT_SECONDS)
+    token = render_budget.set(budget)
+    try:
+        return _render_bounded(source, context, budget)
+    except MailTemplateError:
+        raise
+    except TemplateError as exc:
+        line = getattr(exc, "lineno", None)
+        where = f"第 {line} 行：" if line else ""
+        raise MailTemplateError(_shorten(f"{where}{exc.message or type(exc).__name__}")) from exc
+    except Exception as exc:
+        # 用户写的模板在渲染时可以抛出任意异常（除零、类型错误、递归过深……），
+        # 统一转成模板错误，调用方才能退回默认模板而不是把整次推送弄丢
+        raise MailTemplateError(_shorten(f"{type(exc).__name__}: {exc}")) from exc
+    finally:
+        render_budget.reset(token)

@@ -2,34 +2,24 @@
 
 自定义模板由看板用户编辑，按不可信输入处理：用 Jinja 沙箱环境渲染并开启自动转义，
 模板只能拿到这里构造的纯字典 / 字符串，访问不到任何应用对象。
-渲染还有资源上限（见 ``template_sandbox``）：输出长度、中间结果大小、渲染时长；在专用线程池里执行，不阻塞事件循环。
+渲染还有资源上限（见 ``template_sandbox``），并且在可以强杀的子进程里进行（见 ``template_runner``）。
+内置的默认模板是可信的，直接在主进程里渲染，不占子进程名额，别人的模板再慢也不影响它。
 """
 
-import asyncio
 import logging
 import re
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from importlib import resources
 from typing import Any, NamedTuple
 from zoneinfo import ZoneInfo
 
-from jinja2 import Template, TemplateError
 from markupsafe import Markup, escape
 
 from note_cue.clock import now_millis, to_local
 from note_cue.consts.app_consts import APP_ENV_LABEL, APP_ENV_NAME, DEFAULT_APP_ENV, ENV_BANNER_COLORS, AppEnv
 from note_cue.consts.compose_consts import MANUAL_SOURCE_FIELD, MANUAL_SOURCE_LABEL
 from note_cue.consts.item_consts import ItemCategory, ItemStatus, Urgency
-from note_cue.consts.mail_template_consts import (
-    ITEM_COST,
-    MAX_ERROR_LENGTH,
-    MAX_RENDERED_LENGTH,
-    RENDER_TIMEOUT_GRACE_SECONDS,
-    RENDER_TIMEOUT_SECONDS,
-    RENDER_WORKERS,
-)
 from note_cue.consts.message_consts import SPEAKER_INITIATOR
 from note_cue.consts.notify_consts import MAIL_EMPTY_VALUE, MAIL_KIND_LABEL, NotifyKind
 from note_cue.consts.web_consts import DATETIME_DISPLAY_FORMAT
@@ -37,20 +27,14 @@ from note_cue.labels import label
 from note_cue.model.orm import NoticeItem, RawMessage
 from note_cue.service.aggregate_service import speaker_labels
 from note_cue.service.sanitizer import mask_id, mask_text
-from note_cue.service.template_sandbox import (
-    BoundedSandboxedEnvironment,
-    MailTemplateError,
-    RenderBudget,
-    TemplateBudgetError,
-    render_budget,
-)
+from note_cue.service.template_runner import TemplateRunner
+from note_cue.service.template_sandbox import MailTemplateError, render_template
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_TEMPLATE_PACKAGE = "note_cue.service.mail_templates"
 DEFAULT_TEMPLATE_NAME = "notice.html"
 FIELD_LABELS = ("开始", "截止", "地点", "需要做")
-COMPILED_TEMPLATE_CACHE_SIZE = 4
 GROUP_FALLBACK_PREFIX = "群 "
 KIND_COLORS = {
     NotifyKind.IMMEDIATE: "#3370ff",
@@ -77,76 +61,12 @@ ENV_BANNER_HTML_FORMAT = (
 BODY_OPEN_PATTERN = re.compile(r"<body\b", re.IGNORECASE)
 """只匹配固定前缀，标签结尾用 ``str.find`` 找，避免对用户模板输出做回溯匹配。"""
 TAG_END = ">"
-_render_executor = ThreadPoolExecutor(max_workers=RENDER_WORKERS, thread_name_prefix="mail-template")
-
-
-_environment = BoundedSandboxedEnvironment()
 
 
 @lru_cache(maxsize=1)
 def default_template() -> str:
     """内置的默认 HTML 模板源码。"""
     return resources.files(DEFAULT_TEMPLATE_PACKAGE).joinpath(DEFAULT_TEMPLATE_NAME).read_text(encoding="utf-8")
-
-
-@lru_cache(maxsize=COMPILED_TEMPLATE_CACHE_SIZE)
-def _compile(source: str) -> Template:
-    return _environment.from_string(source)
-
-
-def _render_bounded(source: str, context: Mapping[str, Any], budget: RenderBudget) -> str:
-    parts: list[str] = []
-    length = 0
-    for chunk in _compile(source).generate(**context):
-        length += len(chunk)
-        if length > MAX_RENDERED_LENGTH:
-            raise TemplateBudgetError(f"渲染结果过长，超过 {MAX_RENDERED_LENGTH} 个字符")
-        budget.spend(ITEM_COST)
-        parts.append(chunk)
-    return "".join(parts)
-
-
-def _shorten(message: str) -> str:
-    """异常文字里可能带着整段变量内容，只留开头，避免撑大页面和日志。"""
-    return message if len(message) <= MAX_ERROR_LENGTH else f"{message[:MAX_ERROR_LENGTH]}…"
-
-
-def render_template(source: str, context: Mapping[str, Any]) -> str:
-    """在沙箱中同步渲染模板，输出长度与时长有上限。在事件循环里请用 ``render_template_async``。
-
-    Raises:
-        MailTemplateError: 语法错误、访问了不允许的属性、渲染时出错、超出长度或时长上限。
-    """
-    budget = RenderBudget(RENDER_TIMEOUT_SECONDS)
-    token = render_budget.set(budget)
-    try:
-        return _render_bounded(source, context, budget)
-    except MailTemplateError:
-        raise
-    except TemplateError as exc:
-        line = getattr(exc, "lineno", None)
-        where = f"第 {line} 行：" if line else ""
-        raise MailTemplateError(_shorten(f"{where}{exc.message or type(exc).__name__}")) from exc
-    except Exception as exc:
-        # 用户写的模板在渲染时可以抛出任意异常（除零、类型错误、递归过深……），
-        # 统一转成模板错误，调用方才能退回默认模板而不是把整次推送弄丢
-        raise MailTemplateError(_shorten(f"{type(exc).__name__}: {exc}")) from exc
-    finally:
-        render_budget.reset(token)
-
-
-async def render_template_async(source: str, context: Mapping[str, Any]) -> str:
-    """在专用线程池里渲染模板，不阻塞事件循环；超时按模板出错处理。
-
-    Raises:
-        MailTemplateError: 同 ``render_template``，另含等待超时。
-    """
-    loop = asyncio.get_running_loop()
-    future = loop.run_in_executor(_render_executor, render_template, source, context)
-    try:
-        return await asyncio.wait_for(future, RENDER_TIMEOUT_SECONDS + RENDER_TIMEOUT_GRACE_SECONDS)
-    except TimeoutError as exc:
-        raise TemplateBudgetError("渲染超时") from exc
 
 
 def env_banner_text(env: AppEnv) -> str:
@@ -179,35 +99,6 @@ def insert_env_banner(source: str, html: str, context: Mapping[str, Any]) -> str
         return f"{escape(banner)}{html}"
     position = tag_end + len(TAG_END)
     return f"{html[:position]}{escape(banner)}{html[position:]}"
-
-
-async def render_mail_async(source: str, context: Mapping[str, Any]) -> str:
-    """渲染邮件 HTML，并保证带有环境色条（见 ``insert_env_banner``）。发送与设置页预览都走这里。
-
-    Raises:
-        MailTemplateError: 同 ``render_template_async``。
-    """
-    return insert_env_banner(source, await render_template_async(source, context), context)
-
-
-async def normalize_template_async(source: str, tz: ZoneInfo) -> str:
-    """``normalize_template`` 的异步版本：试渲染放到线程池里执行。
-
-    Raises:
-        MailTemplateError: 模板无法渲染。
-    """
-    await render_template_async(source, sample_context(tz))
-    return "" if is_default_template(source) else source
-
-
-def normalize_template(source: str, tz: ZoneInfo) -> str:
-    """校验待保存的模板并归一化：用示例数据试渲染；与默认模板相同时返回空串（表示使用默认）。
-
-    Raises:
-        MailTemplateError: 模板无法渲染。
-    """
-    render_template(source, sample_context(tz))
-    return "" if is_default_template(source) else source
 
 
 def is_default_template(source: str) -> bool:
@@ -369,7 +260,10 @@ TemplateProvider = Callable[[int], Awaitable[str]]
 
 
 class MailTemplateService:
-    """渲染 HTML 邮件：优先用该用户在看板上保存的模板，出错时退回默认模板，保证邮件总能发出。"""
+    """渲染 HTML 邮件：优先用该用户在看板上保存的模板，出错时退回默认模板，保证邮件总能发出。
+
+    真实发信、设置页的预览与保存校验共用一个实例，因而共用同一份子进程名额。
+    """
 
     def __init__(self, custom_template: TemplateProvider | None = None) -> None:
         """
@@ -377,6 +271,7 @@ class MailTemplateService:
             custom_template: ``user_id -> 模板源码``，空串表示使用默认模板；None 表示总用默认模板。
         """
         self._custom_template = custom_template
+        self._runner = TemplateRunner()
 
     async def render(self, user_id: int, context: Mapping[str, Any]) -> str:
         """用该用户的模板渲染邮件 HTML；自定义模板出错、超长或超时都退回默认模板。没有引用色条的模板会自动补上环境色条。
@@ -387,7 +282,43 @@ class MailTemplateService:
         source = await self._custom_template(user_id) if self._custom_template else ""
         if source.strip():
             try:
-                return await render_mail_async(source, context)
+                return await self.render_source(user_id, source, context)
             except MailTemplateError as exc:
-                logger.warning("custom mail template failed, user_id=%s, fallback to default: %s", user_id, exc)
-        return await render_mail_async(default_template(), context)
+                # 报错文字里可能带着事务内容，不写进日志；用户在设置页预览时能看到
+                logger.warning(
+                    "custom mail template failed, user_id=%s, error_type=%s, fallback to default",
+                    user_id,
+                    type(exc).__name__,
+                )
+        return _render_default(context)
+
+    async def render_source(self, user_id: int, source: str, context: Mapping[str, Any]) -> str:
+        """渲染给定的模板源码，并保证带有环境色条（见 ``insert_env_banner``）；空白或与默认模板相同时用默认模板。
+
+        Args:
+            user_id: 模板是谁的；同一个用户的渲染逐个进行。
+            source: 模板源码，按不可信输入处理。
+            context: ``mail_context`` 或 ``sample_context`` 的返回值。
+
+        Raises:
+            MailTemplateError: 模板无法渲染、超出资源上限，或等不到渲染名额。
+        """
+        if not source.strip() or is_default_template(source):
+            return _render_default(context)
+        return insert_env_banner(source, await self._runner.render(user_id, source, context), context)
+
+    async def normalize(self, user_id: int, source: str, tz: ZoneInfo) -> str:
+        """校验待保存的模板并归一化：用示例数据试渲染；与默认模板相同时返回空串（表示使用默认）。
+
+        Raises:
+            MailTemplateError: 同 ``render_source``。
+        """
+        if is_default_template(source):
+            return ""
+        await self.render_source(user_id, source, sample_context(tz))
+        return source
+
+
+def _render_default(context: Mapping[str, Any]) -> str:
+    source = default_template()
+    return insert_env_banner(source, render_template(source, context), context)

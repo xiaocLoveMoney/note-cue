@@ -77,8 +77,6 @@ from note_cue.service.mail_template_service import (
     MailTemplateError,
     default_template,
     is_default_template,
-    normalize_template_async,
-    render_mail_async,
 )
 from note_cue.service.profile_service import PROFILE_FIELDS, profile_from_text, profile_to_text
 from note_cue.service.user_settings_service import SecretReentryRequiredError, UiPreferences
@@ -452,7 +450,7 @@ TemplateField = Annotated[str, Form(max_length=MAX_MAIL_TEMPLATE_LENGTH)]
 async def update_mail_template(
     request: Request, user: CurrentUserDep, csrf: CsrfField, template: TemplateField = ""
 ) -> RedirectResponse | HTMLResponse:
-    """保存 HTML 邮件模板。先用示例数据在沙箱里渲染一遍，出错则不保存并把错误和草稿留在页面上。
+    """保存 HTML 邮件模板。先用示例数据在子进程的沙箱里渲染一遍，出错则不保存并把错误和草稿留在页面上。
 
     与预览共用按账号的次数上限；超限时不渲染、不保存，草稿留在页面上。
     """
@@ -468,7 +466,7 @@ async def update_mail_template(
         )
     context = get_context(request)
     try:
-        normalized = await normalize_template_async(template, context.settings.tz)
+        normalized = await context.notify.mail_templates.normalize(user.id, template, context.settings.tz)
     except MailTemplateError as exc:
         return await _render_settings(
             request, user, SettingsTab.MAIL, SettingsNotice.TEMPLATE_INVALID, template, str(exc)
@@ -501,7 +499,9 @@ async def preview_mail_template(
         )
     context = get_context(request)
     try:
-        html = await render_mail_async(template or default_template(), await context.notify.preview_context(user.id))
+        html = await context.notify.mail_templates.render_source(
+            user.id, template, await context.notify.preview_context(user.id)
+        )
     except MailTemplateError as exc:
         return await render_page(request, "error.html", {"message": f"模板无法渲染：{exc}"}, HTTP_BAD_REQUEST)
     return HTMLResponse(html, headers={CSP_HEADER: MAIL_PREVIEW_CSP})

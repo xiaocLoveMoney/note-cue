@@ -17,7 +17,6 @@ from note_cue.service.mail_template_service import (
     default_template,
     is_default_template,
     item_view,
-    normalize_template,
     render_template,
     sample_context,
 )
@@ -138,11 +137,12 @@ def test_nickname_is_masked_in_mail() -> None:
     assert "13800138000" not in view["sources"][1]["speaker"]
 
 
-def test_default_template_submitted_by_browser_is_not_custom() -> None:
+async def test_default_template_submitted_by_browser_is_not_custom() -> None:
     """浏览器提交文本框会把换行改成 CRLF、可能带首尾空白：原样提交默认模板仍算默认，保存时存空串。"""
     browser_copy = "\n" + default_template().replace("\n", "\r\n") + "  "
     assert is_default_template(browser_copy)
-    assert normalize_template(browser_copy, TZ) == ""
+    service = MailTemplateService()
+    assert await service.normalize(TEMPLATE_USER_ID, browser_copy, TZ) == ""
     edited = default_template().replace("</body>", "<p>x</p></body>")
     assert not is_default_template(edited)
-    assert normalize_template(edited, TZ) == edited
+    assert await service.normalize(TEMPLATE_USER_ID, edited, TZ) == edited
