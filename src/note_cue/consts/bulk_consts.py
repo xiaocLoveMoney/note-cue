@@ -51,7 +51,7 @@ class SelectMode(StrEnum):
 
 
 class BulkNotice(StrEnum):
-    """不建批次的批量操作做完之后，或批量操作没有执行时，回到列表页的提示（经查询参数传递，取值走白名单）。"""
+    """不建批次的批量操作或没有脚本时的单条操作做完之后，以及批量操作没有执行时的提示（经查询参数传递，取值走白名单）。"""
 
     EMPTY = "empty"
     """没有勾选任何事务就提交了。"""
@@ -65,6 +65,12 @@ class BulkNotice(StrEnum):
     UNSTARRED = "unstarred"
     SNOOZED = "snoozed"
     UNSNOOZED = "unsnoozed"
+    DISMISSED = "dismissed"
+    """移出了「延后到点」。"""
+    CONFIRMED = "confirmed"
+    IGNORED = "ignored"
+    CORRECTED = "corrected"
+    """保存了纠正的字段。"""
     NOT_SNOOZABLE = "not_snoozable"
     """要延后的事务都已忽略或过期，一条也没有延后。"""
 
@@ -100,5 +106,11 @@ BULK_STATE_NOTICES: dict[BulkAction, BulkNotice] = {
     BulkAction.SNOOZE: BulkNotice.SNOOZED,
 }
 """不建批次的批量操作做完后的提示；取消延后另用 ``UNSNOOZED``。"""
+VERDICT_NOTICES: dict[FeedbackVerdict, BulkNotice] = {
+    FeedbackVerdict.RELEVANT: BulkNotice.CONFIRMED,
+    FeedbackVerdict.IRRELEVANT: BulkNotice.IGNORED,
+    FeedbackVerdict.CORRECTED: BulkNotice.CORRECTED,
+}
+"""单条反馈做完后的提示。"""
 BULK_STATE_CHUNK_SIZE = 500
 """按筛选条件改标记时每条 UPDATE 带多少个 id，不超出两种库的绑定参数上限。"""

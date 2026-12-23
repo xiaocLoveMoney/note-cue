@@ -301,6 +301,18 @@ div.cal-event[data-ghost] .event-title { font-weight: var(--font-weight-normal);
   .cal-heading { order: 1; flex-basis: 100%; }
   .cal-legend { flex-basis: 100%; }
   .cal-allday-label { padding: 0 2px; white-space: nowrap; }
+  /* 一列只放得下四五个字：标题在前、可以占两行，时间另起一行；这一行本来就是「截止」，旗子省掉 */
+  .deadline-chip > summary, span.deadline-chip { padding-block: 2px; }
+  .deadline-chip > summary > .icon, span.deadline-chip > .icon { display: none; }
+  .deadline-chip > summary > .deadline-text { display: flex; flex-direction: column; line-height: 1.3; white-space: normal; }
+  .deadline-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+  .deadline-time { order: 1; font-weight: var(--font-weight-normal); }
+  .cal-event > summary > .event-title { order: -1; flex-shrink: 0; }
+  .cal-event > summary .event-location { display: none; }
+  .cal-event > summary .event-time { white-space: normal; }
+  /* 几件并排时一格只有两个字宽，时间写不下；看左边的刻度，或点开看 */
+  .cal-event:not(.lane-1-1) > summary .event-head { display: none; }
+  .cal-event:not(.lane-1-1) > summary > .event-title { -webkit-line-clamp: 6; }
   /* 格子又窄又矮时「改期」会把时间挤没，只在展开的卡片里显示 */
   :is([data-density="comfortable"], [data-density="compact"]) .cal-event > summary .pill { display: none; }
   .heat-next { margin-left: 0; }

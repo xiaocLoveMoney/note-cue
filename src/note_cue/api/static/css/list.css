@@ -85,7 +85,8 @@
 }
 .mail-from { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
 .mail-from-name, .mail-title, .mail-snippet { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mail-from .qq-sources { flex-shrink: 0; flex-wrap: nowrap; }
+/* 群名优先：放不下的标签换到第二行，被高度裁掉（全部来源在 title 里）；标签让完了群名才截断 */
+.mail-from .qq-sources { flex-shrink: 999; min-width: 0; height: calc(var(--text-xs) * 1.5 + 2px); overflow: hidden; }
 .mail-from .qq-tag { max-width: 5rem; }
 .mail-body { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
 .mail-labels { display: inline-flex; flex-shrink: 0; align-items: center; gap: var(--space-1); }

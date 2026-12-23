@@ -128,7 +128,7 @@
         <p class="form-hint">决定在列表里点开一条事务时怎么显示，随时可以切换。</p>
       </div>
     </div>
-    <div class="setting-row">
+    <div class="setting-row js-only">
       <div class="setting-label"><span id="theme-label">主题</span></div>
       <div class="setting-control">
         <div class="segmented" role="group" aria-labelledby="theme-label">
@@ -141,12 +141,12 @@
     <div class="setting-row">
       <div class="setting-label"><span id="density-label">显示密度</span></div>
       <div class="setting-control">
-        <div class="segmented" role="group" aria-labelledby="density-label">
+        <div class="segmented js-only" role="group" aria-labelledby="density-label">
           {% for value, text in [('default', '默认'), ('comfortable', '适中'), ('compact', '紧凑')] %}
           <button type="button" class="segmented-item" aria-pressed="false" data-density-choice="{{ value }}">{{ text }}</button>
           {% endfor %}
         </div>
-        <p class="form-hint">主题和显示密度只影响这个浏览器，点选即生效，不需要保存。</p>
+        <p class="form-hint js-only">主题和显示密度只影响这个浏览器，点选即生效，不需要保存。</p>
         <noscript><p class="form-hint">浏览器停用了脚本，主题和显示密度暂时不能切换。</p></noscript>
       </div>
     </div>

@@ -14,7 +14,7 @@
 <button type="submit" class="menu-item snooze-option" name="preset" value="{{ option.preset }}" data-snooze-text="{{ option.at_text }}" formnovalidate><span>{{ option.label }}</span><span class="snooze-at numeric">{{ option.at_text }}</span></button>
 {% endfor %}
 {% if is_snoozed or is_resurfaced %}
-<button type="submit" class="menu-item snooze-option" name="preset" value="none" formnovalidate>{{ '取消延后' if is_snoozed else '移出「延后到点」' }}</button>
+<button type="submit" class="menu-item snooze-option" name="preset" value="{{ 'none' if is_snoozed else 'dismiss' }}" formnovalidate>{{ '取消延后' if is_snoozed else '移出「延后到点」' }}</button>
 {% endif %}
 <div class="snooze-custom">
   <label class="snooze-label" for="{{ ident }}">选择日期和时间<span data-snooze-zone="{{ server_timezone }}">（{{ server_timezone }} 时间）</span></label>
@@ -28,7 +28,7 @@
 {%- endmacro %}
 
 {# 一条事务的延后菜单。return_to、return_item 同 _macros.return_fields；title 用在提示「已延后…」里；
-   is_snoozed 为真时多一项「取消延后」；is_resurfaced（延后已到点）为真时多一项「移出『延后到点』」，
+   is_snoozed 为真时多一项「取消延后」；is_resurfaced（延后已到点）为真时多一项「移出『延后到点』」（preset=dismiss，只有提示不同），
    否则已确认的事务到点后会一直留在那个分组里；同一条在页面上出现两次（列表行与右侧分屏）时用 place 区分输入框的 id。 #}
 {% macro snooze_menu(item_id, return_to, return_item=none, title='', is_snoozed=false, place='', is_resurfaced=false) -%}
 <details class="snooze" data-menu data-snooze>

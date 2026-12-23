@@ -42,7 +42,7 @@
 .mini-day-link { position: relative; display: grid; justify-items: center; padding: 1px 0 0.4375rem; outline: none; }
 .mini-day-number { display: grid; place-content: center; width: 1.75rem; height: 1.75rem; border-radius: var(--radius-full); font-size: var(--text-xs); }
 .mini-day-link:hover .mini-day-number { background: var(--state-hover); }
-.mini-day.is-outside .mini-day-number { color: var(--muted-foreground); opacity: 0.7; }
+.mini-day.is-outside .mini-day-number { color: var(--muted-foreground); }
 .mini-day[aria-current="date"] .mini-day-number { background: var(--primary); color: var(--primary-foreground); font-weight: var(--font-weight-medium); }
 .mini-day-dots { position: absolute; bottom: 0.125rem; display: flex; justify-content: center; gap: 2px; }
 .mini-day-dots .dot { width: 0.25rem; height: 0.25rem; }

@@ -2,6 +2,7 @@
    由路由按 ?from= 的 ReturnTo 值给出，缺省回首页、文字「返回」）、previous_href / next_href（来源列表里的上一条 / 下一条，
    没有为 None）。内容在 _item_detail.html（与列表右侧分屏共用），这里排成宽版两列。 #}
 {% extends "base.html" %}
+{% from "lists/_toolbar.html" import state_notice with context %}
 {% block title %}{{ detail.item.title }} · note-cue{% endblock %}
 {% block styles %}
 <link rel="stylesheet" href="/static/css/snooze.css">
@@ -12,5 +13,6 @@
 {% block content %}
 {% set return_to = 'detail' %}
 {% set detail_wide = true %}
+<div data-live="notice">{{ state_notice() }}</div>
 <div data-live="detail" data-item="{{ detail.item.id }}">{% include "_item_detail.html" %}</div>
 {% endblock %}

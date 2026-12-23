@@ -1,11 +1,12 @@
 {# 日历页。变量：calendar (CalendarPage)、views（CalendarView 的全部取值）。
    页面不允许内联样式：块的位置全部是 calendar.css 里预定义的 class（slot-start-N / slot-span-N / lane-C-L），
    由 calendar_view_service 算好。点击块用 <details> 展开卡片，不需要 JS。
-   .cal-frame 是唯一的根元素：布局按它的宽度变，右侧面板打开、侧栏展开后变窄也跟着变。 #}
+   提示条以外的内容都在 .cal-frame 里：布局按它的宽度变，右侧面板打开、侧栏展开后变窄也跟着变。 #}
 {% extends "base.html" %}
 {% from "_macros.html" import live_item_attrs, category_pill, time_chip, reschedule_pill, reschedule_compare, csrf_field, empty_state with context %}
 {% from "_icons.html" import icon, badge %}
 {% from "_qq_board.html" import qq_tabs, qq_fields, qq_sources with context %}
+{% from "lists/_toolbar.html" import state_notice with context %}
 {% block title %}日历 · note-cue{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/calendar.css">{% endblock %}
 {% block scripts %}<script src="/static/js/calendar.js" defer></script>{% endblock %}
@@ -17,6 +18,7 @@
   {{ csrf_field() }}
   <input type="hidden" name="verdict" value="{{ verdict }}">
   <input type="hidden" name="return_to" value="calendar">
+  <input type="hidden" name="return_notice" value="true">
   <input type="hidden" name="return_view" value="{{ calendar.view }}">
   <input type="hidden" name="return_date" value="{{ calendar.days[0].isoformat() }}">
   {{ qq_fields('return_qq') }}
@@ -67,6 +69,7 @@ data-category="{{ entry.view.item.category }}"{% if entry.is_ignored %} data-ign
 
 {% block content %}
 {% set cal = calendar %}
+<div data-live="notice">{{ state_notice() }}</div>
 <div class="cal-frame">
 <div class="cal-page" data-view="{{ cal.view }}">
   <header class="cal-header">
@@ -108,7 +111,7 @@ data-category="{{ entry.view.item.category }}"{% if entry.is_ignored %} data-ign
           <span class="deadline-chip" data-ghost {{ state_attrs(chip) }} title="原定截止 {{ chip.time_text }}：{{ chip.view.item.title }}">{{ icon('flag') }}<span class="deadline-text">原定 <span class="numeric">{{ chip.time_text }}</span></span></span>
           {% else %}
           <details class="cal-pop deadline-chip" {{ state_attrs(chip) }}{% if chip.view.tone == 'danger' %} data-overdue{% endif %}>
-            <summary title="{{ chip.view.relative_text }}">{{ icon('flag') }}<span class="deadline-text"><span class="numeric">{{ chip.time_text }}</span> {{ chip.view.item.title }}</span></summary>
+            <summary title="{{ chip.view.relative_text }}">{{ icon('flag') }}<span class="deadline-text"><span class="deadline-time numeric">{{ chip.time_text }}</span> <span class="deadline-title">{{ chip.view.item.title }}</span></span></summary>
             {{ event_card(chip.view) }}
           </details>
           {% endif %}

@@ -38,6 +38,7 @@ from note_cue.consts.bulk_consts import (
     MAX_BULK_ITEMS,
     MAX_SELECT_PARAM_LENGTH,
     SELECT_PARAM,
+    VERDICT_NOTICES,
     BulkAction,
     BulkNotice,
     SelectMode,
@@ -581,7 +582,7 @@ async def submit_feedback(
         await context.feedback.submit(user.id, item_id, verdict, correction)
     except ItemNotFoundError:
         return await _item_not_found(request)
-    return target.redirect(item_id)
+    return target.redirect_with_notice(item_id, VERDICT_NOTICES[verdict])
 
 
 @router.post("/items/{item_id}/star")
@@ -600,7 +601,7 @@ async def submit_star(
         await get_item_state(request).set_starred(user.id, item_id, is_starred=is_starred)
     except ItemNotFoundError:
         return await _item_not_found(request)
-    return target.redirect(item_id)
+    return target.redirect_with_notice(item_id, BulkNotice.STARRED if is_starred else BulkNotice.UNSTARRED)
 
 
 @router.post("/items/{item_id}/read")
@@ -627,7 +628,7 @@ async def submit_read(
         await get_item_state(request).set_read(user.id, item_id, is_read=is_read)
     except ItemNotFoundError:
         return await _item_not_found(request)
-    return target.redirect(item_id)
+    return target.redirect_with_notice(item_id, BulkNotice.MARKED_READ if is_read else BulkNotice.MARKED_UNREAD)
 
 
 def _list_origin(origin: ReturnTo | None) -> ReturnTo:
@@ -660,7 +661,10 @@ async def submit_snooze(
         return await render_page(request, "error.html", {"message": NOT_SNOOZABLE_MESSAGE}, HTTP_UNPROCESSABLE_ENTITY)
     except InvalidInputError:
         return await render_page(request, "error.html", {"message": SNOOZE_TIME_MESSAGE}, HTTP_UNPROCESSABLE_ENTITY)
-    return target.redirect(item_id)
+    notice = BulkNotice.SNOOZED if at is not None else BulkNotice.UNSNOOZED
+    if preset == SnoozePreset.DISMISS:
+        notice = BulkNotice.DISMISSED
+    return target.redirect_with_notice(item_id, notice)
 
 
 def _bulk_criteria(scope: ListScope, fields: ReturnFields, qq: QqSelection) -> BulkCriteria:

@@ -25,6 +25,7 @@ MISSING_ID = 2_000_000_000
 OK, SEE_OTHER, FORBIDDEN, NOT_FOUND, UNPROCESSABLE = 200, 303, 403, 404, 422
 STATE_FORMS = {"star": {"is_starred": "true"}, "read": {"is_read": "true"}, "snooze": {"preset": "tomorrow"}}
 PANE_ITEM_PATTERN = re.compile(r'<aside class="mail-pane"[^>]*data-item="(\d+)"')
+NOTICE_PATTERN = re.compile(r"data-bulk-notice[^>]*><p>([^<]*)</p>")
 UNREAD_ROW_PATTERN = re.compile(r"<li [^>]*data-item=\"(\d+)\"[^>]*data-unread")
 NAV_INBOX_PATTERN = re.compile(r'href="/inbox"[^>]*>.*?(?:nav-count numeric">(\d+)<|</a>)', re.S)
 
@@ -266,6 +267,7 @@ async def test_detail_forms_work_with_any_origin_query(web: WebEnv, query: str, 
     """详情页能打开，页面上的表单就能提交：不合法的来源参数在渲染时就丢掉。"""
     item_id = await _add(web, "来源参数")
     fields, _, _ = await _detail_page(web, f"/items/{item_id}?{query}")
+    fields.pop("return_notice")  # 提示另有用例
     response = await _post(web, f"/items/{item_id}/feedback", verdict="relevant", **fields)
     assert (response.status_code, response.headers["location"]) == (SEE_OTHER, f"/items/{item_id}{kept}")
     assert (await _post(web, f"/items/{item_id}/read", is_read="false", **fields)).status_code == SEE_OTHER
@@ -295,6 +297,46 @@ async def test_detail_keeps_neighbors_after_item_leaves_the_origin_list(web: Web
     # 提交伪造的越界 id 直接拒绝
     forged = {**fields, "return_prev": "0"}
     assert (await _post(web, f"/items/{middle}/star", is_starred="true", **forged)).status_code == UNPROCESSABLE
+
+
+# ---------------------------------------------------------------- 没有脚本时的结果提示
+
+
+@pytest.mark.parametrize(
+    ("action", "form", "text"),
+    [
+        ("feedback", {"verdict": "relevant"}, "已确认"),
+        ("feedback", {"verdict": "irrelevant"}, "已忽略"),
+        ("feedback", {"verdict": "corrected", "title": "改过的标题"}, "已保存修改"),
+        ("star", {"is_starred": "true"}, "已加星标"),
+        ("star", {"is_starred": "false"}, "已取消星标"),
+        ("read", {"is_read": "true"}, "已标为已读"),
+        ("read", {"is_read": "false"}, "已标为未读"),
+        ("snooze", {"preset": "tomorrow"}, "已延后"),
+        ("snooze", {"preset": "none"}, "已取消延后"),
+        ("snooze", {"preset": "dismiss"}, "已移出「延后到点」"),
+    ],
+)
+async def test_single_action_shows_result_without_js(web: WebEnv, action: str, form: dict[str, str], text: str) -> None:
+    item_id = await _add(web, "提示用的事务")
+    for return_to in ("inbox", "detail", "search", "calendar"):
+        target = {"return_to": return_to, **({"return_q": "提示"} if return_to == "search" else {})}
+        response = await _post(web, f"/items/{item_id}/{action}", return_notice="true", **target, **form)
+        assert response.status_code == SEE_OTHER
+        page = (await web.client.get(response.headers["location"])).text
+        notices = NOTICE_PATTERN.findall(page)
+        assert len(notices) == 1 and notices[0].startswith(text), return_to
+        # 页面里的链接不带着提示走，免得翻页、换周之后又显示一次；有脚本时不带这个字段，地址里就没有提示
+        assert "bulk_notice=" not in page, return_to
+        response = await _post(web, f"/items/{item_id}/{action}", **target, **form)
+        assert "bulk_notice" not in response.headers["location"], return_to
+
+
+async def test_unknown_notice_is_not_shown(web: WebEnv) -> None:
+    item_id = await _add(web, "不认识的提示")
+    for path in (f"/items/{item_id}", "/search", "/calendar", "/inbox"):
+        response = await web.client.get(f"{path}?bulk_notice=<b>x</b>")
+        assert response.status_code == OK and NOTICE_PATTERN.findall(response.text) == [], path
 
 
 # ---------------------------------------------------------------- 批量、阅读窗格

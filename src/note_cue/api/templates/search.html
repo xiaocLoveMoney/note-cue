@@ -3,6 +3,7 @@
 {% from "_macros.html" import pager, empty_state with context %}
 {% from "_icons.html" import icon %}
 {% from "_qq_board.html" import qq_tabs with context %}
+{% from "lists/_toolbar.html" import state_notice with context %}
 {% from "lists/_row.html" import mail_row, row_icons, row_form with context %}
 {% block title %}{% if keyword %}{{ keyword }} · {% endif %}搜索 · note-cue{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/snooze.css"><link rel="stylesheet" href="/static/css/list.css">{% endblock %}
@@ -20,6 +21,7 @@
       </div>
       <div class="mail-range" data-live="pager">{{ pager(listing) }}</div>
     </header>
+    <div data-live="notice">{{ state_notice() }}</div>
     <div class="mail-scroll" data-keep-scroll>
       <div data-live="qq">{{ qq_tabs() }}</div>
       <div class="mail-list" data-live="list">

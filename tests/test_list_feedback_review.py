@@ -371,11 +371,13 @@ HIDDEN_FIELD_PATTERN = re.compile(r'<input type="hidden" name="(return_\w+)" val
 
 
 def _return_fields(page: str, item_id: int) -> dict[str, str]:
-    """列表行上的反馈按钮提交时带的 return_* 隐藏字段：各行共用页面上唯一的行表单。"""
+    """列表行上的反馈按钮提交时带的去向字段：各行共用页面上唯一的行表单。``return_notice`` 只管提示，另有用例。"""
     assert f'form="{ROW_FORM_ID}" formaction="/items/{item_id}/feedback"' in page, item_id
     form = re.search(rf'<form [^>]*id="{ROW_FORM_ID}".*?</form>', page, re.S)
     assert form, item_id
-    return dict(HIDDEN_FIELD_PATTERN.findall(form.group(0)))
+    fields = dict(HIDDEN_FIELD_PATTERN.findall(form.group(0)))
+    assert fields.pop("return_notice") == "true"
+    return fields
 
 
 async def _post_feedback(client: httpx.AsyncClient, item_id: int, fields: dict[str, str]) -> httpx.Response:

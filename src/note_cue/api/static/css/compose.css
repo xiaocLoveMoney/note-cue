@@ -18,6 +18,8 @@
 .compose-window .compose-bar { min-height: 2.5rem; padding: 0 var(--space-2) 0 var(--space-4); background: var(--search-bg); }
 .compose-window .compose-title { font-size: var(--text-sm); line-height: var(--leading-sm); font-weight: var(--font-weight-medium); }
 .compose-window .compose-bar .icon-btn { width: 2rem; height: 2rem; }
+/* 小窗开着时「最小化」一直是 aria-expanded，不能像展开的菜单按钮那样带底色 */
+.compose-window .compose-bar .icon-btn[aria-expanded="true"]:not(:hover) { background: transparent; color: var(--muted-foreground); }
 .compose-window .compose-form { flex: 1; gap: 0; padding: 0; }
 .compose-window .compose-fields { flex: 1; min-height: 0; padding: var(--space-4); overflow-y: auto; scrollbar-width: thin; }
 .compose-window .compose-actions { padding: var(--space-3) var(--space-4); border-top: 1px solid var(--border); }

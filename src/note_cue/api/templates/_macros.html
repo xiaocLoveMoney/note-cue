@@ -35,9 +35,11 @@
 {%- endmacro %}
 
 {# 反馈表单的去向字段：return_to（ReturnTo 的值），加上当前列表页地址里白名单内的查询参数
-   （见 render.return_query，提交时服务端逐个校验后重新拼接）与当前的 QQ 筛选 return_qq；return_item 给出时带上右侧分屏里打开的那一条。 #}
+   （见 render.return_query，提交时服务端逐个校验后重新拼接）与当前的 QQ 筛选 return_qq；return_item 给出时带上右侧分屏里打开的那一条。
+   return_notice 让单条操作回来时写出结果；有脚本时由 js/live.js 去掉它，改用提示条。 #}
 {% macro return_fields(return_to, return_item=none) -%}
 <input type="hidden" name="return_to" value="{{ return_to }}">
+<input type="hidden" name="return_notice" value="true">
 {%- for key, value in return_query(return_to).items() %}
 <input type="hidden" name="return_{{ key }}" value="{{ value }}">
 {%- endfor %}
@@ -100,13 +102,13 @@ data-live-form="item" data-item-id="{{ item.id }}" data-verdict="{{ verdict }}" 
 
 {# 快速设置里的密度与主题（前台与管理后台的外壳共用）：存在本浏览器里，点了立即生效，由 app.js 处理并标出当前档。 #}
 {% macro appearance_choices() -%}
-<section class="qs-section" aria-labelledby="qs-density">
+<section class="qs-section js-only" aria-labelledby="qs-density">
   <h3 class="qs-title" id="qs-density">显示密度</h3>
   {% for value, text in [('default', '默认'), ('comfortable', '适中'), ('compact', '紧凑')] -%}
   <button type="button" class="qs-choice" data-density-choice="{{ value }}" aria-pressed="false"><i class="qs-radio" aria-hidden="true"></i><span>{{ text }}</span><i class="qs-thumb" data-thumb="{{ value }}" aria-hidden="true"><b></b><b></b><b></b><b></b></i></button>
   {% endfor %}
 </section>
-<section class="qs-section" aria-labelledby="qs-theme">
+<section class="qs-section js-only" aria-labelledby="qs-theme">
   <h3 class="qs-title" id="qs-theme">主题</h3>
   {% for value, text in [('light', '浅色'), ('dark', '深色'), ('system', '跟随系统')] -%}
   <button type="button" class="qs-choice" data-theme-choice="{{ value }}" aria-pressed="false"><i class="qs-radio" aria-hidden="true"></i><span>{{ text }}</span><i class="qs-thumb" data-thumb="{{ value }}" aria-hidden="true"><b></b><b></b><b></b><b></b></i></button>

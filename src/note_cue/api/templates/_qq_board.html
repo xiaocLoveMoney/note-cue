@@ -79,7 +79,7 @@
 {# 来源标注：合并视图列出全部来源；单独视图只列「也来自」的其他 QQ。seqs 是 QQ 编号，also 是单独视图下的前缀。 #}
 {% macro qq_sources(seqs, also='也来自') -%}
 {% set sources = qq_board.sources(seqs) %}
-{% if sources %}<span class="qq-sources">{% if qq_board.selection.is_single %}{{ also }} {% endif %}{% for account in sources %}<span class="qq-tag"{% if account.masked_id %} title="{{ account.masked_id }}"{% endif %}>{{ account.name }}</span>{% endfor %}</span>{% endif %}
+{% if sources %}<span class="qq-sources" title="来自 {{ sources | map(attribute='name') | join('、') }}">{% if qq_board.selection.is_single %}{{ also }} {% endif %}{% for account in sources %}<span class="qq-tag"{% if account.masked_id %} title="{{ account.masked_id }}"{% endif %}>{{ account.name }}</span>{% endfor %}</span>{% endif %}
 {%- endmacro %}
 
 {# 表单里带上当前选择：GET 表单用 qq，反馈与批量表单用 return_qq（见 _macros.return_fields）。 #}

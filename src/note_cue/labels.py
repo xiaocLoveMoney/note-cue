@@ -131,6 +131,7 @@ SNOOZE_LABELS: dict[str, str] = {
     SnoozePreset.NEXT_WEEK: "下周一",
     SnoozePreset.CUSTOM: "选择日期和时间",
     SnoozePreset.NONE: "取消延后",
+    SnoozePreset.DISMISS: "移出「延后到点」",
 }
 HOME_LABELS: dict[str, str] = {
     HomePage.TODAY: "今天",

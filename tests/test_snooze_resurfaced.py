@@ -14,7 +14,7 @@ GROUP_ID = 900000072
 FINGERPRINT_BYTES = 8
 OK, SEE_OTHER = 200, 303
 RESURFACED_HEADING = "延后到点"
-LEAVE_OPTION = "移出「延后到点」"
+LEAVE_OPTION = 'value="dismiss" formnovalidate>移出「延后到点」<'
 CANCEL_OPTION = ">取消延后<"
 
 
@@ -51,7 +51,7 @@ async def test_resurfaced_item_can_leave_the_group(web: WebEnv, status: ItemStat
     detail = (await web.client.get(f"/items/{item_id}")).text
     assert LEAVE_OPTION in detail and CANCEL_OPTION not in detail
 
-    data = {"csrf_token": web.csrf, "preset": "none", "return_to": "items"}
+    data = {"csrf_token": web.csrf, "preset": "dismiss", "return_to": "items"}
     assert (await web.client.post(f"/items/{item_id}/snooze", data=data)).status_code == SEE_OTHER
     async with web.context.session_factory() as session:
         item = await session.get(NoticeItem, item_id)

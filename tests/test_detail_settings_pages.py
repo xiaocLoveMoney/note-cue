@@ -229,6 +229,15 @@ async def test_appearance_form_fields_and_current_values(pages) -> None:
     assert 'role="radio"' not in html and html.count('class="segmented-item" aria-pressed="false"') == 6
 
 
+async def test_script_only_choices_are_hidden_without_js(pages) -> None:
+    client, *_ = pages
+    page = (await client.get("/settings?tab=appearance")).text
+    assert '<div class="setting-row js-only">' in page
+    assert '<div class="segmented js-only" role="group" aria-labelledby="density-label">' in page
+    assert page.count('class="qs-section js-only"') == 2
+    assert "暂时不能切换" in re.search(r"<noscript>.*?</noscript>", page, re.S).group(0)
+
+
 async def test_groups_stats_and_tier_buttons(pages) -> None:
     client, context, _, token = pages
     html = (await client.get("/groups")).text

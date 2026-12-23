@@ -7,10 +7,12 @@ from note_cue.api.deps import STATIC_DIR, TEMPLATE_DIR, build_templates
 from note_cue.app_context import build_context
 from note_cue.consts.item_consts import MAX_ACTION_LENGTH, MAX_LOCATION_LENGTH, MAX_TITLE_LENGTH
 from note_cue.consts.llm_consts import MICRO_USD_PER_USD
-from note_cue.consts.snooze_consts import MAX_SNOOZE_DAYS
+from note_cue.consts.snooze_consts import MAX_SNOOZE_DAYS, UNSNOOZE_PRESETS
 from note_cue.consts.web_consts import (
     ACCOUNT_PASSWORD_PATH,
     ACCOUNT_TOTP_PATH,
+    DETAIL_NEXT_PARAM,
+    DETAIL_PREVIOUS_PARAM,
     LOGIN_PATH,
     MAX_PASSWORD_LENGTH,
     MAX_SEARCH_LENGTH,
@@ -46,8 +48,12 @@ def test_owned_templates_have_no_literal_limits() -> None:
 def test_scripts_agree_with_server_consts() -> None:
     """脚本里抄了一份的常量：服务端改了而脚本没跟上时，就地提交会把没执行的操作当成成功。"""
     live = (STATIC_DIR / "js" / "live.js").read_text(encoding="utf-8")
-    gates = live[live.index("GATE_REASONS = {") : live.index("};")]
+    start = live.index("GATE_REASONS = {")
+    gates = live[start : live.index("};", start)]
     for path in (LOGIN_PATH, ACCOUNT_PASSWORD_PATH, ACCOUNT_TOTP_PATH):
         assert f'"{path}": ' in gates, path
+    assert f'NEIGHBOR_PARAMS = ["{DETAIL_PREVIOUS_PARAM}", "{DETAIL_NEXT_PARAM}"];' in live
+    unsnooze = re.search(r"UNSNOOZE_TEXTS = \{(.*?)\};", live)
+    assert unsnooze is not None and set(re.findall(r"(\w+): ", unsnooze.group(1))) == UNSNOOZE_PRESETS
     snooze = (STATIC_DIR / "js" / "snooze.js").read_text(encoding="utf-8")
     assert f"MAX_DAYS = {MAX_SNOOZE_DAYS};" in snooze

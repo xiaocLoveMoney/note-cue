@@ -15,6 +15,7 @@ from fastapi import Depends, Form, Request, Response
 from note_cue.api.qq_board import QqBoardRoute, QqSelection, ReturnQq, resolve_selection
 from note_cue.api.render import HTTP_UNPROCESSABLE_ENTITY, MAX_ITEM_ID, redirect, render_page
 from note_cue.api.security import CurrentUser
+from note_cue.consts.bulk_consts import BULK_NOTICE_PARAM, BulkNotice
 from note_cue.consts.item_consts import ItemStatus, Urgency
 from note_cue.consts.web_consts import (
     DETAIL_NEXT_PARAM,
@@ -64,6 +65,8 @@ class ReturnFields:
     previous_id: int | None = None
     """回到详情页时，提交前显示的上一条；它是不是该用户的由详情页显示时核对。"""
     next_id: int | None = None
+    has_notice: bool = False
+    """回去的页面要不要写上这次操作的结果；有脚本时由脚本提示，不带这个字段。"""
 
     def without_item(self) -> "ReturnFields":
         """回去时不再打开任何一条：标为未读后如果仍打开它，又会被自动标为已读。"""
@@ -84,6 +87,7 @@ def _return_fields(
     return_qq: ReturnQq = [],  # noqa: B006 - FastAPI 每次请求都会复制默认值
     return_prev: Annotated[int | None, Form(ge=1, le=MAX_ITEM_ID)] = None,
     return_next: Annotated[int | None, Form(ge=1, le=MAX_ITEM_ID)] = None,
+    return_notice: Annotated[bool, Form()] = False,
 ) -> ReturnFields:
     """从表单收集去向字段；类型、范围、长度不对的由 FastAPI 返回 422。"""
     return ReturnFields(
@@ -100,6 +104,7 @@ def _return_fields(
         qq_seqs=tuple(return_qq),
         previous_id=return_prev,
         next_id=return_next,
+        has_notice=return_notice,
     )
 
 
@@ -113,6 +118,11 @@ class ReturnTarget:
     return_to: ReturnTo
     query: Query
     qq: QqSelection
+    has_notice: bool = False
+
+    def redirect_with_notice(self, item_id: int, notice: BulkNotice) -> Response:
+        """单条操作完成后跳转过去；表单要求写出结果时带上 ``notice``。"""
+        return self.redirect(item_id, {BULK_NOTICE_PARAM: notice} if self.has_notice else None)
 
     def redirect(self, item_id: int | None = None, extra: Query | None = None) -> Response:
         """跳转过去。
@@ -187,7 +197,7 @@ async def resolve_return(request: Request, user: CurrentUser, fields: ReturnFiel
     query.update(qq.query())
     if fields.item is not None and fields.return_to in RETURN_ITEM_TARGETS:
         query[RETURN_ITEM_KEY] = str(fields.item)
-    return ReturnTarget(fields.return_to, query, qq)
+    return ReturnTarget(fields.return_to, query, qq, fields.has_notice)
 
 
 class ReturnRoute(QqBoardRoute):

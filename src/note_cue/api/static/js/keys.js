@@ -109,15 +109,17 @@
     }
   }
 
+  function isOpened(row) {
+    return row.querySelector(ROW_LINK_SELECTOR + "[aria-current]") !== null;
+  }
+
   // 还没有当前行时，以右侧打开的那一条为准
   function currentRow() {
     const rows = listRows();
     const found = rows.find(function (row) {
       return itemIdOf(row) === cursorId;
     });
-    return found || rows.find(function (row) {
-      return row.querySelector(ROW_LINK_SELECTOR + "[aria-current]") !== null;
-    }) || null;
+    return found || rows.find(isOpened) || null;
   }
 
   function moveTo(row) {
@@ -141,6 +143,28 @@
       return itemIdOf(row) === cursorId;
     });
     markCursor(found || rows[Math.min(cursorIndex, rows.length - 1)] || null);
+    // 等换列表的脚本先把焦点放回原来的按钮；没有地方可放时才落到当前行，免得按 Tab 从页面最前面重新开始
+    window.setTimeout(focusCursor);
+  }
+
+  function focusCursor() {
+    const row = document.activeElement === document.body && cursorId !== null ? currentRow() : null;
+    if (row) {
+      row.querySelector(ROW_LINK_SELECTOR).focus({ preventScroll: true });
+    }
+  }
+
+  // 「放弃修改？」点了取消：右侧还是原来那条，当前行也要回到它，否则接着按 Y / E 处理的不是眼前这条
+  function returnToOpened() {
+    const opened = listRows().find(isOpened);
+    if (opened) {
+      moveTo(opened);
+      return;
+    }
+    // 打开的那条已不在列表里：不留当前行，快捷键作用于右侧
+    cursorId = null;
+    markCursor(null);
+    document.querySelector(PANE_SELECTOR).focus({ preventScroll: true });
   }
 
   function rememberOpened(row) {
@@ -554,7 +578,15 @@
       return;
     }
     const link = event.target.closest(ROW_LINK_SELECTOR);
-    if (link) {
+    if (!link) {
+      return;
+    }
+    // js/live.js 先处理：它接管了点击却没有打开这一行，就是取消了
+    const isCancelled = event.defaultPrevented && document.querySelector(PANE_SELECTOR) !== null
+      && !link.hasAttribute("aria-current");
+    if (isCancelled) {
+      returnToOpened();
+    } else {
       markCursor(link.closest(ROW_SELECTOR));
       rememberOpened(link.closest(ROW_SELECTOR));
     }

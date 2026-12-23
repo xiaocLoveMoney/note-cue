@@ -15,8 +15,12 @@ class SnoozePreset(StrEnum):
     """自己选时间，另带 ``until``。"""
     NONE = "none"
     """取消延后。"""
+    DISMISS = "dismiss"
+    """移出「延后到点」：做的事和 ``NONE`` 一样，分开是为了提示能说对。"""
 
 
+UNSNOOZE_PRESETS = frozenset({SnoozePreset.NONE, SnoozePreset.DISMISS})
+"""去掉延后时间的预设。"""
 QUICK_SNOOZE_PRESETS = (SnoozePreset.LATER_TODAY, SnoozePreset.TOMORROW, SnoozePreset.NEXT_WEEK)
 """由服务端算出时间、直接点选的预设，按菜单里的顺序。"""
 SNOOZE_EVENING_HOUR = 18

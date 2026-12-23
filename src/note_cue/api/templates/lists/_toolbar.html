@@ -8,10 +8,17 @@
 {% from "_snooze.html" import bulk_snooze_menu, bulk_snooze_fields with context %}
 {% from "_icons.html" import icon %}
 {% set SELECT_CHOICES = [('all', '全部'), ('none', '无'), ('read', '已读'), ('unread', '未读'), ('starred', '已加星标'), ('pending', '待确认'), ('confirmed', '已确认')] %}
-{% set DONE_TEXTS = {'marked_read': '已标为已读。', 'marked_unread': '已标为未读。', 'starred': '已加星标。', 'unstarred': '已取消星标。', 'snoozed': '已延后，到时间会回到收件箱最上面。', 'unsnoozed': '已取消延后。'} %}
+{% set DONE_TEXTS = {'marked_read': '已标为已读。', 'marked_unread': '已标为未读。', 'starred': '已加星标。', 'unstarred': '已取消星标。', 'snoozed': '已延后，到时间会回到收件箱最上面。', 'unsnoozed': '已取消延后。', 'dismissed': '已移出「延后到点」。', 'confirmed': '已确认，会留在日程里。', 'ignored': '已忽略，收进了已归档。', 'corrected': '已保存修改，并标为已确认。'} %}
 
 {% macro _toast_close() -%}
 <button type="button" class="icon-btn toast-close" data-toast-close aria-label="关闭提示" hidden>{{ icon('x') }}</button>
+{%- endmacro %}
+
+{# 单条操作的结果，没有脚本时才有：表单带 return_notice，服务端跳回来时把 bulk_notice 写进地址（有脚本时由 js/live.js 的提示条说）。
+   列表页走下面的 bulk_notice；详情、搜索、日历页用这个，取值不认识时不输出。 #}
+{% macro state_notice(notice=none) -%}
+{% set text = DONE_TEXTS.get(notice or request.query_params.get('bulk_notice')) %}
+{% if text %}<div class="bulk-notice" role="status" data-bulk-notice data-toast><p>{{ text }}</p>{{ _toast_close() }}</div>{% endif %}
 {%- endmacro %}
 
 {# 固定在左下角的结果提示：刚完成的批量操作（确认、忽略可撤销）、刚撤销的结果、没执行的原因。 #}
@@ -36,7 +43,7 @@
   {{ _toast_close() }}
 </div>
 {% elif bulk.notice in DONE_TEXTS %}
-<div class="bulk-notice" role="status" data-bulk-notice data-toast><p>{{ DONE_TEXTS[bulk.notice] }}</p>{{ _toast_close() }}</div>
+{{ state_notice(bulk.notice) }}
 {% elif bulk.notice %}
 <div class="bulk-notice" role="alert" data-tone="warning" data-toast>
   {% if bulk.notice == 'empty' %}<p>没有勾选任何事务：先勾选要处理的事务，再点操作按钮。</p>

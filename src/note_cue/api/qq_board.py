@@ -237,6 +237,8 @@ def board_page_url(request: Request, selection: QqSelection) -> Callable[..., st
 
     def page_url(_request: Request, **changes: object) -> str:
         params: dict[str, object] = {**request.query_params}
+        # 上一次操作的提示只显示一次，页面里的链接不带着它
+        params.pop(BULK_NOTICE_PARAM, None)
         if QQ_PARAM in params:
             params.pop(QQ_PARAM)
             params |= selection.query()

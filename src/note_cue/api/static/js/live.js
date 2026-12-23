@@ -35,7 +35,8 @@
   const FIELD_READ = "is_read";
   const FIELD_PRESET = "preset";
   const FIELD_UNTIL = "until";
-  const PRESET_NONE = "none";
+  // 这两个预设都是去掉延后时间，提示与菜单里的说法一致
+  const UNSNOOZE_TEXTS = { none: "已取消延后", dismiss: "已移出「延后到点」" };
   const ACTED_SNOOZE = "snooze";
   const ACTED_UNSNOOZE = "unsnooze";
   const ITEM_PARAM = "item";
@@ -63,6 +64,10 @@
   const INBOX_PATH = "/inbox";
   // 这些参数只是「上一次操作的提示」，留在地址里会让刷新和收藏重复显示它
   const NOTICE_PARAMS = ["bulk", "bulk_notice", "select", "notice", "done", "done_tier"];
+  // 详情页地址里记着的上一条 / 下一条（consts/web_consts.py 的 DETAIL_*_PARAM）：服务端处理完才加上，不算换了一页
+  const NEIGHBOR_PARAMS = ["prev", "next"];
+  // 让服务端在返回的页面里写上结果；有脚本时由提示条说，不能再说一遍
+  const RETURN_NOTICE_FIELD = "return_notice";
   const UNDO_MILLIS = 8000;
   const NOTICE_MILLIS = 20000;
   const MESSAGE_MILLIS = 6000;
@@ -419,6 +424,24 @@
     shownView = viewKey();
   }
 
+  function pageKey(href) {
+    const url = cleanUrl(href);
+    NEIGHBOR_PARAMS.forEach(function (name) {
+      url.searchParams.delete(name);
+    });
+    // 服务端重拼地址时参数的先后可能与原来不同
+    url.searchParams.sort();
+    return url.pathname + url.search;
+  }
+
+  // 详情页处理完，这条可能已不在来源列表里，上一条 / 下一条只记在服务端返回的地址里：
+  // 换上它，之后再刷新、再保存时箭头与 J / K 才不会丢
+  function adoptNeighbors(href) {
+    if (!isSameView(href) && pageKey(href) === pageKey(window.location.href)) {
+      setAddress(href);
+    }
+  }
+
   // 同一个列表地址，右侧打开的换成现在这一条
   function withSelected(href) {
     const url = new URL(href);
@@ -593,6 +616,7 @@
     if (submitter && submitter.name) {
       data.append(submitter.name, submitter.value);
     }
+    data.delete(RETURN_NOTICE_FIELD);
     return new URLSearchParams(data);
   }
 
@@ -620,10 +644,19 @@
     });
   }
 
+  // 同一条同一个操作已经在等提交，再来一次没有新的意思；延后除外，再点一次是换个时间
+  function isAlreadyStaged(itemId, acted) {
+    return staged !== null && staged.itemId === itemId && staged.acted === acted && acted !== ACTED_SNOOZE;
+  }
+
   // 先只在界面上生效，过了撤销时间或离开页面时才提交
   function stage(form, submitter, action) {
-    flush();
     const itemId = attributeOf(form, submitter, "data-item-id");
+    if (isAlreadyStaged(itemId, action.acted)) {
+      closeMenus();
+      return;
+    }
+    flush();
     const elements = itemElements(itemId);
     const hadFocus = elements.some(function (element) {
       return element.contains(document.activeElement);
@@ -675,8 +708,8 @@
   }
 
   function stageSnooze(form, submitter, preset) {
-    if (preset === PRESET_NONE) {
-      stage(form, submitter, { acted: ACTED_UNSNOOZE, isFeedback: false, text: "已取消延后" });
+    if (Object.hasOwn(UNSNOOZE_TEXTS, preset)) {
+      stage(form, submitter, { acted: ACTED_UNSNOOZE, isFeedback: false, text: UNSNOOZE_TEXTS[preset] });
     } else {
       stage(form, submitter, { acted: ACTED_SNOOZE, isFeedback: false, text: snoozeText(form, submitter) });
     }
@@ -731,6 +764,7 @@
     if (isQuiet) {
       return;
     }
+    adoptNeighbors(result.url);
     if (isSameView(result.url)) {
       swap(result.page);
     } else {
@@ -863,6 +897,7 @@
       window.location.assign(result.url);
       return;
     }
+    adoptNeighbors(result.url);
     // 后面还有没提交的就先不换，免得刚点的又闪回去
     if (changes.length > 0) {
       return;
@@ -941,6 +976,7 @@
           return;
         }
         const hasMoved = viewKey() !== sentView;
+        adoptNeighbors(result.url);
         if (!isSave && !isSameView(result.url)) {
           // 批量处理后页码可能越界，服务端已经跳到最后一页：地址跟着变
           setAddress(hasMoved ? withSelected(result.url) : result.url);

@@ -18,6 +18,7 @@ from note_cue.consts.snooze_consts import (
     SNOOZE_EVENING_HOUR,
     SNOOZE_LATER_HOURS,
     SNOOZE_MORNING_HOUR,
+    UNSNOOZE_PRESETS,
     SnoozePreset,
 )
 from note_cue.consts.time_consts import MILLIS_PER_DAY, MILLIS_PER_HOUR
@@ -93,12 +94,12 @@ def resolve_snooze_time(
             没有脚本时为 None。
 
     Returns:
-        到点的毫秒时间戳；``NONE``（取消延后）为 None。
+        到点的毫秒时间戳；``UNSNOOZE_PRESETS``（取消延后、移出「延后到点」）为 None。
 
     Raises:
         InvalidInputError: 预设现在不适用，或自己选的时间格式不对、不晚于现在、超过 ``MAX_SNOOZE_DAYS`` 天。
     """
-    if preset == SnoozePreset.NONE:
+    if preset in UNSNOOZE_PRESETS:
         return None
     if preset != SnoozePreset.CUSTOM:
         at = preset_time(preset, now, tz)
