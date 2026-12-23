@@ -95,7 +95,7 @@ async def render_page(
         # 有快照时直接用它带的计数；没有时只跑几条 COUNT，不为侧栏两个数字载入事务列表
         selection = current_selection(request)
         values["nav_counts"] = (
-            snapshot.nav_counts() if snapshot else await app_context.dashboard.nav_counts(user.id, selection.filter)
+            snapshot.counts if snapshot else await app_context.dashboard.nav_counts(user.id, selection.filter)
         )
         values["snooze_options"] = snooze_options(now_millis(), app_context.settings.tz)
         values["server_timezone"] = app_context.settings.timezone

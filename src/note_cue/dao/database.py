@@ -1,6 +1,8 @@
 """数据库引擎与会话工厂。"""
 
 import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
@@ -8,7 +10,7 @@ from sqlalchemy import event, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 
-from note_cue.dao.dialect import SQLITE_DIALECT, dialect_name
+from note_cue.dao.dialect import SQLITE_DIALECT, begin_write, dialect_name
 from note_cue.dao.errors import wrap_dao_errors
 
 SQLITE_BACKEND = "sqlite"
@@ -84,6 +86,22 @@ def create_engine(database_url: str) -> AsyncEngine:
 def create_session_factory(engine: AsyncEngine) -> SessionFactory:
     """创建会话工厂；提交后对象不过期，便于在会话外读取已加载字段。"""
     return async_sessionmaker(engine, expire_on_commit=False)
+
+
+@asynccontextmanager
+async def write_session(session_factory: SessionFactory) -> AsyncIterator[AsyncSession]:
+    """「先读、在 Python 里算、再写回」的操作用的会话：进入时就取得写锁（见 ``begin_write``），正常退出时提交。
+
+    代码块里抛出异常时不提交，会话关闭时回滚。块内不得等待网络请求，也不得在别的会话里写库。
+    PostgreSQL 上没有整库的写锁，要改的行仍须用 ``item_dao.lock_item`` 这类函数锁住。
+
+    Raises:
+        DAOError: 等了 ``busy_timeout`` 仍拿不到写锁。
+    """
+    async with session_factory() as session:
+        await begin_write(session)
+        yield session
+        await session.commit()
 
 
 @wrap_dao_errors

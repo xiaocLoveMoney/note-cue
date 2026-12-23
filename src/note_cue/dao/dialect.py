@@ -45,6 +45,10 @@ def upsert_insert(session: AsyncSession, table: Any) -> sqlite.Insert | postgres
     raise UnsupportedDialectError(f"unsupported dialect: {name}")
 
 
+class LateWriteLockError(Exception):
+    """事务里已经执行过查询才来取写锁：那些查询不在写事务里，读到的可能已经过期。属于调用方的编程错误。"""
+
+
 @wrap_dao_errors
 async def begin_write(session: AsyncSession) -> None:
     """SQLite：让当前事务一开始就拿到写锁，给「先读、在 Python 里算、再写回」的操作用；PostgreSQL 什么也不做。
@@ -53,17 +57,24 @@ async def begin_write(session: AsyncSession) -> None:
     别的会话可以提交，写回去的就是过期的值。先取写锁，读和写就在同一个串行的写事务里。PostgreSQL 靠
     ``SELECT ... FOR UPDATE`` 锁住要改的行。
 
-    须在事务的第一条查询之前调用；事务里已经写过（已持有写锁）时什么也不做。调用后到提交之前，不得等待网络请求，
+    须在事务的第一条查询之前调用，service 层一律经 ``database.write_session`` 进入；事务里已经写过（已持有写锁）时
+    什么也不做。调用后到提交之前，不得等待网络请求，
     也不得在别的会话里写库，否则对方要一直等到 ``busy_timeout``。
 
     Raises:
         DAOError: 等了 ``busy_timeout`` 仍拿不到写锁。
+        LateWriteLockError: SQLite 上本事务已经执行过查询，却还没有写锁。
     """
     if dialect_name(session) != SQLITE_DIALECT:
         return
+    # 要在取连接之前看：取连接本身就会让会话进入事务
+    has_started = session.in_transaction()
     raw_connection = await (await session.connection()).get_raw_connection()
-    if not raw_connection.driver_connection.in_transaction:
-        await session.execute(BEGIN_IMMEDIATE)
+    if raw_connection.driver_connection.in_transaction:
+        return
+    if has_started:
+        raise LateWriteLockError("begin_write must run before the first query of the transaction")
+    await session.execute(BEGIN_IMMEDIATE)
 
 
 @asynccontextmanager

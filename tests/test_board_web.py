@@ -272,6 +272,19 @@ async def test_selected_item_opens_in_the_right_pane(board) -> None:
     assert response.status_code == 200 and 'data-live="pane"' not in response.text
 
 
+def test_return_paths_cover_every_list_page() -> None:
+    assert RETURN_PATHS == {
+        ReturnTo.TODAY: "/today",
+        ReturnTo.INBOX: "/inbox",
+        ReturnTo.STARRED: "/starred",
+        ReturnTo.SNOOZED: "/snoozed",
+        ReturnTo.ITEMS: "/items",
+        ReturnTo.ARCHIVE: "/archive",
+        ReturnTo.CALENDAR: "/calendar",
+        ReturnTo.SEARCH: "/search",
+    }
+
+
 async def test_feedback_return_to_whitelist(board) -> None:
     client, _, ids = board
     item_id = ids[Titles.PENDING_IMMEDIATE]

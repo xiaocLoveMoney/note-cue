@@ -11,6 +11,8 @@ from note_cue.consts.auth_consts import MAX_USABLE_INVITES_PER_CREATOR
 from note_cue.consts.item_consts import FeedbackVerdict, ItemStatus, Urgency
 from note_cue.consts.web_consts import ListScope
 from note_cue.dao import invite_dao, item_dao
+from note_cue.dao.database import write_session
+from note_cue.dao.dialect import SQLITE_DIALECT, LateWriteLockError, dialect_name
 from note_cue.model.orm import NoticeItem
 from note_cue.service import bulk_service
 from note_cue.service.bulk_service import BulkCriteria
@@ -58,6 +60,29 @@ async def test_locked_read_modify_write_counts_every_writer(web: WebEnv) -> None
 
     await asyncio.gather(*(increase() for _ in range(WRITERS)))
     assert (await _get(web, item_id)).reschedule_count == WRITERS
+
+
+async def test_write_session_commits_or_rolls_back(web: WebEnv) -> None:
+    item_id = await _add(web, "写事务")
+    renamed = update(NoticeItem).where(NoticeItem.id == item_id)
+    async with write_session(web.context.session_factory) as session:
+        await session.execute(renamed.values(title="已提交"))
+    with pytest.raises(RuntimeError):
+        async with write_session(web.context.session_factory) as session:
+            await session.execute(renamed.values(title="不该留下"))
+            raise RuntimeError("abort")
+    assert (await _get(web, item_id)).title == "已提交"
+
+
+async def test_taking_the_write_lock_after_a_query_is_rejected(web: WebEnv) -> None:
+    """先查后锁时，SQLite 上那次查询不在写事务里：直接报错，而不是悄悄丢更新。"""
+    item_id = await _add(web, "取锁太晚")
+    async with web.context.session_factory() as session:
+        if dialect_name(session) != SQLITE_DIALECT:
+            pytest.skip("only SQLite takes a database-wide write lock")
+        await item_dao.get_item(session, web.owner.id, item_id)
+        with pytest.raises(LateWriteLockError):
+            await item_dao.lock_item(session, web.owner.id, item_id)
 
 
 async def test_bulk_undo_keeps_confirmation_made_during_bulk(web: WebEnv, monkeypatch: pytest.MonkeyPatch) -> None:

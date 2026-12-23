@@ -32,8 +32,7 @@ from note_cue.consts.item_consts import (
 )
 from note_cue.consts.time_consts import LLM_DATETIME_FORMAT, MILLIS_PER_DAY, MILLIS_PER_HOUR
 from note_cue.dao import item_dao
-from note_cue.dao.database import SessionFactory
-from note_cue.dao.dialect import begin_write
+from note_cue.dao.database import SessionFactory, write_session
 from note_cue.model.orm import NoticeItem
 from note_cue.model.schemas import Candidate
 from note_cue.service.aggregate_service import render_discussion
@@ -209,9 +208,8 @@ class ItemService:
             judgement is not None and not judgement.is_relevant and judgement.confidence >= LOW_CONFIDENCE_THRESHOLD
         )
         now = now_millis()
-        async with self._session_factory() as session:
-            # 查重与合并都是先读后写，读之前就取写锁
-            await begin_write(session)
+        # 查重与合并都是先读后写，读之前就取写锁
+        async with write_session(self._session_factory) as session:
             if is_confident_irrelevant and not candidate.is_direct:
                 result = UpsertResult(None, UpsertChange.SKIPPED)
             else:
@@ -220,7 +218,6 @@ class ItemService:
             if before_commit is not None:
                 item = await item_dao.get_item(session, user_id, result.item_id) if result.item_id is not None else None
                 await before_commit(session, item, result.change)
-            await session.commit()
         if result.change == UpsertChange.SKIPPED:
             return result
         logger.info("item upsert, user_id=%s, change=%s, item_id=%s", user_id, result.change, result.item_id)

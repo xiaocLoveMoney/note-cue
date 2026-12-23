@@ -214,16 +214,11 @@ LIST_PATHS: dict[ListScope, str] = {
     ListScope.ARCHIVE: "/archive",
 }
 RETURN_PATHS: dict[ReturnTo, str] = {
-    ReturnTo.TODAY: "/today",
-    ReturnTo.INBOX: "/inbox",
-    ReturnTo.STARRED: "/starred",
-    ReturnTo.SNOOZED: "/snoozed",
-    ReturnTo.ITEMS: "/items",
-    ReturnTo.ARCHIVE: "/archive",
+    **{ReturnTo(scope.value): path for scope, path in LIST_PATHS.items()},
     ReturnTo.CALENDAR: "/calendar",
     ReturnTo.SEARCH: "/search",
 }
-"""``ReturnTo.DETAIL`` 不在表里：它回到该事务自己的详情页。"""
+"""全部列表页加上日历与搜索。``ReturnTo.DETAIL`` 不在表里：它回到该事务自己的详情页。"""
 RETURN_QUERY_KEYS: dict[ReturnTo, tuple[str, ...]] = {
     ReturnTo.ITEMS: ("status", "sort", "page"),
     ReturnTo.ARCHIVE: ("page",),

@@ -11,7 +11,7 @@ from note_cue.clock import now_millis, to_local
 from note_cue.consts.item_consts import FeedbackVerdict
 from note_cue.consts.time_consts import LLM_DATETIME_FORMAT
 from note_cue.dao import feedback_dao, item_dao
-from note_cue.dao.database import SessionFactory
+from note_cue.dao.database import SessionFactory, write_session
 from note_cue.model.orm import Feedback, NoticeItem
 from note_cue.service.errors import ItemNotFoundError
 
@@ -78,7 +78,7 @@ class FeedbackService:
         if verdict == FeedbackVerdict.CORRECTED and correction is None:
             raise ValueError("correction is required for corrected verdict")
         now = now_millis()
-        async with self._session_factory() as session:
+        async with write_session(self._session_factory) as session:
             # 先锁住这条事务再做带条件的 UPDATE：PostgreSQL 上并发的反馈依次执行，「状态没变」的判断能看到
             # 前一条已提交的反馈（见 item_dao.lock_item）
             if not await item_dao.lock_item(session, user_id, item_id):
@@ -102,7 +102,6 @@ class FeedbackService:
                 gmt_create=now,
             )
             await feedback_dao.insert_feedback(session, feedback)
-            await session.commit()
         logger.info("feedback submitted, user_id=%d, item_id=%d, verdict=%s", user_id, item_id, verdict)
         return True
 

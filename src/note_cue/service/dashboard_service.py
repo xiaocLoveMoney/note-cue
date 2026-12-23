@@ -153,10 +153,6 @@ class BoardSnapshot:
         """事务多于上限，``views`` 只含最紧迫的一部分。"""
         return len(self.views) < self.total
 
-    def nav_counts(self) -> NavCounts:
-        """导航计数。"""
-        return self.counts
-
 
 @dataclass(frozen=True, slots=True)
 class ListPage:
@@ -185,14 +181,9 @@ class ListPage:
         return self.offset + len(self.views) if self.views else 0
 
     @property
-    def is_agenda(self) -> bool:
-        """是否日程类列表页（「今天」「收件箱」）。"""
-        return self.scope in AGENDA_SCOPES
-
-    @property
     def is_grouped(self) -> bool:
-        """是否按时间分组：日程类列表页按默认的时间紧迫度排时分组；收件箱改按别的字段排时平铺。"""
-        return self.is_agenda and any(section.bucket is not None for section in self.sections)
+        """是否按时间分组：日程类列表页按默认的时间紧迫度排时分组；收件箱改按别的字段排时、分页的列表页都平铺。"""
+        return any(section.bucket is not None for section in self.sections)
 
     @property
     def views(self) -> list[ItemView]:
@@ -324,12 +315,17 @@ def _flat_page(scope: ListScope, views: list[ItemView], total: int, page: int, p
     return ListPage(scope, [AgendaSection(None, views)], total, page, page_count, offset=(page - 1) * page_size)
 
 
+def overdue_after(now: int) -> int:
+    """已逾期的回看起点：开始或截止时间不早于它的，过期后才显示为已逾期；更早的只在归档里。"""
+    return now - OVERDUE_LOOKBACK_DAYS * MILLIS_PER_DAY
+
+
 def _is_overdue(item: NoticeItem, *, has_feedback: bool, now: int) -> bool:
     """与 ``item_dao.list_recent_expired_unhandled`` 同口径：自动过期、从未反馈、时间在回看窗口内，且不是手动新建的。"""
     if item.group_id is None or item.status != ItemStatus.EXPIRED or has_feedback:
         return False
-    overdue_after = now - OVERDUE_LOOKBACK_DAYS * MILLIS_PER_DAY
-    return any(value is not None and value >= overdue_after for value in (item.start_at, item.deadline_at))
+    time_after = overdue_after(now)
+    return any(value is not None and value >= time_after for value in (item.start_at, item.deadline_at))
 
 
 def _bar_level(count: int, busiest: int) -> int:
@@ -382,20 +378,22 @@ class DashboardService:
     async def _count_nav(
         self, session: AsyncSession, user_id: int, now: int, qq: QqFilter, overdue: int | None = None
     ) -> NavCounts:
-        """导航计数；``overdue`` 为调用方已经数过的不限紧急度的已逾期数，传入可省一次查询。"""
-        overdue_after = now - OVERDUE_LOOKBACK_DAYS * MILLIS_PER_DAY
-        if overdue is None:
-            overdue = await item_dao.count_recent_expired_unhandled(session, user_id, overdue_after, qq=qq)
-        due_today = await item_dao.count_due_by(session, user_id, now, self._tomorrow_start(now), qq=qq)
-        unread = await item_dao.count_active(
-            session, user_id, statuses=agenda_statuses(ListScope.INBOX), qq=qq, visible_at=now, unread_at=now
+        """导航计数；``overdue`` 为调用方已经数过的不限紧急度的已逾期数，为 0 时可省一次查询。"""
+        due_today, unread = await item_dao.count_due_and_unread(
+            session,
+            user_id,
+            now,
+            self._tomorrow_start(now),
+            unread_statuses=agenda_statuses(ListScope.INBOX),
+            qq=qq,
         )
         # 已逾期的一条都没有时，未读的也不会有，省一次查询
-        if overdue:
-            unread += await item_dao.count_recent_expired_unhandled(
-                session, user_id, overdue_after, qq=qq, unread_at=now
-            )
-        return NavCounts(today=due_today + overdue, inbox=unread)
+        if overdue == 0:
+            return NavCounts(today=due_today, inbox=unread)
+        overdue, overdue_unread = await item_dao.count_recent_expired_unhandled_and_unread(
+            session, user_id, overdue_after(now), now, qq=qq
+        )
+        return NavCounts(today=due_today + overdue, inbox=unread + overdue_unread)
 
     async def count_items_by_qq(self, user_id: int, retired_seqs: Collection[int] = ()) -> QqItemCounts:
         """该用户各 QQ 名下的待确认数（不含延后中的），以及已停用的 QQ 里哪些还有事务。
@@ -423,44 +421,6 @@ class DashboardService:
         async with self._session_factory() as session:
             return await self._count_nav(session, user_id, now_millis(), qq)
 
-    async def _load_snapshot(
-        self,
-        session: AsyncSession,
-        user_id: int,
-        now: int,
-        labels: dict[int, str],
-        statuses: Sequence[str],
-        urgency: Urgency | None,
-        qq: QqFilter,
-        *,
-        is_hiding_snoozed: bool,
-    ) -> BoardSnapshot:
-        visible_at = now if is_hiding_snoozed else None
-        overdue_after = now - OVERDUE_LOOKBACK_DAYS * MILLIS_PER_DAY
-        active = await item_dao.list_active(
-            session, user_id, MAX_AGENDA_ITEMS, statuses=statuses, urgency=urgency, qq=qq, visible_at=visible_at
-        )
-        overdue = await item_dao.list_recent_expired_unhandled(
-            session, user_id, overdue_after, MAX_OVERDUE_ITEMS, urgency=urgency, qq=qq
-        )
-        # 没取满上限就是全部，不必再数一遍
-        overdue_total = len(overdue)
-        if overdue_total >= MAX_OVERDUE_ITEMS:
-            overdue_total = await item_dao.count_recent_expired_unhandled(
-                session, user_id, overdue_after, urgency=urgency, qq=qq
-            )
-        active_total = len(active)
-        if active_total >= MAX_AGENDA_ITEMS:
-            active_total = await item_dao.count_active(
-                session, user_id, statuses=statuses, urgency=urgency, qq=qq, visible_at=visible_at
-            )
-        total = overdue_total + active_total
-        counts = await self._count_nav(session, user_id, now, qq, overdue_total if urgency is None else None)
-        origins = await load_item_origins(session, user_id, [*active, *overdue], qq)
-        views = [build_view(item, now, self._tz, labels, origins=origins) for item in active]
-        views += [build_view(item, now, self._tz, labels, is_overdue=True, origins=origins) for item in overdue]
-        return BoardSnapshot(now, views, total, counts)
-
     async def snapshot(
         self,
         user_id: int,
@@ -484,11 +444,33 @@ class DashboardService:
             DAOError: 查询失败。
         """
         now = now_millis()
+        visible_at = now if is_hiding_snoozed else None
+        time_after = overdue_after(now)
         async with self._session_factory() as session:
             labels = await group_dao.get_group_labels(session, user_id)
-            return await self._load_snapshot(
-                session, user_id, now, labels, statuses, urgency, qq, is_hiding_snoozed=is_hiding_snoozed
+            active = await item_dao.list_active(
+                session, user_id, MAX_AGENDA_ITEMS, statuses=statuses, urgency=urgency, qq=qq, visible_at=visible_at
             )
+            overdue = await item_dao.list_recent_expired_unhandled(
+                session, user_id, time_after, MAX_OVERDUE_ITEMS, urgency=urgency, qq=qq
+            )
+            # 没取满上限就是全部，不必再数一遍
+            overdue_total = len(overdue)
+            if overdue_total >= MAX_OVERDUE_ITEMS:
+                overdue_total = await item_dao.count_recent_expired_unhandled(
+                    session, user_id, time_after, urgency=urgency, qq=qq
+                )
+            active_total = len(active)
+            if active_total >= MAX_AGENDA_ITEMS:
+                active_total = await item_dao.count_active(
+                    session, user_id, statuses=statuses, urgency=urgency, qq=qq, visible_at=visible_at
+                )
+            total = overdue_total + active_total
+            counts = await self._count_nav(session, user_id, now, qq, overdue_total if urgency is None else None)
+            origins = await load_item_origins(session, user_id, [*active, *overdue], qq)
+        views = [build_view(item, now, self._tz, labels, origins=origins) for item in active]
+        views += [build_view(item, now, self._tz, labels, is_overdue=True, origins=origins) for item in overdue]
+        return BoardSnapshot(now, views, total, counts)
 
     def agenda(
         self,
@@ -526,22 +508,16 @@ class DashboardService:
         active = [view for view in snapshot.views if not view.is_overdue]
         return build_rail(active, snapshot.now, self._tz, UPCOMING_TIMELINE_DAYS, month)
 
-    async def _load_paged(
-        self,
-        session: AsyncSession,
-        user_id: int,
-        now: int,
-        labels: dict[int, str],
-        scope: ListScope,
-        query: ItemQuery,
-    ) -> ListPage:
-        items, total = await item_dao.list_page(session, user_id, scoped_query(scope, query, now))
+    async def _views_of(
+        self, session: AsyncSession, user_id: int, now: int, items: Sequence[NoticeItem], qq: QqFilter
+    ) -> list[ItemView]:
+        """分页列表与搜索结果里各条事务的展示数据，顺序同 ``items``。"""
+        labels = await group_dao.get_group_labels(session, user_id)
         handled = await feedback_dao.list_item_ids_with_feedback(session, user_id, [item.id for item in items])
-        origins = await load_item_origins(session, user_id, items, query.qq)
-        views = [
+        origins = await load_item_origins(session, user_id, items, qq)
+        return [
             build_view(item, now, self._tz, labels, has_feedback=item.id in handled, origins=origins) for item in items
         ]
-        return _flat_page(scope, views, total, query.page, query.page_size)
 
     async def paged(self, user_id: int, scope: ListScope, query: ItemQuery) -> ListPage:
         """该用户不分组、分页的列表页：全部事务、已归档、已加星标、已延后，各页固有的条件见 ``scoped_query``。
@@ -551,8 +527,9 @@ class DashboardService:
         """
         now = now_millis()
         async with self._session_factory() as session:
-            labels = await group_dao.get_group_labels(session, user_id)
-            return await self._load_paged(session, user_id, now, labels, scope, query)
+            items, total = await item_dao.list_page(session, user_id, scoped_query(scope, query, now))
+            views = await self._views_of(session, user_id, now, items, query.qq)
+        return _flat_page(scope, views, total, query.page, query.page_size)
 
     async def search(self, user_id: int, keyword: str, page: int, page_size: int, qq: QqFilter = ALL_QQ) -> ListPage:
         """按标题或摘要搜索该用户的事务；关键词为空时返回空结果。"""
@@ -562,12 +539,7 @@ class DashboardService:
         now = now_millis()
         async with self._session_factory() as session:
             items, total = await item_dao.search_page(session, user_id, keyword, page, page_size, qq=qq)
-            labels = await group_dao.get_group_labels(session, user_id)
-            handled = await feedback_dao.list_item_ids_with_feedback(session, user_id, [item.id for item in items])
-            origins = await load_item_origins(session, user_id, items, qq)
-        views = [
-            build_view(item, now, self._tz, labels, has_feedback=item.id in handled, origins=origins) for item in items
-        ]
+            views = await self._views_of(session, user_id, now, items, qq)
         return _flat_page(ListScope.ITEMS, views, total, page, page_size)
 
     async def neighbors(

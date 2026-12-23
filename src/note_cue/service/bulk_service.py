@@ -22,14 +22,13 @@ from note_cue.consts.bulk_consts import (
     FeedbackSource,
 )
 from note_cue.consts.item_consts import FeedbackVerdict, ItemStatus, Urgency
-from note_cue.consts.time_consts import MILLIS_PER_DAY, MILLIS_PER_SECOND
-from note_cue.consts.web_consts import OVERDUE_LOOKBACK_DAYS, ItemSortField, ListScope
+from note_cue.consts.time_consts import MILLIS_PER_SECOND
+from note_cue.consts.web_consts import ItemSortField, ListScope
 from note_cue.dao import bulk_dao, feedback_dao, item_dao
-from note_cue.dao.database import SessionFactory
-from note_cue.dao.dialect import begin_write
+from note_cue.dao.database import SessionFactory, write_session
 from note_cue.dao.item_dao import ALL_QQ, ItemQuery, ItemState, QqFilter
 from note_cue.model.orm import BulkBatch, BulkBatchItem, Feedback
-from note_cue.service.dashboard_service import AGENDA_SCOPES, agenda_statuses, scoped_query
+from note_cue.service.dashboard_service import AGENDA_SCOPES, agenda_statuses, overdue_after, scoped_query
 from note_cue.service.errors import (
     BulkBatchNotFoundError,
     BulkLimitError,
@@ -112,10 +111,8 @@ class BulkService:
         unique_ids = _checked_ids(item_ids)
         _check_verdict(verdict)
         now = now_millis()
-        async with self._session_factory() as session:
-            summary = await self._apply(session, user_id, verdict, unique_ids, 0, now)
-            await session.commit()
-        return summary
+        async with write_session(self._session_factory) as session:
+            return await self._apply(session, user_id, verdict, unique_ids, 0, now)
 
     async def apply_to_matching(
         self, user_id: int, verdict: FeedbackVerdict, criteria: BulkCriteria
@@ -132,14 +129,11 @@ class BulkService:
         """
         _check_verdict(verdict)
         now = now_millis()
-        async with self._session_factory() as session:
-            await begin_write(session)
+        async with write_session(self._session_factory) as session:
             item_ids, total = await self._matching_ids(
                 session, user_id, criteria, now, MAX_BULK_ITEMS, unjudged_as=verdict == FeedbackVerdict.RELEVANT
             )
-            summary = await self._apply(session, user_id, verdict, item_ids, max(0, total - len(item_ids)), now)
-            await session.commit()
-        return summary
+            return await self._apply(session, user_id, verdict, item_ids, max(0, total - len(item_ids)), now)
 
     async def change_state_of_ids(self, user_id: int, change: BulkStateChange, item_ids: Sequence[int]) -> int:
         """给逐条勾选的事务改已读、星标或延后。只要有一个 id 不存在或不是该用户的，整批都不执行。
@@ -249,9 +243,9 @@ class BulkService:
             # 从未处理过的一定会变化，不用再按 unjudged_as 筛
             statuses = agenda_statuses(scope)
             urgency = criteria.urgency if scope == ListScope.INBOX else None
-            overdue_after = now - OVERDUE_LOOKBACK_DAYS * MILLIS_PER_DAY
+            time_after = overdue_after(now)
             overdue = await item_dao.list_recent_expired_unhandled_ids(
-                session, user_id, overdue_after, limit, urgency=urgency, qq=criteria.qq
+                session, user_id, time_after, limit, urgency=urgency, qq=criteria.qq
             )
             active = await item_dao.list_active_ids(
                 session,
@@ -275,7 +269,7 @@ class BulkService:
                 unjudged_as=unjudged_as,
             )
             total += await item_dao.count_recent_expired_unhandled(
-                session, user_id, overdue_after, urgency=urgency, qq=criteria.qq
+                session, user_id, time_after, urgency=urgency, qq=criteria.qq
             )
             return [*overdue, *active][:limit], total
         statuses = (criteria.status,) if criteria.status is not None else ()

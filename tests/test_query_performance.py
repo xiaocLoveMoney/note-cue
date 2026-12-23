@@ -4,6 +4,7 @@ import secrets
 import time
 from collections.abc import Awaitable, Callable
 from datetime import timedelta
+from itertools import product
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -21,7 +22,7 @@ from note_cue.model.orm import GroupInfo, ItemSource, NoticeItem, RawMessage, Ra
 from note_cue.service import calendar_view_service
 from note_cue.service.agenda import local_midnight, week_of
 from note_cue.service.calendar_view_service import CalendarViewService
-from note_cue.service.dashboard_service import DashboardService
+from note_cue.service.dashboard_service import DashboardService, NavCounts, overdue_after
 from note_cue.service.pipeline import Pipeline
 from tests.perf_support import BASE_MILLIS, FIRST_GROUP_ID, SENDER_ID, Workload, recorded_statements, seed_workload
 
@@ -38,6 +39,8 @@ MESSAGE_ONLY_TABLES = ("raw_message_qq", "item_source")
 QQ_ONLY_LOOKUP = "(user_qq_id=?)"
 FINGERPRINT_BYTES = 8
 PURGE_LIMIT = 500
+NAV_QUERIES = 2
+"""侧边栏导航计数：活跃的一条，已逾期的一条。"""
 
 Query = Callable[..., Awaitable[object]]
 
@@ -226,6 +229,55 @@ async def test_snapshot_total_counts_active_and_overdue_items(session_factory, m
     async with session_factory() as session:
         active = await item_dao.count_active(session, user.id, statuses=statuses, urgency=urgency)
     assert snapshot.total == active + sum(view.is_overdue for view in snapshot.views)
+
+
+async def _seed_nav_marks(session_factory, user_id: int) -> None:
+    """已读、延后与时间的各种组合，每个状态一份。"""
+    now = now_millis()
+    snoozes = (None, now - MILLIS_PER_DAY, now + MILLIS_PER_DAY)
+    reads = (None, now - 2 * MILLIS_PER_DAY, now)
+    starts = (None, now - MILLIS_PER_DAY, now, now + 3 * MILLIS_PER_DAY)
+    async with session_factory() as session:
+        for status, snoozed_until, read_at, start_at in product(ItemStatus, snoozes, reads, starts):
+            marks = {"snoozed_until": snoozed_until, "read_at": read_at, "start_at": start_at}
+            session.add(_item(user_id, "标记", status=status, **marks))
+        await session.commit()
+
+
+async def test_nav_counts_match_item_by_item_rules(session_factory, make_user) -> None:
+    """两条条件聚合数出来的，与逐条按 Python 规则数的一致；快照带的计数也一样。"""
+    user, stranger = await make_user(), await make_user()
+    await _seed_nav_marks(session_factory, user.id)
+    await _seed_nav_marks(session_factory, stranger.id)
+    service = DashboardService(session_factory, TZ)
+    with recorded_statements(session_factory) as statements:
+        counts = await service.nav_counts(user.id)
+    assert len(statements) == NAV_QUERIES
+    now = now_millis()
+    tomorrow = from_local(local_midnight(to_local(now, TZ).date() + timedelta(days=1), TZ), TZ)
+    async with session_factory() as session:
+        items = list(await session.scalars(select(NoticeItem).where(NoticeItem.user_id == user.id)))
+    visible = [item for item in items if item.status in ACTIVE_STATUSES and not item_dao.is_snoozed(item, now)]
+    # 没有反馈记录，自动过期、时间在回看窗口内的都算已逾期
+    overdue = [
+        item
+        for item in items
+        if item.status == ItemStatus.EXPIRED and item.start_at is not None and item.start_at >= overdue_after(now)
+    ]
+    due = [item for item in visible if item.start_at is not None and item.start_at < tomorrow]
+    inbox = [item for item in visible if item.status == ItemStatus.PENDING] + overdue
+    unread = [item for item in inbox if item_dao.is_unread(item, now)]
+    assert due and overdue and 0 < len(unread) < len(inbox)
+    assert counts == NavCounts(today=len(due) + len(overdue), inbox=len(unread))
+    for urgency in (None, Urgency.DIGEST):
+        assert (await service.snapshot(user.id, urgency=urgency)).counts == counts
+
+
+async def test_nav_counts_are_zero_without_items(session_factory, make_user) -> None:
+    user = await make_user()
+    service = DashboardService(session_factory, TZ)
+    assert await service.nav_counts(user.id) == NavCounts(today=0, inbox=0)
+    assert (await service.snapshot(user.id)).counts == NavCounts(today=0, inbox=0)
 
 
 @pytest.mark.parametrize("limit", [1000, 5])
