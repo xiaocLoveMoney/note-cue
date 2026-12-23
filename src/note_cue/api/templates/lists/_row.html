@@ -74,7 +74,7 @@
     {% if not is_confirmed %}{{ _verdict_button(item, 'relevant', '恢复' if item.status == 'ignored' else '确认', 'Y', 'check') }}{% endif %}
     {% if item.status != 'ignored' %}{{ _verdict_button(item, 'irrelevant', '忽略', 'E', 'block') }}{% endif %}
     {{ _toggle_button(item, 'read', 'is_read', not view.is_unread, '标为未读', '标为已读', 'mark-unread', 'mark-read') }}
-    {% if is_active %}{{ snooze_menu(item.id, scope, selected_id, item.title, view.is_snoozed) }}{% endif %}
+    {% if is_active %}{{ snooze_menu(item.id, scope, selected_id, item.title, view.is_snoozed, '', view.is_resurfaced) }}{% endif %}
   </div>
 </li>
 {%- endmacro %}
