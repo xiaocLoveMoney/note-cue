@@ -90,7 +90,7 @@
 ## 环境
 
 ```bash
-/Users/xiaoc/miniconda3/bin/python3.12 -m venv .venv
+python3.12 -m venv .venv
 .venv/bin/pip install -q -r requirements.lock -r requirements-dev.lock && .venv/bin/pip install -q --no-deps -e .
 .venv/bin/pytest -q
 .venv/bin/ruff check src tests migrations && .venv/bin/ruff format --check src tests migrations

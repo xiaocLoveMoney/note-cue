@@ -18,7 +18,7 @@
 
 ## 2. 协作规则
 
-- 所有人共用工作区 `/Users/xiaoc/orca/workspaces/note-cue/medaka`，分支 `feat/gmail-ui`。**只改自己名下的文件**；要改别人的，写进完成报告。
+- 所有人共用同一个工作区，分支 `feat/gmail-ui`。**只改自己名下的文件**；要改别人的，写进完成报告。
 - **不执行任何 git 写操作**（add / commit / stash / checkout / restore / reset）。提交由协调者做。
 - 不碰 `data/`、`.env`，不动已在运行的服务（8101、8102、8103 等端口）。自己起演示服务时用独立临时目录里的库和分配给你的端口，用完关掉。
 - 测试只跑自己相关的文件，加 `-p no:cacheprovider`；可以拆开同时跑。全量由协调者跑。
