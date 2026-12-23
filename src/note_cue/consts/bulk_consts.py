@@ -16,6 +16,19 @@ class FeedbackSource(StrEnum):
     """批量操作产生的。"""
 
 
+class BulkAction(StrEnum):
+    """批量操作的种类（表单字段 ``action``）。确认、忽略建批次、可撤销；其余只改标记，不建批次。"""
+
+    RELEVANT = "relevant"
+    IRRELEVANT = "irrelevant"
+    READ = "read"
+    UNREAD = "unread"
+    STAR = "star"
+    UNSTAR = "unstar"
+    SNOOZE = "snooze"
+    """延后；另带 ``preset``（与 ``until``），``preset=none`` 是取消延后。"""
+
+
 class SelectMode(StrEnum):
     """列表页地址里的 ``select`` 参数：没有 JS 时由服务端按它渲染勾选状态。"""
 
@@ -27,12 +40,18 @@ class SelectMode(StrEnum):
     """只选待确认。"""
     CONFIRMED = "confirmed"
     """只选已确认（含已过期但人工确认过相关的）。"""
+    READ = "read"
+    """只选已读。"""
+    UNREAD = "unread"
+    """只选未读。"""
+    STARRED = "starred"
+    """只选已加星标。"""
     MATCHING = "matching"
     """选择全部符合当前筛选的事务（不止本页）；提交的是筛选条件，服务端重新计算集合。"""
 
 
 class BulkNotice(StrEnum):
-    """批量操作没有执行时回到列表页的提示（经查询参数传递，取值走白名单）。"""
+    """不建批次的批量操作做完之后，或批量操作没有执行时，回到列表页的提示（经查询参数传递，取值走白名单）。"""
 
     EMPTY = "empty"
     """没有勾选任何事务就提交了。"""
@@ -40,6 +59,14 @@ class BulkNotice(StrEnum):
     """逐条勾选的事务超过单次上限（正常页面勾不出这么多，多半是伪造的表单）。"""
     UNDO_EXPIRED = "undo_expired"
     """撤销时批次已过期或已撤销过（批次不存在或是别人的一律 404）。"""
+    MARKED_READ = "marked_read"
+    MARKED_UNREAD = "marked_unread"
+    STARRED = "starred"
+    UNSTARRED = "unstarred"
+    SNOOZED = "snoozed"
+    UNSNOOZED = "unsnoozed"
+    NOT_SNOOZABLE = "not_snoozable"
+    """要延后的事务都已忽略或过期，一条也没有延后。"""
 
 
 MAX_BULK_ITEMS = MAX_AGENDA_ITEMS + MAX_OVERDUE_ITEMS
@@ -53,12 +80,25 @@ BULK_UNDO_WINDOW_SECONDS = 10 * 60
 BULK_BATCH_PARAM = "bulk"
 """批量操作完成后跳回列表页时带的批次 id 参数，页面据此显示「已忽略 N 条 · 撤销」。"""
 BULK_NOTICE_PARAM = "bulk_notice"
-"""批量操作没有执行时跳回列表页带的提示参数（``BulkNotice``）。"""
+"""跳回列表页带的提示参数（``BulkNotice``）。"""
 SELECT_PARAM = "select"
 """列表页地址里的勾选模式参数（``SelectMode``）。"""
 MAX_SELECT_PARAM_LENGTH = 16
 """``select`` 与 ``bulk_notice`` 参数的粗上限，超长按缺省处理。"""
 BULK_FORM_ID = "bulk-form"
 """批量表单的 id；行内复选框用 ``form=`` 属性挂到它上面（行内已有反馈表单，不能嵌套）。"""
-BULK_VERDICTS = frozenset({FeedbackVerdict.RELEVANT, FeedbackVerdict.IRRELEVANT})
-"""批量操作支持的反馈：确认相关、忽略。纠正要逐条填字段，不支持批量。"""
+BULK_VERDICTS: dict[BulkAction, FeedbackVerdict] = {
+    BulkAction.RELEVANT: FeedbackVerdict.RELEVANT,
+    BulkAction.IRRELEVANT: FeedbackVerdict.IRRELEVANT,
+}
+"""走批次与撤销的批量操作对应的反馈。纠正要逐条填字段，不支持批量。"""
+BULK_STATE_NOTICES: dict[BulkAction, BulkNotice] = {
+    BulkAction.READ: BulkNotice.MARKED_READ,
+    BulkAction.UNREAD: BulkNotice.MARKED_UNREAD,
+    BulkAction.STAR: BulkNotice.STARRED,
+    BulkAction.UNSTAR: BulkNotice.UNSTARRED,
+    BulkAction.SNOOZE: BulkNotice.SNOOZED,
+}
+"""不建批次的批量操作做完后的提示；取消延后另用 ``UNSNOOZED``。"""
+BULK_STATE_CHUNK_SIZE = 500
+"""按筛选条件改标记时每条 UPDATE 带多少个 id，不超出两种库的绑定参数上限。"""

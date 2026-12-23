@@ -3,6 +3,7 @@
 from note_cue.consts.web_consts import AgendaBucket
 
 BUCKET_ORDER: tuple[AgendaBucket, ...] = (
+    AgendaBucket.RESURFACED,
     AgendaBucket.OVERDUE,
     AgendaBucket.TODAY,
     AgendaBucket.TOMORROW,

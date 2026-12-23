@@ -21,7 +21,7 @@ from note_cue.model.orm import GroupInfo, ItemSource, NoticeItem, RawMessage, Ra
 from note_cue.service import calendar_view_service
 from note_cue.service.agenda import local_midnight, week_of
 from note_cue.service.calendar_view_service import CalendarViewService
-from note_cue.service.dashboard_service import BoardSnapshot, DashboardService
+from note_cue.service.dashboard_service import DashboardService
 from note_cue.service.pipeline import Pipeline
 from tests.perf_support import BASE_MILLIS, FIRST_GROUP_ID, SENDER_ID, Workload, recorded_statements, seed_workload
 
@@ -216,34 +216,16 @@ async def _seed_board(session_factory, user_id: int) -> None:
         await session.commit()
 
 
-def _summary(snapshot: BoardSnapshot) -> tuple:
-    views = [(view.item.id, view.is_overdue, view.qq_seqs, view.source_group_id) for view in snapshot.views]
-    return views, snapshot.total, snapshot.counts, snapshot.is_truncated
-
-
 @pytest.mark.parametrize("urgency", [None, *Urgency])
-async def test_narrowed_snapshot_equals_the_loaded_one(session_factory, make_user, urgency) -> None:
+async def test_snapshot_total_counts_active_and_overdue_items(session_factory, make_user, urgency) -> None:
     user = await make_user()
     await _seed_board(session_factory, user.id)
     service = DashboardService(session_factory, TZ)
     statuses = (ItemStatus.PENDING,)
-    filtered, full = await service.snapshot_with_full(user.id, statuses=statuses, urgency=urgency)
-    assert _summary(filtered) == _summary(await service.snapshot(user.id, statuses=statuses, urgency=urgency))
-    assert _summary(full) == _summary(await service.snapshot(user.id))
+    snapshot = await service.snapshot(user.id, statuses=statuses, urgency=urgency)
     async with session_factory() as session:
         active = await item_dao.count_active(session, user.id, statuses=statuses, urgency=urgency)
-    assert filtered.total == active + sum(view.is_overdue for view in filtered.views)
-
-
-async def test_truncated_board_still_loads_the_filtered_snapshot(session_factory, make_user, monkeypatch) -> None:
-    user = await make_user()
-    await _seed_board(session_factory, user.id)
-    monkeypatch.setattr("note_cue.service.dashboard_service.MAX_AGENDA_ITEMS", 3)
-    service = DashboardService(session_factory, TZ)
-    arguments = {"statuses": (ItemStatus.PENDING,), "urgency": Urgency.DIGEST}
-    filtered, full = await service.snapshot_with_full(user.id, **arguments)
-    assert full.is_truncated and filtered.is_truncated
-    assert _summary(filtered) == _summary(await service.snapshot(user.id, **arguments))
+    assert snapshot.total == active + sum(view.is_overdue for view in snapshot.views)
 
 
 @pytest.mark.parametrize("limit", [1000, 5])

@@ -36,6 +36,7 @@ from note_cue.service.feedback_service import FeedbackService
 from note_cue.service.invite_service import InviteService
 from note_cue.service.item_service import ItemService
 from note_cue.service.mail_template_service import MailTemplateService
+from note_cue.service.manual_item_service import ManualItemService
 from note_cue.service.node_setup_service import NodeSetupService
 from note_cue.service.node_update_service import NodeUpdateService
 from note_cue.service.notify_service import NotifyService
@@ -99,6 +100,7 @@ class AppContext:
     node_updates: NodeUpdateService
     classify: ClassifyService
     items: ItemService
+    manual_items: ManualItemService
     notify: NotifyService
     calendar: CalendarService
     calendar_view: CalendarViewService
@@ -262,6 +264,7 @@ def build_context(
         node_updates=NodeUpdateService(session_factory, settings, hasher, totp, audit),
         classify=classify,
         items=items,
+        manual_items=ManualItemService(session_factory),
         notify=notify,
         calendar=CalendarService(session_factory, tz),
         calendar_view=CalendarViewService(session_factory, tz),

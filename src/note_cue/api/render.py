@@ -4,6 +4,7 @@
 状态码、``CsrfField``、``redirect`` 在 ``web_common``，这里转出，原有的导入路径不变。
 """
 
+import re
 from typing import Any
 
 from fastapi import Request
@@ -22,19 +23,28 @@ from note_cue.api.web_common import HTTP_UNAUTHORIZED as HTTP_UNAUTHORIZED
 from note_cue.api.web_common import HTTP_UNPROCESSABLE_ENTITY as HTTP_UNPROCESSABLE_ENTITY
 from note_cue.api.web_common import CsrfField as CsrfField
 from note_cue.api.web_common import redirect as redirect
+from note_cue.clock import now_millis
 from note_cue.consts.web_consts import (
     RETURN_PATHS,
     RETURN_QUERY_KEYS,
     ReturnTo,
 )
 from note_cue.service.dashboard_service import BoardSnapshot
+from note_cue.service.item_state_service import snooze_options
 from note_cue.service.user_settings_service import UiPreferences
 
 MAX_ITEM_ID = 2**31 - 1
+ITEM_DETAIL_PATTERN = re.compile(r"/items/[0-9]+")
+
+
+def _is_page_of(path: str, target: ReturnTo) -> bool:
+    if target == ReturnTo.DETAIL:
+        return ITEM_DETAIL_PATTERN.fullmatch(path) is not None
+    return path == RETURN_PATHS[target]
 
 
 def return_query(request: Request, return_to: str) -> dict[str, str]:
-    """反馈表单要带回列表页的查询参数：只在当前页面就是 ``return_to`` 指向的列表页时，取白名单内的那几个。
+    """表单要带回去的查询参数：只在当前页面就是 ``return_to`` 指向的列表页（或详情页）时，取白名单内的那几个。
 
     这里只是把当前地址里的值原样放进隐藏字段，提交时服务端还会逐个校验再拼接。
     """
@@ -42,7 +52,7 @@ def return_query(request: Request, return_to: str) -> dict[str, str]:
         return {}
     target = ReturnTo(return_to)
     keys = RETURN_QUERY_KEYS.get(target, ())
-    if not keys or request.url.path != RETURN_PATHS[target]:
+    if not keys or not _is_page_of(request.url.path, target):
         return {}
     params = request.query_params
     return {key: params[key] for key in keys if params.get(key)}
@@ -62,8 +72,8 @@ async def render_page(
 
     每个页面都有：``current_user``（未登录为 None）、``announcements``（生效中的公告；只给已登录用户，未登录的
     登录、注册、找回口令等页面为空列表，公告可能含站内信息）、``onebot_connected``
-    （当前用户自己的 QQ 运行时是否在线）、``return_query``。已登录时另有外观偏好 ``ui``、导航计数 ``nav_counts`` 与
-    QQ 切换和来源标注用的 ``qq_board``、内容上方是否有 QQ 标签 ``has_qq_tabs``，
+    （当前用户自己的 QQ 运行时是否在线）、``return_query``。已登录时另有外观偏好 ``ui``、导航计数 ``nav_counts``、
+    延后菜单的预设 ``snooze_options``、QQ 切换和来源标注用的 ``qq_board``、内容上方是否有 QQ 标签 ``has_qq_tabs``，
     并把 ``page_url`` 换成认得多个 ``qq`` 值的版本。
 
     Args:
@@ -93,6 +103,7 @@ async def render_page(
         values["nav_counts"] = (
             snapshot.nav_counts() if snapshot else await app_context.dashboard.nav_counts(user.id, selection.filter)
         )
+        values["snooze_options"] = snooze_options(now_millis(), app_context.settings.tz)
         values["qq_board"] = await load_qq_board(request, user.id, qq_switch_path)
         # 列表类页面的内容上方有一排 QQ 标签，侧栏就不再放切换器
         values["has_qq_tabs"] = qq_switch_path is None and request.url.path in BOARD_PATHS

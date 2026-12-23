@@ -8,11 +8,13 @@ from note_cue.api import (
     auth_routes,
     calendar_page_routes,
     calendar_routes,
+    compose_routes,
     group_routes,
     health_routes,
     item_routes,
     node_setup_routes,
     node_update_routes,
+    panel_routes,
     qq_device_routes,
     qq_routes,
     quota_routes,
@@ -73,7 +75,10 @@ def create_app(context: AppContext) -> FastAPI:
     app.include_router(settings_routes.router)
     app.include_router(qq_routes.router)
     app.include_router(qq_device_routes.router)
+    # 要排在 item_routes 前面：那边的 /items/{item_id} 也匹配 /items/new
+    app.include_router(compose_routes.router)
     app.include_router(item_routes.router)
+    app.include_router(panel_routes.router)
     app.include_router(calendar_page_routes.router)
     if context.settings.node_mode:
         # 其他部署没有这两个页面，不挂载就是 404

@@ -62,7 +62,7 @@ class FeedbackService:
         self, user_id: int, item_id: int, verdict: FeedbackVerdict, correction: ItemCorrection | None = None
     ) -> bool:
         """该用户对自己的事务提交反馈：相关 → 已确认（已过期的保持已过期，只记为相关）；无关 → 已忽略
-        （之后相同文本的转发不再推送）；纠正 → 改字段并确认。
+        （之后相同文本的转发不再推送）；纠正 → 改字段并确认。三种都取消延后。
 
         状态写入用带条件的 UPDATE，与反馈记录在同一事务里提交，并发提交时最终状态与最后一条反馈一致。
         状态没有变化（如对已确认事务再点确认）时不写重复反馈。

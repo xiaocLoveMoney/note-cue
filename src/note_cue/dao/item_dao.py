@@ -5,8 +5,22 @@
 
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
+from typing import Any
 
-from sqlalchemy import ColumnElement, Select, and_, case, exists, func, literal, or_, select, update
+from sqlalchemy import (
+    BigInteger,
+    ColumnElement,
+    Select,
+    UnaryExpression,
+    and_,
+    case,
+    exists,
+    func,
+    literal,
+    or_,
+    select,
+    update,
+)
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -56,6 +70,52 @@ class ItemQuery:
     page: int
     page_size: int
     qq: QqFilter = ALL_QQ
+    is_starred_only: bool = False
+    """只看已加星标的。"""
+    snoozed_at: int | None = None
+    """只看在这一时刻延后中的，并改按到点时间升序排（忽略 ``sort``）；None 表示不限。"""
+
+
+# ---------------------------------------------------------------- 未读、延后的判定
+# 都在查询时按「现在」算，没有定时任务。每条规则有 SQL 与 Python 两种写法，改一处必须同时改另一处。
+
+
+def unread_condition(now: int) -> ColumnElement[bool]:
+    """未读：没读过，或最近一次读是在延后到点之前。"""
+    is_back_unread = and_(NoticeItem.snoozed_until <= now, NoticeItem.read_at < NoticeItem.snoozed_until)
+    return or_(NoticeItem.read_at.is_(None), is_back_unread)
+
+
+def is_unread(item: NoticeItem, now: int) -> bool:
+    """与 ``unread_condition`` 同一规则。"""
+    if item.read_at is None:
+        return True
+    return item.snoozed_until is not None and item.read_at < item.snoozed_until <= now
+
+
+def snoozed_condition(now: int) -> ColumnElement[bool]:
+    """延后中：状态活跃，且还没到延后的时间。"""
+    return and_(NoticeItem.status.in_(ACTIVE_STATUSES), NoticeItem.snoozed_until > now)
+
+
+def is_snoozed(item: NoticeItem, now: int) -> bool:
+    """与 ``snoozed_condition`` 同一规则。"""
+    return item.status in ACTIVE_STATUSES and item.snoozed_until is not None and item.snoozed_until > now
+
+
+def _not_snoozed(now: int) -> ColumnElement[bool]:
+    """活跃事务里没有延后、或已经到点的。不用 ``NOT``：``snoozed_until`` 为空时比较结果是 NULL，取反仍不成立。"""
+    return or_(NoticeItem.snoozed_until.is_(None), NoticeItem.snoozed_until <= now)
+
+
+def is_resurfaced(item: NoticeItem, now: int) -> bool:
+    """延后到点：状态活跃，延后的时间已经过了。"""
+    return item.status in ACTIVE_STATUSES and item.snoozed_until is not None and item.snoozed_until <= now
+
+
+def _is_from_message() -> ColumnElement[bool]:
+    """从群消息整理出来的；手动新建的事务没有来源群。"""
+    return NoticeItem.group_id.is_not(None)
 
 
 def _owned(user_id: int) -> ColumnElement[bool]:
@@ -158,11 +218,13 @@ async def list_by_fingerprint(
     """按文本指纹列出该用户近期的事务，按创建先后排序。
 
     包括已忽略的（抑制重复推送），不包括已过期的：每周重复的同一句通知应当是新事务。
+    也不包括手动新建的：群消息不并进用户自己写的事务。
     """
     statement = (
         select(NoticeItem)
         .where(
             _owned(user_id),
+            _is_from_message(),
             NoticeItem.fingerprint == fingerprint,
             NoticeItem.status != ItemStatus.EXPIRED,
             NoticeItem.gmt_create >= created_after,
@@ -224,10 +286,15 @@ async def find_active_by_notice_sender(
 
 @wrap_dao_errors
 async def list_merge_candidates(session: AsyncSession, user_id: int, created_after: int) -> list[NoticeItem]:
-    """列出该用户可能与新候选合并的活跃事务。"""
+    """列出该用户可能与新候选合并的活跃事务，不包括手动新建的。"""
     statement = (
         select(NoticeItem)
-        .where(_owned(user_id), NoticeItem.status.in_(ACTIVE_STATUSES), NoticeItem.gmt_create >= created_after)
+        .where(
+            _owned(user_id),
+            _is_from_message(),
+            NoticeItem.status.in_(ACTIVE_STATUSES),
+            NoticeItem.gmt_create >= created_after,
+        )
         .order_by(NoticeItem.id)
     )
     return list(await session.scalars(statement))
@@ -237,7 +304,16 @@ def _filtered(user_id: int, query: ItemQuery) -> Select[tuple[NoticeItem]]:
     statement = select(NoticeItem).where(_owned_from(user_id, query.qq))
     if query.statuses:
         statement = statement.where(NoticeItem.status.in_(query.statuses))
+    if query.is_starred_only:
+        statement = statement.where(NoticeItem.is_starred.is_(True))
+    if query.snoozed_at is not None:
+        statement = statement.where(snoozed_condition(query.snoozed_at))
     return statement
+
+
+def _filtered_order(query: ItemQuery) -> tuple[ColumnElement[Any] | UnaryExpression[Any], ...]:
+    columns = SORT_COLUMNS[query.sort] if query.snoozed_at is None else (NoticeItem.snoozed_until.asc(),)
+    return (*columns, NoticeItem.id.desc())
 
 
 @wrap_dao_errors
@@ -249,12 +325,38 @@ async def list_page(session: AsyncSession, user_id: int, query: ItemQuery) -> tu
     """
     base = _filtered(user_id, query)
     total = int(await session.scalar(select(func.count()).select_from(base.subquery())) or 0)
-    statement = (
-        base.order_by(*SORT_COLUMNS[query.sort], NoticeItem.id.desc())
-        .offset((query.page - 1) * query.page_size)
-        .limit(query.page_size)
-    )
+    statement = base.order_by(*_filtered_order(query)).offset((query.page - 1) * query.page_size).limit(query.page_size)
     return list(await session.scalars(statement)), total
+
+
+def _neighbor_statement(
+    base: Select[tuple[NoticeItem]], order: Sequence[ColumnElement[Any] | UnaryExpression[Any]], item_id: int
+) -> Select[tuple[int | None, int | None]]:
+    ranked = base.with_only_columns(
+        NoticeItem.id,
+        func.lag(NoticeItem.id).over(order_by=order).label("previous_id"),
+        func.lead(NoticeItem.id).over(order_by=order).label("next_id"),
+    ).subquery()
+    return select(ranked.c.previous_id, ranked.c.next_id).where(ranked.c.id == item_id)
+
+
+async def _neighbors(
+    session: AsyncSession, statement: Select[tuple[int | None, int | None]]
+) -> tuple[int | None, int | None]:
+    row = (await session.execute(statement)).one_or_none()
+    return (row.previous_id, row.next_id) if row is not None else (None, None)
+
+
+@wrap_dao_errors
+async def get_filtered_neighbors(
+    session: AsyncSession, user_id: int, query: ItemQuery, item_id: int
+) -> tuple[int | None, int | None]:
+    """某条事务在 ``list_page`` 同条件、同顺序的列表里的上一条与下一条（不受分页影响）。
+
+    Returns:
+        (上一条 id, 下一条 id)；到头了、或这条不在列表里时为 None。
+    """
+    return await _neighbors(session, _neighbor_statement(_filtered(user_id, query), _filtered_order(query), item_id))
 
 
 @wrap_dao_errors
@@ -307,6 +409,8 @@ async def mark_relevance(session: AsyncSession, user_id: int, item_id: int, *, i
     状态与相关性已经是目标值、且已经有过反馈时不更新。判断与写入在同一条 UPDATE 里完成，
     并发提交时以最后写入的为准。
 
+    延后随之清空；还带着延后的事务不算「没有变化」，再确认一次也会取消延后。
+
     Returns:
         是否更新了；False 表示事务不存在、不是该用户的，或状态没有变化。
     """
@@ -319,11 +423,16 @@ async def mark_relevance(session: AsyncSession, user_id: int, item_id: int, *, i
     else:
         new_status = literal(ItemStatus.IGNORED.value)
         is_target_status = NoticeItem.status == ItemStatus.IGNORED
-    is_unchanged = and_(is_target_status, NoticeItem.is_relevant.is_(is_relevant), _has_feedback())
+    is_unchanged = and_(
+        is_target_status,
+        NoticeItem.is_relevant.is_(is_relevant),
+        NoticeItem.snoozed_until.is_(None),
+        _has_feedback(),
+    )
     statement = (
         update(NoticeItem)
         .where(_owned(user_id), NoticeItem.id == item_id, ~is_unchanged)
-        .values(status=new_status, is_relevant=is_relevant, gmt_modified=now)
+        .values(status=new_status, is_relevant=is_relevant, snoozed_until=None, gmt_modified=now)
         .execution_options(synchronize_session=False)
     )
     result = await session.execute(statement)
@@ -343,7 +452,7 @@ async def apply_correction(
     action_required: str | None,
     now: int,
 ) -> bool:
-    """写入人工纠正后的字段并标记为已确认、相关（调用方负责提交）。
+    """写入人工纠正后的字段，标记为已确认、相关，并清空延后（调用方负责提交）。
 
     一条 UPDATE 写全部字段，并发纠正时以最后写入的为准。
 
@@ -361,6 +470,7 @@ async def apply_correction(
             deadline_at=deadline_at,
             location=location,
             action_required=action_required,
+            snoozed_until=None,
             gmt_modified=now,
         )
         .execution_options(synchronize_session=False)
@@ -454,12 +564,23 @@ async def is_calendar_item(session: AsyncSession, user_id: int, item_id: int, mi
 
 
 def _active_where(
-    user_id: int, statuses: Sequence[str], urgency: str | None, qq: QqFilter
+    user_id: int, statuses: Sequence[str], urgency: str | None, qq: QqFilter, visible_at: int | None
 ) -> list[ColumnElement[bool]]:
     conditions = [_owned_from(user_id, qq), NoticeItem.status.in_(statuses)]
     if urgency is not None:
         conditions.append(NoticeItem.urgency == urgency)
+    if visible_at is not None:
+        conditions.append(_not_snoozed(visible_at))
     return conditions
+
+
+def _active_order(
+    session: AsyncSession, visible_at: int | None
+) -> tuple[ColumnElement[Any] | UnaryExpression[Any], ...]:
+    """按时间紧迫度排。排除了延后中的之后，还带着延后时间的就是已到点的，排在最前。"""
+    earliest = _earliest_time(session)
+    resurfaced_first = (NoticeItem.snoozed_until.is_(None),) if visible_at is not None else ()
+    return (*resurfaced_first, earliest.is_(None), earliest, NoticeItem.id.desc())
 
 
 def _earliest_time(session: AsyncSession) -> ColumnElement[int]:
@@ -480,6 +601,7 @@ async def list_active(
     statuses: Sequence[str] = ACTIVE_STATUSES,
     urgency: str | None = None,
     qq: QqFilter = ALL_QQ,
+    visible_at: int | None = None,
 ) -> list[NoticeItem]:
     """列出该用户的活跃事务，按时间紧迫度取前 ``limit`` 条：时间早的在前，没有时间的最后，同序时新的在前。
 
@@ -487,12 +609,12 @@ async def list_active(
         statuses: 只看这些状态，缺省为活跃（待确认、已确认）。
         urgency: 只看某个紧急度；None 表示不限。
         qq: 只看来自这些 QQ 的。
+        visible_at: 「现在」；给出时排除这一刻延后中的，延后到点的排在最前。None 表示不管延后。
     """
-    earliest = _earliest_time(session)
     statement = (
         select(NoticeItem)
-        .where(*_active_where(user_id, statuses, urgency, qq))
-        .order_by(earliest.is_(None), earliest, NoticeItem.id.desc())
+        .where(*_active_where(user_id, statuses, urgency, qq, visible_at))
+        .order_by(*_active_order(session, visible_at))
         .limit(limit)
     )
     return list(await session.scalars(statement))
@@ -506,17 +628,26 @@ async def count_active(
     statuses: Sequence[str] = ACTIVE_STATUSES,
     urgency: str | None = None,
     qq: QqFilter = ALL_QQ,
+    visible_at: int | None = None,
+    unread_at: int | None = None,
 ) -> int:
-    """该用户的活跃事务总数，条件同 ``list_active``（不受条数上限影响）。"""
-    statement = select(func.count()).select_from(NoticeItem).where(*_active_where(user_id, statuses, urgency, qq))
-    return int(await session.scalar(statement) or 0)
+    """该用户的活跃事务总数，条件同 ``list_active``（不受条数上限影响）。
+
+    Args:
+        unread_at: 「现在」；给出时只数这一刻未读的。
+    """
+    conditions = _active_where(user_id, statuses, urgency, qq, visible_at)
+    if unread_at is not None:
+        conditions.append(unread_condition(unread_at))
+    return int(await session.scalar(select(func.count()).select_from(NoticeItem).where(*conditions)) or 0)
 
 
 @wrap_dao_errors
 async def count_due_by(session: AsyncSession, user_id: int, now: int, until: int, *, qq: QqFilter = ALL_QQ) -> int:
     """该用户锚点不晚于 ``until`` 的活跃事务数：还有时间落在 [now, until) 内，或时间已全部过去。
 
-    与看板「今天」页里归入「已逾期」「今天」两个分组的活跃事务同口径（``until`` 取明天零点）。
+    按事务自己的时间算，与看板「今天」页的「已逾期」「今天」同口径（``until`` 取明天零点）；延后中的不算，
+    延后到点的虽然另成一组，时间在此之前的照样算。
     """
     is_upcoming_soon = or_(
         NoticeItem.start_at.between(now, until - 1),
@@ -529,6 +660,7 @@ async def count_due_by(session: AsyncSession, user_id: int, now: int, until: int
             _owned_from(user_id, qq),
             or_(is_upcoming_soon, _all_times_before(now)),
             NoticeItem.status.in_(ACTIVE_STATUSES),
+            _not_snoozed(now),
         )
     )
     return int(await session.scalar(statement) or 0)
@@ -539,6 +671,7 @@ def _expired_unhandled_where(
 ) -> list[ColumnElement[bool]]:
     conditions = [
         _owned_from(user_id, qq),
+        _is_from_message(),
         NoticeItem.status == ItemStatus.EXPIRED,
         or_(NoticeItem.start_at >= time_after, NoticeItem.deadline_at >= time_after),
         ~_has_feedback(),
@@ -560,7 +693,7 @@ async def list_recent_expired_unhandled(
 ) -> list[NoticeItem]:
     """列出该用户自动过期、且从未收到过人工反馈的事务：开始或截止时间不早于 ``time_after``。
 
-    这些是「时间到了但你一直没处理」的事务，看板把它们显示为已逾期。
+    这些是「时间到了但你一直没处理」的事务，看板把它们显示为已逾期。手动新建的事务本来就是确认过的，不在内。
 
     Args:
         urgency: 只看某个紧急度；None 表示不限。
@@ -577,13 +710,32 @@ async def list_recent_expired_unhandled(
 
 @wrap_dao_errors
 async def count_recent_expired_unhandled(
-    session: AsyncSession, user_id: int, time_after: int, *, urgency: str | None = None, qq: QqFilter = ALL_QQ
+    session: AsyncSession,
+    user_id: int,
+    time_after: int,
+    *,
+    urgency: str | None = None,
+    qq: QqFilter = ALL_QQ,
+    unread_at: int | None = None,
 ) -> int:
-    """``list_recent_expired_unhandled`` 同口径的总数（不受条数上限影响）。"""
-    statement = (
-        select(func.count()).select_from(NoticeItem).where(*_expired_unhandled_where(user_id, time_after, urgency, qq))
+    """``list_recent_expired_unhandled`` 同口径的总数（不受条数上限影响）。
+
+    Args:
+        unread_at: 「现在」；给出时只数这一刻未读的。
+    """
+    conditions = _expired_unhandled_where(user_id, time_after, urgency, qq)
+    if unread_at is not None:
+        conditions.append(unread_condition(unread_at))
+    return int(await session.scalar(select(func.count()).select_from(NoticeItem).where(*conditions)) or 0)
+
+
+def _matching(user_id: int, keyword: str, qq: QqFilter) -> Select[tuple[NoticeItem]]:
+    lowered = keyword.lower()
+    matched = or_(
+        func.lower(NoticeItem.title).contains(lowered, autoescape=True),
+        func.lower(NoticeItem.summary).contains(lowered, autoescape=True),
     )
-    return int(await session.scalar(statement) or 0)
+    return select(NoticeItem).where(_owned_from(user_id, qq), matched)
 
 
 @wrap_dao_errors
@@ -598,15 +750,20 @@ async def search_page(
     Returns:
         (当前页事务, 符合条件的总数)。
     """
-    lowered = keyword.lower()
-    matched = or_(
-        func.lower(NoticeItem.title).contains(lowered, autoescape=True),
-        func.lower(NoticeItem.summary).contains(lowered, autoescape=True),
-    )
-    base = select(NoticeItem).where(_owned_from(user_id, qq), matched)
+    base = _matching(user_id, keyword, qq)
     total = int(await session.scalar(select(func.count()).select_from(base.subquery())) or 0)
     statement = base.order_by(NoticeItem.id.desc()).offset((page - 1) * page_size).limit(page_size)
     return list(await session.scalars(statement)), total
+
+
+@wrap_dao_errors
+async def get_search_neighbors(
+    session: AsyncSession, user_id: int, keyword: str, item_id: int, *, qq: QqFilter = ALL_QQ
+) -> tuple[int | None, int | None]:
+    """某条事务在 ``search_page`` 结果里的上一条与下一条，约定同 ``get_filtered_neighbors``。"""
+    return await _neighbors(
+        session, _neighbor_statement(_matching(user_id, keyword, qq), (NoticeItem.id.desc(),), item_id)
+    )
 
 
 @wrap_dao_errors
@@ -639,8 +796,12 @@ async def list_timed_between(
 
 @wrap_dao_errors
 async def count_by_group(session: AsyncSession, user_id: int, *, qq: QqFilter = ALL_QQ) -> dict[int, int]:
-    """该用户每个群整理出的事务数（按事务的首个来源群计）。"""
-    statement = select(NoticeItem.group_id, func.count()).where(_owned_from(user_id, qq)).group_by(NoticeItem.group_id)
+    """该用户每个群整理出的事务数（按事务的首个来源群计，手动新建的不属于任何群）。"""
+    statement = (
+        select(NoticeItem.group_id, func.count())
+        .where(_owned_from(user_id, qq), _is_from_message())
+        .group_by(NoticeItem.group_id)
+    )
     rows = await session.execute(statement)
     return {group_id: count for group_id, count in rows}
 
@@ -660,6 +821,7 @@ class ItemState:
     status: str
     is_relevant: bool
     gmt_modified: int
+    snoozed_until: int | None = None
 
 
 @wrap_dao_errors
@@ -672,13 +834,19 @@ async def lock_states(session: AsyncSession, user_id: int, item_ids: Sequence[in
     if not item_ids:
         return {}
     statement = (
-        select(NoticeItem.id, NoticeItem.status, NoticeItem.is_relevant, NoticeItem.gmt_modified)
+        select(
+            NoticeItem.id,
+            NoticeItem.status,
+            NoticeItem.is_relevant,
+            NoticeItem.gmt_modified,
+            NoticeItem.snoozed_until,
+        )
         .where(_owned(user_id), NoticeItem.id.in_(item_ids))
         .order_by(NoticeItem.id)
         .with_for_update()
     )
     rows = await session.execute(statement)
-    return {row.id: ItemState(row.id, row.status, row.is_relevant, row.gmt_modified) for row in rows}
+    return {row.id: ItemState(row.id, row.status, row.is_relevant, row.gmt_modified, row.snoozed_until) for row in rows}
 
 
 @wrap_dao_errors
@@ -699,18 +867,18 @@ async def list_fresh_items(session: AsyncSession, user_id: int, item_ids: Sequen
 async def list_active_ids(
     session: AsyncSession,
     user_id: int,
-    limit: int,
+    limit: int | None,
     *,
     statuses: Sequence[str],
     urgency: str | None = None,
     qq: QqFilter = ALL_QQ,
+    visible_at: int | None = None,
 ) -> list[int]:
-    """``list_active`` 同条件、同顺序的事务 id（批量操作按筛选条件重新计算集合时用）。"""
-    earliest = _earliest_time(session)
+    """``list_active`` 同条件、同顺序的事务 id（批量操作按筛选条件重新计算集合时用）；``limit`` 为 None 不限条数。"""
     statement = (
         select(NoticeItem.id)
-        .where(*_active_where(user_id, statuses, urgency, qq))
-        .order_by(earliest.is_(None), earliest, NoticeItem.id.desc())
+        .where(*_active_where(user_id, statuses, urgency, qq, visible_at))
+        .order_by(*_active_order(session, visible_at))
         .limit(limit)
     )
     return list(await session.scalars(statement))
@@ -721,12 +889,12 @@ async def list_recent_expired_unhandled_ids(
     session: AsyncSession,
     user_id: int,
     time_after: int,
-    limit: int,
+    limit: int | None,
     *,
     urgency: str | None = None,
     qq: QqFilter = ALL_QQ,
 ) -> list[int]:
-    """``list_recent_expired_unhandled`` 同条件、同顺序的事务 id。"""
+    """``list_recent_expired_unhandled`` 同条件、同顺序的事务 id；``limit`` 为 None 不限条数。"""
     statement = (
         select(NoticeItem.id)
         .where(*_expired_unhandled_where(user_id, time_after, urgency, qq))
@@ -737,17 +905,17 @@ async def list_recent_expired_unhandled_ids(
 
 
 @wrap_dao_errors
-async def list_filtered_ids(session: AsyncSession, user_id: int, query: ItemQuery, limit: int) -> tuple[list[int], int]:
-    """``list_page`` 同条件、同顺序的事务 id，从第一条起最多 ``limit`` 条（不分页）。
+async def list_filtered_ids(
+    session: AsyncSession, user_id: int, query: ItemQuery, limit: int | None
+) -> tuple[list[int], int]:
+    """``list_page`` 同条件、同顺序的事务 id，从第一条起最多 ``limit`` 条（不分页）；``limit`` 为 None 不限条数。
 
     Returns:
         (事务 id, 符合条件的总数)。
     """
     base = _filtered(user_id, query)
     total = int(await session.scalar(select(func.count()).select_from(base.subquery())) or 0)
-    statement = (
-        base.with_only_columns(NoticeItem.id).order_by(*SORT_COLUMNS[query.sort], NoticeItem.id.desc()).limit(limit)
-    )
+    statement = base.with_only_columns(NoticeItem.id).order_by(*_filtered_order(query)).limit(limit)
     return list(await session.scalars(statement)), total
 
 
@@ -757,6 +925,7 @@ async def restore_if_unchanged(
 ) -> bool:
     """该用户事务的状态、相关性与修改时间仍是 ``applied`` 那一组时，改回 ``previous`` 的状态与相关性（调用方负责提交）。
 
+    批量操作清空的延后时间一并恢复；之后又重新延后过的，保留新的延后时间（延后不改修改时间，上面的比对看不出来）。
     判断与写入在同一条 UPDATE 里：之后被人工改过、被过期扫描改过或并进了新消息的事务，修改时间已经变了，不会被覆盖。
 
     Returns:
@@ -771,11 +940,75 @@ async def restore_if_unchanged(
             NoticeItem.is_relevant.is_(applied.is_relevant),
             NoticeItem.gmt_modified == applied.gmt_modified,
         )
-        .values(status=previous.status, is_relevant=previous.is_relevant, gmt_modified=now)
+        .values(
+            status=previous.status,
+            is_relevant=previous.is_relevant,
+            snoozed_until=func.coalesce(NoticeItem.snoozed_until, literal(previous.snoozed_until, BigInteger)),
+            gmt_modified=now,
+        )
         .execution_options(synchronize_session=False)
     )
     result = await session.execute(statement)
     return result.rowcount > 0
+
+
+# ---------------------------------------------------------------- 已读、星标、延后
+# 这几个标记都不更新 gmt_modified：批量撤销靠它判断事务的内容有没有再被改过（见 restore_if_unchanged）。
+
+
+async def _update_marks(session: AsyncSession, *conditions: ColumnElement[bool], **values: object) -> int:
+    statement = update(NoticeItem).where(*conditions).values(**values).execution_options(synchronize_session=False)
+    return (await session.execute(statement)).rowcount
+
+
+@wrap_dao_errors
+async def list_owned_ids(session: AsyncSession, user_id: int, item_ids: Sequence[int]) -> set[int]:
+    """这些 id 里确实属于该用户的；其余的不存在或是别人的，不区分。"""
+    if not item_ids:
+        return set()
+    return set(await session.scalars(select(NoticeItem.id).where(_owned(user_id), NoticeItem.id.in_(item_ids))))
+
+
+@wrap_dao_errors
+async def mark_read(session: AsyncSession, user_id: int, item_ids: Sequence[int], now: int) -> int:
+    """把该用户这些事务里未读的标为已读（调用方负责提交）；已读的不动。
+
+    Returns:
+        实际改了几条。
+    """
+    return await _update_marks(
+        session, _owned(user_id), NoticeItem.id.in_(item_ids), unread_condition(now), read_at=now
+    )
+
+
+@wrap_dao_errors
+async def mark_unread(session: AsyncSession, user_id: int, item_ids: Sequence[int]) -> int:
+    """把该用户的这些事务标为未读（调用方负责提交），返回改了几条。"""
+    return await _update_marks(
+        session, _owned(user_id), NoticeItem.id.in_(item_ids), NoticeItem.read_at.is_not(None), read_at=None
+    )
+
+
+@wrap_dao_errors
+async def set_starred(session: AsyncSession, user_id: int, item_ids: Sequence[int], *, is_starred: bool) -> int:
+    """给该用户的这些事务加上或去掉星标（调用方负责提交），返回匹配到几条。"""
+    return await _update_marks(session, _owned(user_id), NoticeItem.id.in_(item_ids), is_starred=is_starred)
+
+
+@wrap_dao_errors
+async def set_snoozed_until(session: AsyncSession, user_id: int, item_ids: Sequence[int], until: int | None) -> int:
+    """设置该用户这些事务延后到什么时候，None 为取消延后（调用方负责提交）。只改活跃的，其余的不动。
+
+    Returns:
+        其中活跃的事务数。
+    """
+    return await _update_marks(
+        session,
+        _owned(user_id),
+        NoticeItem.id.in_(item_ids),
+        NoticeItem.status.in_(ACTIVE_STATUSES),
+        snoozed_until=until,
+    )
 
 
 # ---------------------------------------------------------------- 来源 QQ
@@ -847,15 +1080,21 @@ def _has_source_from_outer_qq() -> ColumnElement[bool]:
 
 
 @wrap_dao_errors
-async def count_by_qq(session: AsyncSession, user_id: int, *, statuses: Sequence[str]) -> dict[int, int]:
+async def count_by_qq(
+    session: AsyncSession, user_id: int, *, statuses: Sequence[str], visible_at: int | None = None
+) -> dict[int, int]:
     """QQ 编号 → 来自它、处于这些状态的事务数，QQ 切换器用；一条都没有的 QQ 不在结果里。
 
     同一条事务来自几个 QQ 就在几处各算一次，加起来可以大于总数。
+
+    Args:
+        visible_at: 「现在」；给出时不算这一刻延后中的。
     """
+    visible = (_not_snoozed(visible_at),) if visible_at is not None else ()
     item_count = (
         select(func.count())
         .select_from(NoticeItem)
-        .where(_owned(user_id), NoticeItem.status.in_(statuses), _has_source_from_outer_qq())
+        .where(_owned(user_id), NoticeItem.status.in_(statuses), *visible, _has_source_from_outer_qq())
         .correlate(UserQq)
         .scalar_subquery()
     )

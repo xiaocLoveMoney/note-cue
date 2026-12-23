@@ -1,25 +1,49 @@
-{# 登录第二步：输入认证器上的 6 位验证码，或一个恢复码。变量：error。 #}
+{# 登录第二步：输入认证器上的 6 位验证码，或一个恢复码，与管理后台共用。变量：error。
+   两种码由同一个地址校验，分成两个表单是因为验证码要弹数字键盘，而恢复码里有字母。 #}
 {% extends "base.html" %}
+{% from "_icons.html" import icon %}
 {% block title %}二步验证 · note-cue{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/auth.css">{% endblock %}
+{% block scripts %}<script src="/static/js/auth.js" defer></script>{% endblock %}
+{# 码不对时说明写在输入框下面；次数过多被锁定与填的内容无关，放在最上面 #}
+{% set is_code_error = error and '验证码' in error %}
 {% block content %}
-<form method="post" action="/login/totp" class="auth-card">
-  <div class="auth-brand"><span class="brand-mark">N</span><span class="brand-name">note-cue</span></div>
-  <div class="auth-heading">
+<section class="auth-card">
+  <div class="auth-intro">
+    <div class="auth-brand"><span class="brand-mark" aria-hidden="true">N</span><span class="brand-name">note-cue</span></div>
     <h1 class="auth-title">二步验证</h1>
-    <p class="auth-hint">输入认证器 App 上的 6 位验证码。手机不在身边时，可以输入一个恢复码（每个只能用一次）。</p>
+    <p class="auth-lead">输入认证器 App 上的 6 位验证码。手机不在身边时，可以输入一个恢复码（每个只能用一次）。</p>
+    <ol class="auth-steps" aria-label="第 2 步，共 2 步">
+      <li data-done>输入口令</li>
+      <li aria-current="step">输入验证码</li>
+    </ol>
   </div>
-  <input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
-  {% if error %}
-  <div class="pk-alert" data-variant="destructive" role="alert">
-    <div class="pk-alert-title">{{ error }}</div>
+  <div class="auth-main">
+    {% if error and not is_code_error %}
+    <div class="pk-alert" data-variant="destructive" role="alert">{{ icon('alert') }}<div class="pk-alert-title">{{ error }}</div></div>
+    {% endif %}
+    <form method="post" action="/login/totp" class="auth-form auth-code-only" id="totp-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
+      <div class="auth-field">
+        <div class="auth-input"><input class="pk-input auth-code" id="code" type="text" name="code" required autofocus maxlength="{{ form_limits.totp_code }}" autocomplete="one-time-code" inputmode="numeric" autocapitalize="none" spellcheck="false" {% if is_code_error %}aria-invalid="true" aria-describedby="code-error"{% endif %} placeholder=" "><label for="code">验证码</label></div>
+        {% if is_code_error %}<span class="field-error" id="code-error" role="alert">{{ error }}</span>{% endif %}
+      </div>
+    </form>
+    <details class="auth-alternative" data-focus-input>
+      <summary class="auth-switch"><span class="auth-when-closed">改用恢复码</span><span class="auth-when-open">改用验证码</span></summary>
+      <form method="post" action="/login/totp" class="auth-form" id="recovery-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
+        <div class="auth-field">
+          <div class="auth-input"><input class="pk-input auth-recovery" id="recovery-code" type="text" name="code" required maxlength="{{ form_limits.totp_code }}" autocomplete="off" inputmode="text" autocapitalize="none" spellcheck="false" aria-describedby="recovery-code-hint" placeholder=" "><label for="recovery-code">恢复码</label></div>
+          <span class="form-hint" id="recovery-code-hint">每个恢复码只能用一次。</span>
+        </div>
+      </form>
+    </details>
+    <div class="auth-actions">
+      <a class="pk-btn" data-variant="ghost" href="/login">换个账号登录</a>
+      <button type="submit" class="pk-btn auth-code-only" form="totp-form">验证</button>
+      <button type="submit" class="pk-btn auth-recovery-only" form="recovery-form">验证</button>
+    </div>
   </div>
-  {% endif %}
-  <div class="form-field">
-    <label class="pk-label" for="code">验证码或恢复码</label>
-    <input class="pk-input" id="code" type="text" name="code" required autofocus maxlength="{{ form_limits.totp_code }}" autocomplete="one-time-code" inputmode="text" autocapitalize="none" spellcheck="false" {% if error %}aria-invalid="true"{% endif %}>
-  </div>
-  <button type="submit" class="pk-btn auth-submit">验证</button>
-  <div class="auth-links"><a href="/login">换个账号登录</a></div>
-</form>
+</section>
 {% endblock %}

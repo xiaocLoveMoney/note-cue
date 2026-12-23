@@ -24,11 +24,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from note_cue.clock import day_key, from_local, now_millis, to_local
 from note_cue.config import Settings
+from note_cue.consts.compose_consts import MANUAL_CONFIDENCE, MANUAL_FINGERPRINT
 from note_cue.consts.group_consts import GroupTier
 from note_cue.consts.item_consts import FeedbackVerdict, ItemCategory, ItemStatus, Urgency
 from note_cue.consts.message_consts import PrefilterResult
 from note_cue.consts.notify_consts import NotifyChannel, NotifyKind, NotifyResult
 from note_cue.consts.qq_consts import MIN_QQ_SEQ
+from note_cue.consts.snooze_consts import SNOOZE_MORNING_HOUR
 from note_cue.consts.time_consts import MILLIS_PER_DAY, MILLIS_PER_HOUR, MILLIS_PER_MINUTE
 from note_cue.consts.web_consts import DAYS_PER_WEEK
 from note_cue.dao import user_dao, user_qq_dao
@@ -61,6 +63,8 @@ SOURCE_GAP_MINUTES = 3
 CREATED_AFTER_SOURCE_MINUTES = 2
 """事务在最后一条来源消息之后多久整理出来。"""
 DEFAULT_LEAD_DAYS = 2
+RESURFACED_MINUTES_AGO = 20
+"""「已到点」的那条事务是多久之前到点的；要比最近一条事务的整理时间晚，才会重新算未读。"""
 """事务默认在锚点时间之前多少天整理出来（不会晚于现在）。"""
 DEFAULT_CONFIDENCE = 0.9
 DEMO_MODEL = "deepseek-chat"
@@ -182,14 +186,14 @@ TimeRule = Callable[[Clock], tuple[int | None, int | None]]
 
 @dataclass(frozen=True, slots=True)
 class DemoItem:
-    """一条演示事务。"""
+    """一条演示事务。``group`` 为 None 是手动新建的：没有来源消息。"""
 
     title: str
     summary: str
     category: ItemCategory
     urgency: Urgency
     status: ItemStatus
-    group: DemoGroup
+    group: DemoGroup | None
     times: TimeRule
     sources: tuple[str, ...]
     location: str | None = None
@@ -198,6 +202,10 @@ class DemoItem:
     reschedule: Callable[[Clock, int], int] | None = None
     """改期：给出原定开始时间（参数是新的开始时间）。"""
     notifications: tuple[tuple[NotifyChannel, NotifyKind, NotifyResult], ...] = field(default=())
+    is_unread: bool = False
+    is_starred: bool = False
+    snooze: Callable[[Clock], int] | None = None
+    """延后到什么时候；算出来早于现在就是已经到点的。"""
 
 
 def _start(rule: Callable[[Clock], int]) -> TimeRule:
@@ -238,6 +246,7 @@ DEMO_ITEMS = (
         _deadline(lambda c: c.at(-2, 18)),
         ("@全体成员 数据结构实验三报告后天晚上六点前交到课程平台", "命名格式：学号-姓名-实验三，别交错班"),
         action_required="上传 PDF 到课程平台",
+        is_unread=True,
     ),
     DemoItem(
         "动漫社招新面试",
@@ -267,6 +276,7 @@ DEMO_ITEMS = (
         location="博学楼 B305",
         reschedule=_same_week_previous,
         notifications=(SENT_EMAIL, SENT_RESCHEDULE),
+        is_unread=True,
     ),
     DemoItem(
         "图书馆借书到期",
@@ -289,6 +299,7 @@ DEMO_ITEMS = (
         _deadline(lambda c: c.later_today(-60)),
         ("数据库第六章作业今天交，3 5 7 三道", "拍照上传就行，字写清楚"),
         notifications=(FAILED_BARK,),
+        is_unread=True,
     ),
     # 明天
     DemoItem(
@@ -303,6 +314,7 @@ DEMO_ITEMS = (
         location="综合楼 A101",
         feedback=FeedbackVerdict.RELEVANT,
         notifications=(SENT_REMINDER,),
+        is_starred=True,
     ),
     DemoItem(
         "英语课教室调整",
@@ -314,6 +326,7 @@ DEMO_ITEMS = (
         _start(lambda c: c.at(1, 14)),
         ("明天下午英语课教室换到 A203 了",),
         location="综合楼 A203",
+        is_unread=True,
     ),
     # 本周
     DemoItem(
@@ -353,6 +366,7 @@ DEMO_ITEMS = (
         ("四级准考证可以打印了，考前一周截止打印",),
         location="见准考证",
         action_required="打印准考证",
+        is_unread=True,
     ),
     DemoItem(
         "奖学金申请材料提交",
@@ -364,6 +378,7 @@ DEMO_ITEMS = (
         _deadline(lambda c: c.at(c.later_offset(), 17)),
         ("奖学金申请材料下周交，成绩单去教务处打", "获奖证明交复印件", "有问题问学委"),
         location="学院 302",
+        is_starred=True,
     ),
     DemoItem(
         "寒假离校登记",
@@ -386,6 +401,7 @@ DEMO_ITEMS = (
         lambda c: (c.at(c.later_offset() + 10, 13, 30), c.at(c.later_offset() + 3, 22)),
         ("校内编程竞赛选拔开始报名了，三人一队", "报名截止前组好队"),
         location="实验楼 机房 4",
+        is_unread=True,
     ),
     DemoItem(
         "元旦晚会彩排",
@@ -418,6 +434,7 @@ DEMO_ITEMS = (
         CLASS_GROUP,
         _undated,
         ("B305 有个蓝色保温杯，谁的", "放讲台上了"),
+        is_unread=True,
     ),
     DemoItem(
         "实验室安全培训视频",
@@ -429,6 +446,56 @@ DEMO_ITEMS = (
         _undated,
         ("实验室安全培训视频链接在群文件", "看完要答题，80 分过"),
         feedback=FeedbackVerdict.RELEVANT,
+    ),
+    # 延后：到点了的回到最上面重新算未读，没到点的只在「已延后」里
+    DemoItem(
+        "班费收取",
+        "每人 50 元班费，转给生活委员并备注姓名。",
+        ItemCategory.DEADLINE,
+        Urgency.DIGEST,
+        ItemStatus.PENDING,
+        CLASS_GROUP,
+        _deadline(lambda c: c.at(c.later_offset() + 1, 20)),
+        ("这学期班费每人 50，转给生活委员备注姓名",),
+        action_required="转账并备注姓名",
+        snooze=lambda c: c.now - RESURFACED_MINUTES_AGO * MILLIS_PER_MINUTE,
+    ),
+    DemoItem(
+        "教学评价问卷",
+        "学期末网上评教，不评教暂时看不到成绩。",
+        ItemCategory.NOTICE,
+        Urgency.DIGEST,
+        ItemStatus.PENDING,
+        NOTICE_GROUP,
+        _deadline(lambda c: c.at(c.later_offset() + 8, 23, 59)),
+        ("网上评教开始了，没评教的暂时查不了成绩",),
+        action_required="在教务系统完成评教",
+        snooze=lambda c: c.at(1, SNOOZE_MORNING_HOUR),
+    ),
+    DemoItem(
+        "社团招募宣讲",
+        "几个社团联合宣讲，现场可以报名。",
+        ItemCategory.ACTIVITY,
+        Urgency.BOARD_ONLY,
+        ItemStatus.CONFIRMED,
+        STUDY_GROUP,
+        _start(lambda c: c.at(c.later_offset() + 6, 16)),
+        ("下周社团联合宣讲，感兴趣的去听听",),
+        location="学生活动中心 一楼",
+        is_starred=True,
+        snooze=lambda c: c.at(DEFAULT_LEAD_DAYS, SNOOZE_MORNING_HOUR),
+    ),
+    # 手动新建
+    DemoItem(
+        "给家里寄东西",
+        "",
+        ItemCategory.OTHER,
+        Urgency.BOARD_ONLY,
+        ItemStatus.CONFIRMED,
+        None,
+        _start(lambda c: c.at(c.later_offset() + 2, 12, 30)),
+        (),
+        location="菜鸟驿站",
     ),
     # 已归档
     DemoItem(
@@ -597,13 +664,21 @@ class Seeder:
         first_source_at = created_at - (len(spec.sources) * SOURCE_GAP_MINUTES + CREATED_AFTER_SOURCE_MINUTES) * (
             MILLIS_PER_MINUTE
         )
-        messages = [
-            self._message(spec.group, first_source_at + offset * SOURCE_GAP_MINUTES * MILLIS_PER_MINUTE, text, result)
-            for offset, (text, result) in enumerate(
-                (text, PrefilterResult.DIRECT if offset == 0 else PrefilterResult.FOLLOW_UP)
+        is_manual = spec.group is None
+        messages = (
+            []
+            if spec.group is None
+            else [
+                self._message(
+                    spec.group,
+                    first_source_at + offset * SOURCE_GAP_MINUTES * MILLIS_PER_MINUTE,
+                    text,
+                    PrefilterResult.DIRECT if offset == 0 else PrefilterResult.FOLLOW_UP,
+                )
                 for offset, text in enumerate(spec.sources)
-            )
-        ]
+            ]
+        )
+        read_at = created_at + CREATED_AFTER_SOURCE_MINUTES * MILLIS_PER_MINUTE
         previous_start_at = spec.reschedule(clock, start_at) if spec.reschedule and start_at else None
         item = NoticeItem(
             user_id=self._user_id,
@@ -614,17 +689,20 @@ class Seeder:
             deadline_at=deadline_at,
             location=spec.location,
             action_required=spec.action_required,
-            reason="演示数据",
+            reason="" if is_manual else "演示数据",
             is_relevant=spec.status != ItemStatus.IGNORED,
-            is_direct=True,
-            confidence=DEFAULT_CONFIDENCE,
+            is_direct=not is_manual,
+            confidence=MANUAL_CONFIDENCE if is_manual else DEFAULT_CONFIDENCE,
             urgency=spec.urgency,
             status=spec.status,
-            fingerprint=f"demo{index:04d}",
-            source_text=spec.sources[0],
-            group_id=spec.group.group_id,
+            fingerprint=MANUAL_FINGERPRINT if is_manual else f"demo{index:04d}",
+            source_text="" if is_manual else spec.sources[0],
+            group_id=spec.group.group_id if spec.group is not None else None,
             reschedule_count=1 if previous_start_at else 0,
             previous_start_at=previous_start_at,
+            read_at=None if spec.is_unread else read_at,
+            snoozed_until=spec.snooze(clock) if spec.snooze is not None else None,
+            is_starred=spec.is_starred,
             gmt_create=created_at,
             gmt_modified=created_at,
         )

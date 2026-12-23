@@ -1,31 +1,42 @@
-{# 重置口令（自助找回邮件或管理员生成的链接）。变量：token（隐藏字段回传）、error。 #}
+{# 重置口令（自助找回邮件或管理员生成的链接），与管理后台共用。变量：token（隐藏字段回传）、error、error_field。 #}
 {% extends "base.html" %}
+{% from "_icons.html" import icon %}
 {% from "_macros.html" import field_error, invalid_attrs with context %}
 {% block title %}设置新口令 · note-cue{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/auth.css">{% endblock %}
+{% block scripts %}<script src="/static/js/auth.js" defer></script>{% endblock %}
 {% block content %}
-<form method="post" action="/reset-password" class="auth-card">
-  <div class="auth-brand"><span class="brand-mark">N</span><span class="brand-name">note-cue</span></div>
-  <div class="auth-heading">
+{# 口令本身出错时，错误里已经写明长度要求，不再重复提示 #}
+{% set password_hint_id = '' if error and error_field == 'password' else 'password-hint' %}
+<section class="auth-card">
+  <div class="auth-intro">
+    <div class="auth-brand"><span class="brand-mark" aria-hidden="true">N</span><span class="brand-name">note-cue</span></div>
     <h1 class="auth-title">设置新口令</h1>
-    <p class="auth-hint">设置后，这个账号在其他设备上的登录会全部失效。</p>
+    <p class="auth-lead">设置后，这个账号在其他设备上的登录会全部失效。</p>
+    <ol class="auth-steps" aria-label="第 3 步，共 3 步">
+      <li data-done>填写账号</li>
+      <li data-done>打开重置链接</li>
+      <li aria-current="step">设置新口令</li>
+    </ol>
   </div>
-  <input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
-  <input type="hidden" name="token" value="{{ token }}">
-  {% if error and not error_field %}
-  <div class="pk-alert" data-variant="destructive" role="alert">
-    <div class="pk-alert-title">{{ error }}</div>
+  <div class="auth-main">
+    <form method="post" action="/reset-password" class="auth-form" id="reset-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
+      <input type="hidden" name="token" value="{{ token }}">
+      {% if error and not error_field %}
+      <div class="pk-alert" data-variant="destructive" role="alert">{{ icon('alert') }}<div class="pk-alert-title">{{ error }}</div></div>
+      {% endif %}
+      <div class="auth-field">
+        <div class="auth-input" data-secret><input class="pk-input" id="password" type="password" name="password" required autofocus maxlength="{{ form_limits.password }}" autocomplete="new-password" {{ invalid_attrs('password', 'password', password_hint_id) }} placeholder=" "><label for="password">新口令</label><button type="button" class="icon-btn auth-reveal" data-reveal="password" aria-label="显示口令" title="显示口令" hidden>{{ icon('eye') }}</button></div>
+        {{ field_error('password', 'password') }}
+        {% if password_hint_id %}<span class="form-hint" id="password-hint">至少 10 位。</span>{% endif %}
+      </div>
+      <div class="auth-field">
+        <div class="auth-input" data-secret><input class="pk-input" id="password_confirm" type="password" name="password_confirm" required maxlength="{{ form_limits.password }}" autocomplete="new-password" {{ invalid_attrs('password_confirm', 'password_confirm') }} placeholder=" "><label for="password_confirm">再输一次</label><button type="button" class="icon-btn auth-reveal" data-reveal="password_confirm" aria-label="显示口令" title="显示口令" hidden>{{ icon('eye') }}</button></div>
+        {{ field_error('password_confirm', 'password_confirm') }}
+      </div>
+    </form>
+    <div class="auth-actions"><button type="submit" class="pk-btn" form="reset-form">保存新口令</button></div>
   </div>
-  {% endif %}
-  <div class="form-field">
-    <label class="pk-label" for="password">新口令</label>
-    <input class="pk-input" id="password" type="password" name="password" required autofocus maxlength="{{ form_limits.password }}" autocomplete="new-password" {{ invalid_attrs('password', 'password', 'password-hint') }}>{{ field_error('password', 'password') }}
-    <span class="form-hint" id="password-hint">至少 10 位。</span>
-  </div>
-  <div class="form-field">
-    <label class="pk-label" for="password_confirm">再输一次</label>
-    <input class="pk-input" id="password_confirm" type="password" name="password_confirm" required maxlength="{{ form_limits.password }}" autocomplete="new-password" {{ invalid_attrs('password_confirm', 'password_confirm') }}>{{ field_error('password_confirm', 'password_confirm') }}
-  </div>
-  <button type="submit" class="pk-btn auth-submit">保存新口令</button>
-</form>
+</section>
 {% endblock %}

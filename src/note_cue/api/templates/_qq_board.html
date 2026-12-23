@@ -14,11 +14,11 @@
 </a></li>
 {%- endmacro %}
 
-{# 侧栏顶部的切换器：<details> 加链接，没有脚本也能用。 #}
+{# 侧栏里的切换器：<details> 加链接，没有脚本也能用。 #}
 {% macro qq_switcher() -%}
 {% if qq_board.is_visible %}
 <details class="qq-switcher" data-menu>
-  <summary class="qq-switcher-button" title="切换 QQ：{{ qq_board.label }}"><span class="visually-hidden">切换 QQ，当前：</span><span class="qq-switcher-label">{{ qq_board.label }}</span>{{ icon('chevron-right', 'qq-switcher-chevron') }}</summary>
+  <summary class="qq-switcher-button" title="切换 QQ：{{ qq_board.label }}"><span class="visually-hidden">切换 QQ，当前：</span><span class="qq-switcher-label">{{ qq_board.label }}</span>{{ icon('chevron-down', 'qq-switcher-chevron') }}</summary>
   <div class="qq-menu">
     <ul aria-label="选择要看的 QQ">
       <li><a class="qq-option" href="{{ qq_board.all_href }}"{% if not qq_board.selection.seqs %} aria-current="true"{% endif %}>{{ icon('layers') }}<span class="qq-option-text"><span class="qq-option-name">全部 QQ</span></span></a></li>
@@ -61,7 +61,7 @@
 {% if qq_board.entries | length > 2 %}
 {% set picked = qq_board.selection.seqs | length %}
 <details class="qq-filter" data-menu>
-  <summary class="pk-btn" data-variant="{{ 'secondary' if picked > 1 else 'ghost' }}" data-size="sm">{% if picked > 1 %}已选 {{ picked }} 个{% else %}多选{% endif %}{{ icon('chevron-right', 'qq-switcher-chevron') }}</summary>
+  <summary class="pk-btn" data-variant="{{ 'secondary' if picked > 1 else 'ghost' }}" data-size="sm">{% if picked > 1 %}已选 {{ picked }} 个{% else %}多选{% endif %}{{ icon('chevron-down', 'qq-switcher-chevron') }}</summary>
   <form class="qq-menu" method="get" action="{{ qq_board.switch_path }}" aria-label="按 QQ 筛选">
     {% for key, value in qq_board.kept_params %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}
     {% for entry in qq_board.entries %}

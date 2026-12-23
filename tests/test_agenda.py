@@ -7,6 +7,7 @@ import pytest
 
 from note_cue.clock import from_local
 from note_cue.consts.agenda_consts import BUCKET_ORDER
+from note_cue.consts.compose_consts import MANUAL_SOURCE_LABEL
 from note_cue.consts.item_consts import ItemCategory, ItemStatus, Urgency
 from note_cue.consts.time_consts import MILLIS_PER_HOUR, MILLIS_PER_MINUTE, MILLIS_PER_SECOND
 from note_cue.consts.web_consts import AgendaBucket, TimeTone
@@ -48,11 +49,14 @@ def _item(
     start_at: int | None = None,
     deadline_at: int | None = None,
     category: ItemCategory = ItemCategory.MEETING,
-    group_id: int = GROUP_ID,
+    group_id: int | None = GROUP_ID,
+    summary: str = "",
+    **fields,
 ) -> NoticeItem:
     return NoticeItem(
         id=item_id,
         title=f"事务 {item_id}",
+        summary=summary,
         category=category,
         urgency=Urgency.DIGEST,
         status=ItemStatus.PENDING,
@@ -60,6 +64,7 @@ def _item(
         group_id=group_id,
         start_at=start_at,
         deadline_at=deadline_at,
+        **fields,
     )
 
 
@@ -215,6 +220,28 @@ def test_build_view_overdue_forces_bucket_and_tone() -> None:
     assert (view.bucket, view.tone, view.is_overdue) == (AgendaBucket.OVERDUE, TimeTone.DANGER, True)
 
 
+def test_build_view_states() -> None:
+    fresh = build_view(_item(summary="第一行\n  第二行"), NOW, TZ, LABELS)
+    assert fresh.is_unread and not fresh.is_snoozed and not fresh.is_resurfaced and not fresh.is_manual
+    assert (fresh.snooze_text, fresh.snippet) == ("", "第一行 第二行")
+    assert not build_view(_item(read_at=NOW), NOW, TZ, LABELS).is_unread
+
+    snoozed = build_view(_item(read_at=NOW, snoozed_until=_at(2026, 12, 17, 8)), NOW, TZ, LABELS)
+    assert snoozed.is_snoozed and not snoozed.is_resurfaced and not snoozed.is_unread
+    assert snoozed.snooze_text == "明天 08:00" and snoozed.bucket == AgendaBucket.UNDATED
+
+    # 恰好到点：延后之前读过的重新算未读，到点之后读过的不算
+    due = build_view(_item(read_at=NOW - 1, snoozed_until=NOW), NOW, TZ, LABELS)
+    assert due.is_resurfaced and due.is_unread and not due.is_snoozed and due.snooze_text == ""
+    assert due.bucket == AgendaBucket.RESURFACED
+    assert not build_view(_item(read_at=NOW, snoozed_until=NOW - 1), NOW, TZ, LABELS).is_unread
+
+
+def test_build_view_manual_item_has_no_group() -> None:
+    view = build_view(_item(group_id=None, read_at=NOW), NOW, TZ, LABELS)
+    assert view.is_manual and view.group_label == MANUAL_SOURCE_LABEL
+
+
 def test_group_into_sections_order_and_sorting() -> None:
     items = [
         _item(1),
@@ -224,11 +251,13 @@ def test_group_into_sections_order_and_sorting() -> None:
         _item(5, deadline_at=_at(2026, 12, 14, 9)),
         _item(6, start_at=_at(2026, 12, 17, 9)),
         _item(7, start_at=_at(2026, 12, 16, 11)),
+        _item(8, start_at=_at(2026, 12, 25, 9), snoozed_until=NOW - MILLIS_PER_HOUR),
     ]
     sections = group_into_sections([build_view(item, NOW, TZ, LABELS) for item in items])
     assert [section.bucket for section in sections] == list(BUCKET_ORDER)
     ids = {section.bucket: [view.item.id for view in section.views] for section in sections}
     assert ids == {
+        AgendaBucket.RESURFACED: [8],
         AgendaBucket.OVERDUE: [5],
         AgendaBucket.TODAY: [4, 7, 3],
         AgendaBucket.TOMORROW: [6],

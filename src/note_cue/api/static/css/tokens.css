@@ -1,0 +1,261 @@
+/* 设计 token：颜色、字体、间距、圆角、阴影、动效，以及 body 的基础样式。
+   配色与圆角参照 Material 3。页面样式只引用这里和 app-tokens.css 的变量，不写死颜色。
+   明暗由 <html data-theme> 决定，theme-init.js 在首屏前写好。 */
+
+/* 只含拉丁字符，中文走系统字体。弯引号与破折号不在子集里：中文正文里它们应是全角，交给中文字体。
+   许可见 static/fonts/OFL.txt。 */
+@font-face {
+  font-family: "Google Sans Flex";
+  src: url("../fonts/google-sans-flex-latin.woff2") format("woff2");
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0020-007E, U+00A0-00FF, U+0131, U+0152-0153, U+2013, U+2022, U+2026,
+    U+2039-203A, U+20AC, U+2122, U+2212;
+}
+
+/* ---------------- 颜色 ---------------- */
+:root {
+  --background: #f6f8fc;
+  --surface: #f6f8fc;
+  --foreground: #1f1f1f;
+  --card: #ffffff;
+  --card-foreground: #1f1f1f;
+  --popover: #ffffff;
+  --popover-foreground: #1f1f1f;
+  --primary: #0b57d0;
+  --primary-foreground: #ffffff;
+  --secondary: #eef1f6;
+  --secondary-foreground: #1f1f1f;
+  --muted: #eef1f6;
+  --muted-foreground: #444746;
+  --accent: #eef1f6;
+  --accent-foreground: #1f1f1f;
+  --border: #e1e3e8;
+  --input: #747775;
+  --ring: #0b57d0;
+  --selection: #c2dbff;
+  --selection-foreground: #1f1f1f;
+
+  /* 状态色；-soft 是同色系的浅底，配 -soft-foreground 的字 */
+  --destructive: #b3261e;
+  --destructive-foreground: #ffffff;
+  --destructive-soft: #fce8e6;
+  --destructive-soft-foreground: #8c1d18;
+  --success: #146c2e;
+  --success-foreground: #ffffff;
+  --success-soft: #e6f4ea;
+  --success-soft-foreground: #0d5222;
+  --warning: #8a5000;
+  --warning-foreground: #ffffff;
+  --warning-soft: #feefc3;
+  --warning-soft-foreground: #6b3d00;
+  --info: #0b57d0;
+  --info-foreground: #ffffff;
+
+  /* 盖在任意底色上的悬停层与按下层 */
+  --state-hover: rgb(68 71 70 / 0.08);
+  --state-pressed: rgb(68 71 70 / 0.14);
+  /* 描边按钮的边线：比分隔线深，看得出是按钮 */
+  --outline: #747775;
+  /* 勾选框选中时的底与对勾 */
+  --checkbox-bg: #444746;
+  --checkbox-mark: #ffffff;
+  --scrim: rgb(32 33 36 / 0.5);
+  --tooltip-bg: #3c4043;
+  --tooltip-fg: #ffffff;
+
+  /* 外壳与列表 */
+  --nav-active-bg: #d3e3fd;
+  --nav-active-fg: #001d35;
+  --compose-bg: #c2e7ff;
+  --compose-fg: #001d35;
+  --search-bg: #eaf1fb;
+  --row-unread-bg: #ffffff;
+  --row-read-bg: #f2f6fc;
+  --row-selected-bg: #c2dbff;
+  --row-current-bar: #0b57d0;
+  --star: #f4b400;
+  --snackbar-bg: #303030;
+  --snackbar-fg: #f2f2f2;
+  --snackbar-action: #a8c7fa;
+
+  /* 两档主要阴影：行悬停、菜单与弹窗 */
+  --shadow-row: inset 1px 0 0 #dadce0, inset -1px 0 0 #dadce0,
+    0 1px 2px 0 rgb(60 64 67 / 0.3), 0 1px 3px 1px rgb(60 64 67 / 0.15);
+  --shadow-menu: 0 1px 2px 0 rgb(60 64 67 / 0.3), 0 2px 6px 2px rgb(60 64 67 / 0.15);
+
+  color-scheme: light;
+}
+
+[data-theme="dark"], .dark {
+  --background: #1f1f1f;
+  --surface: #1f1f1f;
+  --foreground: #e3e3e3;
+  --card: #131314;
+  --card-foreground: #e3e3e3;
+  --popover: #2a2b2d;
+  --popover-foreground: #e3e3e3;
+  --primary: #a8c7fa;
+  --primary-foreground: #062e6f;
+  --secondary: #2d2f31;
+  --secondary-foreground: #e3e3e3;
+  --muted: #2d2f31;
+  --muted-foreground: #c4c7c5;
+  --accent: #2d2f31;
+  --accent-foreground: #e3e3e3;
+  --border: #3c4043;
+  --input: #8e918f;
+  --ring: #a8c7fa;
+  --selection: #1f3b61;
+  --selection-foreground: #e3e3e3;
+
+  --destructive: #f2b8b5;
+  --destructive-foreground: #601410;
+  --destructive-soft: #4a1f1d;
+  --destructive-soft-foreground: #f9dedc;
+  --success: #6dd58c;
+  --success-foreground: #0a3818;
+  --success-soft: #133a20;
+  --success-soft-foreground: #c4eed0;
+  --warning: #ffb95c;
+  --warning-foreground: #452b00;
+  --warning-soft: #452b00;
+  --warning-soft-foreground: #ffddb3;
+  --info: #a8c7fa;
+  --info-foreground: #062e6f;
+
+  --state-hover: rgb(227 227 227 / 0.08);
+  --state-pressed: rgb(227 227 227 / 0.14);
+  --outline: #8e918f;
+  --checkbox-bg: #c4c7c5;
+  --checkbox-mark: #1f1f1f;
+  --scrim: rgb(0 0 0 / 0.6);
+  --tooltip-bg: #e3e3e3;
+  --tooltip-fg: #303030;
+
+  --nav-active-bg: #004a77;
+  --nav-active-fg: #c2e7ff;
+  --compose-bg: #004a77;
+  --compose-fg: #c2e7ff;
+  --search-bg: #2d2f31;
+  --row-unread-bg: #131314;
+  --row-read-bg: #1c1d1f;
+  --row-selected-bg: #1f3b61;
+  --row-current-bar: #a8c7fa;
+  --star: #fdd663;
+  --snackbar-bg: #e3e3e3;
+  --snackbar-fg: #303030;
+  --snackbar-action: #0b57d0;
+
+  --shadow-row: inset 1px 0 0 #3c4043, inset -1px 0 0 #3c4043,
+    0 1px 2px 0 rgb(0 0 0 / 0.6), 0 1px 3px 1px rgb(0 0 0 / 0.3);
+  --shadow-menu: 0 1px 2px 0 rgb(0 0 0 / 0.6), 0 2px 6px 2px rgb(0 0 0 / 0.35);
+
+  color-scheme: dark;
+}
+
+/* ---------------- 字体 ---------------- */
+:root {
+  --font-sans: "Google Sans Flex", "PingFang SC", "Microsoft YaHei", "Noto Sans SC",
+    ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif,
+    "Apple Color Emoji", "Segoe UI Emoji";
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
+    "Liberation Mono", "Courier New", monospace;
+
+  --text-xs: 0.75rem;    --leading-xs: 1rem;
+  --text-sm: 0.875rem;   --leading-sm: 1.25rem;
+  --text-base: 1rem;     --leading-base: 1.5rem;
+  --text-lg: 1.125rem;   --leading-lg: 1.5rem;
+  --text-xl: 1.375rem;   --leading-xl: 1.75rem;
+  --text-2xl: 1.5rem;    --leading-2xl: 2rem;
+  --text-3xl: 1.75rem;   --leading-3xl: 2.25rem;
+  --text-4xl: 2.25rem;   --leading-4xl: 2.75rem;
+
+  /* 只用三档字重：semibold 与 medium 同值 */
+  --font-weight-normal: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 500;
+  --font-weight-bold: 700;
+
+  --tracking-tight: 0;
+  --tracking-normal: 0;
+  --tracking-wide: 0.025em;
+}
+
+/* ---------------- 间距、圆角、阴影、动效 ---------------- */
+:root {
+  --space-1: 0.25rem;
+  --space-1-5: 0.375rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.25rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+  --space-10: 2.5rem;
+  --space-12: 3rem;
+  --space-16: 4rem;
+
+  --radius: 0.5rem;
+  --radius-sm: 0.25rem;
+  --radius-md: 0.5rem;    /* 菜单、输入框 */
+  --radius-lg: 0.75rem;
+  --radius-xl: 1rem;      /* 大卡片 */
+  --radius-2xl: 1.75rem;  /* 对话框 */
+  --radius-full: 9999px;  /* 按钮、导航胶囊 */
+
+  --shadow-xs: none;
+  --shadow-sm: 0 1px 2px 0 rgb(60 64 67 / 0.2);
+  --shadow-md: var(--shadow-menu);
+  --shadow-lg: var(--shadow-menu);
+  --shadow-xl: 0 4px 4px 0 rgb(60 64 67 / 0.3), 0 8px 12px 6px rgb(60 64 67 / 0.15);
+  --shadow-2xl: var(--shadow-xl);
+
+  --duration-fast: 150ms;
+  --duration-base: 250ms;
+  --duration-slow: 400ms;
+  --duration-reveal: 600ms;
+  --ease-power1-out: cubic-bezier(0.25, 0.46, 0.45, 0.94);
+  --ease-power2-out: cubic-bezier(0.2, 0, 0, 1);
+  --ease-power3-out: cubic-bezier(0.05, 0.7, 0.1, 1);
+  --ease-power2-in: cubic-bezier(0.3, 0, 1, 1);
+  --ease-power2-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+  --ease-back-out: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --stagger-base: 40ms;
+}
+
+/* ---------------- 基础 ---------------- */
+* { border-color: var(--border); }
+
+::selection { background: var(--selection); color: var(--selection-foreground); }
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+  line-height: var(--leading-sm);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* 切换明暗时临时加在 <html> 上，只让颜色渐变 */
+.theme-transition, .theme-transition * {
+  transition:
+    background-color var(--duration-base) var(--ease-power2-in-out),
+    border-color var(--duration-base) var(--ease-power2-in-out),
+    color var(--duration-base) var(--ease-power2-in-out),
+    fill var(--duration-base) var(--ease-power2-in-out);
+}
+
+/* 圆形展开的主题切换自己做动画，关掉浏览器默认的淡入淡出 */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .theme-transition, .theme-transition * { transition: none; }
+}

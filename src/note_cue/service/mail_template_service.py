@@ -25,6 +25,7 @@ from markupsafe import Markup, escape
 
 from note_cue.clock import now_millis, to_local
 from note_cue.consts.app_consts import APP_ENV_LABEL, APP_ENV_NAME, DEFAULT_APP_ENV, ENV_BANNER_COLORS, AppEnv
+from note_cue.consts.compose_consts import MANUAL_SOURCE_FIELD, MANUAL_SOURCE_LABEL
 from note_cue.consts.item_consts import ItemCategory, ItemStatus, Urgency
 from note_cue.consts.message_consts import SPEAKER_INITIATOR
 from note_cue.consts.notify_consts import MAIL_EMPTY_VALUE, MAIL_KIND_LABEL, NotifyKind
@@ -363,11 +364,13 @@ def item_view(
 ) -> dict[str, Any]:
     """把事务整理成模板可用的纯数据。来源原文已脱敏，不含 QQ 号与群号。
 
+    手动新建的事务没有来源消息，``fields`` 末尾多一项「来源：手动新建」。
+
     Args:
         sources: 来源消息，须已按 ``sort_sources`` 排序。
     """
     speakers = source_speakers(sources)
-    return {
+    view = {
         "id": item.id,
         "kind": kind_label,
         "kind_color": KIND_COLORS[kind],
@@ -396,6 +399,9 @@ def item_view(
             for message in sources
         ],
     }
+    if item.group_id is None:
+        view["fields"].append((MANUAL_SOURCE_FIELD, MANUAL_SOURCE_LABEL))
+    return view
 
 
 def mail_context(heading: str, items: Sequence[Mapping[str, Any]], env: AppEnv) -> dict[str, Any]:

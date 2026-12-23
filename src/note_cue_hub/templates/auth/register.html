@@ -1,5 +1,6 @@
 {# 注册页。变量：is_registration_open、form（回填的 username / email / nickname）、error。口令不回填。 #}
 {% extends "base.html" %}
+{% from "_icons.html" import icon %}
 {% import "_ui.html" as hub with context %}
 {# 服务端只给一句话的错误，按里面提到的栏目放到对应输入框下面；对不上的（频控、暂停注册）放在最上面。 #}
 {% set error_field = '' if not error
@@ -13,64 +14,72 @@
 {% set errors = {error_field: error} if error_field else {} %}
 {% block title %}注册 · note-cue 管理后台{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/auth.css">{% endblock %}
+{% block scripts %}<script src="/static/js/auth.js" defer></script>{% endblock %}
 {% block content %}
 {% if not is_registration_open %}
 <section class="auth-card">
-  <div class="auth-brand"><span class="brand-mark">N</span><span class="brand-name">note-cue 管理后台</span></div>
-  <div class="auth-heading">
+  <div class="auth-intro">
+    <div class="auth-brand"><span class="brand-mark" aria-hidden="true">N</span><span class="brand-name">note-cue 管理后台</span></div>
     <h1 class="auth-title">暂未开放注册</h1>
-    <p class="auth-hint">管理员暂时关闭了注册。已有账号可以直接登录。</p>
   </div>
-  <a class="pk-btn auth-submit" href="/login">去登录</a>
+  <div class="auth-main">
+    <p class="auth-text">管理员暂时关闭了注册。已有账号可以直接登录。</p>
+    <div class="auth-actions"><a class="pk-btn" href="/login">去登录</a></div>
+  </div>
 </section>
 {% else %}
-<form method="post" action="/register" class="auth-card" id="register-form" data-keep {% if error %}data-failed{% endif %} data-busy-text="正在提交…">
-  <div class="auth-brand"><span class="brand-mark">N</span><span class="brand-name">note-cue 管理后台</span></div>
-  <div class="auth-heading">
+<section class="auth-card">
+  <div class="auth-intro">
+    <div class="auth-brand"><span class="brand-mark" aria-hidden="true">N</span><span class="brand-name">note-cue 管理后台</span></div>
     <h1 class="auth-title">注册</h1>
-    <p class="auth-hint">需要邀请码；提交后由管理员审核，通过后才能登录。</p>
-    <p class="auth-hint">审批通过后，你可以在这里登记自己的服务器。这里只保存你的账号资料，以及服务器的名称、版本与运行状态；不保存服务器的地址，也不保存服务器里的内容。</p>
+    <p class="auth-lead">需要邀请码；提交后由管理员审核，通过后才能登录。</p>
+    <ol class="auth-steps" aria-label="第 1 步，共 3 步">
+      <li aria-current="step">填写资料</li>
+      <li>等待审核</li>
+      <li>登录使用</li>
+    </ol>
+    <p class="auth-note">审批通过后，你可以在这里登记自己的服务器。这里只保存你的账号资料，以及服务器的名称、版本与运行状态；不保存服务器的地址，也不保存服务器里的内容。</p>
   </div>
-  <input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
-  {% if error and not error_field %}
-  <div class="pk-alert" data-variant="destructive" role="alert">
-    <div class="pk-alert-title">{{ error }}</div>
+  <div class="auth-main">
+    <form method="post" action="/register" class="auth-form" id="register-form" data-keep {% if error %}data-failed{% endif %} data-busy-text="正在提交…">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
+      {% if error and not error_field %}
+      <div class="pk-alert" data-variant="destructive" role="alert">{{ icon('alert') }}<div class="pk-alert-title">{{ error }}</div></div>
+      {% endif %}
+      <div class="auth-field">
+        <div class="auth-input"><input class="pk-input" id="invite_code" type="text" name="invite_code" data-keep-value required {{ hub.field_attrs(errors, 'invite_code') or ('autofocus' if not error) }} maxlength="{{ form_limits.invite_note }}" autocomplete="off" spellcheck="false" placeholder=" "><label for="invite_code">邀请码</label></div>
+        {{ hub.field_error(errors, 'invite_code') }}
+      </div>
+      <div class="auth-field">
+        <div class="auth-input"><input class="pk-input" id="username" type="text" name="username" value="{{ form.username or '' }}" required maxlength="{{ form_limits.username }}" autocomplete="username" autocapitalize="none" spellcheck="false" {% if error_field == 'username' %}aria-invalid="true" aria-describedby="username-error username-hint" autofocus{% else %}aria-describedby="username-hint"{% endif %} placeholder=" "><label for="username">用户名</label></div>
+        {{ hub.field_error(errors, 'username') }}
+        <span class="form-hint" id="username-hint">3–32 位小写字母、数字或下划线，注册后不能修改。</span>
+      </div>
+      <div class="auth-field">
+        <div class="auth-input"><input class="pk-input" id="email" type="email" name="email" value="{{ form.email or '' }}" required maxlength="{{ form_limits.email }}" autocomplete="email" {{ hub.field_attrs(errors, 'email') }} placeholder=" "><label for="email">邮箱</label></div>
+        {{ hub.field_error(errors, 'email') }}
+      </div>
+      <div class="auth-field">
+        <div class="auth-input"><input class="pk-input" id="nickname" type="text" name="nickname" value="{{ form.nickname or '' }}" maxlength="{{ form_limits.nickname }}" autocomplete="nickname" {{ hub.field_attrs(errors, 'nickname') }} placeholder=" "><label for="nickname">昵称（可选）</label></div>
+        {{ hub.field_error(errors, 'nickname') }}
+      </div>
+      <div class="auth-pair">
+        <div class="auth-field">
+          <div class="auth-input" data-secret><input class="pk-input" id="password" type="password" name="password" required maxlength="{{ form_limits.password }}" autocomplete="new-password" {% if error_field == 'password' %}aria-invalid="true" aria-describedby="password-error password-hint" autofocus{% else %}aria-describedby="password-hint"{% endif %} placeholder=" "><label for="password">口令</label><button type="button" class="icon-btn auth-reveal" data-reveal="password" aria-label="显示口令" title="显示口令" hidden>{{ icon('eye') }}</button></div>
+          {{ hub.field_error(errors, 'password') }}
+          <span class="form-hint" id="password-hint">至少 10 位。{% if error %}为了安全，出错后口令要重新填。{% endif %}</span>
+        </div>
+        <div class="auth-field">
+          <div class="auth-input" data-secret><input class="pk-input" id="password_confirm" type="password" name="password_confirm" required maxlength="{{ form_limits.password }}" autocomplete="new-password" {{ hub.field_attrs(errors, 'password_confirm') }} placeholder=" "><label for="password_confirm">再输一次口令</label><button type="button" class="icon-btn auth-reveal" data-reveal="password_confirm" aria-label="显示口令" title="显示口令" hidden>{{ icon('eye') }}</button></div>
+          {{ hub.field_error(errors, 'password_confirm') }}
+        </div>
+      </div>
+    </form>
+    <div class="auth-actions">
+      <a class="pk-btn" data-variant="ghost" href="/login">已有账号？登录</a>
+      <button type="submit" class="pk-btn" form="register-form">提交注册</button>
+    </div>
   </div>
-  {% endif %}
-  <div class="form-field">
-    <label class="pk-label" for="invite_code">邀请码</label>
-    <input class="pk-input" id="invite_code" type="text" name="invite_code" data-keep-value required {{ hub.field_attrs(errors, 'invite_code') or ('autofocus' if not error) }} maxlength="{{ form_limits.invite_note }}" autocomplete="off" spellcheck="false">
-    {{ hub.field_error(errors, 'invite_code') }}
-  </div>
-  <div class="form-field">
-    <label class="pk-label" for="username">用户名</label>
-    <input class="pk-input" id="username" type="text" name="username" value="{{ form.username or '' }}" required maxlength="{{ form_limits.username }}" autocomplete="username" autocapitalize="none" spellcheck="false" {% if error_field == 'username' %}{{ hub.field_attrs(errors, 'username') }}{% else %}aria-describedby="username-hint"{% endif %}>
-    {{ hub.field_error(errors, 'username') }}
-    <span class="form-hint" id="username-hint">3–32 位小写字母、数字或下划线，注册后不能修改。</span>
-  </div>
-  <div class="form-field">
-    <label class="pk-label" for="email">邮箱</label>
-    <input class="pk-input" id="email" type="email" name="email" value="{{ form.email or '' }}" required maxlength="{{ form_limits.email }}" autocomplete="email" {{ hub.field_attrs(errors, 'email') }}>
-    {{ hub.field_error(errors, 'email') }}
-  </div>
-  <div class="form-field">
-    <label class="pk-label" for="nickname">昵称（可选）</label>
-    <input class="pk-input" id="nickname" type="text" name="nickname" value="{{ form.nickname or '' }}" maxlength="{{ form_limits.nickname }}" autocomplete="nickname" {{ hub.field_attrs(errors, 'nickname') }}>
-    {{ hub.field_error(errors, 'nickname') }}
-  </div>
-  <div class="form-field">
-    <label class="pk-label" for="password">口令</label>
-    <input class="pk-input" id="password" type="password" name="password" required maxlength="{{ form_limits.password }}" autocomplete="new-password" {% if error_field == 'password' %}{{ hub.field_attrs(errors, 'password') }}{% else %}aria-describedby="password-hint"{% endif %}>
-    {{ hub.field_error(errors, 'password') }}
-    <span class="form-hint" id="password-hint">至少 10 位。{% if error %}为了安全，出错后口令要重新填。{% endif %}</span>
-  </div>
-  <div class="form-field">
-    <label class="pk-label" for="password_confirm">再输一次口令</label>
-    <input class="pk-input" id="password_confirm" type="password" name="password_confirm" required maxlength="{{ form_limits.password }}" autocomplete="new-password" {{ hub.field_attrs(errors, 'password_confirm') }}>
-    {{ hub.field_error(errors, 'password_confirm') }}
-  </div>
-  <button type="submit" class="pk-btn auth-submit">提交注册</button>
-  <div class="auth-links"><a href="/login">已有账号？登录</a></div>
-</form>
+</section>
 {% endif %}
 {% endblock %}

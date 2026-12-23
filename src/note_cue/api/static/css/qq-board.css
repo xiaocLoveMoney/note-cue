@@ -1,64 +1,56 @@
-/* 看板按 QQ 切换与筛选（_qq_board.html）：侧栏切换器、工具栏筛选、来源标注。只在有两个以上 QQ 时加载。 */
+/* 看板按 QQ 切换与筛选（_qq_board.html）：侧栏切换器、列表上方的标签与多选、来源标注。只在有两个以上 QQ 时加载。 */
 
-.qq-switcher, .qq-filter { position: relative; }
-.qq-switcher > summary, .qq-filter > summary { list-style: none; cursor: pointer; }
-.qq-switcher > summary::-webkit-details-marker, .qq-filter > summary::-webkit-details-marker { display: none; }
-
+/* 侧栏切换器：在侧栏里就地展开，不是浮层（侧栏自己会滚动，浮层会被裁掉） */
+.qq-switcher { flex-shrink: 0; margin: 0 var(--space-4) var(--space-3) var(--space-3); }
 .qq-switcher-button {
-  display: flex; align-items: center; justify-content: space-between; gap: var(--space-2);
-  min-height: var(--row-min-height); padding: 0 0.625rem;
-  border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--background);
-  color: var(--foreground); font-size: var(--text-sm); font-weight: var(--font-weight-medium); outline: none;
+  display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); min-height: 2.25rem; padding: 0 var(--space-2) 0 var(--space-4);
+  border: 1px solid var(--border); border-radius: var(--radius-full); color: var(--foreground);
+  font-size: var(--text-sm); font-weight: var(--font-weight-medium); outline: none;
 }
-.qq-switcher-button:hover { background: var(--accent); }
-.qq-switcher-button:focus-visible { box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 50%, transparent); }
+.qq-switcher-button:hover { background: var(--state-hover); }
 .qq-switcher-label, .qq-option-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.qq-switcher-chevron { color: var(--muted-foreground); transform: rotate(90deg); }
-.qq-switcher[open] .qq-switcher-chevron, .qq-filter[open] .qq-switcher-chevron { transform: rotate(-90deg); }
+.qq-switcher-chevron { color: var(--muted-foreground); }
+.qq-switcher[open] .qq-switcher-chevron, .qq-filter[open] .qq-switcher-chevron { transform: rotate(180deg); }
 
 .qq-menu {
-  position: absolute; z-index: 30; top: calc(100% + var(--space-1)); left: 0;
-  display: grid; gap: 2px; padding: var(--space-1);
-  border: 1px solid var(--border); border-radius: var(--radius-md);
-  background: var(--popover); color: var(--popover-foreground); box-shadow: var(--shadow-md);
-  font-size: var(--text-sm);
+  display: grid; padding: var(--space-2) 0; border-radius: var(--radius-md);
+  background: var(--popover); color: var(--popover-foreground); box-shadow: var(--shadow-menu); font-size: var(--text-sm);
 }
-.qq-switcher .qq-menu { right: 0; }
-.qq-filter .qq-menu { width: max-content; min-width: 12rem; max-width: 18rem; }
-.qq-menu ul { display: grid; gap: 2px; }
-.qq-menu-title { padding: var(--space-2) var(--space-2) 0; color: var(--muted-foreground); font-size: var(--text-xs); }
+.qq-switcher .qq-menu { margin-top: var(--space-1); overflow: hidden; }
+.qq-filter .qq-menu { position: absolute; z-index: 30; top: calc(100% + var(--space-1)); right: 0; width: max-content; min-width: 14rem; max-width: 20rem; }
+.qq-menu ul { display: grid; }
+.qq-menu-title { padding: var(--space-2) var(--space-4) var(--space-1); color: var(--muted-foreground); font-size: var(--text-xs); }
 .qq-option {
-  display: flex; align-items: center; gap: var(--space-2); min-width: 0; min-height: var(--row-min-height);
-  padding: var(--space-1) var(--space-2); border-radius: var(--radius-sm); color: inherit; cursor: pointer; outline: none;
+  display: flex; align-items: center; gap: var(--space-3); min-width: 0; min-height: 2.5rem;
+  padding: var(--space-1) var(--space-4); color: inherit; cursor: pointer; outline: none;
 }
-.qq-option:hover { background: var(--accent); }
-.qq-option:focus-visible { box-shadow: inset 0 0 0 2px var(--ring); }
-.qq-option[aria-current="true"] { background: var(--primary-soft); }
+.qq-option:hover { background: var(--state-hover); }
+.qq-switcher-button:focus-visible, .qq-option:focus-visible, .qq-tab:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.qq-option[aria-current="true"] { background: var(--nav-active-bg); color: var(--nav-active-fg); }
+.qq-option[aria-current="true"] .qq-option-meta { color: inherit; }
 .qq-option > .icon { color: var(--muted-foreground); }
 .qq-option > .status-dot { flex-shrink: 0; margin: 0 0.25rem; }
 .status-dot[data-state="retired"] { background: var(--muted-foreground); }
 .status-dot[data-state="partial"] { background: var(--warning); }
 .qq-option-text { display: grid; flex: 1; min-width: 0; }
 .qq-option-meta { color: var(--muted-foreground); font-size: var(--text-xs); }
-.qq-manage { border-top: 1px solid var(--border); border-radius: 0 0 var(--radius-sm) var(--radius-sm); }
+.qq-manage { margin-top: var(--space-1); border-top: 1px solid var(--border); }
 
 /* 列表上方的 QQ 标签：放不下时横向滑动，右边的「多选」始终露着 */
 .qq-bar { display: flex; flex-basis: 100%; align-items: center; gap: var(--space-2); min-width: 0; border-bottom: 1px solid var(--border); }
 /* 定位：里面给读屏用的隐藏文字是绝对定位的，不定位会跑出横向滚动区，把手机页面撑宽 */
 .qq-tabs { position: relative; display: flex; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .qq-tab {
-  display: inline-flex; flex-shrink: 0; align-items: center; gap: var(--space-2); max-width: 14rem; min-height: 2.5rem; padding: 0 var(--space-3);
+  display: inline-flex; flex-shrink: 0; align-items: center; gap: var(--space-2); max-width: 14rem; min-height: 3rem; padding: 0 var(--space-4);
   color: var(--muted-foreground); font-size: var(--text-sm); font-weight: var(--font-weight-medium); outline: none;
 }
-.qq-tab:hover { background: var(--accent); color: var(--foreground); }
-.qq-tab[aria-current="true"], .qq-tab[data-picked] { color: var(--foreground); box-shadow: inset 0 -2px 0 var(--primary); }
+.qq-tab:hover { background: var(--state-hover); color: var(--foreground); }
+.qq-tab[aria-current="true"], .qq-tab[data-picked] { color: var(--primary); box-shadow: inset 0 -3px 0 var(--primary); }
 .qq-tab[aria-current="true"] .nav-count, .qq-tab[data-picked] .nav-count { color: var(--primary); }
-.qq-tab:focus-visible { box-shadow: inset 0 0 0 2px var(--ring); }
 .qq-tab-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .qq-tab .status-dot { flex-shrink: 0; }
 .qq-bar .qq-filter { flex-shrink: 0; }
-.qq-bar .qq-filter .qq-menu { right: 0; left: auto; }
-.qq-filter-actions { display: flex; justify-content: flex-end; gap: var(--space-2); padding: var(--space-2) var(--space-1) var(--space-1); }
+.qq-filter-actions { display: flex; justify-content: flex-end; gap: var(--space-2); padding: var(--space-2) var(--space-4) 0; }
 
 /* 来源标注：群名旁的小标签 */
 .qq-sources { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); color: var(--muted-foreground); font-size: var(--text-xs); }
@@ -67,15 +59,5 @@
   border: 1px solid var(--border); border-radius: var(--radius-sm); color: var(--muted-foreground);
   font-size: var(--text-xs); line-height: 1.5; text-overflow: ellipsis; white-space: nowrap;
 }
-/* 说明行里相邻的 span 之间自动加「·」（focus.css、detail.css），标签前不要 */
-.row-meta .qq-sources { margin-left: var(--space-1-5); }
-.row-meta span + .qq-sources::before, .row-meta .qq-sources .qq-tag::before,
+/* 详情页时间线的说明行里，相邻的 span 之间自动加「·」（detail.css），标签前不要 */
 .detail-timeline-meta > span:not(.pill) + .qq-sources.qq-sources::before { content: none; }
-.triage-row-line .qq-sources { flex-shrink: 0; flex-wrap: nowrap; margin-right: auto; }
-.triage-row-line .qq-tag { max-width: 5rem; }
-
-@media (max-width: 768px) {
-  .qq-switcher { flex-shrink: 0; }
-  .qq-switcher-label { max-width: 7rem; }
-  .qq-switcher .qq-menu { max-height: 60vh; overflow-y: auto; }
-}

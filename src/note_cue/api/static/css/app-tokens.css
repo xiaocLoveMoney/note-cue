@@ -1,89 +1,90 @@
-/* 应用层 token：在 ProtoKit 之上加暖底色、分类色、时间语气色。
-   页面样式只引用这里和 ProtoKit 的变量，不写死颜色。protokit/ 目录不改。 */
-
-/* 浅色主题换成带一点暖调的底色（设计稿的 off-white）。theme-init.js 总会把 data-theme 设成 light 或 dark。 */
-[data-theme="light"] {
-  --background: oklch(0.985 0.004 95);
-  --surface: oklch(0.972 0.005 95);
-  --card: oklch(0.998 0.002 95);
-  --muted: oklch(0.955 0.005 95);
-  --secondary: oklch(0.955 0.005 95);
-  --accent: oklch(0.945 0.006 95);
-  --border: oklch(0.915 0.006 95);
-  --input: oklch(0.9 0.006 95);
-}
+/* 应用层 token：分类色、时间语气色、主色浅底、排列密度、外壳尺寸。
+   页面样式只引用这里和 tokens.css 的变量，不写死颜色。 */
 
 :root {
-  /* 分类色的明度与彩度锚点；色相由 data-category 给出 */
-  --cat-l: 0.5;
-  --cat-c: 0.16;
-  --cat-bg-l: 0.95;
-  --cat-bg-c: 0.035;
+  /* 分类色仿 Gmail 标签：浅底深字。明度与彩度在这里定，色相由 data-category 给出 */
+  --cat-l: 0.42;
+  --cat-c: 0.12;
+  --cat-bg-l: 0.93;
+  --cat-bg-c: 0.045;
   --cat-h: 0;
-  /* 主色的浅底，用于当前导航项、选中行、今天 */
-  --primary-soft: color-mix(in oklab, var(--primary) 12%, var(--background));
-  --primary-softer: color-mix(in oklab, var(--primary) 6%, var(--background));
-  /* 版心与栏宽 */
-  --sidebar-width: 220px;
+  /* 主色浅底：选中项、今天、公告；softer 用于大面积 */
+  --primary-soft: #e8f0fe;
+  --primary-softer: #f4f8ff;
+
+  /* 外壳尺寸 */
+  --topbar-height: 64px;
+  --sidebar-width: 256px;
+  --sidebar-collapsed-width: 72px;
+  --side-strip-width: 56px;
+  --side-panel-width: 320px;
   --rail-width: 300px;
 }
+[data-theme="dark"] {
+  --cat-l: 0.87;
+  --cat-c: 0.08;
+  --cat-bg-l: 0.34;
+  --cat-bg-c: 0.06;
+  --primary-soft: #28384f;
+  --primary-softer: #1b2430;
+}
 
-/* 排列密度：紧凑 / 适中 / 宽敞，由 theme-init.js 写到 <html data-density>，默认适中。
-   ProtoKit 只有 --space-N 刻度、没有密度 token，这里从刻度派生四个间距：
-   --space-row 列表行与表格行的上下内边距；--space-gap 同一块内元素之间；
-   --space-section 分组 / 卡片之间；--space-card 卡片内边距。
-   --row-min-height 是可点击行的最小高度，紧凑档也不低于 32px，免得点不准。 */
-:root, [data-density="comfortable"] {
+/* 排列密度：由 theme-init.js 写到 <html data-density>，缺省 default。
+   --row-height 单行列表的行高；--row-min-height 其他可点击行的最小高度，不低于 32px，免得点不准；
+   --space-row 行的上下内边距；--space-gap 同一块内元素之间；--space-section 分组与卡片之间；--space-card 卡片内边距。 */
+:root, [data-density="default"] {
+  --row-height: 40px;
+  --row-min-height: 2.5rem;
   --space-row: var(--space-2);
   --space-gap: var(--space-3);
-  --space-section: var(--space-4);
+  --space-section: var(--space-5);
   --space-card: var(--space-6);
-  --row-min-height: 2.25rem;
   --content-padding: var(--space-6);
 }
-[data-density="compact"] {
+[data-density="comfortable"] {
+  --row-height: 36px;
+  --row-min-height: 2.25rem;
   --space-row: var(--space-1-5);
+  --space-gap: var(--space-3);
+  --space-section: var(--space-4);
+  --space-card: var(--space-5);
+  --content-padding: var(--space-5);
+}
+[data-density="compact"] {
+  --row-height: 28px;
+  --row-min-height: 2rem;
+  --space-row: var(--space-1);
   --space-gap: var(--space-2);
   --space-section: var(--space-3);
   --space-card: var(--space-4);
-  --row-min-height: 2rem;
   --content-padding: var(--space-4);
 }
-[data-density="spacious"] {
-  --space-row: var(--space-3);
-  --space-gap: var(--space-4);
-  --space-section: var(--space-6);
-  --space-card: var(--space-8);
-  --row-min-height: 2.75rem;
-  --content-padding: var(--space-8);
-}
-[data-theme="dark"] {
-  --cat-l: 0.8;
-  --cat-c: 0.12;
-  --cat-bg-l: 0.3;
-  --cat-bg-c: 0.055;
-  --primary-soft: color-mix(in oklab, var(--primary) 22%, var(--background));
-  --primary-softer: color-mix(in oklab, var(--primary) 11%, var(--background));
+/* 触屏：不论哪一档，行高都够手指点 */
+@media (pointer: coarse) {
+  :root, [data-density] {
+    --row-height: 44px;
+    --row-min-height: 2.75rem;
+  }
 }
 
-/* 任何带 data-category 的元素都能用 --cat-color / --cat-bg（胶囊、圆点、日历块、左侧色条） */
+/* 带 data-category 的元素都能用 --cat-color / --cat-bg（标签、圆点、日历块） */
 [data-category] {
   --cat-color: oklch(var(--cat-l) var(--cat-c) var(--cat-h));
   --cat-bg: oklch(var(--cat-bg-l) var(--cat-bg-c) var(--cat-h));
 }
 [data-category="deadline"] { --cat-h: 25; }
-[data-category="meeting"] { --cat-h: 252; }
-[data-category="exam"] { --cat-h: 300; }
+[data-category="meeting"] { --cat-h: 258; }
+[data-category="exam"] { --cat-h: 305; }
 [data-category="activity"] { --cat-h: 152; }
-[data-category="schedule_change"] { --cat-h: 75; }
-[data-category="notice"] { --cat-h: 215; }
+[data-category="schedule_change"] { --cat-h: 70; }
+[data-category="notice"] { --cat-h: 205; }
 [data-category="other"] { --cat-c: 0; --cat-bg-c: 0; }
 
 /* 时间语气：逾期、今天明天、更远、没有时间 */
 [data-tone] {
   --tone-color: var(--muted-foreground);
-  --tone-bg: color-mix(in oklab, var(--tone-color) 13%, var(--background));
+  --tone-bg: var(--muted);
 }
-[data-tone="danger"] { --tone-color: var(--destructive); }
-[data-tone="accent"] { --tone-color: var(--primary); }
-[data-tone="info"] { --tone-color: var(--info); }
+[data-tone="danger"] { --tone-color: var(--destructive-soft-foreground); --tone-bg: var(--destructive-soft); }
+[data-tone="accent"] { --tone-color: var(--nav-active-fg); --tone-bg: var(--nav-active-bg); }
+[data-tone="info"] { --tone-color: var(--info); --tone-bg: var(--primary-soft); }

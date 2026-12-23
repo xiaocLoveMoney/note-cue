@@ -1,11 +1,10 @@
-/* 管理后台各页共用：页面主次、行内错误、确认弹层、忙碌状态、整行可点、手机菜单。只引用 ProtoKit 与 css/app-tokens.css 的变量。 */
+/* 管理后台各页共用：页面主次、行内错误、确认弹层、忙碌状态、整行可点、手机上的输入框。
+   外壳在共用的 css/shell.css。只引用 css/tokens.css 与 css/app-tokens.css 的变量。 */
 
-.skip-link {
-  position: fixed; top: var(--space-2); left: var(--space-2); z-index: 60; padding: var(--space-2) var(--space-4);
-  border-radius: var(--radius-md); background: var(--primary); color: var(--primary-foreground);
-}
-.skip-link:not(:focus) { transform: translateY(-300%); }
-.content:focus { outline: none; }
+/* ---------------- 外壳的不同之处：没有搜索框与新建按钮 ---------------- */
+.hub-topbar { grid-template-columns: minmax(0, 1fr) auto; }
+.hub-sidebar { padding-top: var(--space-2); }
+
 .content a:not(.pk-btn):focus-visible, .content summary:focus-visible, .auth-card a:not(.pk-btn):focus-visible {
   outline: 2px solid var(--ring); outline-offset: 2px; border-radius: var(--radius-sm);
 }
@@ -18,11 +17,11 @@
 /* ---------------- 确认弹层 ---------------- */
 .hub-dialog {
   width: calc(100% - 2rem); max-width: 28rem; margin: auto; padding: var(--space-6);
-  border: 1px solid var(--border); border-radius: var(--radius-lg);
-  background: var(--background); color: var(--foreground); box-shadow: var(--shadow-lg);
+  border: 0; border-radius: var(--radius-2xl);
+  background: var(--popover); color: var(--popover-foreground); box-shadow: var(--shadow-xl);
 }
 .hub-dialog[open] { display: grid; gap: var(--space-4); }
-.hub-dialog::backdrop { background: rgb(0 0 0 / 0.5); }
+.hub-dialog::backdrop { background: var(--scrim); }
 .hub-dialog .pk-dialog-title { line-height: 1.4; }
 .hub-dialog .pk-dialog-description { line-height: 1.7; }
 
@@ -35,16 +34,7 @@
 .hub-secret > :first-child { flex: 1 1 14rem; min-width: 0; }
 
 /* ---------------- 手机 ---------------- */
-.hub-menu-toggle { display: none; }
 @media (max-width: 768px) {
-  .sidebar .density-switch, .sidebar .sidebar-user { display: none; }
-  .sidebar-foot .icon-btn, .sidebar .hub-menu-toggle { min-width: 2.5rem; height: 2.5rem; }
-  .sidebar[data-menu] { flex-wrap: wrap; overflow-x: visible; }
-  .sidebar[data-menu] .hub-menu-toggle { display: inline-flex; }
-  .sidebar[data-menu] .sidebar-foot { position: static; }
-  .sidebar[data-menu] .nav { display: none; order: 1; flex: 1 1 100%; flex-direction: column; }
-  .sidebar[data-menu] .nav-item { width: 100%; min-height: 2.75rem; }
-  .sidebar[data-menu][data-open] .nav { display: flex; }
   /* 小于 16px 时 iPhone 点进输入框会自动放大整个页面 */
   .pk-input, .pk-select, .pk-textarea { height: 2.75rem; font-size: 1rem; }
   .content .pk-btn:not([data-size]), .hub-dialog .pk-btn { min-height: 2.75rem; }

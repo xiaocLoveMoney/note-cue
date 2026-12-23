@@ -11,7 +11,7 @@ from note_cue.consts.group_consts import GroupTier
 from note_cue.consts.item_consts import Urgency
 from note_cue.consts.notify_consts import NotifyChannel, NotifyKind, NotifyResult
 from note_cue.consts.time_consts import MILLIS_PER_DAY, MILLIS_PER_HOUR
-from note_cue.consts.web_consts import HomePage, SettingsTab, UiLayout
+from note_cue.consts.web_consts import HomePage, ReadingPane, SettingsTab
 from note_cue.model.orm import GroupInfo, ItemSource, NoticeItem, NotificationLog, RawMessage
 
 GROUP_ID = 900000041
@@ -22,6 +22,7 @@ XSS_MESSAGE = "<img src=x> 周三下午两点班会"
 FAILED_ERROR = "SMTPAuthenticationError"
 HOTKEY_PATTERN = re.compile(r'data-hotkey="([^"]+)"')
 RETURN_TO_PATTERN = re.compile(r'name="return_to" value="([^"]+)"')
+READING_PANE_FORM_PATTERN = re.compile(r'<form method="post" action="/settings/reading-pane">.*?</form>', re.DOTALL)
 TAB_FORM_ACTIONS = {
     SettingsTab.APPEARANCE: ("/settings/appearance",),
     SettingsTab.LLM: ("/settings/llm", "/settings/llm/test"),
@@ -168,7 +169,10 @@ async def test_detail_sections_and_hotkeys(pages) -> None:
         assert text in html, text
     assert 'data-width="wide"' in html and "detail-feedback" in html and "detail-actions" in html
     assert sorted(HOTKEY_PATTERN.findall(html)) == sorted(["⏎", "E", "C"])
-    assert set(RETURN_TO_PATTERN.findall(html)) == {"detail"}
+    # 外壳里「快速设置」的阅读窗格表单回到列表，不算详情内容；详情里的表单都回到详情页
+    detail_html = READING_PANE_FORM_PATTERN.sub("", html)
+    assert detail_html != html
+    assert set(RETURN_TO_PATTERN.findall(detail_html)) == {"detail"}
     assert 'class="chip numeric"' in html
     # 宽版有两份周条：时间块里的（窄屏显示）与右栏「本周」卡片里的（宽屏显示），各 7 天
     assert html.count('class="detail-week-day"') == 2 * 7 and 'data-state="anchor"' in html
@@ -208,14 +212,14 @@ async def test_appearance_form_fields_and_current_values(pages) -> None:
     client, _, _, token = pages
     data = {
         "csrf_token": token,
-        "layout": UiLayout.TRIAGE.value,
+        "reading_pane": ReadingPane.RIGHT.value,
         "default_home": HomePage.INBOX.value,
         "calendar_show_ignored": "on",
     }
     assert (await client.post("/settings/appearance", data=data)).status_code == HTTP_SEE_OTHER
     html = (await client.get("/settings?tab=appearance")).text
-    assert re.search(r'name="layout" value="triage"\s+checked', html)
-    assert not re.search(r'name="layout" value="focus"\s+checked', html)
+    assert re.search(r'name="reading_pane" value="right"\s+checked', html)
+    assert not re.search(r'name="reading_pane" value="none"\s+checked', html)
     assert re.search(r'value="inbox"\s+selected', html)
     assert re.search(r'name="calendar_show_ignored"\s+checked', html)
     for marker in ('data-theme-choice="system"', 'data-accent-value="blue"', 'data-density-choice="compact"'):

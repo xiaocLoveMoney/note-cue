@@ -23,7 +23,7 @@ class UserSettingKey(StrEnum):
     BARK_KEY = "bark_key"
     BARK_SERVER = "bark_server"
     MAIL_HTML_TEMPLATE = "mail_html_template"
-    UI_LAYOUT = "ui_layout"
+    READING_PANE = "reading_pane"
     UI_DEFAULT_HOME = "ui_default_home"
     CALENDAR_SHOW_IGNORED = "calendar_show_ignored"
     PROXY_URL = "proxy_url"
@@ -70,7 +70,7 @@ USER_SECRET_SETTING_KEYS = frozenset(
 SYSTEM_SECRET_SETTING_KEYS = frozenset({SystemSettingKey.SYSTEM_SMTP_AUTH_CODE})
 """这些系统设置项用全局 ``SecretBox`` 加密后入库。"""
 UI_SETTING_KEYS = frozenset(
-    {UserSettingKey.UI_LAYOUT, UserSettingKey.UI_DEFAULT_HOME, UserSettingKey.CALENDAR_SHOW_IGNORED}
+    {UserSettingKey.READING_PANE, UserSettingKey.UI_DEFAULT_HOME, UserSettingKey.CALENDAR_SHOW_IGNORED}
 )
 """读外观偏好只需要这几项，不必把邮件模板和密文一起读出来。"""
 LLM_SETTING_KEYS = frozenset(

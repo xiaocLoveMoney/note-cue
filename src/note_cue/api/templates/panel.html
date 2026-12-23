@@ -1,12 +1,17 @@
-{# 聚焦板式右栏。变量：rail (RailView)、stats (DashboardStats)、scope（ListScope，链接到详情页时作为来源）。
-   月历用 ?month=YYYY-MM 翻月：链接由 page_url 生成，保留当前页面的其他查询参数；日期链到日历页那一天。 #}
+{# 侧边面板。变量：rail (RailView)、stats (DashboardStats)。可以单独打开；js/side-panel.js 取 [data-panel-body] 放进右侧面板。
+   月历用 ?month=YYYY-MM 翻月：链接由 page_url 生成，保留 qq 等其他查询参数；日期链到日历页那一天。 #}
+{% extends "base.html" %}
 {% from "_icons.html" import icon %}
-<aside class="rail" aria-label="概览" data-live="rail">
+{% block title %}日程概览 · note-cue{% endblock %}
+{% block side_strip %}{% endblock %}
+{% block content %}
+<h1 class="visually-hidden">日程概览</h1>
+<div class="rail" data-panel-body>
   <section class="rail-card rail-next" aria-labelledby="rail-next-title">
     <h2 class="rail-title" id="rail-next-title">下一件事</h2>
     {% if rail.next_view %}
     {% set next_item = rail.next_view.item %}
-    <a class="rail-next-name" href="{{ qq_board.url('/items/' ~ next_item.id ~ '?from=' ~ scope) }}">{{ next_item.title }}</a>
+    <a class="rail-next-name" href="{{ qq_board.url('/items/' ~ next_item.id ~ '?from=calendar') }}">{{ next_item.title }}</a>
     <p class="countdown numeric">
       {%- for part in rail.next_countdown.split(' ') -%}
       <span class="{{ 'countdown-value' if part.isdigit() else 'countdown-unit' }}">{{ part }}</span>
@@ -67,4 +72,5 @@
   </section>
 
   <p class="rail-card rail-stats numeric">已收消息 {{ '{:,}'.format(stats.message_count) }} · 今日模型调用 {{ '{:,}'.format(stats.usage_today.calls) }} · {{ stats.usage_today.cost_micro_usd | usd }}</p>
-</aside>
+</div>
+{% endblock %}

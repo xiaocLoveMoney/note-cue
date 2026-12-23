@@ -1,4 +1,4 @@
-"""看板 v2 新路由端到端：默认首页、列表页两种板式、筛选、已逾期、选中、跳转白名单、搜索、外观、群统计、改期。"""
+"""看板 v2 新路由端到端：默认首页、列表页两种阅读窗格、筛选、已逾期、选中、跳转白名单、搜索、外观、群统计、改期。"""
 
 import asyncio
 from datetime import timedelta
@@ -25,8 +25,8 @@ from note_cue.consts.web_consts import (
     AgendaBucket,
     HomePage,
     ListScope,
+    ReadingPane,
     ReturnTo,
-    UiLayout,
 )
 from note_cue.dao import item_dao
 from note_cue.dao.database import create_engine, create_session_factory
@@ -47,7 +47,7 @@ CLASS_GROUP = 900000021
 NOTICE_GROUP = 900000022
 MUTED_GROUP = 900000023
 SENDER = 800000031
-LIST_PATHS = ("/today", "/inbox", "/items", "/archive")
+LIST_PATHS = ("/today", "/inbox", "/starred", "/snoozed", "/items", "/archive")
 XSS_TITLE = "满_减 100% 优惠 <script>x</script>"
 
 
@@ -164,8 +164,8 @@ async def board(tmp_path: Path, database_url: str, session_factory, monkeypatch:
         await context.close()
 
 
-async def _set_layout(context, layout: UiLayout, home: HomePage = HomePage.TODAY) -> None:
-    await context.user_settings.update_ui_preferences(context.operator_id, UiPreferences(layout, home, False))
+async def _set_pane(context, pane: ReadingPane, home: HomePage = HomePage.TODAY) -> None:
+    await context.user_settings.update_ui_preferences(context.operator_id, UiPreferences(pane, home, False))
 
 
 def _assert_titles(page: str, present: tuple[str, ...], absent: tuple[str, ...], where: object) -> None:
@@ -179,15 +179,15 @@ async def test_home_redirects_to_default_home(board) -> None:
     client, context, _ = board
     assert (await client.get("/")).headers["location"] == "/today"
     for home, path in ((HomePage.INBOX, "/inbox"), (HomePage.CALENDAR, "/calendar"), (HomePage.TODAY, "/today")):
-        await _set_layout(context, UiLayout.FOCUS, home)
+        await _set_pane(context, ReadingPane.NONE, home)
         response = await client.get("/")
         assert response.status_code == 303 and response.headers["location"] == path
 
 
-@pytest.mark.parametrize("layout", list(UiLayout))
-async def test_list_pages_in_both_layouts(board, layout: UiLayout) -> None:
+@pytest.mark.parametrize("pane", list(ReadingPane))
+async def test_list_pages_with_either_pane(board, pane: ReadingPane) -> None:
     client, context, _ = board
-    await _set_layout(context, layout)
+    await _set_pane(context, pane)
     active = (Titles.PENDING_IMMEDIATE, Titles.CONFIRMED, Titles.PENDING_UNDATED, Titles.DECOY)
     archived = (Titles.EXPIRED_HANDLED, Titles.EXPIRED_OLD, Titles.IGNORED)
     expectations = {
@@ -197,15 +197,14 @@ async def test_list_pages_in_both_layouts(board, layout: UiLayout) -> None:
         "/inbox": ((Titles.PENDING_IMMEDIATE, Titles.PENDING_UNDATED, Titles.OVERDUE), (Titles.CONFIRMED, *archived)),
         "/items": ((*active, Titles.OVERDUE, *archived), ()),
         "/archive": ((Titles.OVERDUE, *archived), active),
+        "/starred": ((), (*active, *archived, Titles.OVERDUE)),
+        "/snoozed": ((), (*active, *archived, Titles.OVERDUE)),
     }
     for path, (present, absent) in expectations.items():
         response = await client.get(path)
-        assert response.status_code == 200, (layout, path)
-        assert f'data-layout="{layout.value}"' in response.text
-        if layout == UiLayout.FOCUS:
-            # 聚焦板式右栏（下一件事、时间轴）总是列出活跃事务，HTML 里只能查已归档的不出现
-            absent = tuple(title for title in absent if title in archived)
-        _assert_titles(response.text, present, absent, (layout, path))
+        assert response.status_code == 200, (pane, path)
+        assert f'data-reading-pane="{pane.value}"' in response.text
+        _assert_titles(response.text, present, absent, (pane, path))
         # 标题里的标签被转义
         assert "<script>x</script>" not in response.text
     assert "&lt;script&gt;x&lt;/script&gt;" in (await client.get("/today")).text
@@ -218,12 +217,12 @@ async def test_list_pages_in_both_layouts(board, layout: UiLayout) -> None:
 
 async def test_inbox_urgency_filter(board) -> None:
     client, context, _ = board
-    for layout in UiLayout:
-        await _set_layout(context, layout)
+    for pane in ReadingPane:
+        await _set_pane(context, pane)
         page = (await client.get("/inbox?urgency=immediate")).text
-        _assert_titles(page, (Titles.PENDING_IMMEDIATE,), (Titles.PENDING_UNDATED, Titles.OVERDUE), layout)
+        _assert_titles(page, (Titles.PENDING_IMMEDIATE,), (Titles.PENDING_UNDATED, Titles.OVERDUE), pane)
         board_only = (await client.get("/inbox?urgency=board_only")).text
-        _assert_titles(board_only, (Titles.OVERDUE,), (Titles.PENDING_IMMEDIATE,), layout)
+        _assert_titles(board_only, (Titles.OVERDUE,), (Titles.PENDING_IMMEDIATE,), pane)
     assert (await client.get("/inbox?urgency=urgent")).status_code == 422
 
 
@@ -254,21 +253,23 @@ async def test_overdue_section_and_ignore(board) -> None:
         assert (await session.get(NoticeItem, ids[Titles.OVERDUE])).status == ItemStatus.IGNORED
 
 
-async def test_selected_item_in_triage(board) -> None:
+async def test_selected_item_opens_in_the_right_pane(board) -> None:
     client, context, ids = board
-    await _set_layout(context, UiLayout.TRIAGE)
-    chosen, first = ids[Titles.CONFIRMED], ids[Titles.OVERDUE]
-    # 缺省展开列表第一条（今天页的第一条是已逾期分组里的那条）
-    default = (await client.get("/today")).text
-    assert f'action="/items/{first}/feedback"' in default
-    selected = (await client.get(f"/today?item={chosen}")).text
-    assert f'action="/items/{chosen}/feedback"' in selected and f'action="/items/{first}/feedback"' not in selected
-    # 不在当前列表里的 id、非法 id（非数字、0、负数、超大）都当作没有选中，回到第一条
-    for bad in ("999999", "0", "abc", "-1", "99999999999999999999", "1e3", " 1"):
+    await _set_pane(context, ReadingPane.RIGHT)
+    chosen = ids[Titles.CONFIRMED]
+    pane_marker = f'data-pane data-live="pane" data-keep-scroll tabindex="-1" data-item="{chosen}"'
+    # 没有点名时不自动展开第一条：打开就算读过，不能替用户决定
+    assert "没有选中的事务" in (await client.get("/today")).text
+    assert pane_marker in (await client.get(f"/today?item={chosen}")).text
+    # 不在当前列表里的 id、非法 id（非数字、0、负数、超大）都当作没有选中
+    hidden = str(ids[Titles.IGNORED])
+    for bad in (hidden, "999999", "0", "abc", "-1", "99999999999999999999", "1e3", " 1"):
         response = await client.get("/today", params={"item": bad})
-        assert response.status_code == 200 and f'action="/items/{first}/feedback"' in response.text, bad
-    await _set_layout(context, UiLayout.FOCUS)
-    assert (await client.get(f"/today?item={chosen}")).status_code == 200
+        assert response.status_code == 200 and "没有选中的事务" in response.text, bad
+    # 不分屏时列表页不显示详情
+    await _set_pane(context, ReadingPane.NONE)
+    response = await client.get(f"/today?item={chosen}")
+    assert response.status_code == 200 and 'data-live="pane"' not in response.text
 
 
 async def test_feedback_return_to_whitelist(board) -> None:
@@ -334,29 +335,29 @@ async def test_search_is_literal_and_escaped(board) -> None:
 async def test_appearance_preferences(board) -> None:
     client, context, _ = board
     token = await _csrf(client, "/settings?tab=appearance")
-    form = {"csrf_token": token, "layout": "triage", "default_home": "inbox", "calendar_show_ignored": "on"}
+    form = {"csrf_token": token, "reading_pane": "right", "default_home": "inbox", "calendar_show_ignored": "on"}
     response = await client.post("/settings/appearance", data=form)
     assert response.headers["location"] == "/settings?tab=appearance&notice=saved"
     preferences = await context.user_settings.get_ui_preferences(context.operator_id)
-    assert preferences == UiPreferences(UiLayout.TRIAGE, HomePage.INBOX, True)
+    assert preferences == UiPreferences(ReadingPane.RIGHT, HomePage.INBOX, True)
     assert (await client.get("/")).headers["location"] == "/inbox"
-    assert 'data-layout="triage"' in (await client.get("/today")).text
+    assert 'data-reading-pane="right"' in (await client.get("/today")).text
     # 不勾选即关闭
     await client.post("/settings/appearance", data={**form, "calendar_show_ignored": ""})
     assert not (await context.user_settings.get_ui_preferences(context.operator_id)).is_calendar_showing_ignored
 
-    for bad in ({"layout": "grid"}, {"default_home": "/evil"}, {"default_home": "items"}):
+    for bad in ({"reading_pane": "grid"}, {"default_home": "/evil"}, {"default_home": "items"}):
         assert (await client.post("/settings/appearance", data={**form, **bad})).status_code == 422, bad
     assert (await client.post("/settings/appearance", data={**form, "csrf_token": "x"})).status_code == 403
     preferences = await context.user_settings.get_ui_preferences(context.operator_id)
-    assert preferences == UiPreferences(UiLayout.TRIAGE, HomePage.INBOX, False)
+    assert preferences == UiPreferences(ReadingPane.RIGHT, HomePage.INBOX, False)
 
 
 async def test_invalid_stored_preferences_fall_back(board) -> None:
     client, context, _ = board
     now = now_millis()
     async with context.session_factory() as session:
-        for key in (UserSettingKey.UI_LAYOUT, UserSettingKey.UI_DEFAULT_HOME):
+        for key in (UserSettingKey.READING_PANE, UserSettingKey.UI_DEFAULT_HOME):
             session.add(
                 UserSetting(user_id=context.operator_id, key=key, value="bogus", gmt_create=now, gmt_modified=now)
             )
@@ -365,7 +366,7 @@ async def test_invalid_stored_preferences_fall_back(board) -> None:
     assert (await client.get("/")).headers["location"] == "/today"
     for path in (*LIST_PATHS, "/settings?tab=appearance"):
         response = await client.get(path)
-        assert response.status_code == 200 and 'data-layout="focus"' in response.text, path
+        assert response.status_code == 200 and 'data-reading-pane="none"' in response.text, path
 
 
 async def test_group_activity_stats(board) -> None:
@@ -423,12 +424,12 @@ async def test_seed_demo_records_which_qq_each_message_came_from(tmp_path: Path,
         engine = create_engine(url)
         try:
             async with create_session_factory(engine)() as session:
-                rows = (await session.execute(select(NoticeItem.id, NoticeItem.user_id))).all()
-                item_ids, user_id = [row.id for row in rows], rows[0].user_id
+                rows = (await session.execute(select(NoticeItem.id, NoticeItem.user_id, NoticeItem.group_id))).all()
+                item_ids, user_id = [row.id for row in rows if row.group_id is not None], rows[0].user_id
                 seqs = await item_dao.map_item_qq_seqs(session, user_id, item_ids)
         finally:
             await engine.dispose()
-        # 每条事务都有来源，按 QQ 筛选后不会是空的
+        # 手动新建的之外，每条事务都有来源，按 QQ 筛选后不会是空的
         assert set(seqs) == set(item_ids)
         assert set(seqs.values()) == ({(1,), (2,), (1, 2), (3,)} if is_multi_qq else {(1,)})
 
@@ -448,7 +449,8 @@ async def test_seed_demo_covers_every_bucket_and_refuses_twice(tmp_path: Path, m
         # 演示数据全部归同一个用户（演示库里的 owner）
         user_ids = {item.user_id for item in items}
         assert len(user_ids) == 1
-        sections = dashboard.agenda(await dashboard.snapshot(user_ids.pop()), ListScope.TODAY).sections
+        snapshot = await dashboard.snapshot(user_ids.pop(), is_hiding_snoozed=True)
+        sections = dashboard.agenda(snapshot, ListScope.TODAY).sections
     finally:
         await engine.dispose()
     assert group_count == len(seed_demo.DEMO_GROUPS)
@@ -462,7 +464,15 @@ async def test_seed_demo_covers_every_bucket_and_refuses_twice(tmp_path: Path, m
     assert {item.urgency for item in items} == set(Urgency)
     assert len({item.category for item in items}) == len(seed_demo.ItemCategory)
     assert sum(1 for item in items if item.previous_start_at is not None) >= 2
-    assert all(str(item.group_id).startswith("9000000") for item in items)
+    # 未读与已读、星标、延后中与到点、手动新建的都有
+    views = [view for section in sections for view in section.views]
+    assert {view.is_unread for view in views} == {True, False}
+    assert all(view.is_unread for view in views if view.is_resurfaced) and any(view.is_resurfaced for view in views)
+    assert any(item.is_starred for item in items)
+    assert any(item.snoozed_until is not None and item.snoozed_until > now_millis() for item in items)
+    manual = [item for item in items if item.group_id is None]
+    assert manual and all(item.status == ItemStatus.CONFIRMED and item.read_at is not None for item in manual)
+    assert all(str(item.group_id).startswith("9000000") for item in items if item.group_id is not None)
 
     with pytest.raises(seed_demo.DemoDatabaseNotEmptyError):
         await seed_demo.seed(url, tz)

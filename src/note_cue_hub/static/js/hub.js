@@ -1,4 +1,5 @@
-// 管理后台各页共用的交互：防重复提交、操作前确认、复制、相对时间、整行可点、返回时保留筛选、手机菜单、出错时找回填过的内容。
+// 管理后台各页共用的交互：防重复提交、操作前确认、复制、相对时间、整行可点、返回时保留筛选、出错时找回填过的内容。
+// 侧栏、菜单、快速设置在共用的 app.js。
 // 没有脚本时页面照常可用。
 (function () {
   "use strict";
@@ -378,31 +379,6 @@
     });
   }
 
-  // ---------- 手机菜单 ----------
-
-  function initMenu() {
-    var button = document.getElementById("hub-menu-toggle");
-    var sidebar = button && button.closest(".sidebar");
-    if (!button) {
-      return;
-    }
-    function setOpen(isOpen) {
-      sidebar.toggleAttribute("data-open", isOpen);
-      button.setAttribute("aria-expanded", isOpen ? "true" : "false");
-    }
-    button.hidden = false;
-    sidebar.setAttribute("data-menu", "");
-    button.addEventListener("click", function () {
-      setOpen(!sidebar.hasAttribute("data-open"));
-    });
-    document.addEventListener("keydown", function (event) {
-      if (event.key === "Escape" && sidebar.hasAttribute("data-open")) {
-        setOpen(false);
-        button.focus();
-      }
-    });
-  }
-
   initAddress();
   initSubmit();
   initReauth();
@@ -411,5 +387,4 @@
   initTimes();
   initRows();
   initLists();
-  initMenu();
 })();

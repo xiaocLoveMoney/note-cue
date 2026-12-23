@@ -19,7 +19,7 @@ from note_cue.consts.message_consts import PrefilterResult
 from note_cue.consts.notify_consts import NotifyChannel, NotifyKind
 from note_cue.consts.qq_consts import MAX_QQ_FILTER_VALUES, MAX_QQ_SEQ
 from note_cue.consts.time_consts import MILLIS_PER_DAY, MILLIS_PER_HOUR
-from note_cue.consts.web_consts import HomePage, ListScope, UiLayout
+from note_cue.consts.web_consts import HomePage, ListScope, ReadingPane
 from note_cue.dao import item_dao, qq_slot_dao, qq_stats_dao
 from note_cue.dao.item_dao import ALL_QQ, QqFilter
 from note_cue.model.orm import (
@@ -45,7 +45,8 @@ QQ_ONE, QQ_TWO, QQ_THREE = 800000001, 800000002, 800000003
 FINGERPRINT_BYTES = 8
 OK, SEE_OTHER, NOT_FOUND, UNPROCESSABLE = 200, 303, 404, 422
 MISSING_SEQ = 77
-BOARD_PATHS = ("/today", "/inbox", "/items", "/archive", "/search?q=x", "/calendar", "/groups")
+BOARD_PATHS = ("/today", "/inbox", "/starred", "/snoozed", "/items", "/archive", "/search?q=x", "/calendar", "/groups")
+LIST_START = 'class="mail-list"'
 SWITCHER = 'class="qq-switcher"'
 FILTER = 'class="qq-filter"'
 HREF_PATTERN = re.compile(r'href="([^"]+)"')
@@ -143,7 +144,7 @@ class Board:
         """列表页上依次列出的事务标题。"""
         response = await self.client.get(path)
         assert response.status_code == OK, response.text
-        return re.findall(r'class="row-title"[^>]*>([^<]+)</a>', response.text)
+        return re.findall(r'class="mail-title"[^>]*>([^<]+)</span>', response.text)
 
     async def html(self, path: str) -> str:
         response = await self.client.get(path)
@@ -210,7 +211,7 @@ async def test_item_seen_by_one_qq_only_shows_there(board: Board) -> None:
     assert await board.titles("/items?qq=2") == []
     html = await board.html("/items")
     assert '<span class="qq-tag" title="*0001">QQ 1</span>' in html
-    assert ">社团号</span></span>" not in html.split('class="agenda"')[1]
+    assert ">社团号</span></span>" not in html.split(LIST_START)[1]
 
 
 async def test_same_message_from_two_qqs_is_one_item_everywhere(board: Board) -> None:
@@ -218,7 +219,7 @@ async def test_same_message_from_two_qqs_is_one_item_everywhere(board: Board) ->
     for query in ("", "?qq=1", "?qq=2", "?qq=1&qq=2"):
         assert await board.titles(f"/items{query}") == ["两个都收到"]
         assert f"/items/{item_id}?" in await board.html(f"/items{query}")
-    merged = (await board.html("/items")).split('class="agenda"')[1]
+    merged = (await board.html("/items")).split(LIST_START)[1]
     assert re.search(r"QQ 1</span><span class=\"qq-tag\" title=\"\*0002\">社团号</span>", merged)
     # 多来源不重复计数：总数、导航计数、切换器都按一条算
     async with board.context.session_factory() as session:
@@ -232,10 +233,10 @@ async def test_same_message_from_two_qqs_is_one_item_everywhere(board: Board) ->
 async def test_items_merged_across_groups_show_the_group_each_qq_saw(board: Board) -> None:
     item_id = await board.add_item("同文通知", (GROUP_A, (1,)), (GROUP_B, (2,)))
     for path in ("/items", "/today", "/inbox"):
-        one = (await board.html(f"{path}?qq=1")).split('class="agenda"')[1]
-        two = (await board.html(f"{path}?qq=2")).split('class="agenda"')[1]
-        assert "<span>甲群</span>" in one and "乙群" not in one
-        assert "<span>乙群</span>" in two and "甲群" not in two
+        one = (await board.html(f"{path}?qq=1")).split(LIST_START)[1]
+        two = (await board.html(f"{path}?qq=2")).split(LIST_START)[1]
+        assert ">甲群</span>" in one and "乙群" not in one
+        assert ">乙群</span>" in two and "甲群" not in two
         # 单独视图不重复标自己，只说明还来自谁
         assert re.search(r"也来自 <span[^>]*>社团号</span>", one) and re.search(r"也来自 <span[^>]*>QQ 1</span>", two)
     detail = await board.html(f"/items/{item_id}?qq=2")
@@ -285,7 +286,7 @@ async def test_counts_paging_and_redirects_follow_the_selection(board: Board) ->
         await board.add_item(f"一号{index}", (GROUP_A, (1,)))
     await board.add_item("二号", (GROUP_B, (2,)))
     page = await board.html("/items?qq=1&page_size=2&sort=start")
-    assert "共 3 条" in page
+    assert "1–2 / 共 3<" in page
     pager = next(href for href in HREF_PATTERN.findall(page) if "page=2" in href)
     assert parse_qs(urlsplit(pager).query) == {"qq": ["1"], "page_size": ["2"], "sort": ["start"], "page": ["2"]}
     # 页码越界的重定向、多个取值都不丢
@@ -299,14 +300,14 @@ async def test_counts_paging_and_redirects_follow_the_selection(board: Board) ->
     inbox = await board.html("/inbox?qq=2")
     assert re.search(r'href="/inbox\?qq=2"[^>]*aria-current="page".*?nav-count numeric">1<', inbox)
     stats = await board.context.dashboard.stats(board.user.id, board.filter(2))
-    assert stats.message_count == 1 and "已收消息 1 " in inbox
+    assert stats.message_count == 1 and "已收消息 1 " in await board.html("/panel?qq=2")
 
 
 async def test_every_board_link_keeps_the_selection(board: Board) -> None:
     item_id = await board.add_item("带日期", (GROUP_B, (1, 2)), start_at=now_millis() + MILLIS_PER_HOUR)
-    for layout in UiLayout:
+    for pane in ReadingPane:
         await board.context.user_settings.update_ui_preferences(
-            board.user.id, UiPreferences(layout, HomePage.TODAY, False)
+            board.user.id, UiPreferences(pane, HomePage.TODAY, False)
         )
         for path in (*BOARD_PATHS, f"/items/{item_id}?from=inbox"):
             html = await board.html(path + ("&" if "?" in path else "?") + "qq=2")
@@ -319,7 +320,9 @@ async def test_every_board_link_keeps_the_selection(board: Board) -> None:
             board_links = [
                 link
                 for link in links
-                if re.fullmatch(r"/(today|inbox|items(/\d+)?|archive|search|calendar|groups)", link.path)
+                if re.fullmatch(
+                    r"/(today|inbox|starred|snoozed|items(/(\d+|new))?|archive|search|calendar|groups|panel)", link.path
+                )
             ]
             assert board_links
             # 「清除筛选」「在全部 QQ 里找」之外，看板内的链接都带着当前选择
@@ -336,7 +339,7 @@ async def test_select_all_matching_never_touches_other_qqs(board: Board, scope: 
         past = now_millis() - MILLIS_PER_HOUR
         hidden_overdue = await board.add_item("一号逾期", (GROUP_A, (1,)), status=ItemStatus.EXPIRED, start_at=past)
     verdict, target = ("relevant", "confirmed") if scope == "archive" else ("irrelevant", "ignored")
-    response = await board.post("/items/bulk", verdict=verdict, scope=scope, select_all="true", return_qq="2")
+    response = await board.post("/items/bulk", action=verdict, scope=scope, select_all="true", return_qq="2")
     query = _query(response)
     assert query["qq"] == ["2"]
     assert [await board.status(item_id) for item_id in (mine, shared, hidden)] == [target, target, status]
@@ -364,11 +367,11 @@ async def test_forms_on_the_page_carry_the_selection(board: Board) -> None:
     item_id = await board.add_item("表单", (GROUP_B, (1, 2)))
     for path in ("/inbox", "/items", "/search?q=表单", f"/items/{item_id}", "/calendar"):
         html = await board.html(path + ("&" if "?" in path else "?") + "qq=1&qq=2")
-        feedback_forms = re.findall(r'<form method="post" action="/items/[^"]+".*?</form>', html, flags=re.S)
+        feedback_forms = re.findall(r'<form method="post" action="/items(?:/[^"]*)?".*?</form>', html, flags=re.S)
         assert feedback_forms, path
         for form in feedback_forms:
             assert re.findall(r'name="return_qq" value="(\d+)"', form) == ["1", "2"], path
-        search = re.search(r'<form class="sidebar-search".*?</form>', html, flags=re.S).group()
+        search = re.search(r'<form class="searchbar".*?</form>', html, flags=re.S).group()
         assert re.findall(r'name="qq" value="(\d+)"', search) == ["1", "2"]
     # 详情页提交后留在详情页，仍带着选择
     response = await board.post(f"/items/{item_id}/feedback", verdict="relevant", return_qq=["1", "2"])
@@ -474,10 +477,10 @@ async def test_sidebar_shows_how_many_are_online(board: Board, monkeypatch) -> N
 # ---------------------------------------------------------------- 只有一个 QQ
 
 
-@pytest.mark.parametrize("layout", list(UiLayout))
-async def test_single_qq_page_has_nothing_new(open_board, layout: UiLayout) -> None:
+@pytest.mark.parametrize("pane", list(ReadingPane))
+async def test_single_qq_page_has_nothing_new(open_board, pane: ReadingPane) -> None:
     board, (slot_id,) = await open_board(1)
-    await board.context.user_settings.update_ui_preferences(board.user.id, UiPreferences(layout, HomePage.TODAY, False))
+    await board.context.user_settings.update_ui_preferences(board.user.id, UiPreferences(pane, HomePage.TODAY, False))
     await board.add_qq(QQ_ONE, slot_id=slot_id)
     await board.join(GROUP_A, 1, name="甲群")
     item_id = await board.add_item("唯一", (GROUP_A, (1,)))
@@ -529,7 +532,7 @@ async def test_other_users_qq_is_404_on_every_route_and_changes_nothing(board: B
 
     posts = {
         f"/items/{mine}/feedback": {"verdict": "irrelevant", "return_to": "items", "return_qq": "3"},
-        "/items/bulk": {"verdict": "irrelevant", "scope": "items", "select_all": "true", "return_qq": "3"},
+        "/items/bulk": {"action": "irrelevant", "scope": "items", "select_all": "true", "return_qq": "3"},
         "/items/bulk/undo": {"batch_id": "1", "scope": "items", "return_qq": "3"},
         f"/groups/{GROUP_A}/tier": {"tier": "ignore", "qq": "3"},
         "/groups/bulk": {"group_ids": str(GROUP_A), "target_tier": "ignore", "qq": "3"},

@@ -1,13 +1,27 @@
-{# 错误页。变量：message。 #}
+{# 错误页，与管理后台共用。变量：message。没有经过 render_page 时没有 current_user，按未登录显示。
+   js/live.js 从 .error-message 取说明文字，不能改名。 #}
 {% extends "base.html" %}
 {% from "_icons.html" import icon %}
 {% block title %}出错了 · note-cue{% endblock %}
-{% block styles %}<link rel="stylesheet" href="/static/css/settings.css">{% endblock %}
+{% block styles %}<link rel="stylesheet" href="/static/css/auth.css">{% endblock %}
 {% block content %}
+{% if current_user %}
 <section class="error-panel" role="alert">
-  <span class="error-icon">{{ icon('alert') }}</span>
+  <span class="auth-state" data-kind="destructive">{{ icon('alert') }}</span>
   <h1 class="auth-title">出错了</h1>
-  <p class="error-message">{{ message }}</p>
-  <a class="pk-btn" data-variant="outline" href="/">{{ icon('arrow-left') }} 返回首页</a>
+  <p class="auth-text error-message">{{ message }}</p>
+  <a class="pk-btn" data-variant="outline" href="/">{{ icon('arrow-left') }}返回首页</a>
 </section>
+{% else %}
+<section class="auth-card" role="alert">
+  <div class="auth-intro">
+    <div class="auth-brand"><span class="brand-mark" aria-hidden="true">N</span><span class="brand-name">note-cue</span></div>
+    <h1 class="auth-title">出错了</h1>
+  </div>
+  <div class="auth-main">
+    <div class="auth-result"><span class="auth-state" data-kind="destructive">{{ icon('alert') }}</span><p class="auth-text error-message">{{ message }}</p></div>
+    <div class="auth-actions"><a class="pk-btn" href="/">返回首页</a></div>
+  </div>
+</section>
+{% endif %}
 {% endblock %}

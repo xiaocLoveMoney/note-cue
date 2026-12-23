@@ -1,0 +1,124 @@
+{# 列表页，观感与操作仿 Gmail 收件箱：今天 / 收件箱 / 已加星标 / 已延后 / 全部事务 / 已归档 共用。
+   变量：listing (ListPage)、scope (ListScope)、bulk (BulkPageState)、ui（外观偏好）、detail（右侧分屏打开的事务，没有为 None）；
+   收件箱另有 urgency、urgencies、inbox_sort、inbox_sorts；全部事务另有 status、sort、statuses、sorts。
+   data-live="…" 的几块由 js/live.js 就地替换。 #}
+{% extends "base.html" %}
+{% from "_macros.html" import pager with context %}
+{% from "_icons.html" import icon %}
+{% from "_qq_board.html" import qq_tabs, qq_fields with context %}
+{% from "lists/_row.html" import mail_row, row_icons, row_form with context %}
+{% from "lists/_empty.html" import list_empty with context %}
+{% from "lists/_toolbar.html" import bulk_notice, bulk_bar, bulk_banner with context %}
+{% set is_split = ui.reading_pane == 'right' %}
+{% set selected_id = detail.item.id if detail else none %}
+{% set picked_status = status if status is defined else none %}
+{% set URGENCY_ICONS = {'immediate': 'zap', 'digest': 'mail', 'board_only': 'eye'} %}
+{% set STATUS_ICONS = {'pending': 'clock', 'confirmed': 'check', 'ignored': 'block', 'expired': 'archive'} %}
+{# 分组里没有事务也照样列出来的：今天、明天没有安排本身就是有用的信息 #}
+{% set PLACEHOLDER_BUCKETS = ['today', 'tomorrow'] if scope == 'today' else [] %}
+
+{# 换筛选条件的地址：页码、打开的事务、勾选与提示都不带过去 #}
+{% macro filter_url(name, value) -%}
+{{ page_url(request, urgency=value if name == 'urgency' else none, status=value if name == 'status' else none, page=none, item=none, select=none, bulk=none, bulk_notice=none) }}
+{%- endmacro %}
+{% macro filter_tab(href, icon_name, text, is_current) -%}
+<a class="mail-tab" href="{{ href }}"{% if is_current %} aria-current="true"{% endif %}>{{ icon(icon_name) }}<span>{{ text }}</span></a>
+{%- endmacro %}
+{# 排序下拉：选了就提交，保留当前筛选；没有脚本时旁边有「排序」按钮。 #}
+{% macro sort_form(path, choices, current, is_inbox, kept_name, kept_value) -%}
+<form method="get" action="{{ path }}" class="mail-sort">
+  {{ qq_fields() }}
+  {% if kept_value %}<input type="hidden" name="{{ kept_name }}" value="{{ kept_value }}">{% endif %}
+  <label class="visually-hidden" for="mail-sort">排序</label>
+  <select class="pk-select" id="mail-sort" name="sort" data-autosubmit>
+    {% for value in choices %}<option value="{{ value }}" {{ 'selected' if current == value }}>按{{ value | inbox_sort_label if is_inbox else value | sort_label }}</option>{% endfor %}
+  </select>
+  <button type="submit" class="pk-btn" data-variant="outline" data-size="sm" data-js-hidden>排序</button>
+</form>
+{%- endmacro %}
+
+{% block title %}{{ scope | scope_label }} · note-cue{% endblock %}
+{% block styles %}
+{% if is_split %}<link rel="stylesheet" href="/static/css/detail.css">{% endif %}
+<link rel="stylesheet" href="/static/css/snooze.css">
+<link rel="stylesheet" href="/static/css/list.css">
+{% endblock %}
+{% block scripts %}<script src="/static/js/bulk.js" defer></script><script src="/static/js/snooze.js" defer></script>{% endblock %}
+{% block content_class %} content-fill{% endblock %}
+{% block content %}
+<div class="mail" data-list{% if is_split %} data-split{% endif %}>
+  {{ row_icons() }}
+  <section class="mail-main" aria-labelledby="mail-title">
+    <header class="mail-toolbar">
+      <div class="mail-tools" data-live="bulk">{{ bulk_bar(bulk, listing, scope) }}</div>
+      <div class="mail-heading" data-live="summary">
+        <h1 class="mail-heading-title" id="mail-title">{{ scope | scope_label }}</h1>
+        {# data-live-total：处理掉一行时 js/live.js 把文字里的这个数减掉；「今天」数的不是列出的条数，不减 #}
+        <p class="mail-summary numeric"{% if scope != 'today' %} data-live-total="{{ listing.total }}"{% endif %}>
+          {%- if scope == 'today' -%}
+            {# 用导航计数（COUNT 统计），列表被截断时也是真实数量 #}
+            {% if nav_counts.today %}{{ nav_counts.today }} 件事需要你处理{% else %}今天没有需要处理的事{% endif %}
+          {%- elif scope == 'inbox' -%}
+            {{ listing.total }} 件待确认{% if urgency %} · 只看{{ urgency | label }}{% endif %}{% if not listing.is_grouped %} · 按{{ inbox_sort | inbox_sort_label }}{% endif %}
+          {%- elif scope == 'items' -%}
+            {% if status %}{{ status | label }} {% endif %}共 {{ listing.total }} 条 · 按{{ sort | sort_label }}
+          {%- elif scope == 'archive' -%}
+            已忽略与已过期，共 {{ listing.total }} 条
+          {%- elif scope == 'snoozed' -%}
+            共 {{ listing.total }} 条 · 按到点时间
+          {%- else -%}
+            共 {{ listing.total }} 条
+          {%- endif -%}
+        </p>
+      </div>
+      <div class="mail-range" data-live="pager">{{ pager(listing) }}</div>
+    </header>
+
+    <div class="mail-banner" data-live="banner">{{ bulk_banner(bulk, listing) }}</div>
+    <div data-live="notice">{{ bulk_notice(bulk, scope) }}</div>
+
+    <div class="mail-scroll" data-keep-scroll>
+      {% if scope == 'inbox' %}
+      <div class="mail-filters">
+        <nav class="mail-tabs" aria-label="按紧急度筛选">
+          {{ filter_tab(filter_url('urgency', none), 'inbox', '全部', not urgency) }}
+          {% for value in urgencies %}{{ filter_tab(filter_url('urgency', value), URGENCY_ICONS[value], value | label, urgency == value) }}{% endfor %}
+        </nav>
+        {{ sort_form('/inbox', inbox_sorts, inbox_sort, true, 'urgency', urgency) }}
+      </div>
+      {% elif scope == 'items' %}
+      <div class="mail-filters">
+        <nav class="mail-tabs" aria-label="按状态筛选">
+          {{ filter_tab(filter_url('status', none), 'layers', '全部', not status) }}
+          {% for value in statuses %}{{ filter_tab(filter_url('status', value), STATUS_ICONS[value], value | label, status == value) }}{% endfor %}
+        </nav>
+        {{ sort_form('/items', sorts, sort, false, 'status', status) }}
+      </div>
+      {% endif %}
+      <div data-live="qq">{{ qq_tabs() }}</div>
+
+      <div class="mail-list" data-live="list">
+        {{ row_form(scope, selected_id) }}
+        {% if listing.is_truncated %}
+        <p class="mail-truncated" role="note">仅显示最紧迫的前 {{ listing.views | length }} 条，共 {{ listing.total }} 条。</p>
+        {% endif %}
+        {% if listing.views %}
+        {% for section in listing.sections if section.views or section.bucket in PLACEHOLDER_BUCKETS %}
+        <section class="mail-section"{% if section.bucket %} data-bucket="{{ section.bucket }}"{% endif %}>
+          {% if section.bucket %}<h2 class="mail-section-title">{{ section.bucket | bucket_label }}</h2>{% endif %}
+          {% if section.views %}
+          <ul class="mail-rows">{% for view in section.views %}{{ mail_row(view, scope, bulk, picked_status, is_split, selected_id) }}{% endfor %}</ul>
+          {% else %}
+          <p class="mail-section-empty">暂无安排</p>
+          {% endif %}
+        </section>
+        {% endfor %}
+        {% else %}
+        {{ list_empty(scope) }}
+        {% endif %}
+      </div>
+    </div>
+  </section>
+  {% if is_split %}{% include "lists/_pane.html" %}{% endif %}
+</div>
+{% endblock %}

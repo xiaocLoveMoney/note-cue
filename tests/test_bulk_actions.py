@@ -16,7 +16,7 @@ from note_cue.clock import now_millis
 from note_cue.consts.bulk_consts import BULK_UNDO_WINDOW_SECONDS, MAX_BULK_ITEMS, FeedbackSource
 from note_cue.consts.item_consts import ItemStatus, Urgency
 from note_cue.consts.time_consts import MILLIS_PER_DAY, MILLIS_PER_SECOND
-from note_cue.consts.web_consts import HomePage, UiLayout
+from note_cue.consts.web_consts import HomePage, ListScope, ReadingPane
 from note_cue.dao import feedback_dao
 from note_cue.model.orm import BulkBatch, Feedback, NoticeItem
 from note_cue.service import bulk_service
@@ -28,15 +28,12 @@ GROUP_ID = 900000051
 FINGERPRINT_BYTES = 8
 FUTURE_DAYS = 3
 CSRF_PATTERN = re.compile(r'name="csrf_token" value="([^"]+)"')
-CHECKED_PATTERN = re.compile(r'<input type="checkbox" class="bulk-check" name="item_ids" value="(\d+)"[^>]*\bchecked>')
-CHECK_PATTERN = re.compile(
-    r'<input type="checkbox" class="bulk-check" name="item_ids" value="(\d+)"[^>]*form="bulk-form"'
-)
+CHECKED_PATTERN = re.compile(r'<input type="checkbox" class="bulk-check[^>]*value="(\d+)"[^>]*\bchecked>')
+CHECK_PATTERN = re.compile(r'<input type="checkbox" class="bulk-check[^>]*value="(\d+)"[^>]*form="bulk-form"')
 SEE_OTHER = 303
 NOT_FOUND = 404
 FORBIDDEN = 403
 UNPROCESSABLE = 422
-BAD_REQUEST = 400
 FEW_SHOT_WINDOW = 50
 SMALL_LIMIT = 2
 
@@ -91,8 +88,8 @@ async def _csrf(client: httpx.AsyncClient, path: str = "/today") -> str:
     return CSRF_PATTERN.search((await client.get(path)).text).group(1)
 
 
-async def _bulk(client: httpx.AsyncClient, verdict: str, scope: str, ids: list[int], **extra) -> httpx.Response:
-    data = {"csrf_token": await _csrf(client), "verdict": verdict, "scope": scope, "item_ids": [str(i) for i in ids]}
+async def _bulk(client: httpx.AsyncClient, action: str, scope: str, ids: list[int], **extra) -> httpx.Response:
+    data = {"csrf_token": await _csrf(client), "action": action, "scope": scope, "item_ids": [str(i) for i in ids]}
     return await client.post("/items/bulk", data={**data, **extra})
 
 
@@ -114,10 +111,10 @@ async def _seed_mixed(context) -> dict[str, int]:
 # ---- 服务端勾选渲染（?select=） ----
 
 
-@pytest.mark.parametrize("layout", list(UiLayout))
-async def test_select_param_renders_checked_boxes(web, layout) -> None:
+@pytest.mark.parametrize("pane", list(ReadingPane))
+async def test_select_param_renders_checked_boxes(web, pane) -> None:
     client, context = web
-    await context.user_settings.update_ui_preferences(context.operator_id, UiPreferences(layout, HomePage.TODAY, False))
+    await context.user_settings.update_ui_preferences(context.operator_id, UiPreferences(pane, HomePage.TODAY, False))
     ids = await _seed_mixed(context)
     page = (await client.get("/today")).text
     assert set(CHECK_PATTERN.findall(page)) == {str(i) for i in ids.values()}
@@ -174,7 +171,7 @@ async def test_archive_restore_reuses_confirm(web) -> None:
     client, context = web
     (ignored,) = await _add(context, _item("已忽略", now_millis(), status=ItemStatus.IGNORED, is_relevant=False))
     page = (await client.get("/archive")).text
-    assert re.search(r'data-bulk-verdict="relevant">恢复<', page)
+    assert re.search(r'data-bulk-action="relevant"[^>]*aria-label="恢复"', page)
     response = await _bulk(client, "relevant", "archive", [ignored])
     assert response.headers["location"].startswith("/archive?bulk=")
     assert (await _states(context, [ignored]))[ignored] == ItemStatus.CONFIRMED
@@ -206,19 +203,19 @@ async def test_too_many_ids_rejected_with_notice(web) -> None:
 async def test_invalid_ids_rejected(web, bad_id) -> None:
     client, context = web
     ids = await _seed_mixed(context)
-    data = {"csrf_token": await _csrf(client), "verdict": "irrelevant", "scope": "today"}
+    data = {"csrf_token": await _csrf(client), "action": "irrelevant", "scope": "today"}
     response = await client.post("/items/bulk", data={**data, "item_ids": [str(ids["pending_a"]), bad_id]})
     assert response.status_code == UNPROCESSABLE
     assert (await _states(context, [ids["pending_a"]]))[ids["pending_a"]] == ItemStatus.PENDING
 
 
-async def test_invalid_verdict_scope_and_csrf_rejected(web) -> None:
+async def test_invalid_action_scope_and_csrf_rejected(web) -> None:
     client, context = web
     ids = await _seed_mixed(context)
     target = [ids["pending_a"]]
-    assert (await _bulk(client, "corrected", "today", target)).status_code == BAD_REQUEST
+    assert (await _bulk(client, "corrected", "today", target)).status_code == UNPROCESSABLE
     assert (await _bulk(client, "irrelevant", "calendar", target)).status_code == UNPROCESSABLE
-    data = {"csrf_token": "forged", "verdict": "irrelevant", "scope": "today", "item_ids": [str(target[0])]}
+    data = {"csrf_token": "forged", "action": "irrelevant", "scope": "today", "item_ids": [str(target[0])]}
     assert (await client.post("/items/bulk", data=data)).status_code == FORBIDDEN
     undo = {"csrf_token": "forged", "batch_id": "1", "scope": "today"}
     assert (await client.post("/items/bulk/undo", data=undo)).status_code == FORBIDDEN
@@ -375,13 +372,13 @@ async def test_page_overflow_redirect_keeps_bulk_notice(web) -> None:
     assert response.status_code == SEE_OTHER and _query(response)["bulk"] == [batch_id]
 
 
-# ---- 两种板式、CSP ----
+# ---- 两种阅读窗格、CSP ----
 
 
-@pytest.mark.parametrize("layout", list(UiLayout))
-async def test_bulk_widgets_follow_strict_csp(web, layout) -> None:
+@pytest.mark.parametrize("pane", list(ReadingPane))
+async def test_bulk_widgets_follow_strict_csp(web, pane) -> None:
     client, context = web
-    await context.user_settings.update_ui_preferences(context.operator_id, UiPreferences(layout, HomePage.TODAY, False))
+    await context.user_settings.update_ui_preferences(context.operator_id, UiPreferences(pane, HomePage.TODAY, False))
     ids = await _seed_mixed(context)
     response = await _bulk(client, "irrelevant", "inbox", [ids["pending_a"]])
     paths = [
@@ -393,13 +390,13 @@ async def test_bulk_widgets_follow_strict_csp(web, layout) -> None:
     ]
     for path in paths:
         page = (await client.get(path)).text
-        assert 'id="bulk-form"' in page and "/static/js/bulk.js" in page and "/static/css/bulk.css" in page, path
+        assert 'id="bulk-form"' in page and "/static/js/bulk.js" in page and "/static/css/list.css" in page, path
         assert INLINE_SCRIPT_PATTERN.search(page) is None, path
         assert INLINE_STYLE_PATTERN.search(page) is None, path
         assert EXTERNAL_RESOURCE_PATTERN.search(page) is None, path
-    for asset in ("js/bulk.js", "css/bulk.css"):
+    for asset in ("js/bulk.js", "css/list.css"):
         assert (await client.get(f"/static/{asset}")).status_code == 200
-    # 搜索页复用聚焦行，但不带批量勾选
+    # 搜索页复用列表的行，但不带批量勾选
     assert "bulk-check" not in (await client.get("/search?q=待确认")).text
 
 
@@ -434,7 +431,7 @@ async def test_bulk_with_foreign_item_is_404_and_writes_nothing(web, other_items
     assert await _feedbacks(context) == [] and await _batch_count(context) == 0
 
 
-@pytest.mark.parametrize("scope", ["today", "inbox", "items", "archive"])
+@pytest.mark.parametrize("scope", [scope.value for scope in ListScope])
 async def test_select_all_only_touches_own_items(web, other_items, scope) -> None:
     client, context = web
     other_id, foreign = other_items

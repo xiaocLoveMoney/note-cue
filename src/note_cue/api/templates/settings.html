@@ -1,5 +1,5 @@
 {# 设置页（当前用户）。变量：tab (SettingsTab)、tabs、ui (UiPreferences)、overview、notice、error (FormError | None)、limits；
-   外观标签另有 layouts、homes；邮件标签另有 mail_logs、mail_template、is_custom_template、template_error、smtp_securities；
+   外观标签另有 reading_panes、homes；邮件标签另有 mail_logs、mail_template、is_custom_template、template_error、smtp_securities；
    保存失败时 error.fields 是「输入框名 → 说明」，drafts 是要留在输入框里的内容；
    画像标签另有 profile（字段名 → 每行一项的文本）；日历标签另有 calendar_url（只在重置那次响应里非空）；
    网络标签另有 slot_egresses（各槽位的 SlotEgressView，按位置升序）、qq_accounts（位置 → QqAccountView）、is_http_proxy。 #}
@@ -56,8 +56,8 @@
 </div>
 {%- endmacro %}
 {% set LAYOUT_HINTS = {
-  'focus': '按时间分组的日程列表，留白多，适合每天看一眼。',
-  'triage': '三栏高密度，右侧直接看来源消息，键盘操作，适合批量处理。',
+  'none': '列表占满宽度，点开一条进入它的详情页。',
+  'right': '列表收窄，详情在右侧打开，适合连续处理。',
 } %}
 {% set ACCENT_NAMES = {'neutral': '中性', 'blue': '蓝', 'violet': '紫', 'cyan': '青', 'green': '绿', 'amber': '琥珀', 'orange': '橙', 'rose': '玫红'} %}
 {% set TAB_LABELS = {'appearance': '外观', 'llm': '模型', 'mail': '邮件', 'bark': 'Bark', 'profile': '画像', 'calendar': '日历', 'network': '网络'} %}
@@ -105,19 +105,19 @@
 <form method="post" action="/settings/appearance" class="settings-form" id="appearance-form">
   {{ csrf_field() }}
   <fieldset class="settings-group layout-group">
-    <legend class="settings-group-title">板式</legend>
-    <p class="settings-group-hint">决定「今天」「收件箱」「全部事务」「已归档」的呈现方式，随时可以切换。</p>
+    <legend class="settings-group-title">阅读窗格</legend>
+    <p class="settings-group-hint">决定在列表里点开一条事务时怎么显示，随时可以切换。</p>
     <div class="layout-choices">
-      {% for value in layouts %}
+      {% for value in reading_panes %}
       <label class="layout-card">
-        <input class="layout-radio" type="radio" name="layout" value="{{ value }}" {{ 'checked' if ui.layout == value }}>
+        <input class="layout-radio" type="radio" name="reading_pane" value="{{ value }}" {{ 'checked' if ui.reading_pane == value }}>
         <span class="layout-thumb" data-layout-thumb="{{ value }}" aria-hidden="true">
           <i class="thumb-side"><b></b><b></b><b></b><b></b></i>
           <i class="thumb-list"><b></b><b></b><b></b><b></b><b></b></i>
           <i class="thumb-rail"><b></b><b></b><b></b></i>
         </span>
         <span class="layout-text">
-          <span class="layout-name">{{ value | layout_label }}</span>
+          <span class="layout-name">{{ value | reading_pane_label }}</span>
           <span class="layout-hint">{{ LAYOUT_HINTS.get(value, '') }}</span>
         </span>
         <span class="layout-check" aria-hidden="true">{{ icon('check') }}</span>

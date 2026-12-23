@@ -45,7 +45,7 @@ STORED_MESSAGES = 12
 ONLINE_WAIT_SECONDS = 30
 POLL_SECONDS = 0.05
 OK, SEE_OTHER, NOT_FOUND = 200, 303, 404
-TITLE_PATTERN = re.compile(r'class="row-title"[^>]*>([^<]+)</a>')
+TITLE_PATTERN = re.compile(r"data-row-text>([^<]+)</span>")
 UNPAGED_LIST = "/items"
 
 
@@ -200,7 +200,7 @@ async def test_three_qqs_from_request_to_account_deletion(site: Site, allow_loop
         assert "3/3 个 QQ 在线" in today and all(str(self_id) not in today for self_id in SELF_IDS.values())
 
         # ---- 在单独视图里全选忽略：看不见的事务不动
-        await site.post("/items/bulk", verdict="irrelevant", scope="items", select_all="true", return_qq="3")
+        await site.post("/items/bulk", action="irrelevant", scope="items", select_all="true", return_qq="3")
         async with context.session_factory() as session:
             ignored = await session.scalars(select(NoticeItem.title).where(NoticeItem.status == ItemStatus.IGNORED))
             assert set(ignored) == TITLES_BY_QQ[3]

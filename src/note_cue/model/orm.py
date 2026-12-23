@@ -252,11 +252,17 @@ class NoticeItem(Base):
     fingerprint: Mapped[str] = mapped_column(String(FINGERPRINT_LENGTH))
     source_text: Mapped[str] = mapped_column(Text, default="")
     """首个来源的脱敏文本，供看板展示与反馈 few-shot 使用。"""
-    group_id: Mapped[int] = mapped_column(BigInteger)
+    group_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    """首个来源所在的群；为空表示手动新建，没有来源消息。"""
     reschedule_count: Mapped[int] = mapped_column(Integer, default=0)
     previous_start_at: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     previous_deadline_at: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     """最近一次改期之前的开始 / 截止时间，看板与日历用来显示「原定时间」。没改过期则为空。"""
+    read_at: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    """最近一次读过的时刻；为空即未读。延后到点后早于 ``snoozed_until`` 的也算未读（判定见 ``item_dao``）。"""
+    snoozed_until: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    """延后到什么时候；到点后保留原值，事务据此排进「延后到点」分组，确认、忽略、纠正时清空。"""
+    is_starred: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     gmt_create: Mapped[int] = mapped_column(BigInteger)
     gmt_modified: Mapped[int] = mapped_column(BigInteger)
 
@@ -327,6 +333,8 @@ class BulkBatchItem(Base):
     item_id: Mapped[int] = mapped_column(ForeignKey("notice_item.id", ondelete="CASCADE"), primary_key=True)
     previous_status: Mapped[str] = mapped_column(String(SHORT_STRING_LENGTH))
     previous_is_relevant: Mapped[bool] = mapped_column(Boolean)
+    previous_snoozed_until: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    """操作前的延后时间：确认、忽略会清空它，撤销时恢复。"""
     applied_status: Mapped[str] = mapped_column(String(SHORT_STRING_LENGTH))
     applied_is_relevant: Mapped[bool] = mapped_column(Boolean)
     applied_modified: Mapped[int] = mapped_column(BigInteger)

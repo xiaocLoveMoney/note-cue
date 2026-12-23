@@ -1,0 +1,56 @@
+{# 延后菜单：几个算好时间的预设，加自己选日期和时间。用 <details data-menu>，没有脚本也能用；样式在 css/snooze.css。
+   导入要带上下文（CSRF、当前地址、render_page 注入的 snooze_options）：
+     {% from "_snooze.html" import snooze_menu, bulk_snooze_menu with context %}
+   js/snooze.js 负责限定可选的时间范围、放不下时向上展开、方向键移动；提交由 js/live.js 接管，可以撤销。
+   只有活跃（待确认、已确认）的事务能延后，由调用方判断要不要放这个菜单。
+   每个表单最前面都有一个看不见的提交按钮：在时间框里按回车时浏览器会用第一个提交按钮，不能误按到别的预设上。 #}
+{% from "_macros.html" import csrf_field, return_fields with context %}
+{% from "_icons.html" import icon %}
+
+{% macro _choices(ident, is_snoozed) -%}
+<p class="snooze-title">延后到…</p>
+{% for option in snooze_options %}
+<button type="submit" class="menu-item snooze-option" name="preset" value="{{ option.preset }}" data-snooze-text="{{ option.at_text }}" formnovalidate><span>{{ option.label }}</span><span class="snooze-at numeric">{{ option.at_text }}</span></button>
+{% endfor %}
+{% if is_snoozed %}
+<button type="submit" class="menu-item snooze-option" name="preset" value="none" formnovalidate>取消延后</button>
+{% endif %}
+<div class="snooze-custom">
+  <label class="snooze-label" for="{{ ident }}">选择日期和时间</label>
+  <input class="pk-input" id="{{ ident }}" type="datetime-local" name="until" data-snooze-until required>
+  <button type="submit" class="pk-btn" data-size="sm" name="preset" value="custom">延后</button>
+</div>
+{%- endmacro %}
+
+{% macro _default_submit() -%}
+<button type="submit" class="visually-hidden" name="preset" value="custom" tabindex="-1" aria-hidden="true"></button>
+{%- endmacro %}
+
+{# 一条事务的延后菜单。return_to、return_item 同 _macros.return_fields；title 用在提示「已延后…」里；
+   is_snoozed 为真时多一项「取消延后」。 #}
+{% macro snooze_menu(item_id, return_to, return_item=none, title='', is_snoozed=false) -%}
+<details class="snooze" data-menu data-snooze>
+  <summary class="icon-btn" aria-label="延后" title="延后（B）">{{ icon('snooze') }}</summary>
+  <form method="post" action="/items/{{ item_id }}/snooze" class="menu-panel snooze-panel" data-live-form="state" data-item-id="{{ item_id }}" data-item-title="{{ title }}">
+    {{ _default_submit() }}
+    {{ csrf_field() }}
+    {{ return_fields(return_to, return_item) }}
+    {{ _choices('snooze-until-' ~ item_id, is_snoozed) }}
+  </form>
+</details>
+{%- endmacro %}
+
+{# 工具栏里的批量延后，放在批量表单里面。表单开头要有隐藏字段 action=snooze：
+   这里的按钮只带 preset；别的按钮自己带 action，排在隐藏字段后面，服务端取后一个。 #}
+{% macro bulk_snooze_menu(is_snoozed=false) -%}
+<details class="snooze" data-menu data-snooze data-bulk-snooze>
+  <summary class="icon-btn" aria-label="延后" title="延后（B）">{{ icon('snooze') }}</summary>
+  <div class="menu-panel snooze-panel">{{ _choices('snooze-until-bulk', is_snoozed) }}</div>
+</details>
+{%- endmacro %}
+
+{# 批量表单的开头：默认提交按钮与隐藏的 action=snooze。 #}
+{% macro bulk_snooze_fields() -%}
+{{ _default_submit() }}
+<input type="hidden" name="action" value="snooze">
+{%- endmacro %}

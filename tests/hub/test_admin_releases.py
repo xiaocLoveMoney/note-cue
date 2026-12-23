@@ -88,7 +88,7 @@ async def test_list_is_empty_then_paged(hub_web: HubWebEnv) -> None:
     assert "还没有发现版本" in empty and "启动后还没有检查过" in empty
     await save(hub_web, *(make_release(n) for n in range(1, ADMIN_PAGE_SIZE + 2)))
     first = (await hub_web.client.get("/admin/releases")).text
-    assert "第 1 / 2 页" in first
+    assert f"1–{ADMIN_PAGE_SIZE} / 共 {ADMIN_PAGE_SIZE + 1}<" in first
     assert first.index(f"/admin/releases/{ADMIN_PAGE_SIZE + 1}") < first.index(f"/admin/releases/{ADMIN_PAGE_SIZE}")
     second = (await hub_web.client.get("/admin/releases", params={"page": 2})).text
     assert re.findall(r'href="/admin/releases/(\d+)"', second) == ["1"]

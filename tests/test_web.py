@@ -36,7 +36,7 @@ from note_cue.consts.qq_device_consts import (
 )
 from note_cue.consts.setting_consts import SecretSource
 from note_cue.consts.time_consts import MILLIS_PER_DAY
-from note_cue.consts.web_consts import HomePage, ItemSortField, SettingsTab, TimeTone, UiLayout
+from note_cue.consts.web_consts import HomePage, ItemSortField, ReadingPane, SettingsTab, TimeTone
 from note_cue.dao import user_dao
 from note_cue.dao.database import SessionFactory
 from note_cue.labels import KIND_LABELS, LABELS, SORT_LABELS, kind_label, label, sort_label
@@ -61,26 +61,44 @@ XSS_TEXT = "<script>alert(1)</script> 周五晚7点直播"
 INLINE_SCRIPT_PATTERN = re.compile(r"<script(?![^>]*\bsrc=)[^>]*>")
 TEXTAREA_PATTERN = re.compile(r"<textarea.*?</textarea>", re.S)
 INLINE_STYLE_PATTERN = re.compile(r"<style|\sstyle=|\son[a-z]+=")
-LIST_PAGES = ("/today", "/inbox", "/items", "/archive")
+LIST_PAGES = ("/today", "/inbox", "/starred", "/snoozed", "/items", "/archive")
 SETTINGS_PAGES = tuple(f"/settings?tab={tab.value}" for tab in SettingsTab)
 PAGES = (*LIST_PAGES, "/calendar", "/search?q=直播", "/groups", "/qq", *SETTINGS_PAGES)
 STATIC_ASSETS = (
+    "css/tokens.css",
+    "css/ui.css",
     "css/app-tokens.css",
     "css/shell.css",
     "css/components.css",
-    "css/focus.css",
-    "css/triage.css",
+    "css/front.css",
+    "css/list.css",
     "css/calendar.css",
     "css/detail.css",
     "css/settings.css",
     "css/groups.css",
-    "js/triage.js",
+    "fonts/google-sans-flex-latin.woff2",
+    "js/front.js",
+    "js/live.js",
+    "js/keys.js",
     "js/groups.js",
     "app.js",
     "theme-init.js",
-    "protokit/tokens.css",
-    "protokit/components.css",
 )
+DENSITIES = ("default", "comfortable", "compact")
+NAV_PATHS = (
+    "/inbox",
+    "/starred",
+    "/snoozed",
+    "/today",
+    "/calendar",
+    "/items",
+    "/archive",
+    "/groups",
+    "/qq",
+    "/settings",
+    "/admin/users",
+)
+"""侧栏导航的顺序；管理入口只给有权限的人。"""
 SMTP_USER = "sender@example.com"
 EXTERNAL_RESOURCE_PATTERN = re.compile(r"""(?:src|href|action)=["']?(?:https?:)?//""")
 OWNER_USERNAME = "owner_board"
@@ -367,26 +385,26 @@ async def test_pages_follow_strict_csp(web) -> None:
         INLINE_SCRIPT_PATTERN.search(login_page.text) is None and INLINE_STYLE_PATTERN.search(login_page.text) is None
     )
     await _login(client)
-    # 两种板式渲染的是不同模板，都要检查
-    for layout in UiLayout:
+    # 分屏时列表页多渲染一份详情，两种都要检查
+    for pane in ReadingPane:
         await context.user_settings.update_ui_preferences(
-            context.operator_id, UiPreferences(layout, HomePage.TODAY, False)
+            context.operator_id, UiPreferences(pane, HomePage.TODAY, False)
         )
         # 登录页的检查在上面（未登录时）；已登录再打开 /login 会被送回看板
         for path in (*PAGES, f"/items/{item_id}", f"/today?item={item_id}"):
             response = await client.get(path)
-            assert response.status_code == 200, (layout, path)
+            assert response.status_code == 200, (pane, path)
             # 邮件模板编辑框里是转义后的模板源码（文本，不是标记），检查前去掉
             page = TEXTAREA_PATTERN.sub("", response.text)
             # 策略不允许内联脚本、内联样式和事件属性，页面里也不能出现
-            assert INLINE_SCRIPT_PATTERN.search(page) is None, (layout, path)
-            assert INLINE_STYLE_PATTERN.search(page) is None, (layout, path)
-            assert EXTERNAL_RESOURCE_PATTERN.search(page) is None, (layout, path)
-            assert f'data-layout="{layout.value}"' in page, (layout, path)
-    # 侧栏的排列密度开关：三档各一个按钮；无 JS 时 <html> 按适中显示
+            assert INLINE_SCRIPT_PATTERN.search(page) is None, (pane, path)
+            assert INLINE_STYLE_PATTERN.search(page) is None, (pane, path)
+            assert EXTERNAL_RESOURCE_PATTERN.search(page) is None, (pane, path)
+            assert f'data-reading-pane="{pane.value}"' in page, (pane, path)
+    # 快速设置里的密度：三档各一个按钮；无 JS 时 <html> 按默认档显示
     page = (await client.get("/today")).text
     choices = re.findall(r'data-density-choice="([a-z]+)"', page)
-    assert choices == ["compact", "comfortable", "spacious"] and 'data-density="comfortable"' in page
+    assert choices == list(DENSITIES) and 'data-density="default"' in page
     for asset in STATIC_ASSETS:
         assert (await client.get(f"/static/{asset}")).status_code == 200, asset
     assert (await client.get("/static/app.css")).status_code == 404
@@ -396,10 +414,48 @@ async def test_pages_follow_strict_csp(web) -> None:
     tokens = (await client.get("/static/css/app-tokens.css")).text
     assert "note-cue-density" in init_script and "note-cue-density" in app_script
     assert "data-density-choice" in app_script
-    for density in ("compact", "comfortable", "spacious"):
-        assert density in init_script and f'[data-density="{density}"]' in tokens
+    for density in DENSITIES:
+        assert density in init_script and density in app_script and f'[data-density="{density}"]' in tokens
     for token in ("--space-row", "--space-gap", "--space-section", "--space-card"):
         assert tokens.count(f"{token}:") == 3, token
+
+
+async def test_shell_keeps_every_entry_and_works_without_scripts(web) -> None:
+    client, _, item_id = web
+    await _login(client)
+    page = (await client.get("/inbox")).text
+    sidebar = re.search(r'<aside class="sidebar".*?</aside>', page, re.S).group()
+    # 手机上才显示的「日程概览」不算在导航顺序里
+    links = [path for path in re.findall(r'<a class="nav-item" href="([^"]+)"', sidebar) if path != "/panel"]
+    assert links == list(NAV_PATHS)
+    assert re.search(r'href="/inbox" aria-current="page"', sidebar) and 'data-live="nav"' in sidebar
+    # 齿轮、新建、日程概览都是链接，没有脚本也能用；只有脚本能用的按钮带 js-only，由样式藏起来
+    assert re.search(r'href="/settings\?tab=appearance" data-quick-settings', page)
+    assert re.search(r'href="/items/new\?from=inbox" data-compose-open', page)
+    assert re.search(r'href="/panel" data-panel-open="agenda"', page)
+    for marker in ("data-nav-toggle", "data-shortcut-help", "data-drawer-close aria-label"):
+        assert re.search(rf'<button type="button" class="icon-btn js-only" {marker}', page), marker
+    # 旧侧栏上的其他入口：账号、退出、QQ 状态、主题三选一
+    assert 'class="menu-item" href="/account"' in page and 'action="/logout"' in page
+    assert re.search(r'<a class="status" href="/qq"', page)
+    assert re.findall(r'data-theme-choice="([a-z]+)"', page) == ["light", "dark", "system"]
+    # 设置、账号等页面没有来源列表，新建后不带来源；看事务的页面才有手机上的悬浮按钮
+    account = (await client.get("/account")).text
+    assert 'href="/items/new" data-compose-open' in account and 'class="compose-fab"' not in account
+    assert 'class="compose-fab"' in (await client.get(f"/items/{item_id}")).text
+
+
+async def test_reading_pane_switch_marks_the_current_choice(web) -> None:
+    client, context, _ = web
+    await _login(client)
+    for pane in ReadingPane:
+        await context.user_settings.update_ui_preferences(
+            context.operator_id, UiPreferences(pane, HomePage.TODAY, False)
+        )
+        page = (await client.get("/today")).text
+        form = re.search(r'<form method="post" action="/settings/reading-pane">.*?</form>', page, re.S).group()
+        assert re.findall(r'value="([a-z]+)" data-autosubmit checked', form) == [pane.value]
+        assert 'name="csrf_token"' in form and 'name="return_to" value="today"' in form
 
 
 async def test_mail_settings_validation_and_save(web) -> None:

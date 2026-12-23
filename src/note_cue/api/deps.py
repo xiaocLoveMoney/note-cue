@@ -26,12 +26,13 @@ from note_cue.labels import (
     inbox_sort_label,
     kind_label,
     label,
-    layout_label,
+    reading_pane_label,
     scope_label,
     sort_label,
     sync_label,
 )
 from note_cue.service.agenda import format_moment
+from note_cue.service.item_state_service import ItemStateService
 from note_cue.service.sanitizer import mask_id
 
 TEMPLATE_DIR = Path(__file__).parent / "templates"
@@ -93,6 +94,11 @@ def get_context(request: Request) -> AppContext:
     return request.app.state.context
 
 
+def get_item_state(request: Request) -> ItemStateService:
+    """已读、星标、延后的服务。它没有自己的状态，按请求创建，不进应用容器。"""
+    return ItemStateService(get_context(request).session_factory)
+
+
 def build_templates(context: AppContext) -> Jinja2Templates:
     """创建模板引擎（Jinja2 默认对 .html 自动转义）并注册过滤器。"""
     templates = Jinja2Templates(directory=str(TEMPLATE_DIR))
@@ -130,7 +136,7 @@ def build_templates(context: AppContext) -> Jinja2Templates:
     templates.env.filters["short_time"] = short_time
     templates.env.filters["bucket_label"] = bucket_label
     templates.env.filters["scope_label"] = scope_label
-    templates.env.filters["layout_label"] = layout_label
+    templates.env.filters["reading_pane_label"] = reading_pane_label
     templates.env.filters["home_label"] = home_label
     templates.env.filters["input_time"] = input_time
     templates.env.filters["mask_id"] = mask_id

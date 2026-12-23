@@ -1,0 +1,80 @@
+{# 列表里的一行事务，各列表页与搜索页共用。导入要带上下文（CSRF、当前地址、QQ 筛选）：
+   {% from "lists/_row.html" import mail_row, row_icons, row_form with context %}
+   行标记（js/live.js、bulk.js、keys.js、front.js 按它们找行）：
+     data-row  data-item  data-status  data-created  data-vanish   data-unread / data-starred 只在成立时出现
+     a[data-row-link] 整行的链接；data-bulk-row 只在能批量勾选的页面出现
+   行里的按钮都挂在页面上唯一的行表单（row_form）上，用 formaction 指明是哪一条：几百行也只有一份 CSRF 与去向字段。
+   图标同理，用 row_icons 里的一份 <symbol>。 #}
+{% from "_macros.html" import csrf_field, return_fields, vanish_on, category_pill, reschedule_pill with context %}
+{% from "_icons.html" import ICON_PATHS, badge %}
+{% from "_qq_board.html" import qq_sources with context %}
+{% from "_snooze.html" import snooze_menu with context %}
+{% set ROW_FORM_ID = 'row-form' %}
+{% set ROW_ICONS = ['star', 'star-filled', 'check', 'block', 'mark-read', 'mark-unread'] %}
+
+{% macro row_icons() -%}
+<svg class="mail-symbols" aria-hidden="true">{% for name in ROW_ICONS %}<symbol id="row-icon-{{ name }}" viewBox="0 -960 960 960"><path d="{{ ICON_PATHS[name] }}"></path></symbol>{% endfor %}</svg>
+{%- endmacro %}
+
+{% macro row_form(return_to, return_item=none) -%}
+<form method="post" action="/items" id="{{ ROW_FORM_ID }}" data-live-form="state" hidden>{{ csrf_field() }}{{ return_fields(return_to, return_item) }}</form>
+{%- endmacro %}
+
+{% macro _use(name, class='') -%}
+<svg class="icon{% if class %} {{ class }}{% endif %}" fill="currentColor" aria-hidden="true"><use href="#row-icon-{{ name }}"></use></svg>
+{%- endmacro %}
+
+{# 单条确认 / 忽略 #}
+{% macro _verdict_button(item, verdict, text, key, icon_name) -%}
+<button type="submit" class="icon-btn" form="{{ ROW_FORM_ID }}" formaction="/items/{{ item.id }}/feedback" name="verdict" value="{{ verdict }}" data-live-form="item" data-verdict="{{ verdict }}" data-item-id="{{ item.id }}" data-item-title="{{ item.title }}" aria-label="{{ text }}：{{ item.title }}" title="{{ text }}（{{ key }}）">{{ _use(icon_name) }}</button>
+{%- endmacro %}
+
+{# 星标 / 已读的开关。提交的值与当前状态相反；js/live.js 改完状态会把值和文字一起换掉（data-label-on 是已经打开时的文字）。 #}
+{% macro _toggle_button(item, action, field, is_on, label_on, label_off, icon_on, icon_off, class='') -%}
+<button type="submit" class="icon-btn {{ class }}" form="{{ ROW_FORM_ID }}" formaction="/items/{{ item.id }}/{{ action }}" name="{{ field }}" value="{{ 'false' if is_on else 'true' }}" data-live-form="state" data-item-id="{{ item.id }}" data-item-title="{{ item.title }}" data-label-on="{{ label_on }}" data-label-off="{{ label_off }}" aria-label="{{ label_on if is_on else label_off }}" title="{{ label_on if is_on else label_off }}">{{ _use(icon_on, 'when-on') }}{{ _use(icon_off, 'when-off') }}</button>
+{%- endmacro %}
+
+{# 参数：view (ItemView)；scope（ListScope 的值，搜索页传 'search'）；bulk（BulkPageState，搜索页不传）；
+   status（「全部事务」的状态筛选）；is_split 右侧分屏：点行在右边打开，否则进详情页；selected_id 右侧打开的那一条。 #}
+{% macro mail_row(view, scope, bulk=none, status=none, is_split=false, selected_id=none) -%}
+{% set item = view.item %}
+{% set is_confirmed = item.status == 'confirmed' or view.is_confirmed_expired %}
+{% set is_active = item.status in ['pending', 'confirmed'] %}
+{% set shows_status = scope in ['starred', 'archive', 'search'] or (scope == 'items' and not status) %}
+{# 详情页地址带上当前筛选：那里的「上一条 / 下一条」和返回链接按它算 #}
+{% set filters = return_query(scope) | urlencode %}
+{% set href = page_url(request, item=item.id, select=none, bulk=none, bulk_notice=none) if is_split else qq_board.url('/items/' ~ item.id ~ '?from=' ~ scope ~ ('&' ~ filters if filters else '')) %}
+<li class="mail-row" data-row{% if bulk %} data-bulk-row{% endif %} data-item="{{ item.id }}" data-status="{{ item.status }}"{% if view.is_unread %} data-unread{% endif %}{% if item.is_starred %} data-starred{% endif %} data-created="{{ item.gmt_create }}" data-vanish="{{ vanish_on(item, scope, status) | trim }}"{% if view.is_overdue %} data-overdue{% endif %}>
+  <label class="mail-select">
+    {% if bulk %}<input type="checkbox" class="bulk-check pk-checkbox" name="item_ids" value="{{ item.id }}" form="{{ bulk.form_id }}" data-bulk-check data-status="{{ 'confirmed' if is_confirmed else item.status }}" aria-label="选择：{{ item.title }}"{% if item.id in bulk.selected_ids %} checked{% endif %}>{% endif %}
+    <span class="mail-avatar" data-category="{{ item.category }}" aria-hidden="true"><span>{{ view.group_label[:1] | upper }}</span>{{ _use('check') }}</span>
+  </label>
+  {{ _toggle_button(item, 'star', 'is_starred', item.is_starred, '取消星标', '加星标', 'star-filled', 'star', 'mail-star') }}
+  <a class="mail-row-link" href="{{ href }}" data-row-link{% if item.id == selected_id %} aria-current="true"{% endif %}>
+    <span class="visually-hidden" data-unread-mark{% if not view.is_unread %} hidden{% endif %}>未读，</span>
+    <span class="mail-from"><span class="mail-from-name">{{ view.group_label }}</span>{{ qq_sources(view.qq_seqs) }}</span>
+    <span class="mail-body">
+      <span class="mail-labels">
+        <span class="mail-confirmed" data-confirmed-mark title="已确认"{% if not is_confirmed or shows_status %} hidden{% endif %}>{{ _use('check') }}<span class="visually-hidden">已确认</span></span>
+        {% if shows_status %}{{ badge(item.status) }}{% if view.is_confirmed_expired %}<span class="pk-badge" data-variant="outline">已确认相关</span>{% endif %}{% endif %}
+        {% if item.urgency == 'immediate' and is_active %}<span class="chip" data-tone="danger">{{ item.urgency | label }}</span>{% endif %}
+        {{ category_pill(item.category) }}
+        {{ reschedule_pill(item) }}
+      </span>
+      <span class="mail-title" data-row-text>{{ item.title }}</span>
+      <span class="mail-snippet">{% for part in [view.time_text if view.anchor_at else '', item.location, view.snippet] if part %} {{ '-' if loop.first else '·' }} {{ part }}{% endfor %}</span>
+    </span>
+    {% if view.is_snoozed %}
+    <span class="mail-time numeric" data-snoozed title="延后到 {{ view.snooze_text }}；{{ view.time_text }}"><span class="visually-hidden">延后到 </span>{{ view.snooze_text }}</span>
+    {% else %}
+    <span class="mail-time numeric" data-tone="{{ view.tone }}" title="{{ view.time_text }}">{{ view.relative_text }}</span>
+    {% endif %}
+  </a>
+  <div class="mail-row-actions">
+    {% if not is_confirmed %}{{ _verdict_button(item, 'relevant', '恢复' if item.status == 'ignored' else '确认', 'Y', 'check') }}{% endif %}
+    {% if item.status != 'ignored' %}{{ _verdict_button(item, 'irrelevant', '忽略', 'E', 'block') }}{% endif %}
+    {{ _toggle_button(item, 'read', 'is_read', not view.is_unread, '标为未读', '标为已读', 'mark-unread', 'mark-read') }}
+    {% if is_active %}{{ snooze_menu(item.id, scope, selected_id, item.title, view.is_snoozed) }}{% endif %}
+  </div>
+</li>
+{%- endmacro %}

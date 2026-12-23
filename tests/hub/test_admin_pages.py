@@ -116,7 +116,7 @@ async def test_user_list_pages(hub_web: HubWebEnv, make_hub_user: MakeHubUser) -
     second = (await hub_web.client.get("/admin/users", params={"page": 2})).text
     row = re.compile(r'<a class="link mono" href="/admin/users/\d+"')
     assert (len(row.findall(first)), len(row.findall(second))) == (ADMIN_PAGE_SIZE, 1)
-    assert "第 1 / 2 页" in first
+    assert f"1–{ADMIN_PAGE_SIZE} / 共 {ADMIN_PAGE_SIZE + 1}<" in first
 
 
 @pytest.mark.parametrize(
@@ -494,7 +494,7 @@ async def test_nodes_are_paged(hub_web: HubWebEnv, make_hub_user: MakeHubUser, m
     user = await make_hub_user()
     for _ in range(ADMIN_PAGE_SIZE + 1):
         await make_node(user)
-    assert "第 1 / 2 页" in (await hub_web.client.get("/admin/nodes")).text
+    assert f"1–{ADMIN_PAGE_SIZE} / 共 {ADMIN_PAGE_SIZE + 1}<" in (await hub_web.client.get("/admin/nodes")).text
     second = (await hub_web.client.get("/admin/nodes", params={"page": 2})).text
     assert len(re.findall(r'href="/admin/nodes/[0-9a-f]{32}"', second)) == 1
 

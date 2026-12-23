@@ -1,108 +1,195 @@
+{# 外壳：顶栏、侧栏、白色内容卡片、右侧图标条与面板、快速设置、左下角提示条。
+   块：title、styles、scripts、content、content_class（铺满卡片、自己管滚动的页面写 content-fill）、
+   side_strip（右侧图标条与面板；不需要的页面覆盖为空）。页面用变量 nav（NavKey）标明自己是哪一项。
+   没有脚本时：☰、帮助与快速设置不可用（前两个不显示，齿轮是到设置页的链接），侧栏始终展开，手机上排在内容前面。
+   给别的脚本留的标记：
+     [data-side-panel] 里的 [data-panel-content]  js/side-panel.js 把 /panel 的 [data-panel-body] 放进来
+     [data-panel-open="agenda"] / [data-panel-close]  打开、收起面板
+     [data-compose-open]  新建按钮（侧栏一个、手机右下角一个），js/compose.js 接管
+     [data-shortcut-help]  打开快捷键表，js/keys.js 响应
+     [data-snackbar]、data-live="nav"、[data-inbox-count]  js/live.js 使用 #}
 {% from "_icons.html" import icon %}
+{% from "_macros.html" import csrf_field, return_fields, appearance_choices with context %}
 {% from "_qq_board.html" import qq_switcher, qq_fields with context %}
 {# 当前用户由 render_page 注入（未登录为 none）；不经 render_page 的错误页按未登录渲染外壳。 #}
 {% set user = current_user if current_user is defined else none %}
 {% set is_logged_in = user is not none %}
 {% set banners = announcements if announcements is defined else [] %}
 {% set can_manage = is_logged_in and (user.can('user.view_meta') or user.can('invite.manage')) %}
+{% set admin_path = '/admin/users' if is_logged_in and user.can('user.view_meta') else '/admin/invites' %}
 {# 外壳要用的数据由 render_page 注入；错误页等少数情况下没有，这里兜底。 #}
-{% set layout = ui.layout if ui is defined else 'focus' %}
+{% set reading_pane = ui.reading_pane if ui is defined else 'none' %}
 {% set counts = nav_counts if nav_counts is defined else none %}
+{% set current_nav = nav if nav is defined else '' %}
 {# 直接渲染的错误页没有 qq_board；有两个以上 QQ 时才加载切换器，导航带上当前选择 #}
 {% set has_qq_board = qq_board is defined %}
 {% set has_many_qq = has_qq_board and qq_board.is_visible %}
 {# 列表页上方已有一排 QQ 标签，侧栏就不再放切换器 #}
 {% set has_qq_switcher = has_many_qq and not has_qq_tabs %}
-{% macro board_link(key, path, icon_name, text, count=none) -%}
-{{ nav_link(key, qq_board.url(path) if has_qq_board else path, icon_name, text, count) }}
-{%- endmacro %}
-{% set DENSITY_CHOICES = [('compact', '紧', '紧凑'), ('comfortable', '中', '适中'), ('spacious', '宽', '宽敞')] %}
+{# 看事务的页面：新建后能回到这里，手机上也只在这些页面放悬浮的新建按钮 #}
+{% set ITEM_NAVS = ['inbox', 'starred', 'snoozed', 'today', 'calendar', 'items', 'archive'] %}
+{% set is_item_page = current_nav in ITEM_NAVS %}
+{% set COMPOSE_PATH = '/items/new' %}
+{# 切换阅读窗格后回到哪：当前列表；没有列表可回的页面（设置等）去收件箱看效果 #}
+{% set pane_return = 'search' if request.url.path == '/search' else (current_nav if is_item_page else 'inbox') %}
+{% macro board_url(path) -%}{{ qq_board.url(path) if has_qq_board else path }}{%- endmacro %}
 {% macro nav_link(key, href, icon_name, text, count=none) -%}
-<a class="nav-item" href="{{ href }}" {% if nav == key %}aria-current="page"{% endif %}>{{ icon(icon_name) }}<span class="nav-text">{{ text }}</span>{% if count %}<span {% if key == 'inbox' %}data-inbox-count {% endif %}class="nav-count numeric">{{ count }}</span>{% endif %}</a>
+<a class="nav-item" href="{{ href }}" {% if current_nav == key %}aria-current="page"{% endif %}{% if count %} data-has-count{% endif %}>{{ icon(icon_name) }}<span class="nav-text">{{ text }}</span>{% if count %}<span {% if key == 'inbox' %}data-inbox-count {% endif %}class="nav-count numeric">{{ count }}</span>{% endif %}</a>
+{%- endmacro %}
+{% macro qq_status() -%}
+{% if has_qq_board and qq_board.online_text %}
+{% set state, text = qq_board.online_state, qq_board.online_text %}
+{% else %}
+{% set state = 'on' if onebot_connected else 'off' %}
+{% set text = 'QQ 已连接' if onebot_connected else 'QQ 未连接' %}
+{% endif %}
+<a class="status" href="/qq" title="{{ text }}，点开管理"><span class="status-dot" data-state="{{ state }}"></span>{{ text }}</a>
+{%- endmacro %}
+{% macro compose_link(class) -%}
+<a class="{{ class }}" href="{{ board_url(COMPOSE_PATH ~ ('?from=' ~ current_nav if is_item_page else '')) }}" data-compose-open>{{ icon('edit') }}<span>新建事务</span></a>
 {%- endmacro %}
 <!DOCTYPE html>
-<html lang="zh-CN" data-accent="blue" data-layout="{{ layout }}" data-density="comfortable">
+<html lang="zh-CN" data-density="default" data-reading-pane="{{ reading_pane }}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}note-cue{% endblock %}</title>
   <script src="/static/theme-init.js"></script>
-  <link rel="stylesheet" href="/static/protokit/tokens.css">
-  <link rel="stylesheet" href="/static/protokit/components.css">
+  <link rel="stylesheet" href="/static/css/tokens.css">
+  <link rel="stylesheet" href="/static/css/ui.css">
   <link rel="stylesheet" href="/static/css/app-tokens.css">
   <link rel="stylesheet" href="/static/css/shell.css">
   <link rel="stylesheet" href="/static/css/components.css">
   <link rel="stylesheet" href="/static/css/front.css">
+  {% if is_logged_in %}
+  <link rel="stylesheet" href="/static/css/panel.css">
+  <link rel="stylesheet" href="/static/css/compose.css">
+  {% endif %}
   {% if has_many_qq %}<link rel="stylesheet" href="/static/css/qq-board.css">{% endif %}
   {% block styles %}{% endblock %}
   <script src="/static/app.js" defer></script>
   <script src="/static/js/front.js" defer></script>
   {% block scripts %}{% endblock %}
-  {% if is_logged_in %}<script src="/static/js/live.js" defer></script>{% endif %}
+  {% if is_logged_in %}
+  <script src="/static/js/live.js" defer></script>
+  <script src="/static/js/keys.js" defer></script>
+  <script src="/static/js/side-panel.js" defer></script>
+  <script src="/static/js/compose.js" defer></script>
+  {% endif %}
 </head>
 <body>
   {% if is_logged_in %}<a class="skip-link" href="#main">跳到正文</a>{% endif %}
   <div class="top-progress" aria-hidden="true"><div class="top-progress-bar"></div></div>
   <div class="shell{% if not is_logged_in %} shell-bare{% endif %}">
     {% if is_logged_in %}
-    <aside class="sidebar sidebar-front">
-      <a class="brand" href="/"><span class="brand-mark">N</span><span class="brand-name">note-cue</span></a>
-      {% if has_qq_switcher %}{{ qq_switcher() }}{% endif %}
-      <form class="sidebar-search" method="get" action="/search" role="search">
-        {{ icon('search') }}
+    <header class="topbar">
+      <div class="topbar-start">
+        <button type="button" class="icon-btn js-only" data-nav-toggle aria-controls="sidebar" aria-expanded="true" aria-label="主菜单" title="主菜单">{{ icon('menu') }}</button>
+        <a class="brand" href="/"><span class="brand-mark" aria-hidden="true">N</span><span class="brand-name">note-cue</span></a>
+      </div>
+      <form class="searchbar" method="get" action="/search" role="search">
+        <button type="submit" class="icon-btn" aria-label="搜索" title="搜索">{{ icon('search') }}</button>
         <label class="visually-hidden" for="global-search">搜索事务</label>
-        <input id="global-search" type="search" name="q" maxlength="{{ form_limits.search }}" placeholder="搜索…" value="{{ keyword if keyword is defined else '' }}" autocomplete="off">
-        <kbd class="kbd" aria-hidden="true">⌘K</kbd>
+        <input id="global-search" type="search" name="q" maxlength="{{ form_limits.search }}" placeholder="搜索事务" value="{{ keyword if keyword is defined else '' }}" autocomplete="off">
+        <kbd class="kbd js-only" aria-hidden="true">⌘K</kbd>
         {% if has_qq_board %}{{ qq_fields() }}{% endif %}
       </form>
-      <nav class="nav nav-primary" aria-label="事务" data-live="nav">
-        {{ board_link('today', '/today', 'sun', '今天', counts.today if counts else none) }}
-        {{ board_link('inbox', '/inbox', 'inbox', '收件箱', counts.inbox if counts else none) }}
-        {{ board_link('calendar', '/calendar', 'calendar', '日历') }}
-        {{ board_link('items', '/items', 'layers', '全部事务') }}
-        {{ board_link('archive', '/archive', 'archive', '已归档') }}
-      </nav>
-      <hr class="pk-separator">
-      <nav class="nav nav-secondary" aria-label="配置">
-        {{ board_link('groups', '/groups', 'users', '群分级') }}
-        {{ nav_link('qq', '/qq', 'qr', 'QQ 接入') }}
-        {{ nav_link('settings', '/settings', 'settings', '设置') }}
-        {{ nav_link('account', '/account', 'user', '账号') }}
-        {% if can_manage %}{{ nav_link('admin', '/admin/users' if user.can('user.view_meta') else '/admin/invites', 'shield', '管理') }}{% endif %}
-      </nav>
-      <div class="sidebar-foot">
-        <a class="sidebar-user" href="/account" title="账号">{{ icon('user') }}<span class="sidebar-user-name">{{ user.display_name }}</span></a>
-        {% if has_qq_board and qq_board.online_text %}
-        <a class="status" href="/qq"><span class="status-dot" data-state="{{ qq_board.online_state }}"></span>{{ qq_board.online_text }}</a>
-        {% else %}
-        <a class="status" href="/qq"><span class="status-dot" data-state="{{ 'on' if onebot_connected else 'off' }}"></span>{{ 'QQ 已连接' if onebot_connected else 'QQ 未连接' }}</a>
-        {% endif %}
-        <div class="sidebar-actions">
-          <div class="density-switch" role="group" aria-label="排列密度">
-            {% for value, short, text in DENSITY_CHOICES %}<button type="button" data-density-choice="{{ value }}" aria-pressed="false" aria-label="排列密度：{{ text }}" title="排列密度：{{ text }}">{{ short }}</button>{% endfor %}
-          </div>
-          <button type="button" class="icon-btn" id="theme-toggle" aria-label="切换明暗主题" title="切换明暗主题">
-            {{ icon('moon', 'theme-icon-dark') }}{{ icon('sun', 'theme-icon-light') }}
-          </button>
-          <form method="post" action="/logout">
-            <input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
-            <button type="submit" class="icon-btn" aria-label="退出登录" title="退出登录">{{ icon('log-out') }}</button>
-          </form>
+      <div class="topbar-actions">
+        <div class="topbar-wide">
+          {{ qq_status() }}
+          <button type="button" class="icon-btn js-only" data-shortcut-help aria-label="键盘快捷键" title="键盘快捷键">{{ icon('help') }}</button>
+          <a class="icon-btn" href="/settings?tab=appearance" data-quick-settings aria-label="快速设置" title="快速设置">{{ icon('settings') }}</a>
         </div>
+        <details class="account-menu" data-menu>
+          <summary class="avatar-btn" aria-label="账号：{{ user.display_name }}" title="{{ user.display_name }}"><span class="avatar" aria-hidden="true">{{ user.display_name[:1] | upper }}</span></summary>
+          <div class="menu-panel">
+            <div class="account-card"><span class="avatar" data-size="lg" aria-hidden="true">{{ user.display_name[:1] | upper }}</span><span class="account-name">{{ user.display_name }}</span></div>
+            <a class="menu-item" href="/account" {% if current_nav == 'account' %}aria-current="page"{% endif %}>{{ icon('user') }}管理账号</a>
+            <a class="menu-item" href="/settings?tab=appearance" data-quick-settings>{{ icon('tune') }}外观与快速设置</a>
+            <div class="menu-item narrow-only">{{ qq_status() }}</div>
+            <form method="post" action="/logout">
+              {{ csrf_field() }}
+              <button type="submit" class="menu-item">{{ icon('log-out') }}退出登录</button>
+            </form>
+          </div>
+        </details>
       </div>
+    </header>
+    <div class="shell-body">
+      <aside class="sidebar" id="sidebar">
+        <div class="drawer-head">
+          <button type="button" class="icon-btn js-only" data-drawer-close aria-label="收起主菜单" title="收起主菜单">{{ icon('menu') }}</button>
+          <span class="brand"><span class="brand-mark" aria-hidden="true">N</span><span class="brand-name">note-cue</span></span>
+        </div>
+        {{ compose_link('compose-btn') }}
+        {% if has_qq_switcher %}{{ qq_switcher() }}{% endif %}
+        <nav class="nav nav-primary" aria-label="事务" data-live="nav">
+          {{ nav_link('inbox', board_url('/inbox'), 'inbox', '收件箱', counts.inbox if counts else none) }}
+          {{ nav_link('starred', board_url('/starred'), 'star', '已加星标') }}
+          {{ nav_link('snoozed', board_url('/snoozed'), 'snooze', '已延后') }}
+          {{ nav_link('today', board_url('/today'), 'sun', '今天', counts.today if counts else none) }}
+          {{ nav_link('calendar', board_url('/calendar'), 'calendar', '日历') }}
+          {{ nav_link('items', board_url('/items'), 'layers', '全部事务') }}
+          {{ nav_link('archive', board_url('/archive'), 'archive', '已归档') }}
+        </nav>
+        <hr class="pk-separator">
+        {# 手机上没有右侧图标条，日程概览从这里进 #}
+        <nav class="nav narrow-only" aria-label="日程"><a class="nav-item" href="{{ board_url('/panel') }}">{{ icon('calendar-month') }}<span class="nav-text">日程概览</span></a></nav>
+        <nav class="nav nav-secondary" aria-label="配置">
+          {{ nav_link('groups', board_url('/groups'), 'users', '群分级') }}
+          {{ nav_link('qq', '/qq', 'qr', 'QQ 接入') }}
+          {{ nav_link('settings', '/settings', 'settings', '设置') }}
+          {% if can_manage %}{{ nav_link('admin', admin_path, 'shield', '管理') }}{% endif %}
+        </nav>
+      </aside>
+    {% endif %}
+      <main class="content{% block content_class %}{% endblock %}" id="main" tabindex="-1">
+        {%- if banners %}
+        <div class="announcement-bar" role="region" aria-label="站内公告">
+          {% for notice in banners %}<div class="pk-alert announcement">{{ icon('megaphone') }}<div class="pk-alert-description">{{ notice.body }}</div></div>{% endfor %}
+        </div>
+        {%- endif %}
+        {% block content %}{% endblock %}
+      </main>
+    {% if is_logged_in %}
+      {% block side_strip %}
+      <aside class="side-strip" aria-label="侧边工具">
+        <a class="icon-btn" href="{{ board_url('/panel') }}" data-panel-open="agenda" aria-label="日程概览" title="日程概览">{{ icon('calendar-month') }}</a>
+      </aside>
+      <aside class="side-panel" id="side-panel" data-side-panel aria-label="日程概览" tabindex="-1" hidden>
+        <div class="side-panel-head">
+          <h2 class="side-panel-title">日程概览</h2>
+          <a class="icon-btn" href="{{ board_url('/panel') }}" aria-label="在整页中打开" title="在整页中打开">{{ icon('expand') }}</a>
+          <button type="button" class="icon-btn" data-panel-close aria-label="收起面板" title="收起面板">{{ icon('x') }}</button>
+        </div>
+        <div class="side-panel-content" data-panel-content></div>
+      </aside>
+      {% endblock %}
+    </div>
+    {% if is_item_page and request.url.path != COMPOSE_PATH %}{{ compose_link('compose-fab') }}{% endif %}
+    <div class="shell-scrim" data-drawer-close></div>
+    <aside class="quick-settings" id="quick-settings" aria-labelledby="quick-settings-title" hidden>
+      <div class="quick-settings-head">
+        <h2 class="quick-settings-title" id="quick-settings-title">快速设置</h2>
+        <button type="button" class="icon-btn" data-quick-settings-close aria-label="关闭快速设置" title="关闭快速设置">{{ icon('x') }}</button>
+      </div>
+      {{ appearance_choices() }}
+      <section class="qs-section" aria-labelledby="qs-pane">
+        <h3 class="qs-title" id="qs-pane">阅读窗格</h3>
+        <form method="post" action="/settings/reading-pane">
+          {{ csrf_field() }}
+          {{ return_fields(pane_return) }}
+          {% for value, text in [('none', '不分屏'), ('right', '在列表右侧')] -%}
+          <label class="qs-choice"><input class="visually-hidden" type="radio" name="reading_pane" value="{{ value }}" data-autosubmit{% if value == reading_pane %} checked{% endif %}><i class="qs-radio" aria-hidden="true"></i><span>{{ text }}</span><i class="qs-thumb" data-thumb="pane-{{ value }}" aria-hidden="true"><b></b><b></b><b></b><b></b></i></label>
+          {% endfor %}
+        </form>
+      </section>
+      <a class="pk-btn quick-settings-all" data-variant="outline" href="/settings">查看所有设置</a>
     </aside>
     {% endif %}
-    <main class="content{% block content_class %}{% endblock %}" id="main" tabindex="-1">
-      {%- if banners %}
-      <div class="announcement-bar" role="region" aria-label="站内公告">
-        {% for notice in banners %}<div class="pk-alert announcement">{{ icon('megaphone') }}<div class="pk-alert-description">{{ notice.body }}</div></div>{% endfor %}
-      </div>
-      {%- endif %}
-      {% block content %}{% endblock %}
-    </main>
   </div>
   {% if is_logged_in %}
-  {# 操作后的底部提示（js/live.js 填字）：一直在页面里，读屏才会念出后来填进去的内容 #}
+  {# 操作后的提示（js/live.js 填字）：一直在页面里，读屏才会念出后来填进去的内容 #}
   <div class="snackbar" data-snackbar hidden>
     <span role="status" data-snackbar-text></span>
     <button type="button" class="snackbar-undo" data-snackbar-undo hidden>撤销</button>

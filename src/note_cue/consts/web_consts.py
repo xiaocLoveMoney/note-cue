@@ -31,6 +31,8 @@ class NavKey(StrEnum):
 
     TODAY = "today"
     INBOX = "inbox"
+    STARRED = "starred"
+    SNOOZED = "snoozed"
     CALENDAR = "calendar"
     ITEMS = "items"
     ARCHIVE = "archive"
@@ -54,13 +56,13 @@ class AdminSection(StrEnum):
     """系统更新，只在节点模式出现。"""
 
 
-class UiLayout(StrEnum):
-    """列表页板式，在「设置 › 外观」切换。"""
+class ReadingPane(StrEnum):
+    """列表页的阅读窗格，在快速设置或「设置 › 外观」切换。"""
 
-    FOCUS = "focus"
-    """聚焦：按时间分组的单列日程，右侧是倒计时与月历。"""
-    TRIAGE = "triage"
-    """分诊：三栏高密度，右栏直接展开详情，支持键盘操作。"""
+    NONE = "none"
+    """不分屏：点开一条进入它的详情页。"""
+    RIGHT = "right"
+    """右侧分屏：列表收窄，详情在右侧打开。"""
 
 
 class HomePage(StrEnum):
@@ -72,12 +74,16 @@ class HomePage(StrEnum):
 
 
 class ListScope(StrEnum):
-    """四个事务列表页。两种板式共用同一份数据。"""
+    """事务列表页。"""
 
     TODAY = "today"
-    """全部活跃事务，按时间分组。"""
+    """全部活跃事务（不含延后中的），按时间分组。"""
     INBOX = "inbox"
-    """只看待确认，按时间分组。"""
+    """只看待确认（不含延后中的），按时间分组。"""
+    STARRED = "starred"
+    """已加星标，不论状态，分页。"""
+    SNOOZED = "snoozed"
+    """延后中，按到点时间升序，分页。"""
     ITEMS = "items"
     """全部事务，可按状态筛选、排序、分页。"""
     ARCHIVE = "archive"
@@ -87,6 +93,8 @@ class ListScope(StrEnum):
 class AgendaBucket(StrEnum):
     """按时间分组的桶，顺序即页面上的展示顺序。"""
 
+    RESURFACED = "resurfaced"
+    """延后到点：排在所有分组之前，不论事务自己的时间。"""
     OVERDUE = "overdue"
     TODAY = "today"
     TOMORROW = "tomorrow"
@@ -121,6 +129,8 @@ class ReturnTo(StrEnum):
     DETAIL = "detail"
     TODAY = "today"
     INBOX = "inbox"
+    STARRED = "starred"
+    SNOOZED = "snoozed"
     ITEMS = "items"
     ARCHIVE = "archive"
     CALENDAR = "calendar"
@@ -179,7 +189,7 @@ class QqNotice(StrEnum):
     LLBOT_FAILED = "llbot_failed"
 
 
-DEFAULT_PAGE_SIZE = 20
+DEFAULT_PAGE_SIZE = 50
 MAX_PAGE_SIZE = 100
 MAX_PAGE_NUMBER = 10_000
 MAX_CSRF_FIELD_LENGTH = 256
@@ -187,7 +197,7 @@ MAX_CSRF_FIELD_LENGTH = 256
 MAX_FEEDBACK_FIELD_LENGTH = 256
 """反馈表单里纠正字段进入 ``CorrectionForm`` 细校验之前的粗上限（各字段的精确上限见 ``api/forms.py``）。"""
 
-DEFAULT_UI_LAYOUT = UiLayout.FOCUS
+DEFAULT_READING_PANE = ReadingPane.NONE
 DEFAULT_HOME_PAGE = HomePage.TODAY
 HOME_PATHS: dict[HomePage, str] = {
     HomePage.TODAY: "/today",
@@ -197,12 +207,16 @@ HOME_PATHS: dict[HomePage, str] = {
 LIST_PATHS: dict[ListScope, str] = {
     ListScope.TODAY: "/today",
     ListScope.INBOX: "/inbox",
+    ListScope.STARRED: "/starred",
+    ListScope.SNOOZED: "/snoozed",
     ListScope.ITEMS: "/items",
     ListScope.ARCHIVE: "/archive",
 }
 RETURN_PATHS: dict[ReturnTo, str] = {
     ReturnTo.TODAY: "/today",
     ReturnTo.INBOX: "/inbox",
+    ReturnTo.STARRED: "/starred",
+    ReturnTo.SNOOZED: "/snoozed",
     ReturnTo.ITEMS: "/items",
     ReturnTo.ARCHIVE: "/archive",
     ReturnTo.CALENDAR: "/calendar",
@@ -212,12 +226,16 @@ RETURN_PATHS: dict[ReturnTo, str] = {
 RETURN_QUERY_KEYS: dict[ReturnTo, tuple[str, ...]] = {
     ReturnTo.ITEMS: ("status", "sort", "page"),
     ReturnTo.ARCHIVE: ("page",),
+    ReturnTo.STARRED: ("page",),
+    ReturnTo.SNOOZED: ("page",),
     ReturnTo.INBOX: ("urgency", "sort"),
     ReturnTo.SEARCH: ("q", "page"),
+    ReturnTo.DETAIL: ("from", "status", "sort", "urgency", "q", "page"),
 }
-"""反馈后回到列表页时可以带回去的查询参数（白名单）。表单字段名为 ``return_`` 加参数名，服务端校验后重新拼接。"""
-RETURN_ITEM_TARGETS: frozenset[ReturnTo] = frozenset({ReturnTo.TODAY, ReturnTo.INBOX, ReturnTo.ITEMS, ReturnTo.ARCHIVE})
-"""可以带回分诊板式选中项（``item`` 参数）的去向。"""
+"""提交后回到列表页时可以带回去的查询参数（白名单）。表单字段名为 ``return_`` 加参数名，服务端校验后重新拼接。
+详情页带着来源列表与它的筛选条件，用来算上一条 / 下一条和返回链接。"""
+RETURN_ITEM_TARGETS: frozenset[ReturnTo] = frozenset(ReturnTo(scope.value) for scope in LIST_PATHS)
+"""可以带回右侧分屏选中项（``item`` 参数）的去向：全部列表页。"""
 RETURN_ITEM_KEY = "item"
 RETURN_SORT_FIELDS: dict[ReturnTo, type[StrEnum]] = {
     ReturnTo.ITEMS: ItemSortField,
@@ -231,10 +249,9 @@ DETAIL_ORIGIN_PARAM = "from"
 MAX_DETAIL_ORIGIN_LENGTH = 16
 """``from`` 参数的粗上限，超长按没有来源处理。"""
 RAIL_MONTH_PARAM = "month"
-"""聚焦板式右栏月历显示哪个月的查询参数，写法 ``YYYY-MM``。"""
+"""侧边面板的月历显示哪个月的查询参数，写法 ``YYYY-MM``。"""
 RAIL_MONTH_PATTERN = re.compile(r"([0-9]{4})-([0-9]{2})")
 """``month`` 参数的写法；年份范围与日历页一致（``MIN_CALENDAR_YEAR``–``MAX_CALENDAR_YEAR``），月份 1–12。"""
-RAIL_MONTH_LENGTH = len("2026-12")
 
 MAX_AGENDA_ITEMS = 500
 """「今天」「收件箱」一次最多载入的活跃事务数；个人使用远到不了这个量，只是防止无界查询。"""
@@ -242,7 +259,7 @@ OVERDUE_LOOKBACK_DAYS = 7
 """「已逾期」分组只看最近这些天内过期、且没有任何反馈的事务。"""
 MAX_OVERDUE_ITEMS = 50
 UPCOMING_TIMELINE_DAYS = 14
-"""右栏「未来 N 天」时间轴的天数。"""
+"""侧边面板「未来 N 天」时间轴的天数。"""
 DAYS_PER_WEEK = 7
 CALENDAR_HEATMAP_WEEKS = 4
 """日历页底部热力条覆盖的周数。"""

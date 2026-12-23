@@ -8,7 +8,16 @@ from zoneinfo import ZoneInfo
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from note_cue.clock import from_local
-from note_cue.consts.item_consts import MAX_ACTION_LENGTH, MAX_LOCATION_LENGTH, MAX_TITLE_LENGTH
+from note_cue.consts.calendar_view_consts import MAX_CALENDAR_YEAR, MIN_CALENDAR_YEAR
+from note_cue.consts.compose_consts import DEFAULT_COMPOSE_CATEGORY, DEFAULT_COMPOSE_URGENCY
+from note_cue.consts.item_consts import (
+    MAX_ACTION_LENGTH,
+    MAX_LOCATION_LENGTH,
+    MAX_SUMMARY_LENGTH,
+    MAX_TITLE_LENGTH,
+    ItemCategory,
+    Urgency,
+)
 from note_cue.consts.llbot_consts import MAX_AUTH_TOKEN_LENGTH
 from note_cue.consts.notify_consts import DEFAULT_SMTP_PORT, SmtpSecurity
 from note_cue.consts.setting_consts import (
@@ -21,6 +30,7 @@ from note_cue.consts.setting_consts import (
 )
 from note_cue.consts.web_consts import DATETIME_INPUT_FORMAT
 from note_cue.service.feedback_service import ItemCorrection
+from note_cue.service.manual_item_service import ManualItemDraft
 from note_cue.service.user_settings_service import (
     BarkSettingsUpdate,
     LlmSettingsUpdate,
@@ -89,6 +99,55 @@ class CorrectionForm(BaseModel):
             location=self.location or None,
             action_required=self.action_required or None,
         )
+
+
+class ManualItemForm(CorrectionForm):
+    """手动新建事务的表单。标题、时间、地点、需要做与纠正表单同一套规则（截止早于开始同样允许），另加分类、紧急度与备注。"""
+
+    category: ItemCategory = DEFAULT_COMPOSE_CATEGORY
+    urgency: Urgency = DEFAULT_COMPOSE_URGENCY
+    summary: str = Field("", max_length=MAX_SUMMARY_LENGTH)
+
+    @field_validator("summary", mode="before")
+    @classmethod
+    def _normalize_summary(cls, value: str) -> str:
+        # 浏览器提交多行文本时把换行写成 CRLF，输入框的 maxlength 却按一个字算，先统一再检查长度
+        return value.replace("\r\n", "\n").strip()
+
+    @field_validator("start_time", "deadline")
+    @classmethod
+    def _check_year(cls, value: str) -> str:
+        if value and not MIN_CALENDAR_YEAR <= datetime.strptime(value, DATETIME_INPUT_FORMAT).year <= MAX_CALENDAR_YEAR:
+            raise ValueError("year out of range")
+        return value
+
+    def to_draft(self, tz: ZoneInfo) -> ManualItemDraft:
+        """转为 Service 层的新建对象。"""
+        fields = self.to_correction(tz)
+        return ManualItemDraft(
+            title=fields.title,
+            category=self.category,
+            urgency=self.urgency,
+            start_at=fields.start_at,
+            deadline_at=fields.deadline_at,
+            location=fields.location,
+            action_required=fields.action_required,
+            summary=self.summary,
+        )
+
+
+TIME_FIELD_MESSAGE = f"请选完整的日期和时间（{MIN_CALENDAR_YEAR}–{MAX_CALENDAR_YEAR} 年），或整个清空"
+MANUAL_ITEM_FIELD_MESSAGES: dict[str, tuple[str, str]] = {
+    "title": ("title", f"请填写标题，最多 {MAX_TITLE_LENGTH} 个字"),
+    "category": ("category", "请从列表里选一种"),
+    "urgency": ("urgency", "请从列表里选一种"),
+    "start_time": ("start_time", TIME_FIELD_MESSAGE),
+    "deadline": ("deadline", TIME_FIELD_MESSAGE),
+    "location": ("location", f"最多 {MAX_LOCATION_LENGTH} 个字"),
+    "action_required": ("action_required", f"最多 {MAX_ACTION_LENGTH} 个字"),
+    "summary": ("summary", f"最多 {MAX_SUMMARY_LENGTH} 个字"),
+}
+"""``ManualItemForm`` 校验不通过的字段 →（页面上的输入框名, 写在那一栏旁边的说明）。"""
 
 
 class MailSettingsForm(BaseModel):

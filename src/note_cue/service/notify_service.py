@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from note_cue.clock import day_key, format_local, from_local, is_displayable, now_millis, to_local
 from note_cue.consts.app_consts import APP_ENV_LABEL, DEFAULT_APP_ENV, AppEnv
+from note_cue.consts.compose_consts import MANUAL_SOURCE_FIELD, MANUAL_SOURCE_LABEL
 from note_cue.consts.item_consts import ACTIVE_STATUSES, LOW_CONFIDENCE_THRESHOLD, UpsertChange, Urgency
 from note_cue.consts.notify_consts import (
     DIGEST_MAX_ITEMS,
@@ -103,7 +104,9 @@ MessageBuilder = Callable[[], Awaitable[NotifyMessage]]
 
 
 def format_item(item: NoticeItem, tz: ZoneInfo, qq_sources: str = "") -> str:
-    """把事务渲染为手机推送用的短正文；超出可显示范围的时间显示占位符。
+    """把事务渲染为手机推送用的短正文（ICS 日程的说明也用它）；超出可显示范围的时间显示占位符。
+
+    手动新建的事务最后一行写明「来源：手动新建」。
 
     Args:
         qq_sources: 来自哪些 QQ 的说明，放在最后一行；空串不输出。
@@ -121,6 +124,8 @@ def format_item(item: NoticeItem, tz: ZoneInfo, qq_sources: str = "") -> str:
         lines.append(item.summary)
     if qq_sources:
         lines.append(f"{QQ_SOURCE_LABEL}：{qq_sources}")
+    if item.group_id is None:
+        lines.append(f"{MANUAL_SOURCE_FIELD}：{MANUAL_SOURCE_LABEL}")
     return "\n".join(lines)
 
 
@@ -176,6 +181,7 @@ def format_item_mail(
 
     标签与顺序是给下游程序解析用的约定，修改时要同步 README 的「邮件对接」一节。
     字段值一律单行，模型输出的字段经过脱敏；来源原文每行以 ``MAIL_SOURCE_LINE_PREFIX`` 开头。
+    手动新建的事务没有来源段，最后多一个字段「来源」，值为「手动新建」。
 
     Args:
         item: 事务。
@@ -203,6 +209,8 @@ def format_item_mail(
     ]
     if qq_sources:
         fields.append((QQ_SOURCE_LABEL, qq_sources))
+    if item.group_id is None:
+        fields.append((MANUAL_SOURCE_FIELD, MANUAL_SOURCE_LABEL))
     lines = [_mail_field(name, value) for name, value in fields]
     if sources:
         lines += ["", MAIL_SOURCES_HEADING]

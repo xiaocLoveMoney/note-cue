@@ -1,0 +1,14 @@
+/* 延后菜单（_snooze.html）：列表行、批量工具栏与详情页共用。菜单底板用 shell.css 的 .menu-panel。 */
+
+.snooze { display: inline-block; }
+.snooze-panel { min-width: 20rem; }
+.snooze-title { padding: var(--space-2) var(--space-4); font-size: var(--text-base); line-height: var(--leading-base); }
+.snooze-option { justify-content: space-between; }
+.snooze-at { color: var(--muted-foreground); }
+.snooze-custom {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-2);
+  margin-top: var(--space-2); padding: var(--space-3) var(--space-4) var(--space-2); border-top: 1px solid var(--border);
+}
+.snooze-label { grid-column: 1 / -1; color: var(--muted-foreground); font-size: var(--text-xs); }
+/* 下面放不下时向上展开（js/snooze.js 量过之后加上） */
+.snooze[data-flip] > .snooze-panel { top: auto; bottom: calc(100% + var(--space-1)); }

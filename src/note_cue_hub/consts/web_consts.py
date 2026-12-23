@@ -49,13 +49,15 @@ SHARED_STATIC_FILES = frozenset(
     {
         "app.js",
         "theme-init.js",
-        "protokit/tokens.css",
-        "protokit/components.css",
+        "fonts/google-sans-flex-latin.woff2",
+        "css/tokens.css",
+        "css/ui.css",
         "css/app-tokens.css",
         "css/shell.css",
         "css/components.css",
         "css/auth.css",
         "css/settings.css",
+        "js/auth.js",
     }
 )
 """可以直接用事务前台的静态文件，路径相对 ``/static/``。"""

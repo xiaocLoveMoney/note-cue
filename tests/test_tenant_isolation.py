@@ -22,6 +22,7 @@ from note_cue.api.security import CooldownLimiter
 from note_cue.app_context import AppContext, build_context
 from note_cue.clock import now_millis
 from note_cue.consts.auth_consts import AccountTab
+from note_cue.consts.bulk_consts import BULK_VERDICTS, BulkAction
 from note_cue.consts.group_consts import GroupTier
 from note_cue.consts.item_consts import FeedbackVerdict, ItemCategory, ItemStatus, Urgency
 from note_cue.consts.message_consts import PrefilterResult
@@ -34,8 +35,9 @@ from note_cue.consts.qq_slot_consts import (
 )
 from note_cue.consts.setting_consts import UserSettingKey
 from note_cue.consts.slot_consts import LEGACY_SLOT_ID, SLOT_REQUEST_COOLDOWN_SECONDS
+from note_cue.consts.snooze_consts import SnoozePreset
 from note_cue.consts.time_consts import MILLIS_PER_SECOND
-from note_cue.consts.web_consts import CalendarView, ListScope, SettingsTab, UiLayout
+from note_cue.consts.web_consts import CalendarView, ListScope, ReadingPane, ReturnTo, SettingsTab
 from note_cue.dao import (
     bulk_dao,
     feedback_dao,
@@ -95,6 +97,7 @@ HTTP_UNPROCESSABLE = 422
 HTTP_CONFLICT = 409
 HTTP_SERVER_ERROR = 500
 CORRECTED_TITLE = "改过的标题"
+ALICE_NEW_ITEM_TITLE = "alice 手动新建的事务"
 PUBLIC_IP_URL = "https://1.1.1.1"
 """保存设置用的外部地址：写成公网 IP 字面量，出站校验不用解析域名（测试不发 DNS 请求），也不会真的连接。"""
 LOGIN_PATH = "/login"
@@ -105,6 +108,9 @@ ID_ROUTES: frozenset[RouteKey] = frozenset(
     {
         ("GET", "/items/{item_id}"),
         ("POST", "/items/{item_id}/feedback"),
+        ("POST", "/items/{item_id}/star"),
+        ("POST", "/items/{item_id}/read"),
+        ("POST", "/items/{item_id}/snooze"),
         ("POST", "/groups/{group_id}/tier"),
         ("GET", "/calendar/{token}.ics"),
     }
@@ -122,12 +128,23 @@ BULK_ROUTES: frozenset[RouteKey] = frozenset(
 )
 """批量处理：id 在表单里，或由服务端按筛选算出。点名别人的 id 整批 404，按筛选算只算自己的。"""
 
+ITEM_STATE_FORMS: dict[str, dict[str, str]] = {
+    "star": {"is_starred": "true"},
+    "read": {"is_read": "true"},
+    "snooze": {"preset": SnoozePreset.TOMORROW.value},
+}
+"""改单条事务标记的路由（``/items/{item_id}/`` 之后的一段）与各自的表单。"""
+
 READ_ROUTES: frozenset[RouteKey] = frozenset(
     {
         ("GET", "/"),
         ("GET", "/today"),
         ("GET", "/inbox"),
+        ("GET", "/starred"),
+        ("GET", "/snoozed"),
         ("GET", "/items"),
+        ("GET", "/items/new"),
+        ("GET", "/panel"),
         ("GET", "/archive"),
         ("GET", "/search"),
         ("GET", "/calendar"),
@@ -146,9 +163,15 @@ DELETE_ROUTE: RouteKey = ("POST", "/account/delete")
 WRITE_FORMS: dict[RouteKey, Callable[[str], dict[str, str]]] = {
     ("POST", "/settings/appearance"): lambda csrf: {
         "csrf_token": csrf,
-        "layout": UiLayout.TRIAGE.value,
+        "reading_pane": ReadingPane.RIGHT.value,
         "default_home": "inbox",
     },
+    ("POST", "/settings/reading-pane"): lambda csrf: {
+        "csrf_token": csrf,
+        "reading_pane": ReadingPane.RIGHT.value,
+        "return_to": ReturnTo.INBOX.value,
+    },
+    ("POST", "/items/new"): lambda csrf: {"csrf_token": csrf, "title": ALICE_NEW_ITEM_TITLE},
     ("POST", "/settings/llm/test"): lambda csrf: {"csrf_token": csrf},
     ("POST", "/settings/mail/test"): lambda csrf: {"csrf_token": csrf},
     ("POST", "/settings/bark/test"): lambda csrf: {"csrf_token": csrf},
@@ -521,6 +544,11 @@ async def test_other_tenant_items_are_404_and_unchanged(env: IsolationEnv) -> No
             posted = await client.post(f"/items/{item_id}/feedback", data=form)
             assert posted.status_code == HTTP_NOT_FOUND, verdict
             assert_no_leak(posted.text, env.bob, f"给 bob 的事务提交 {verdict} 反馈")
+        for action, form in ITEM_STATE_FORMS.items():
+            posted = await client.post(f"/items/{item_id}/{action}", data={"csrf_token": csrf, **form})
+            absent = await client.post(f"/items/{MISSING_ITEM_ID}/{action}", data={"csrf_token": csrf, **form})
+            assert posted.status_code == absent.status_code == HTTP_NOT_FOUND, action
+            assert posted.text == absent.text, action
     assert await snapshot(env.context.session_factory, env.bob.user.id) == before
     # 对照：alice 自己的事务可以看、可以反馈
     own = await client.get(f"/items/{env.alice.pending_item_id}")
@@ -546,9 +574,13 @@ async def test_bulk_routes_reject_or_skip_other_tenant(env: IsolationEnv) -> Non
     alice_before = await snapshot(env.context.session_factory, env.alice.user.id)
     client, alice, bob = env.alice_client, env.alice, env.bob
     base = {"csrf_token": env.alice_csrf}
-    items = {**base, "verdict": FeedbackVerdict.IRRELEVANT.value, "scope": ListScope.ITEMS.value}
+    items = {**base, "action": BulkAction.IRRELEVANT.value, "scope": ListScope.ITEMS.value}
+    snooze = {"preset": SnoozePreset.TOMORROW.value}
+    states = [{**items, **snooze, "action": action.value} for action in BulkAction if action not in BULK_VERDICTS]
+    mixed_ids = [str(alice.pending_item_id), str(bob.pending_item_id)]
     named = [
-        ("/items/bulk", {**items, "item_ids": [str(alice.pending_item_id), str(bob.pending_item_id)]}),
+        ("/items/bulk", {**items, "item_ids": mixed_ids}),
+        *(("/items/bulk", {**form, "item_ids": mixed_ids}) for form in states),
         ("/items/bulk/undo", {**items, "batch_id": str(bob.batch_id)}),
         ("/groups/bulk", {**base, "group_ids": [str(alice.group_id), str(bob.group_id)], "target_tier": "ignore"}),
     ]
@@ -563,6 +595,7 @@ async def test_bulk_routes_reject_or_skip_other_tenant(env: IsolationEnv) -> Non
     assert_no_leak(preview.text, bob, "按筛选批量的确认页")
     for path, form in (
         ("/groups/bulk/filtered", {**base, "target_tier": "ignore"}),
+        *(("/items/bulk", {**form, "select_all": "true"}) for form in states),
         ("/items/bulk", {**items, "select_all": "true"}),
         ("/items/bulk/undo", {**items, "batch_id": str(alice.batch_id)}),
     ):
@@ -585,9 +618,9 @@ async def test_calendar_feed_only_exports_token_owner(env: IsolationEnv) -> None
 # ---------------------------------------------------------------- 列表、搜索、统计、导出
 
 
-async def _set_layout(context: AppContext, user_id: int, layout: UiLayout) -> None:
+async def _set_reading_pane(context: AppContext, user_id: int, pane: ReadingPane) -> None:
     async with context.session_factory() as session:
-        await user_setting_dao.upsert_value(session, user_id, UserSettingKey.UI_LAYOUT, layout.value, now_millis())
+        await user_setting_dao.upsert_value(session, user_id, UserSettingKey.READING_PANE, pane.value, now_millis())
         await session.commit()
 
 
@@ -595,9 +628,9 @@ def _local_day(context: AppContext, millis: int) -> str:
     return datetime.fromtimestamp(millis / MILLIS_PER_SECOND, context.settings.tz).date().isoformat()
 
 
-@pytest.mark.parametrize("layout", list(UiLayout))
-async def test_lists_search_and_stats_show_only_own_data(env: IsolationEnv, layout: UiLayout) -> None:
-    await _set_layout(env.context, env.alice.user.id, layout)
+@pytest.mark.parametrize("pane", list(ReadingPane))
+async def test_lists_search_and_stats_show_only_own_data(env: IsolationEnv, pane: ReadingPane) -> None:
+    await _set_reading_pane(env.context, env.alice.user.id, pane)
     client, alice, bob = env.alice_client, env.alice, env.bob
     day = _local_day(env.context, alice.start_at)
     # 能确定出现 alice 自己事务的页面：同时断言自己的数据在，证明页面确实在展示这类数据
@@ -617,6 +650,10 @@ async def test_lists_search_and_stats_show_only_own_data(env: IsolationEnv, layo
         f"/items?item={bob.pending_item_id}",
         f"/archive?item={bob.archived_item_id}",
         f"/today?item={bob.pending_item_id}",
+        f"/starred?item={bob.pending_item_id}",
+        f"/snoozed?item={bob.pending_item_id}",
+        "/panel",
+        "/items/new",
         "/account",
         "/account/password",
         "/account/totp",

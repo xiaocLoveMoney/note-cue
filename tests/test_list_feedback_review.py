@@ -15,7 +15,14 @@ from note_cue.app_context import build_context
 from note_cue.clock import from_local, now_millis, to_local
 from note_cue.consts.item_consts import FeedbackVerdict, ItemStatus, UpsertChange, Urgency
 from note_cue.consts.time_consts import MILLIS_PER_DAY, MILLIS_PER_HOUR
-from note_cue.consts.web_consts import MAX_SEARCH_LENGTH, SESSION_COOKIE_NAME, HomePage, ItemSortField, UiLayout
+from note_cue.consts.web_consts import (
+    DEFAULT_PAGE_SIZE,
+    MAX_SEARCH_LENGTH,
+    SESSION_COOKIE_NAME,
+    HomePage,
+    ItemSortField,
+    ReadingPane,
+)
 from note_cue.dao import feedback_dao, item_dao
 from note_cue.dao.item_dao import ItemQuery
 from note_cue.model.orm import Feedback, NoticeItem, RawMessage
@@ -29,7 +36,6 @@ from tests.test_web import _csrf, _login, _settings, ensure_owner
 
 GROUP_ID = 900000041
 FINGERPRINT_BYTES = 8
-PAGE_SIZE = 20
 CONCURRENT_PAIRS = 10
 REPEAT_TIMES = 3
 AGENDA_LIMIT = 3
@@ -38,6 +44,7 @@ CONFIRMED_EXPIRED_TEXT = "已确认相关"
 
 def _item(title: str, now: int, **fields) -> NoticeItem:
     values = dict(
+        summary="",
         category="meeting",
         urgency=Urgency.DIGEST,
         status=ItemStatus.PENDING,
@@ -186,7 +193,7 @@ async def test_sort_by_time_puts_untimed_last(session_factory, sort: ItemSortFie
             ]
         )
         await session.commit()
-        items, total = await item_dao.list_page(session, owner_id, ItemQuery((), sort, 1, PAGE_SIZE))
+        items, total = await item_dao.list_page(session, owner_id, ItemQuery((), sort, 1, DEFAULT_PAGE_SIZE))
     assert total == 4
     assert [item.title for item in items] == ["先", "后", "无时间乙", "无时间甲"]
 
@@ -272,15 +279,17 @@ async def test_expire_scan_only_touches_active_items(web) -> None:
 
 
 def _feedback_forms(page: str, item_id: int) -> set[str]:
-    """页面上指向该事务的一键反馈表单的结论（不含纠正）。"""
-    pattern = re.compile(rf'action="/items/{item_id}/feedback"[^>]*>.*?name="verdict" value="(\w+)"', re.S)
-    return set(pattern.findall(page)) - {FeedbackVerdict.CORRECTED.value}
+    """页面上能对该事务做的一键反馈的结论（不含纠正）：详情里的表单，或列表行上带 formaction 的按钮。"""
+    forms = re.findall(rf'<form method="post" action="/items/{item_id}/feedback".*?</form>', page, re.S)
+    verdicts = {verdict for form in forms for verdict in re.findall(r'name="verdict" value="(\w+)"', form)}
+    buttons = re.findall(rf'formaction="/items/{item_id}/feedback" name="verdict" value="(\w+)"', page)
+    return (verdicts | set(buttons)) - {FeedbackVerdict.CORRECTED.value}
 
 
-@pytest.mark.parametrize("layout", list(UiLayout))
-async def test_handled_items_hide_redundant_buttons(web, layout: UiLayout) -> None:
+@pytest.mark.parametrize("pane", list(ReadingPane))
+async def test_handled_items_hide_redundant_buttons(web, pane: ReadingPane) -> None:
     client, context = web
-    await context.user_settings.update_ui_preferences(context.operator_id, UiPreferences(layout, HomePage.TODAY, False))
+    await context.user_settings.update_ui_preferences(context.operator_id, UiPreferences(pane, HomePage.TODAY, False))
     now = now_millis()
     confirmed, ignored, expired = await _add(
         context,
@@ -291,8 +300,6 @@ async def test_handled_items_hide_redundant_buttons(web, layout: UiLayout) -> No
     await context.feedback.submit(context.operator_id, expired, FeedbackVerdict.RELEVANT)
     detail = (await client.get(f"/items/{confirmed}")).text
     assert _feedback_forms(detail, confirmed) == {FeedbackVerdict.IRRELEVANT.value}
-    # 分诊板式的回车绑定在确认按钮上：没有确认按钮就没有 ⏎ 热键
-    assert 'data-hotkey="⏎"' not in detail
     assert _feedback_forms((await client.get(f"/items/{ignored}")).text, ignored) == {FeedbackVerdict.RELEVANT.value}
     expired_detail = (await client.get(f"/items/{expired}")).text
     assert _feedback_forms(expired_detail, expired) == {FeedbackVerdict.IRRELEVANT.value}
@@ -311,11 +318,11 @@ def _nav_count(page: str, path: str) -> int:
     return int(match.group(1) or 0)
 
 
-@pytest.mark.parametrize("layout", list(UiLayout))
-async def test_truncated_agenda_keeps_most_urgent(web, monkeypatch: pytest.MonkeyPatch, layout: UiLayout) -> None:
+@pytest.mark.parametrize("pane", list(ReadingPane))
+async def test_truncated_agenda_keeps_most_urgent(web, monkeypatch: pytest.MonkeyPatch, pane: ReadingPane) -> None:
     client, context = web
     monkeypatch.setattr(dashboard_service, "MAX_AGENDA_ITEMS", AGENDA_LIMIT)
-    await context.user_settings.update_ui_preferences(context.operator_id, UiPreferences(layout, HomePage.TODAY, False))
+    await context.user_settings.update_ui_preferences(context.operator_id, UiPreferences(pane, HomePage.TODAY, False))
     now = now_millis()
     midnight = from_local(local_midnight(to_local(now, TZ).date() + timedelta(days=1), TZ), TZ)
     # 最早创建（id 最小）的那条最紧迫：今天稍后开始；其余在之后几天或没有时间
@@ -330,10 +337,7 @@ async def test_truncated_agenda_keeps_most_urgent(web, monkeypatch: pytest.Monke
     assert _nav_count(today, "/today") == 1 and _nav_count(today, "/inbox") == total
     inbox = (await client.get("/inbox")).text
     assert f"仅显示最紧迫的前 {AGENDA_LIMIT} 条" in inbox and "最紧迫的事" in inbox
-    if layout == UiLayout.FOCUS:
-        assert f"{total} 件待确认" in inbox
-    else:
-        assert f'title="共 {total} 条"' in inbox
+    assert f"{total} 件待确认" in inbox
     # 不触顶时没有提示
     monkeypatch.setattr(dashboard_service, "MAX_AGENDA_ITEMS", total)
     assert "仅显示最紧迫" not in (await client.get("/today")).text
@@ -362,12 +366,14 @@ async def test_pages_without_lists_skip_item_queries(web) -> None:
 
 # ---- C-6 反馈后回到列表保留白名单内的查询参数；C-7 页码越界 ----
 
+ROW_FORM_ID = "row-form"
 HIDDEN_FIELD_PATTERN = re.compile(r'<input type="hidden" name="(return_\w+)" value="([^"]*)">')
 
 
 def _return_fields(page: str, item_id: int) -> dict[str, str]:
-    """页面上第一个指向该事务的反馈表单里的 return_* 隐藏字段。"""
-    form = re.search(rf'<form method="post" action="/items/{item_id}/feedback".*?</form>', page, re.S)
+    """列表行上的反馈按钮提交时带的 return_* 隐藏字段：各行共用页面上唯一的行表单。"""
+    assert f'form="{ROW_FORM_ID}" formaction="/items/{item_id}/feedback"' in page, item_id
+    form = re.search(rf'<form [^>]*id="{ROW_FORM_ID}".*?</form>', page, re.S)
     assert form, item_id
     return dict(HIDDEN_FIELD_PATTERN.findall(form.group(0)))
 
@@ -378,25 +384,25 @@ async def _post_feedback(client: httpx.AsyncClient, item_id: int, fields: dict[s
     return await client.post(f"/items/{item_id}/feedback", data=data)
 
 
-@pytest.mark.parametrize("layout", list(UiLayout))
-async def test_feedback_returns_to_filtered_list(web, layout: UiLayout) -> None:
+@pytest.mark.parametrize("pane", list(ReadingPane))
+async def test_feedback_returns_to_filtered_list(web, pane: ReadingPane) -> None:
     client, context = web
-    await context.user_settings.update_ui_preferences(context.operator_id, UiPreferences(layout, HomePage.TODAY, False))
+    await context.user_settings.update_ui_preferences(context.operator_id, UiPreferences(pane, HomePage.TODAY, False))
     now = now_millis()
     items = [
         _item(f"待确认{index}", now, urgency=Urgency.IMMEDIATE, start_at=now + (index + 1) * MILLIS_PER_DAY)
-        for index in range(PAGE_SIZE + 2)
+        for index in range(DEFAULT_PAGE_SIZE + 2)
     ]
     ids = await _add(context, *items)
-    page = (await client.get("/items?status=pending&sort=start&page=2")).text
-    on_second_page = ids[PAGE_SIZE]
+    on_second_page = ids[DEFAULT_PAGE_SIZE]
+    page = (await client.get(f"/items?status=pending&sort=start&page=2&item={on_second_page}")).text
     fields = _return_fields(page, on_second_page)
     expected = {"return_to": "items", "return_status": "pending", "return_sort": "start", "return_page": "2"}
-    if layout == UiLayout.TRIAGE:
+    if pane == ReadingPane.RIGHT:
         expected["return_item"] = str(on_second_page)
     assert fields == expected
     response = await _post_feedback(client, on_second_page, fields)
-    query = "status=pending&sort=start&page=2" + (f"&item={on_second_page}" if layout == UiLayout.TRIAGE else "")
+    query = "status=pending&sort=start&page=2" + (f"&item={on_second_page}" if pane == ReadingPane.RIGHT else "")
     assert response.status_code == 303 and response.headers["location"] == f"/items?{query}"
     inbox_fields = _return_fields((await client.get("/inbox?urgency=immediate")).text, ids[0])
     assert inbox_fields["return_urgency"] == "immediate"
@@ -441,7 +447,7 @@ async def test_page_beyond_last_redirects(web) -> None:
     assert response.status_code == 303 and response.headers["location"] == "/archive?page_size=2&page=2"
     assert (await client.get(response.headers["location"])).status_code == 200
     response = await client.get("/items?status=confirmed&page=9")
-    assert response.headers["location"] == "/items?status=confirmed&sort=created&page_size=20&page=1"
+    assert response.headers["location"] == f"/items?status=confirmed&sort=created&page_size={DEFAULT_PAGE_SIZE}&page=1"
 
 
 # ---- 会话版本被吊销的 Cookie：外壳按未登录渲染 ----

@@ -1,0 +1,118 @@
+{# 列表页的工具栏：全选框带下拉、刷新、更多；有勾选时换成批量操作。导入要带上下文：
+   {% from "lists/_toolbar.html" import bulk_notice, bulk_bar, bulk_banner with context %}
+   bulk 是 item_routes.BulkPageState；listing 是 ListPage；scope 是 ListScope 的值。
+   行内的复选框用 form= 挂到批量表单上（见 _row.html）。两组按钮由 css/list.css 按有没有勾选切换，不靠脚本。
+   没有脚本时：下拉菜单是 ?select= 链接，由服务端渲染勾选状态。
+   有脚本时（js/bulk.js）：即时勾选、Shift+点击连选、记住勾选；快捷键在 js/keys.js。 #}
+{% from "_macros.html" import csrf_field, return_fields with context %}
+{% from "_snooze.html" import bulk_snooze_menu, bulk_snooze_fields with context %}
+{% from "_icons.html" import icon %}
+{% set SELECT_CHOICES = [('all', '全部'), ('none', '无'), ('read', '已读'), ('unread', '未读'), ('starred', '已加星标'), ('pending', '待确认'), ('confirmed', '已确认')] %}
+{% set DONE_TEXTS = {'marked_read': '已标为已读。', 'marked_unread': '已标为未读。', 'starred': '已加星标。', 'unstarred': '已取消星标。', 'snoozed': '已延后，到时间会回到收件箱最上面。', 'unsnoozed': '已取消延后。'} %}
+
+{% macro _toast_close() -%}
+<button type="button" class="icon-btn toast-close" data-toast-close aria-label="关闭提示" hidden>{{ icon('x') }}</button>
+{%- endmacro %}
+
+{# 固定在左下角的结果提示：刚完成的批量操作（确认、忽略可撤销）、刚撤销的结果、没执行的原因。 #}
+{% macro bulk_notice(bulk, scope) -%}
+{% set summary = bulk.summary %}
+{% if summary %}
+<div class="bulk-notice" role="status" data-bulk-notice data-toast>
+  {% if summary.is_undone %}
+  <p>已撤销：恢复了 <span class="numeric">{{ summary.restored_count }}</span> 条{% if summary.restored_count < summary.changed_count %}，另有 <span class="numeric">{{ summary.changed_count - summary.restored_count }}</span> 条之后又被改过，保持现状{% endif %}。</p>
+  {% else %}
+  <p>{{ '已确认' if summary.verdict == 'relevant' else '已忽略' }} <span class="numeric">{{ summary.changed_count }}</span> 条{% if summary.remaining_count %}，还有 <span class="numeric">{{ summary.remaining_count }}</span> 条符合条件未处理（单次最多 {{ bulk.max_items }} 条），可再次「选择全部」继续{% endif %}。</p>
+  {% if summary.can_undo %}
+  <form method="post" action="/items/bulk/undo" class="bulk-undo-form" data-live-form="bulk">
+    {{ csrf_field() }}
+    <input type="hidden" name="batch_id" value="{{ summary.batch_id }}">
+    <input type="hidden" name="scope" value="{{ scope }}">
+    {{ return_fields(scope) }}
+    <button type="submit" class="bulk-undo" title="撤销（Z）">撤销</button>
+  </form>
+  {% endif %}
+  {% endif %}
+  {{ _toast_close() }}
+</div>
+{% elif bulk.notice in DONE_TEXTS %}
+<div class="bulk-notice" role="status" data-bulk-notice data-toast><p>{{ DONE_TEXTS[bulk.notice] }}</p>{{ _toast_close() }}</div>
+{% elif bulk.notice %}
+<div class="bulk-notice" role="alert" data-tone="warning" data-toast>
+  {% if bulk.notice == 'empty' %}<p>没有勾选任何事务：先勾选要处理的事务，再点操作按钮。</p>
+  {% elif bulk.notice == 'too_many' %}<p>一次最多处理 {{ bulk.max_items }} 条，请少勾选一些，或改用「选择全部符合条件的事务」分批处理。</p>
+  {% elif bulk.notice == 'not_snoozable' %}<p>没有延后：勾选的事务都已忽略或过期，只有待确认和已确认的能延后。</p>
+  {% else %}<p>无法撤销：已过撤销时限，或已经撤销过了。</p>{% endif %}
+  {{ _toast_close() }}
+</div>
+{% endif %}
+{%- endmacro %}
+
+{% macro _action(value, text, icon_name, key='') -%}
+<button type="submit" class="icon-btn" name="action" value="{{ value }}" data-bulk-action="{{ value }}" formnovalidate aria-label="{{ text }}" title="{{ text }}{% if key %}（{{ key }}）{% endif %}">{{ icon(icon_name) }}</button>
+{%- endmacro %}
+
+{% macro bulk_bar(bulk, listing, scope) -%}
+{% if listing.views %}
+<form method="post" action="/items/bulk" class="bulk-bar" data-live-form="bulk" id="{{ bulk.form_id }}" data-bulk-form data-total="{{ listing.total }}" aria-label="批量处理">
+  {{ bulk_snooze_fields() }}
+  {{ csrf_field() }}
+  <input type="hidden" name="scope" value="{{ scope }}">
+  {{ return_fields(scope) }}
+  <input type="hidden" name="select_all" value="true" data-bulk-select-all{% if not bulk.is_matching %} disabled{% endif %}>
+  <div class="bulk-pick">
+    <input type="checkbox" class="pk-checkbox js-only" data-bulk-master aria-label="全选本页">
+    <details class="bulk-select" data-menu>
+      <summary class="icon-btn" aria-label="选择" title="选择">{{ icon('chevron-down') }}</summary>
+      <div class="menu-panel">
+        {% for value, text in SELECT_CHOICES %}<a class="menu-item" href="{{ page_url(request, select=none if value == 'none' else value, bulk=none, bulk_notice=none) }}" data-bulk-select="{{ value }}">{{ text }}</a>{% endfor %}
+      </div>
+    </details>
+  </div>
+  <div class="bulk-actions" data-bulk-actions>
+    {{ _action('relevant', '恢复' if scope == 'archive' else '确认', 'check', 'Y') }}
+    {{ _action('irrelevant', '忽略', 'block', 'E') }}
+    <span class="bulk-divider" aria-hidden="true"></span>
+    {{ _action('read', '标为已读', 'mark-read', 'Shift+I') }}
+    {{ _action('unread', '标为未读', 'mark-unread', 'Shift+U') }}
+    {% if scope != 'archive' %}{{ bulk_snooze_menu(scope == 'snoozed') }}{% endif %}
+    <details class="bulk-more" data-menu>
+      <summary class="icon-btn" aria-label="更多" title="更多">{{ icon('more') }}</summary>
+      <div class="menu-panel">
+        <button type="submit" class="menu-item" name="action" value="star" data-bulk-action="star" formnovalidate>{{ icon('star') }}加星标</button>
+        <button type="submit" class="menu-item" name="action" value="unstar" data-bulk-action="unstar" formnovalidate>{{ icon('star-filled') }}取消星标</button>
+      </div>
+    </details>
+    <span class="bulk-count" aria-live="polite">已选 <span class="numeric" data-bulk-count>{{ listing.total if bulk.is_matching else bulk.selected_ids | length }}</span> 条</span>
+  </div>
+</form>
+{% endif %}
+<div class="mail-idle">
+  <a class="icon-btn" href="{{ page_url(request, select=none, bulk=none, bulk_notice=none) }}" data-refresh aria-label="刷新" title="刷新">{{ icon('refresh') }}</a>
+  {% if listing.views %}
+  <details data-menu>
+    <summary class="icon-btn" aria-label="更多" title="更多">{{ icon('more') }}</summary>
+    <div class="menu-panel">
+      <form method="post" action="/items/bulk" data-live-form="bulk">
+        {{ csrf_field() }}
+        <input type="hidden" name="scope" value="{{ scope }}">
+        {{ return_fields(scope) }}
+        <input type="hidden" name="select_all" value="true">
+        <button type="submit" class="menu-item" name="action" value="read">{{ icon('mark-read') }}全部标为已读</button>
+      </form>
+      <button type="button" class="menu-item js-only" data-shortcut-help>{{ icon('help') }}键盘快捷键</button>
+    </div>
+  </details>
+  {% endif %}
+</div>
+{%- endmacro %}
+
+{# 本页全选之后的横幅：再点一下选中全部符合当前筛选的（不止本页）。只有一页时不出现。 #}
+{% macro bulk_banner(bulk, listing) -%}
+{% if listing.total > bulk.page_count %}
+<p class="bulk-banner" data-bulk-banner{% if bulk.select not in ['all', 'matching'] %} hidden{% endif %}>
+  <span data-bulk-banner-page{% if bulk.is_matching %} hidden{% endif %}>已选择本页 <span class="numeric">{{ bulk.page_count }}</span> 条。<a class="link" href="{{ page_url(request, select='matching', bulk=none, bulk_notice=none) }}" data-bulk-select="matching">选择全部 <span class="numeric">{{ listing.total }}</span> 条符合当前筛选的事务</a></span>
+  <span data-bulk-banner-matching{% if not bulk.is_matching %} hidden{% endif %}>已选择全部 <span class="numeric">{{ listing.total }}</span> 条符合当前筛选的事务（执行时按筛选条件重新计算）。<a class="link" href="{{ page_url(request, select=none, bulk=none, bulk_notice=none) }}" data-bulk-select="none">清除选择</a></span>
+</p>
+{% endif %}
+{%- endmacro %}

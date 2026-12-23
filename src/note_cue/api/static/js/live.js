@@ -1,11 +1,16 @@
 // 看板的就地更新（仿 Gmail）：处理一条事务后只换掉变了的几块，不整页刷新，滚动位置、筛选与勾选都留着。
 // 约定（没有 JS 时表单照常整页提交，功能不缺）：
 //   data-live="名字"        可以单独替换的一块；拿到新页面后按名字对号入座，只换内容
-//   data-live-form="item"   单条「确认 / 忽略」：先收起这一行，底部出现「已忽略 · 撤销」，过了撤销时间或离开页面时才提交
+//   data-live-form="item"   单条「确认 / 忽略」：先收起这一行，左下角出现「已忽略 · 撤销」，过了撤销时间或离开页面时才提交
+//   data-live-form="state"  星标、已读、延后，按提交的字段区分（is_starred / is_read / preset）。星标、已读先改界面再提交，
+//                           失败时改回来；延后与单条确认一样先收起、过后提交，所以同样能撤销
 //   data-live-form="bulk"   批量操作与批量撤销：立即提交（服务端自己能撤销）
 //   data-live-form="save"   保存类表单：立即提交，成功后提示 data-saved-text，失败时把原因写在 data-form-error 里，已填内容不动
+// 属性写在表单上；几个按钮合用一个表单时写在按钮上，以按钮的为准（见 lists/_row.html）。
+// item 与 state 另要 data-item-id、data-item-title；事务所在的行或详情容器带 data-item，data-unread / data-starred 记当前状态。
 // 单条操作延后提交而不是「提交后再反向操作」：服务端没有把单条反馈退回「待确认」的接口，
-// 而改走批量接口虽然能撤销，这条反馈就不再作为学习样例了（见 consts/bulk_consts.FeedbackSource）。
+// 而改走批量接口虽然能撤销，这条反馈就不再作为学习样例了（见 consts/bulk_consts.FeedbackSource）；
+// 延后也一样，反向操作恢复不了原来的延后时间。
 (function () {
   "use strict";
 
@@ -13,26 +18,43 @@
   const REGION_ATTRIBUTE = "data-live";
   const FORM_SELECTOR = "form[data-live-form]";
   const ITEM_SELECTOR = "[data-item]";
-  const ROW_LINK_SELECTOR = ".row-title, .agenda-title, .pending-title, [data-triage-row]";
-  const TRIAGE_ROW_SELECTOR = "[data-triage-row]";
-  const PANE_SELECTOR = "[data-triage-pane]";
+  const ROW_LINK_SELECTOR = "[data-row-link], .agenda-title, .pending-title";
+  const PANE_ROW_SELECTOR = "[data-row-link]";
+  const CURRENT_LINK_SELECTOR = "[data-row-link][aria-current]";
+  const PANE_SELECTOR = "[data-pane]";
+  const MENU_SELECTOR = "details[data-menu]";
   const TOAST_SELECTOR = "[data-toast]";
   const FORM_ERROR_SELECTOR = "[data-form-error]";
   const TEXT_FIELD_SELECTOR = "input:not([type='hidden']):not([type='checkbox']):not([type='radio']), textarea, select";
   const KIND_ITEM = "item";
+  const KIND_STATE = "state";
   const KIND_SAVE = "save";
+  const KIND_ATTRIBUTE = "data-live-form";
+  const FIELD_STARRED = "is_starred";
+  const FIELD_READ = "is_read";
+  const FIELD_PRESET = "preset";
+  const FIELD_UNTIL = "until";
+  const PRESET_NONE = "none";
+  const ACTED_SNOOZE = "snooze";
+  const ACTED_UNSNOOZE = "unsnooze";
+  const ITEM_PARAM = "item";
+  const RETURN_ITEM_FIELD = "return_item";
   const VERDICT_RELEVANT = "relevant";
   const INBOX_COUNT_SELECTOR = "[data-inbox-count]";
+  const TOTAL_ATTRIBUTE = "data-live-total";
+  const RANGE_PATTERN = /^(\d+)–(\d+) \/ 共 (\d+)$/;
   const SWAPPED_EVENT = "note-cue:swapped";
   const BUSY_EVENT = "note-cue:busy";
   const LOGIN_PATH = "/login";
+  const INBOX_PATH = "/inbox";
   // 这些参数只是「上一次操作的提示」，留在地址里会让刷新和收藏重复显示它
   const NOTICE_PARAMS = ["bulk", "bulk_notice", "select", "notice", "done", "done_tier"];
   const UNDO_MILLIS = 8000;
   const NOTICE_MILLIS = 20000;
   const MESSAGE_MILLIS = 6000;
   const TITLE_LIMIT = 20;
-  const NARROW_QUERY = "(max-width: 1024px)";
+  // 与 css/list.css 一致：这个宽度以下只显示列表或详情中的一个
+  const SINGLE_PANE_QUERY = "(max-width: 900px)";
   const OFFLINE_TEXT = "没连上服务器，刚才的操作没有保存。请检查网络后再试一次。";
   const FAILED_TEXT = "刚才的操作没有成功，列表已经换成最新的。";
   const DISCARD_TEXT = "改的内容还没有保存，要放弃吗？";
@@ -46,11 +68,14 @@
 
   // 等着提交的那一条；同一时间最多一条，下一次操作会先把它提交掉
   let staged = null;
+  // 已经改了界面、还没得到服务器答复的星标与已读，按点击顺序
+  let changes = [];
   // 所有写操作排队执行，保证先后顺序与点击顺序一致
   let queue = Promise.resolve();
   let hideTimer = null;
   let noticeTimer = null;
   let selectToken = 0;
+  let shownView = viewKey();
 
   function setBusy(isBusy) {
     document.dispatchEvent(new CustomEvent(BUSY_EVENT, { detail: isBusy }));
@@ -147,7 +172,7 @@
     const owner = active.closest(ITEM_SELECTOR);
     return {
       itemId: owner && region.contains(owner) ? owner.getAttribute("data-item") : null,
-      isCheckbox: active.type === "checkbox",
+      name: active.getAttribute("name"),
       href: active.getAttribute("href"),
     };
   }
@@ -159,7 +184,7 @@
     let target = null;
     if (saved.itemId) {
       const owner = region.querySelector("[data-item='" + saved.itemId + "']");
-      target = owner && owner.querySelector(saved.isCheckbox ? "[type='checkbox']" : ROW_LINK_SELECTOR);
+      target = owner && ((saved.name && owner.querySelector("[name='" + saved.name + "']")) || owner.querySelector(ROW_LINK_SELECTOR));
     } else if (saved.href) {
       target = Array.from(region.querySelectorAll("a[href]")).find(function (link) {
         return link.getAttribute("href") === saved.href;
@@ -179,7 +204,7 @@
       return document.importNode(node, true);
     });
     region.replaceChildren.apply(region, nodes);
-    ["data-item", "data-acted"].forEach(function (name) {
+    ["data-item", "data-acted", "data-status", "data-unread", "data-starred"].forEach(function (name) {
       const value = next.getAttribute(name);
       if (value === null) {
         region.removeAttribute(name);
@@ -198,14 +223,16 @@
     document.querySelectorAll(REGION_SELECTOR).forEach(function (region) {
       const name = region.getAttribute(REGION_ATTRIBUTE);
       const next = page.querySelector("[" + REGION_ATTRIBUTE + "='" + name + "']");
-      const isWanted = !settings.only || settings.only === name;
+      const isWanted = settings.except !== name && (!settings.only || settings.only.indexOf(name) !== -1);
       if (next && isWanted && (settings.isForced || !isInUse(region))) {
         swapRegion(region, next);
       }
     });
+    changes.forEach(applyChange);
     if (staged) {
       mark(staged);
     }
+    markCurrent();
     initNotices();
     document.dispatchEvent(new CustomEvent(SWAPPED_EVENT));
   }
@@ -220,17 +247,35 @@
     return url;
   }
 
-  function isSameView(href) {
-    const url = cleanUrl(href);
-    const here = cleanUrl(window.location.href);
-    return url.pathname === here.pathname && url.search === here.search;
+  function viewKey(href) {
+    const url = cleanUrl(href || window.location.href);
+    return url.pathname + url.search;
   }
 
-  async function requestPage(url, body) {
+  function isSameView(href) {
+    return viewKey(href) === viewKey();
+  }
+
+  function setAddress(href, isNewEntry) {
+    const url = cleanUrl(href).href;
+    if (isNewEntry) {
+      window.history.pushState(null, "", url);
+    } else {
+      window.history.replaceState(null, "", url);
+    }
+    shownView = viewKey();
+  }
+
+  function selectedId() {
+    return new URLSearchParams(window.location.search).get(ITEM_PARAM);
+  }
+
+  async function requestPage(url, body, isKeptAlive) {
     const options = { credentials: "same-origin", headers: { Accept: "text/html" } };
     if (body !== undefined) {
       options.method = "POST";
       options.body = body;
+      options.keepalive = Boolean(isKeptAlive);
     }
     const response = await window.fetch(url, options);
     if (new URL(response.url).pathname === LOGIN_PATH) {
@@ -242,10 +287,10 @@
     return { isOk: response.ok, url: response.url, page: page };
   }
 
-  async function refresh() {
+  async function refresh(options) {
     const result = await requestPage(cleanUrl(window.location.href).href);
     if (result.isOk) {
-      swap(result.page);
+      swap(result.page, options);
     }
   }
 
@@ -255,7 +300,7 @@
   }
 
   function enqueue(task) {
-    const run = queue.then(task, task);
+    const run = queue.then(task);
     // 队列本身不能断：失败由各任务自己提示，这里只保证后面的继续执行
     queue = run.catch(function (error) {
       console.error("live: 操作失败", error);
@@ -263,13 +308,13 @@
     return queue;
   }
 
-  // ---------------------------------------------------------------- 单条确认 / 忽略
+  // ---------------------------------------------------------------- 单条确认 / 忽略 / 延后
 
   function itemElements(itemId) {
     return Array.from(document.querySelectorAll("[data-item='" + itemId + "']"));
   }
 
-  // 提交前先把侧栏的待确认数减一，撤销时还原；换过页面片段后以服务端的数为准再减
+  // 提交前先把侧栏的未读数减一，撤销时还原；换过页面片段后以服务端的数为准再减
   function showInboxCount(isReduced) {
     const counter = document.querySelector(INBOX_COUNT_SELECTOR);
     if (!counter) {
@@ -281,23 +326,61 @@
     counter.textContent = String(Number(counter.getAttribute("data-base")) - (isReduced ? 1 : 0));
   }
 
+  function rangeText(base, hiddenCount) {
+    const range = RANGE_PATTERN.exec(base);
+    if (!range) {
+      return base;
+    }
+    const total = Number(range[3]) - hiddenCount;
+    const last = Math.min(Number(range[2]), total);
+    return total === 0 ? "共 0" : Math.min(Number(range[1]), last) + "–" + last + " / 共 " + total;
+  }
+
+  function replaceBase(element, makeText) {
+    if (!element) {
+      return;
+    }
+    if (!element.hasAttribute("data-base")) {
+      element.setAttribute("data-base", element.textContent);
+    }
+    element.textContent = makeText(element.getAttribute("data-base"));
+  }
+
+  // 收起来的行不算在总数里：标题旁的「N 件待确认」与右上角的「1–N / 共 N」一起减。
+  // 每次都从服务端给的文字算起；换过页面片段后元素是新的，自然以新的数为准
+  function showTotals() {
+    const hiddenCount = document.querySelectorAll("[data-live='list'] " + ITEM_SELECTOR + "[hidden]").length;
+    const summary = document.querySelector("[" + TOTAL_ATTRIBUTE + "]");
+    replaceBase(summary, function (base) {
+      const total = summary.getAttribute(TOTAL_ATTRIBUTE);
+      return base.replace(total, String(Number(total) - hiddenCount));
+    });
+    replaceBase(document.querySelector(".pager-range"), function (base) {
+      return rangeText(base, hiddenCount);
+    });
+  }
+
+  function vanishes(element, acted) {
+    return (element.getAttribute("data-vanish") || "").split(/\s+/).indexOf(acted) !== -1;
+  }
+
   function mark(action) {
-    showInboxCount(action.isPending);
+    showInboxCount(action.isCounted);
     itemElements(action.itemId).forEach(function (element) {
-      element.setAttribute("data-acted", action.verdict);
-      const vanish = (element.getAttribute("data-vanish") || "").split(" ");
-      if (vanish.indexOf(action.verdict) !== -1) {
+      element.setAttribute("data-acted", action.acted);
+      if (vanishes(element, action.acted)) {
         element.hidden = true;
       }
       const confirmed = element.querySelector("[data-confirmed-mark]");
-      if (confirmed) {
-        confirmed.hidden = action.verdict !== VERDICT_RELEVANT;
+      if (confirmed && action.isFeedback) {
+        confirmed.hidden = action.acted !== VERDICT_RELEVANT;
       }
       // 收起来的行不能还留着勾选，否则接着做批量操作会把它带上
       element.querySelectorAll("[data-bulk-check]").forEach(function (check) {
         check.checked = false;
       });
     });
+    showTotals();
     document.dispatchEvent(new CustomEvent(SWAPPED_EVENT));
   }
 
@@ -307,16 +390,17 @@
       element.removeAttribute("data-acted");
       element.hidden = false;
       const confirmed = element.querySelector("[data-confirmed-mark]");
-      if (confirmed) {
+      if (confirmed && action.isFeedback) {
         confirmed.hidden = !action.wasConfirmed;
       }
     });
+    showTotals();
     document.dispatchEvent(new CustomEvent(SWAPPED_EVENT));
   }
 
   function visibleRows() {
     return Array.from(document.querySelectorAll("[data-live='list'] " + ITEM_SELECTOR)).filter(function (row) {
-      return !row.hidden && row.offsetParent !== null;
+      return !row.hidden;
     });
   }
 
@@ -349,43 +433,98 @@
     return new URLSearchParams(data);
   }
 
-  function stageItem(form) {
+  // 按钮上的属性优先于表单上的：几百行共用一个表单时，是哪一条、做什么都写在按钮上
+  function attributeOf(form, submitter, name) {
+    const isOnSubmitter = submitter && submitter.hasAttribute(name);
+    return (isOnSubmitter ? submitter : form).getAttribute(name);
+  }
+
+  function urlOf(form, submitter) {
+    // 批量表单里有名为 action 的字段，form.action 取到的会是那个输入框，所以读属性
+    return attributeOf(form, submitter, submitter && submitter.hasAttribute("formaction") ? "formaction" : "action");
+  }
+
+  function closeMenus() {
+    document.querySelectorAll("details.cal-pop[open], " + MENU_SELECTOR + "[open]").forEach(function (menu) {
+      menu.open = false;
+    });
+  }
+
+  // 时间框里填过的内容已经取走，还原后这一块才会跟着更新（见 isInUse）
+  function resetUntil(form) {
+    form.querySelectorAll("[name='" + FIELD_UNTIL + "']").forEach(function (field) {
+      field.value = field.defaultValue;
+    });
+  }
+
+  // 先只在界面上生效，过了撤销时间或离开页面时才提交
+  function stage(form, submitter, action) {
     flush();
-    const itemId = form.getAttribute("data-item-id");
-    const verdict = form.getAttribute("data-verdict");
-    const hadFocus = itemElements(itemId).some(function (element) {
+    const itemId = attributeOf(form, submitter, "data-item-id");
+    const elements = itemElements(itemId);
+    const hadFocus = elements.some(function (element) {
       return element.contains(document.activeElement);
     });
     const next = neighbourOf(itemId);
     const pane = document.querySelector(PANE_SELECTOR);
-    const isRestore = /恢复/.test(form.textContent);
-    staged = {
+    staged = Object.assign({
       itemId: itemId,
-      verdict: verdict,
-      url: form.action,
-      body: bodyOf(form),
-      isPending: itemElements(itemId).some(function (element) {
-        return element.getAttribute("data-status") === "pending";
+      url: urlOf(form, submitter),
+      body: bodyOf(form, submitter),
+      isCounted: elements.some(function (element) {
+        // 收件箱里还有已逾期没处理的，也算在未读数里；别的列表上认不出它们，以提交后服务端的数为准
+        const isInInbox = window.location.pathname === INBOX_PATH || element.getAttribute("data-status") === "pending";
+        return isInInbox && element.hasAttribute("data-unread");
       }),
-      wasConfirmed: itemElements(itemId).some(function (element) {
+      wasConfirmed: elements.some(function (element) {
         return Boolean(element.querySelector("[data-confirmed-mark]:not([hidden])"));
       }),
-    };
-    document.querySelectorAll("details.cal-pop[open]").forEach(function (pop) {
-      pop.open = false;
-    });
+      wasShown: Boolean(pane) && pane.getAttribute("data-item") === itemId,
+    }, action);
+    resetUntil(form);
+    closeMenus();
     mark(staged);
-    showSnackbar(verdictText(verdict, isRestore) + "「" + shorten(form.getAttribute("data-item-title")) + "」", {
-      canUndo: true,
-    });
-    if (next && pane && pane.getAttribute("data-item") === itemId) {
-      select(next.querySelector(TRIAGE_ROW_SELECTOR));
-    } else if (next && hadFocus) {
-      const link = next.querySelector(ROW_LINK_SELECTOR);
-      if (link) {
-        link.focus({ preventScroll: true });
-        next.scrollIntoView({ block: "nearest" });
-      }
+    showSnackbar(action.text + "「" + shorten(attributeOf(form, submitter, "data-item-title")) + "」", { canUndo: true });
+    if (!next) {
+      return;
+    }
+    const link = next.querySelector(ROW_LINK_SELECTOR);
+    if (link && hadFocus) {
+      link.focus({ preventScroll: true });
+      next.scrollIntoView({ block: "nearest" });
+    }
+    if (link && staged.wasShown) {
+      select(link);
+    }
+  }
+
+  function stageItem(form, submitter) {
+    const verdict = attributeOf(form, submitter, "data-verdict");
+    const label = submitter ? submitter.getAttribute("aria-label") || submitter.textContent : form.textContent;
+    stage(form, submitter, { acted: verdict, isFeedback: true, text: verdictText(verdict, /^\s*恢复/.test(label)) });
+  }
+
+  function snoozeText(form, submitter) {
+    const until = form.querySelector("[name='" + FIELD_UNTIL + "']");
+    const isCustom = !submitter || !submitter.hasAttribute("data-snooze-text");
+    return "已延后到 " + (isCustom ? until.value.replace("T", " ") : submitter.getAttribute("data-snooze-text"));
+  }
+
+  function stageSnooze(form, submitter, preset) {
+    if (preset === PRESET_NONE) {
+      stage(form, submitter, { acted: ACTED_UNSNOOZE, isFeedback: false, text: "已取消延后" });
+    } else {
+      stage(form, submitter, { acted: ACTED_SNOOZE, isFeedback: false, text: snoozeText(form, submitter) });
+    }
+  }
+
+  // 右侧打开的那一条可能在页面载入之后换过，提交时以现在的为准
+  function syncReturnItem(body) {
+    const selected = selectedId();
+    if (selected) {
+      body.set(RETURN_ITEM_FIELD, selected);
+    } else {
+      body.delete(RETURN_ITEM_FIELD);
     }
   }
 
@@ -401,10 +540,7 @@
     }
     return enqueue(async function () {
       let result = null;
-      const selected = new URLSearchParams(window.location.search).get("item");
-      if (selected && action.body.has("return_item")) {
-        action.body.set("return_item", selected);
-      }
+      syncReturnItem(action.body);
       try {
         result = await requestPage(action.url, action.body);
       } catch (error) {
@@ -444,28 +580,156 @@
     if (!row) {
       return;
     }
-    const triageRow = row.querySelector(TRIAGE_ROW_SELECTOR);
-    if (triageRow) {
-      select(triageRow);
+    const link = row.querySelector(ROW_LINK_SELECTOR);
+    if (!link) {
       return;
     }
-    const link = row.querySelector(ROW_LINK_SELECTOR);
-    if (link) {
-      link.focus({ preventScroll: true });
-    }
+    link.focus({ preventScroll: true });
     row.scrollIntoView({ block: "nearest" });
+    if (action.wasShown) {
+      select(link);
+    }
+  }
+
+  // ---------------------------------------------------------------- 星标与已读
+
+  function setControl(control, isOn) {
+    const label = control.getAttribute(isOn ? "data-label-on" : "data-label-off");
+    control.value = String(!isOn);
+    if (label) {
+      control.setAttribute("aria-label", label);
+      control.title = label;
+    }
+  }
+
+  function setItemState(itemId, field, isOn) {
+    const attribute = field === FIELD_STARRED ? "data-starred" : "data-unread";
+    const isMarked = field === FIELD_STARRED ? isOn : !isOn;
+    itemElements(itemId).forEach(function (element) {
+      element.toggleAttribute(attribute, isMarked);
+      element.querySelectorAll("[name='" + field + "']").forEach(function (control) {
+        setControl(control, isOn);
+      });
+      const unread = element.querySelector("[data-unread-mark]");
+      if (unread && field === FIELD_READ) {
+        unread.hidden = isOn;
+      }
+    });
+  }
+
+  function applyChange(change) {
+    setItemState(change.itemId, change.field, change.isOn);
+    if (change.field !== FIELD_STARRED) {
+      return;
+    }
+    itemElements(change.itemId).forEach(function (element) {
+      if (vanishes(element, "unstar")) {
+        element.hidden = !change.isOn;
+      }
+    });
+    showTotals();
+  }
+
+  function revertChange(change) {
+    applyChange({ itemId: change.itemId, field: change.field, isOn: !change.isOn });
+  }
+
+  function dropItemParam() {
+    const url = new URL(window.location.href);
+    url.searchParams.delete(ITEM_PARAM);
+    setAddress(url.href);
+  }
+
+  function changeState(form, submitter, body, field) {
+    const change = {
+      itemId: attributeOf(form, submitter, "data-item-id"),
+      field: field,
+      isOn: body.get(field) === "true",
+      url: urlOf(form, submitter),
+      body: body,
+      isSent: false,
+    };
+    // 正开着的那一条标为未读后要收起来：地址里还有它的话，一刷新又成了已读
+    const isClosing = field === FIELD_READ && !change.isOn && selectedId() === change.itemId;
+    flush();
+    changes.push(change);
+    applyChange(change);
+    closeMenus();
+    if (isClosing) {
+      dropItemParam();
+      markCurrent();
+    }
+    document.dispatchEvent(new CustomEvent(SWAPPED_EVENT));
+    enqueue(function () {
+      return change.isSent ? Promise.resolve() : sendChange(change, isClosing);
+    });
+  }
+
+  async function sendChange(change, isClosing) {
+    change.isSent = true;
+    syncReturnItem(change.body);
+    let result = null;
+    try {
+      result = await requestPage(change.url, change.body, true);
+    } catch (error) {
+      console.error("live: 提交失败", error);
+      failChange(change, OFFLINE_TEXT);
+      return;
+    }
+    if (!result.isOk) {
+      failChange(change, errorText(result.page));
+      await refresh();
+      return;
+    }
+    changes = changes.filter(function (other) {
+      return other !== change;
+    });
+    if (new URL(result.url).pathname !== window.location.pathname) {
+      // 在详情页标为未读：服务端让回列表，留在这里会马上又变成已读
+      window.location.assign(result.url);
+      return;
+    }
+    // 后面还有没提交的就先不换，免得刚点的又闪回去
+    if (changes.length === 0) {
+      swap(result.page, isClosing ? { isForced: true } : { except: "pane" });
+    }
+  }
+
+  function failChange(change, text) {
+    changes = changes.filter(function (other) {
+      return other !== change;
+    });
+    revertChange(change);
+    // 同一条后面又点过的，以最后一次为准
+    changes.forEach(applyChange);
+    showSnackbar(text, { isError: true });
+    document.dispatchEvent(new CustomEvent(SWAPPED_EVENT));
+  }
+
+  function submitState(form, submitter) {
+    const body = bodyOf(form, submitter);
+    const field = [FIELD_STARRED, FIELD_READ].find(function (name) {
+      return body.has(name);
+    });
+    if (field) {
+      changeState(form, submitter, body, field);
+    } else {
+      stageSnooze(form, submitter, body.get(FIELD_PRESET));
+    }
   }
 
   // ---------------------------------------------------------------- 批量与保存
 
   function sendForm(form, submitter) {
-    const isSave = form.getAttribute("data-live-form") === KIND_SAVE;
+    const isSave = form.getAttribute(KIND_ATTRIBUTE) === KIND_SAVE;
     const errorBox = form.querySelector(FORM_ERROR_SELECTOR);
     const savedText = form.getAttribute("data-saved-text");
-    const url = submitter && submitter.hasAttribute("formaction") ? submitter.formAction : form.action;
+    const url = urlOf(form, submitter);
     const body = bodyOf(form, submitter);
     const buttons = Array.from(form.querySelectorAll("button:not(:disabled)"));
     flush();
+    resetUntil(form);
+    closeMenus();
     if (errorBox) {
       errorBox.hidden = true;
     }
@@ -478,6 +742,9 @@
     }
     setBusy(true);
     enqueue(async function () {
+      if (!isSave) {
+        syncReturnItem(body);
+      }
       try {
         const result = await requestPage(url, body);
         if (!result.isOk) {
@@ -492,7 +759,7 @@
         }
         if (!isSave && !isSameView(result.url)) {
           // 批量处理后页码可能越界，服务端已经跳到最后一页：地址跟着变
-          window.history.replaceState(null, "", cleanUrl(result.url).href);
+          setAddress(result.url);
         }
         hideSnackbar();
         swap(result.page, { isForced: isSave });
@@ -515,41 +782,47 @@
     });
   }
 
-  // ---------------------------------------------------------------- 分诊板式：只换右栏
+  // ---------------------------------------------------------------- 右侧分屏：只换右栏
 
   function canLeavePane() {
     const pane = document.querySelector(PANE_SELECTOR);
     return !pane || !isDirty(pane) || window.confirm(DISCARD_TEXT);
   }
 
-  async function select(row) {
-    if (!row) {
+  function isSinglePane() {
+    return window.matchMedia(SINGLE_PANE_QUERY).matches;
+  }
+
+  // 标出右侧打开的是哪一行；列表换过之后也要重标：操作的返回地址里未必还带着它
+  function markCurrent() {
+    if (!document.querySelector(PANE_SELECTOR)) {
       return;
     }
+    const itemId = selectedId();
+    document.querySelectorAll(PANE_ROW_SELECTOR).forEach(function (link) {
+      if (itemId !== null && link.closest(ITEM_SELECTOR).getAttribute("data-item") === itemId) {
+        link.setAttribute("aria-current", "true");
+      } else {
+        link.removeAttribute("aria-current");
+      }
+    });
+  }
+
+  async function showInPane(href, onLoaded) {
     selectToken += 1;
     const token = selectToken;
-    document.querySelectorAll(TRIAGE_ROW_SELECTOR + "[aria-current]").forEach(function (current) {
-      current.removeAttribute("aria-current");
-    });
-    row.setAttribute("aria-current", "true");
-    row.scrollIntoView({ block: "nearest" });
     setBusy(true);
     try {
-      const result = await requestPage(row.href);
+      const result = await requestPage(href);
       if (token !== selectToken) {
         return;
       }
       if (!result.isOk) {
-        window.location.assign(row.href);
+        window.location.assign(href);
         return;
       }
-      window.history.replaceState(null, "", cleanUrl(row.href).href);
-      swap(result.page, { only: "pane", isForced: true });
-      const pane = document.querySelector(PANE_SELECTOR);
-      pane.scrollTop = 0;
-      if (window.matchMedia(NARROW_QUERY).matches) {
-        pane.scrollIntoView({ block: "start" });
-      }
+      swap(result.page, { only: ["pane", "nav"], isForced: true });
+      onLoaded(document.querySelector(PANE_SELECTOR));
     } catch (error) {
       console.error("live: 载入事务失败", error);
       showSnackbar("没连上服务器，这条事务没有打开。请检查网络后再试一次。", { isError: true });
@@ -560,7 +833,60 @@
     }
   }
 
+  function select(link) {
+    if (!link) {
+      return Promise.resolve();
+    }
+    const itemId = link.closest(ITEM_SELECTOR).getAttribute("data-item");
+    // 只显示一栏时打开详情相当于换了一页，后退要能回到列表
+    setAddress(link.href, isSinglePane() && selectedId() === null);
+    markCurrent();
+    link.scrollIntoView({ block: "nearest" });
+    return showInPane(link.href, function (pane) {
+      setItemState(itemId, FIELD_READ, true);
+      pane.scrollTop = 0;
+      if (isSinglePane()) {
+        pane.focus({ preventScroll: true });
+        window.scrollTo(0, 0);
+      }
+    });
+  }
+
+  // 收起详情后，焦点与滚动位置回到刚才打开的那一行
+  function returnTo(link) {
+    if (link && link.isConnected) {
+      link.focus({ preventScroll: true });
+      link.scrollIntoView({ block: "nearest" });
+    }
+  }
+
+  function closePane(href) {
+    const link = document.querySelector(CURRENT_LINK_SELECTOR);
+    setAddress(href);
+    markCurrent();
+    return showInPane(href, function () {
+      returnTo(link);
+    });
+  }
+
+  async function reload() {
+    setBusy(true);
+    try {
+      await refresh();
+    } catch (error) {
+      console.error("live: 刷新失败", error);
+      showSnackbar("没连上服务器，列表没有刷新。请检查网络后再试一次。", { isError: true });
+    } finally {
+      setBusy(false);
+    }
+  }
+
   // ---------------------------------------------------------------- 事件
+
+  // 还有没交给服务器的操作：换页前要等它们交完，免得新页面里它们还没生效
+  function hasUnsent() {
+    return staged !== null || changes.length > 0;
+  }
 
   document.addEventListener("submit", function (event) {
     const form = event.target;
@@ -568,8 +894,7 @@
       return;
     }
     if (!form.matches(FORM_SELECTOR)) {
-      if (staged && !form.target) {
-        // 换页前先把等着的那一条交出去，免得新页面里它还没处理
+      if (hasUnsent() && !form.target) {
         event.preventDefault();
         const submitter = event.submitter;
         flush(true).then(function () {
@@ -582,8 +907,11 @@
     if (form.getAttribute("aria-busy") === "true") {
       return;
     }
-    if (form.getAttribute("data-live-form") === KIND_ITEM) {
-      stageItem(form);
+    const kind = attributeOf(form, event.submitter, KIND_ATTRIBUTE);
+    if (kind === KIND_ITEM) {
+      stageItem(form, event.submitter);
+    } else if (kind === KIND_STATE) {
+      submitState(form, event.submitter);
     } else {
       sendForm(form, event.submitter);
     }
@@ -599,14 +927,21 @@
     if (!link || !isPlainClick || event.defaultPrevented || link.target || link.origin !== window.location.origin) {
       return;
     }
-    if (link.matches(TRIAGE_ROW_SELECTOR)) {
+    if (link.matches("[data-refresh]")) {
+      event.preventDefault();
+      flush();
+      enqueue(reload);
+      return;
+    }
+    const isInPlace = document.querySelector(PANE_SELECTOR) && link.matches(PANE_ROW_SELECTOR + ", [data-pane-close]");
+    if (isInPlace) {
       event.preventDefault();
       if (canLeavePane()) {
-        select(link);
+        (link.matches(PANE_ROW_SELECTOR) ? select : closePane)(link.matches(PANE_ROW_SELECTOR) ? link : link.href);
       }
       return;
     }
-    if (staged) {
+    if (hasUnsent()) {
       event.preventDefault();
       flush(true).then(function () {
         window.location.assign(link.href);
@@ -622,6 +957,11 @@
 
   // 关掉标签页、切到别的应用时没有机会再等了：立刻交给浏览器在后台发出去
   function sendNow() {
+    changes.filter(function (change) {
+      return !change.isSent;
+    }).forEach(function (change) {
+      sendChange(change, false);
+    });
     const action = staged;
     if (!action) {
       return;
@@ -651,6 +991,20 @@
     if (event.persisted) {
       enqueue(refresh);
     }
+  });
+  // 只显示一栏时，浏览器的后退、前进在列表与详情之间切换；页内锚点也会触发，地址没变就不管
+  window.addEventListener("popstate", function () {
+    if (viewKey() === shownView) {
+      return;
+    }
+    shownView = viewKey();
+    const link = document.querySelector(CURRENT_LINK_SELECTOR);
+    markCurrent();
+    showInPane(window.location.href, function () {
+      if (selectedId() === null) {
+        returnTo(link);
+      }
+    });
   });
 
   const initial = cleanUrl(window.location.href);

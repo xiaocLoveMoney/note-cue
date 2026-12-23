@@ -59,7 +59,7 @@ EXPORT_ITEM_FIELDS = (
     "gmt_create",
     "gmt_modified",
 )
-"""导出的事务字段（白名单）：不含来源原文与指纹。"""
+"""导出的事务字段（白名单）：不含来源原文与指纹。``group_id`` 为 null 表示手动新建。"""
 EXPORT_FEEDBACK_FIELDS = ("id", "item_id", "verdict", "expected", "gmt_create")
 EXPORT_GROUP_FIELDS = ("group_id", "name", "note", "tier", "gmt_create", "gmt_modified")
 
@@ -116,7 +116,7 @@ class AccountDataService:
         Returns:
             ``{format_version, exported_at, account, profile, qqs, groups, items, feedback}``。``qqs`` 是用过的 QQ
             （含已停用的）；事务的 ``qq_seqs`` 是收到它的 QQ，群的 ``qq_seqs`` 是现在在群里的 QQ，都是账号内编号，
-            可为空。
+            可为空。手动新建的事务 ``group_id`` 为 None、``qq_seqs`` 为空。
 
         Raises:
             DAOError: 读写库失败。

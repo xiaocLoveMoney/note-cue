@@ -417,6 +417,15 @@ async def test_blocked_statuses_only_revealed_after_correct_password(
     assert (await auth_env.client.get("/account")).status_code == 303
 
 
+async def test_login_error_is_tied_to_the_password_field(auth_env: AuthEnv, make_user) -> None:
+    """账号或口令不对时说明挂在口令框上；与填的内容无关的状态说明（待审核等）不标红任何一栏。"""
+    user = await make_user(role=Role.USER, status=UserStatus.PENDING)
+    wrong = await post_login(auth_env.client, user.username, new_plain())
+    assert 'aria-invalid="true" aria-describedby="password-error"' in wrong.text and 'id="password-error"' in wrong.text
+    blocked = await post_login(auth_env.client, user.username, user.password)
+    assert "aria-invalid" not in blocked.text and 'role="alert"' in blocked.text
+
+
 @pytest.mark.parametrize("status", [UserStatus.PENDING, UserStatus.DISABLED, UserStatus.REJECTED])
 async def test_blocked_login_audit_records_reason(
     auth_env: AuthEnv, make_user, session_factory: SessionFactory, status: UserStatus
@@ -512,6 +521,15 @@ async def test_totp_login_and_replay_is_rejected(auth_env: AuthEnv, make_user, s
         assert (await other.get("/account")).status_code == 303
     actions = [log.action for log in await audit_actions(session_factory)]
     assert AuditAction.LOGIN_TOTP_FAILURE in actions
+
+
+async def test_totp_page_offers_numeric_and_recovery_inputs(auth_env: AuthEnv, make_user) -> None:
+    """验证码弹数字键盘；恢复码里有字母，另给一个普通键盘的输入框，没有脚本也能用。"""
+    user = await make_user(role=Role.USER, totp=True)
+    await post_login(auth_env.client, user.username, user.password)
+    page = (await auth_env.client.get("/login/totp")).text
+    assert page.count('action="/login/totp"') == 2
+    assert re.findall(r'name="code"[^>]*inputmode="(\w+)"', page) == ["numeric", "text"]
 
 
 async def test_totp_page_requires_pending_marker(auth_env: AuthEnv) -> None:

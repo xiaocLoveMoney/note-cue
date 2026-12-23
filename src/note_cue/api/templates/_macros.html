@@ -40,7 +40,7 @@
 {%- endmacro %}
 
 {# 反馈表单的去向字段：return_to（ReturnTo 的值），加上当前列表页地址里白名单内的查询参数
-   （见 render.return_query，提交时服务端逐个校验后重新拼接）与当前的 QQ 筛选 return_qq；return_item 给出时带上分诊板式的选中项。 #}
+   （见 render.return_query，提交时服务端逐个校验后重新拼接）与当前的 QQ 筛选 return_qq；return_item 给出时带上右侧分屏里打开的那一条。 #}
 {% macro return_fields(return_to, return_item=none) -%}
 <input type="hidden" name="return_to" value="{{ return_to }}">
 {%- for key, value in return_query(return_to).items() %}
@@ -59,12 +59,16 @@
 data-live-form="item" data-item-id="{{ item.id }}" data-verdict="{{ verdict }}" data-item-title="{{ item.title }}"
 {%- endmacro %}
 
-{# 某一行在哪些操作之后会离开当前列表（空格分隔的 verdict），写在行的 data-vanish 上。
+{# 某一行在哪些操作之后会离开当前列表（空格分隔），写在行的 data-vanish 上。取值是 verdict 加上
+   snooze（延后）、unsnooze（取消延后）、unstar（取消星标）。
    scope 是 ListScope 的值，status 是「全部事务」的状态筛选。与 dashboard_service 各列表的口径一致。 #}
 {% macro vanish_on(item, scope, status=none) -%}
-{% if scope == 'inbox' or (scope == 'items' and status == 'pending') %}relevant irrelevant
-{%- elif scope == 'today' %}{% if item.status == 'expired' %}relevant {% endif %}irrelevant
+{% if scope == 'inbox' %}relevant irrelevant snooze
+{%- elif scope == 'today' %}{% if item.status == 'expired' %}relevant {% endif %}irrelevant snooze
+{%- elif scope == 'starred' %}unstar
+{%- elif scope == 'snoozed' %}relevant irrelevant unsnooze
 {%- elif scope == 'archive' %}{% if item.status == 'ignored' %}relevant{% endif %}
+{%- elif scope == 'items' and status == 'pending' %}relevant irrelevant
 {%- elif scope == 'items' and status in ['confirmed', 'expired'] %}irrelevant
 {%- elif scope == 'items' and status == 'ignored' %}relevant
 {%- endif %}
@@ -85,15 +89,39 @@ data-live-form="item" data-item-id="{{ item.id }}" data-verdict="{{ verdict }}" 
 <span class="day-dots" aria-hidden="true">{% for category in cell.categories[:3] %}<i class="dot" data-category="{{ category }}"></i>{% endfor %}</span>
 {%- endmacro %}
 
-{# 分页条，listing 是 ListPage。 #}
+{# 分页「1–50 / 共 57 ‹ ›」；没有内容时不输出。listing 是 ListPage 或管理页的 AdminPage / Page：
+   前者自带 range_start、range_end，后两者只有每页条数，在这里算。到头的箭头留在原位但不能点，按钮不会跳来跳去。 #}
+{% macro _pager_arrow(listing, step, icon_name, text) -%}
+{% set target = listing.page + step %}
+{% if 1 <= target <= listing.page_count %}<a class="icon-btn" href="{{ page_url(request, page=target, item=none) }}" rel="{{ 'prev' if step < 0 else 'next' }}" aria-label="{{ text }}" title="{{ text }}">{{ icon(icon_name) }}</a>
+{%- else %}<span class="icon-btn" aria-disabled="true">{{ icon(icon_name) }}</span>{% endif %}
+{%- endmacro %}
 {% macro pager(listing) -%}
-{% if listing.page_count > 1 %}
+{% if listing.total %}
+{% set size = listing.page_size or listing.size %}
+{% set first = listing.range_start if listing.range_start is defined else (listing.page - 1) * size + 1 %}
+{% set last = listing.range_end if listing.range_end is defined else [listing.page * size, listing.total] | min %}
 <nav class="pager" aria-label="分页">
-  <span class="muted numeric">第 {{ listing.page }} / {{ listing.page_count }} 页，共 {{ listing.total }} 条</span>
-  {% if listing.page > 1 %}<a class="pk-btn" data-variant="outline" data-size="sm" href="{{ page_url(request, page=listing.page - 1, item=none) }}">上一页</a>{% endif %}
-  {% if listing.page < listing.page_count %}<a class="pk-btn" data-variant="outline" data-size="sm" href="{{ page_url(request, page=listing.page + 1, item=none) }}">下一页</a>{% endif %}
+  <span class="pager-range numeric">{{ first }}–{{ last }} / 共 {{ listing.total }}</span>
+  {% if listing.page_count > 1 %}{{ _pager_arrow(listing, -1, 'chevron-left', '上一页') }}{{ _pager_arrow(listing, 1, 'chevron-right', '下一页') }}{% endif %}
 </nav>
 {% endif %}
+{%- endmacro %}
+
+{# 快速设置里的密度与主题（前台与管理后台的外壳共用）：存在本浏览器里，点了立即生效，由 app.js 处理并标出当前档。 #}
+{% macro appearance_choices() -%}
+<section class="qs-section" aria-labelledby="qs-density">
+  <h3 class="qs-title" id="qs-density">显示密度</h3>
+  {% for value, text in [('default', '默认'), ('comfortable', '适中'), ('compact', '紧凑')] -%}
+  <button type="button" class="qs-choice" data-density-choice="{{ value }}" aria-pressed="false"><i class="qs-radio" aria-hidden="true"></i><span>{{ text }}</span><i class="qs-thumb" data-thumb="{{ value }}" aria-hidden="true"><b></b><b></b><b></b><b></b></i></button>
+  {% endfor %}
+</section>
+<section class="qs-section" aria-labelledby="qs-theme">
+  <h3 class="qs-title" id="qs-theme">主题</h3>
+  {% for value, text in [('light', '浅色'), ('dark', '深色'), ('system', '跟随系统')] -%}
+  <button type="button" class="qs-choice" data-theme-choice="{{ value }}" aria-pressed="false"><i class="qs-radio" aria-hidden="true"></i><span>{{ text }}</span><i class="qs-thumb" data-thumb="{{ value }}" aria-hidden="true"><b></b><b></b><b></b><b></b></i></button>
+  {% endfor %}
+</section>
 {%- endmacro %}
 
 {# 空状态：text 说明为什么是空的；href / link 给出下一步，没有下一步时不传。 #}

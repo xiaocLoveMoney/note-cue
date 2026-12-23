@@ -382,7 +382,7 @@ class ItemService:
         *,
         is_explicit_update: bool,
     ) -> UpsertResult:
-        """把新判断并入已有事务：安排变了算改期并重新通知，否则只补全空缺字段。
+        """把新判断并入已有事务：安排变了算改期，重新通知并变回未读，否则只补全空缺字段。
 
         Args:
             is_explicit_update: 模型明确判定这是对该事务的修改。此时地点、摘要（如取消）的变化也算变更；
@@ -418,6 +418,7 @@ class ItemService:
         target.action_required = draft.action_required or target.action_required
         target.summary = draft.summary or target.summary
         target.reschedule_count += 1
+        target.read_at = None
         target.urgency = draft.urgency if draft.urgency != Urgency.BOARD_ONLY else target.urgency
         return UpsertResult(target.id, UpsertChange.RESCHEDULED)
 

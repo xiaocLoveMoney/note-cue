@@ -29,6 +29,7 @@ from note_cue.api.render import (
     redirect,
     render_page,
 )
+from note_cue.api.return_target import ReturnFieldsDep, ReturnRoute, resolve_return
 from note_cue.api.security import (
     CooldownLimiter,
     CurrentUser,
@@ -63,9 +64,9 @@ from note_cue.consts.web_consts import (
     TEST_ACTION_COOLDOWN_SECONDS,
     HomePage,
     NavKey,
+    ReadingPane,
     SettingsNotice,
     SettingsTab,
-    UiLayout,
 )
 from note_cue.manager.egress import EgressDeniedError, EgressError, InvalidProxyError
 from note_cue.manager.egress_sidecar import SidecarConfigError
@@ -83,7 +84,7 @@ from note_cue.service.user_settings_service import SecretReentryRequiredError, U
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
-protected = APIRouter(dependencies=[Depends(require_login)])
+protected = APIRouter(dependencies=[Depends(require_login)], route_class=ReturnRoute)
 test_mail_limiter = CooldownLimiter(TEST_ACTION_COOLDOWN_SECONDS)
 test_mail_account_limiter = WindowRateLimiter(MAIL_TEST_ACCOUNT_MAX_PER_HOUR)
 test_mail_ip_limiter = WindowRateLimiter(MAIL_TEST_IP_MAX_PER_HOUR)
@@ -240,7 +241,7 @@ async def _render_settings(
         "nav": NavKey.SETTINGS,
     }
     if tab == SettingsTab.APPEARANCE:
-        page.update(layouts=list(UiLayout), homes=list(HomePage))
+        page.update(reading_panes=list(ReadingPane), homes=list(HomePage))
     if tab == SettingsTab.MAIL:
         saved_template = overview.mail_template
         page.update(
@@ -284,15 +285,30 @@ async def update_appearance(
     request: Request,
     user: CurrentUserDep,
     csrf: CsrfField,
-    layout: Annotated[UiLayout, Form()],
+    reading_pane: Annotated[ReadingPane, Form()],
     default_home: Annotated[HomePage, Form()],
     calendar_show_ignored: CheckboxField = "",
 ) -> RedirectResponse:
-    """保存外观偏好：板式、默认首页、日历是否显示已忽略的事务。主题与强调色存在浏览器本地，不经过这里。"""
+    """保存外观偏好：阅读窗格、默认首页、日历是否显示已忽略的事务。主题与密度存在浏览器本地，不经过这里。"""
     verify_csrf(request, csrf)
-    preferences = UiPreferences(layout, default_home, calendar_show_ignored == CHECKBOX_ON)
+    preferences = UiPreferences(reading_pane, default_home, calendar_show_ignored == CHECKBOX_ON)
     await get_context(request).user_settings.update_ui_preferences(user.id, preferences)
     return _settings_redirect(SettingsNotice.SAVED, SettingsTab.APPEARANCE)
+
+
+@protected.post("/settings/reading-pane")
+async def update_reading_pane(
+    request: Request,
+    user: CurrentUserDep,
+    csrf: CsrfField,
+    reading_pane: Annotated[ReadingPane, Form()],
+    fields: ReturnFieldsDep,
+) -> Response:
+    """快速设置里切换阅读窗格，保存后回到原来的列表页（去向字段见 ``return_target``）。"""
+    verify_csrf(request, csrf)
+    target = await resolve_return(request, user, fields)
+    await get_context(request).user_settings.update_reading_pane(user.id, reading_pane)
+    return target.redirect()
 
 
 @protected.post("/settings/llm")

@@ -36,7 +36,7 @@ from note_cue.consts.setting_consts import (
     SecretSource,
     UserSettingKey,
 )
-from note_cue.consts.web_consts import DEFAULT_HOME_PAGE, DEFAULT_UI_LAYOUT, HomePage, UiLayout
+from note_cue.consts.web_consts import DEFAULT_HOME_PAGE, DEFAULT_READING_PANE, HomePage, ReadingPane
 from note_cue.dao import app_setting_dao, notification_dao, qq_slot_dao, user_dao, user_setting_dao
 from note_cue.dao.database import SessionFactory
 from note_cue.manager.egress import (
@@ -87,9 +87,9 @@ class MailSettings:
 
 @dataclass(frozen=True, slots=True)
 class UiPreferences:
-    """看板外观偏好。主题与强调色只影响浏览器显示，存在浏览器本地，不在这里。"""
+    """看板外观偏好。主题与密度只影响浏览器显示，存在浏览器本地，不在这里。"""
 
-    layout: UiLayout = DEFAULT_UI_LAYOUT
+    reading_pane: ReadingPane = DEFAULT_READING_PANE
     default_home: HomePage = DEFAULT_HOME_PAGE
     is_calendar_showing_ignored: bool = False
     """日历页是否也显示已忽略的事务。"""
@@ -220,7 +220,7 @@ class _UserResolved:
 
     def ui(self) -> UiPreferences:
         return UiPreferences(
-            layout=self.stored.choice(UserSettingKey.UI_LAYOUT, UiLayout, DEFAULT_UI_LAYOUT),
+            reading_pane=self.stored.choice(UserSettingKey.READING_PANE, ReadingPane, DEFAULT_READING_PANE),
             default_home=self.stored.choice(UserSettingKey.UI_DEFAULT_HOME, HomePage, DEFAULT_HOME_PAGE),
             is_calendar_showing_ignored=self.stored.flag(UserSettingKey.CALENDAR_SHOW_IGNORED, False),
         )
@@ -430,11 +430,15 @@ class UserSettingsService:
         """保存外观偏好（已由 Web 层校验为合法枚举值）。"""
         is_showing = preferences.is_calendar_showing_ignored
         values = {
-            UserSettingKey.UI_LAYOUT: preferences.layout.value,
+            UserSettingKey.READING_PANE: preferences.reading_pane.value,
             UserSettingKey.UI_DEFAULT_HOME: preferences.default_home.value,
             UserSettingKey.CALENDAR_SHOW_IGNORED: SETTING_TRUE if is_showing else SETTING_FALSE,
         }
         await self._save(user_id, values, {})
+
+    async def update_reading_pane(self, user_id: int, reading_pane: ReadingPane) -> None:
+        """只改列表页的阅读窗格，其余外观偏好不动。"""
+        await self._save(user_id, {UserSettingKey.READING_PANE: reading_pane.value}, {})
 
     async def update_llm_settings(self, user_id: int, update: LlmSettingsUpdate) -> None:
         """保存模型设置。
