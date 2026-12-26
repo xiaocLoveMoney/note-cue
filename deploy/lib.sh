@@ -9,7 +9,7 @@
 # 自带服务器节点（IS_NODE=true）用 deploy/compose.node.yaml 代替 deploy/compose.deploy.yaml，说明见 docs/node.md。
 # 兼容 bash 3.2（本机 macOS 上跑测试用），不使用关联数组与 mapfile。
 
-readonly ENV_FILE=".env"
+readonly ENV_FILE="${DEPLOY_ENV_FILE:-.env}"
 readonly SLOTS_COMPOSE="deploy/compose.slots.yaml"
 readonly PUBLIC_COMPOSE="deploy/compose.public.yaml"
 readonly DEPLOY_COMPOSE="deploy/compose.deploy.yaml"

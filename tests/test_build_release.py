@@ -90,6 +90,7 @@ def root(tmp_path: Path) -> Path:
         "deploy/node/install.template.sh": TEMPLATE,
         "deploy/node/allowed_signers": "# 占位\n",
         "deploy/hub/Dockerfile": "FROM scratch\n",
+        "deploy/mirror/setup.sh": "#!/usr/bin/env bash\n",
         "deploy/compose.deploy.yaml": "services: {}\n",
         "deploy/compose.slots.yaml": "services: {}\n",
         "deploy/__pycache__/gen_slots.pyc": "cache",
@@ -576,7 +577,7 @@ def test_real_repository_builds_twice_identically(tmp_path: Path, signing_key: S
     names = _bundle_names(outputs[0] / "bundle.tar.gz")
     assert {"compose.yaml", "deploy/deploy.sh", "deploy/lib.sh", "note-cue-node", "allowed_signers"} <= names
     assert {"deploy/compose.node.yaml", "deploy/node/steps.sh", "deploy/node/note-cue-node.service"} <= names
-    assert not [name for name in names if name.startswith(("src", "deploy/hub"))]
+    assert not [name for name in names if name.startswith(("src", "deploy/hub", "deploy/mirror"))]
     subprocess.run(  # noqa: S603
         ["bash", "-n", str(outputs[0] / "install.sh")],  # noqa: S607
         check=True,

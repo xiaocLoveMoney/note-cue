@@ -1,0 +1,18 @@
+# 由 deploy/mirror/setup.sh 装到 /etc/systemd/system/：释放已删除镜像占用的磁盘。由同名的 timer 触发。
+# 要停止并启动容器，所以以 root 运行；它不读取任何外来内容。
+[Unit]
+Description=note-cue release mirror garbage collection
+Documentation=https://github.com/xiaocLoveMoney/note-cue/blob/main/docs/mirror.md
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ExecStart=/opt/note-cue-hub/current/deploy/mirror/collect-garbage.sh
+# 75 表示同步还在进行，标记仍在，第二天再来
+SuccessExitStatus=75
+# 只通知脚本本身：它收到信号后要用 docker 命令清理并重新启动仓库，docker 命令不能同时被杀
+KillMode=mixed
+TimeoutStartSec=2h
+TimeoutStopSec=5min

@@ -1,0 +1,20 @@
+# 缓存仓库的配置：没有的内容从 ghcr.io 取回，核对摘要后存下。只代理公开镜像，不填账号。
+version: 0.1
+log:
+  level: info
+storage:
+  filesystem:
+    rootdirectory: /var/lib/registry
+  # 不开的话，到期的内容清不掉
+  delete:
+    enabled: true
+http:
+  addr: :5000
+  headers:
+    X-Content-Type-Options: [nosniff]
+proxy:
+  remoteurl: https://ghcr.io
+  # 从存入时算起，再次访问不会延长。实际取值由环境变量 REGISTRY_PROXY_TTL 覆盖（mirror.env 的 MIRROR_CACHE_TTL）
+  ttl: 24h
+  # 下载、核对并存下一个层的最长时间
+  cachewritetimeout: 10m

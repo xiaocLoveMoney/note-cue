@@ -61,8 +61,8 @@ jobs:
         run: pytest -q
 
   test-release-py310:
-    # note_cue_release 与 note_cue_node 跑在节点上，要兼容 Ubuntu 22.04 自带的 Python 3.10。项目本身要求 3.12，不能安装，
-    # 这两个包只用标准库，所以只装 pytest；--confcutdir 避免加载根目录里要求 3.12 的 conftest.py
+    # note_cue_release 与 note_cue_node 跑在节点上，要兼容 Ubuntu 22.04 自带的 Python 3.10；note_cue_mirror 按同样的下限。项目本身要求 3.12，不能安装，
+    # 这几个包只用标准库，所以只装 pytest；--confcutdir 避免加载根目录里要求 3.12 的 conftest.py
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -77,6 +77,7 @@ jobs:
         run: |
           python -m pytest -q tests/release --confcutdir=tests/release
           python -m pytest -q tests/node --confcutdir=tests/node
+          python -m pytest -q tests/mirror --confcutdir=tests/mirror
 
   audit:
     # 依赖漏洞扫描单独成 job：与测试并行，不影响测试 job 的安装与缓存

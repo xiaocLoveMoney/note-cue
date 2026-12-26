@@ -1,0 +1,31 @@
+# 管理后台的 GitHub 自托管 runner，由 setup-server.sh register-runner 安装到 /etc/systemd/system/。
+# 不用官方的 svc.sh：它要 root 执行 runner 目录里的文件，而那个目录归 runner 账号，可能已被改过。
+[Unit]
+Description=GitHub Actions runner for note-cue-hub
+Documentation=https://github.com/xiaocLoveMoney/note-cue/blob/main/docs/hub-deploy.md
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=note-cue-runner
+WorkingDirectory=/var/lib/note-cue-runner/actions-runner
+ExecStart=/var/lib/note-cue-runner/actions-runner/bin/runsvc.sh
+# 每个任务开始前核对来源，不符就让任务失败
+Environment=ACTIONS_RUNNER_HOOK_JOB_STARTED=/usr/local/libexec/note-cue-hub/runner-job-guard.sh
+# 与官方模板一致：只通知主进程，让它自己结束正在运行的任务
+KillMode=process
+KillSignal=SIGTERM
+TimeoutStopSec=5min
+
+# 任务里的命令访问不了本机服务、内网与云厂商的元数据接口，只放行本机的 DNS
+IPAddressAllow=127.0.0.53
+IPAddressDeny=127.0.0.0/8 ::1/128 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 fc00::/7 fe80::/10
+# 前面的减号：目录不存在时忽略
+InaccessiblePaths=-/opt/v2-hub -/home
+MemoryMax=512M
+
+# 这里不能加会禁止提权的沙箱选项：任务要经 sudo 运行部署入口。
+# 禁用清单见 docs/design/hub-ops/CONTRACT.md 3.2，由 tests/test_hub_server_setup.py 核对
+
+[Install]
+WantedBy=multi-user.target

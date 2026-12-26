@@ -83,6 +83,7 @@ EXCLUDED_DEPLOY_PATHS = frozenset(
     PurePosixPath(path)
     for path in (
         "deploy/hub",  # 管理后台自己的部署文件
+        "deploy/mirror",  # 发布镜像站自己的部署文件，节点用不到
         "deploy/compose.deploy.yaml",  # 在服务器上从源码构建时才用
         "deploy/compose.slots.yaml",  # 由 gen_slots.py 在各台服务器上生成
         ALLOWED_SIGNERS_SOURCE,  # 放在包的最外层
@@ -570,17 +571,17 @@ def _run_plan(arguments: argparse.Namespace) -> None:
         )
     plan = plan_release(previous, arguments.min_sequence, is_security=arguments.security)
     for key, value in plan.items():
-        print(f"{key}={value}")
+        print(f"{key}={value}")  # rule-ignore 命令行工具的标准输出，由发布流水线读取
 
 
 def _run_upstream_image(arguments: argparse.Namespace) -> None:
     reference, tag = upstream_image(arguments.root, arguments.name)
-    print(f"reference={reference}")
-    print(f"tag={tag}")
+    print(f"reference={reference}")  # rule-ignore 命令行工具的输出
+    print(f"tag={tag}")  # rule-ignore 命令行工具的输出
 
 
 def _run_platform_digests(arguments: argparse.Namespace) -> None:
-    print(json.dumps({arguments.name: platform_digests(sys.stdin.buffer.read())}))
+    print(json.dumps({arguments.name: platform_digests(sys.stdin.buffer.read())}))  # rule-ignore 命令行工具的输出
 
 
 def _run_build(arguments: argparse.Namespace) -> None:
@@ -620,10 +621,12 @@ def _require_expected(manifest: ReleaseManifest, arguments: argparse.Namespace) 
 
 
 def _print_summary(manifest: ReleaseManifest) -> None:
-    print(f"版本 {manifest.version}，序号 {manifest.sequence}，提交 {manifest.commit}")
-    print(f"最低可升级序号 {manifest.min_sequence}，最近一次安全更新的序号 {manifest.security_sequence}")
+    print(f"版本 {manifest.version}，序号 {manifest.sequence}，提交 {manifest.commit}")  # rule-ignore 命令行工具的输出
+    print(  # rule-ignore 命令行工具的输出
+        f"最低可升级序号 {manifest.min_sequence}，最近一次安全更新的序号 {manifest.security_sequence}"
+    )
     for name, file in manifest.files.items():
-        print(f"{file.sha256}  {name}（{file.size} 字节）")
+        print(f"{file.sha256}  {name}（{file.size} 字节）")  # rule-ignore 命令行工具的输出
 
 
 def _create_parser() -> argparse.ArgumentParser:
@@ -687,7 +690,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         arguments.handler(arguments)
     except (BuildError, ReleaseError, OSError, UnicodeDecodeError) as error:
-        print(f"build_release: {error}", file=sys.stderr)
+        print(f"build_release: {error}", file=sys.stderr)  # rule-ignore 命令行工具的输出
         return EXIT_FAILED
     return EXIT_OK
 

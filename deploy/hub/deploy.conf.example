@@ -1,0 +1,9 @@
+# 部署入口与任务守卫的配置，由 setup-server.sh 安装为 /etc/note-cue-hub/deploy.conf（root 0644）。没有密钥。
+# 每行一个 名称=值，不加引号，值后面不写注释。
+
+# 官方仓库：部署入口只从这里取代码
+REPOSITORY_URL=https://github.com/xiaocLoveMoney/note-cue.git
+# 任务守卫用它核对任务来源，注册 runner 也用它
+REPOSITORY_NAME=xiaocLoveMoney/note-cue
+# 可以部署的分支，空格分隔。实际由哪个分支触发写在 .github/workflows/hub-deploy.yml
+ALLOWED_BRANCHES=feat/gmail-ui main

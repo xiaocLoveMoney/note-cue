@@ -1,0 +1,56 @@
+# 推送到下面这个分支后自动部署管理后台（hub）：先在 GitHub 的机器上检查，再由服务器上的自托管 runner 部署。
+# 说明与安全要求见 docs/hub-deploy.md「自动部署」。
+#
+# 这是公开仓库，自托管 runner 只能做一件事：把提交哈希交给服务器上 root 所有的部署入口，由它自己去官方仓库取代码。
+# 所以 deploy 任务不 checkout、不用第三方 action、不读仓库的密钥；这里也不得加入由外部 PR、评论或其他工作流触发的事件。
+name: hub-deploy
+
+on:
+  push:
+    # 触发分支只在这一处写；服务器上允许的分支见 /etc/note-cue-hub/deploy.conf
+    branches: [feat/gmail-ui]
+  # 工作流文件进入默认分支之后才能手动触发
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: hub-deploy
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+      - name: Install locked dependencies
+        run: |
+          pip install -r requirements.lock -r requirements-dev.lock
+          pip install --no-deps -e .
+      - name: Lint
+        run: |
+          ruff check src tests migrations hub_migrations tools
+          ruff format --check src tests migrations hub_migrations tools
+      - name: Test
+        run: pytest -q tests/hub tests/release tests/mirror tests/test_hub_*.py tests/test_mirror_deploy.py
+
+  deploy:
+    needs: check
+    runs-on: [self-hosted, note-cue-hub]
+    timeout-minutes: 45
+    permissions: {}
+    steps:
+      - name: Deploy this commit
+        run: sudo -n /usr/local/sbin/note-cue-hub-deploy "$GITHUB_SHA"
