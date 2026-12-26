@@ -11,7 +11,7 @@
   'host': overview.smtp_host, 'port': overview.smtp_port, 'security': overview.smtp_security, 'user': overview.smtp_user,
   'from_name': overview.mail_from_name} %}
 {% set has_auth_code = overview.smtp_auth_code_origin in ('dashboard', 'env') %}
-{% block title %}系统设置 · notice·cue 管理后台{% endblock %}
+{% block title %}系统设置 · {{ site_title }}{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/admin.css">{% endblock %}
 {% block content %}
 {{ admin.header('系统设置') }}

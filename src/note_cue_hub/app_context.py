@@ -23,6 +23,7 @@ from note_cue_hub.service.hub_account_data_service import HubAccountDataService
 from note_cue_hub.service.node_admin_service import NodeAdminService
 from note_cue_hub.service.node_enroll_service import NodeEnrollService
 from note_cue_hub.service.node_service import NodeService
+from note_cue_hub.service.overview_service import OverviewService
 from note_cue_hub.service.release_service import ReleaseService
 from note_cue_hub.service.release_source import ReleaseSource
 
@@ -48,6 +49,7 @@ class HubContext:
     node_admin: NodeAdminService
     heartbeats: HeartbeatService
     nodes: NodeService
+    overview: OverviewService
 
     async def close(self) -> None:
         """释放数据库连接。"""
@@ -102,4 +104,5 @@ def build_context(settings: HubSettings) -> HubContext:
             release_base_url=settings.release_base_url,
             public_base_url=settings.public_base_url,
         ),
+        overview=OverviewService(session_factory, user_admin, releases),
     )

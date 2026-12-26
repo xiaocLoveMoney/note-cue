@@ -102,7 +102,8 @@ async def test_user_list_filters_and_masks_email(hub_web: HubWebEnv, make_hub_us
     page = (await hub_web.client.get("/admin/users")).text
     assert "a***@example.com" in page and "alice@example.com" not in page
     assert XSS_TEXT not in page and "&lt;script&gt;" in page
-    assert "有 1 个账号等待审核" in page
+    pending_view = r'<a class="hub-view" href="/admin/users\?status=pending"[^>]*>待审核 <span[^>]*>(\d+)</span></a>'
+    assert re.findall(pending_view, page) == ["1"]
     pending = (await hub_web.client.get("/admin/users", params={"status": "pending", "role": ""})).text
     assert "bob_two" in pending and "alice_one" not in pending
     found = (await hub_web.client.get("/admin/users", params={"q": " ALICE "})).text
@@ -479,7 +480,8 @@ async def test_nodes_list_and_detail_show_registration(
     waiting = await make_node(user, name="waiting", token_hash=None, registered_at=None)
     listing = (await hub_web.client.get("/admin/nodes")).text
     # 登记了还没上报的、没登记的，都是还没装好；登记没有看详情页的登记时间
-    assert "node_owner" in listing and listing.count("还没装好") == 2
+    rows = re.search(r"<tbody>.*?</tbody>", listing, re.S)
+    assert rows and "node_owner" in rows[0] and rows[0].count("还没装好") == 2
     detail = (await hub_web.client.get(f"/admin/nodes/{node.public_id}")).text
     assert "node_owner" in detail and "arm64" in detail and node.public_id in detail
     for page in (listing, detail):
@@ -524,14 +526,23 @@ async def test_admin_pages_have_no_front_entries(
 ) -> None:
     user = await make_hub_user()
     node = await make_node(user)
-    paths = ("users", f"users/{user.id}", "invites", "audit", "system", "releases", "nodes", f"nodes/{node.public_id}")
-    for path in paths:
-        response = await hub_web.client.get(f"/admin/{path}")
+    # 换成新部件的页面不再用共享的 admin.css；其余的迁移后挪到前一组
+    migrated = ("/admin", "/admin/users", "/admin/nodes")
+    legacy = (
+        f"/admin/users/{user.id}",
+        "/admin/invites",
+        "/admin/audit",
+        "/admin/system",
+        "/admin/releases",
+        f"/admin/nodes/{node.public_id}",
+    )
+    for path in (*migrated, *legacy):
+        response = await hub_web.client.get(path)
         assert response.status_code == HTTP_OK, path
         visible_text = RANDOM_TOKEN_PATTERN.sub("", response.text)
         assert [word for word in FRONT_WORDS if word in visible_text] == [], path
         assert [link for link in FRONT_PATHS if f'"{link}"' in response.text] == [], path
-        assert "/static/css/admin.css" in response.text
+        assert ("/static/css/admin.css" in response.text) == (path in legacy), path
     assert (await hub_web.client.get("/static/css/admin.css")).status_code == HTTP_OK
     for path in FRONT_PATHS:
         assert (await hub_web.client.get(path)).status_code == HTTP_NOT_FOUND, path

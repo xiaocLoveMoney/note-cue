@@ -2,6 +2,20 @@
 
 from enum import StrEnum
 
+from note_cue.consts.time_consts import MILLIS_PER_MINUTE
+
+
+class NodeStatus(StrEnum):
+    """一台服务器的状态；文案与语气在 ``nodes/_nodes.html``，判断在 ``service/node_state.py``。"""
+
+    REVOKED = "revoked"
+    NOT_READY = "not_ready"
+    """还没装好。"""
+    STALE = "stale"
+    """很久没有消息。"""
+    UNHEALTHY = "unhealthy"
+    HEALTHY = "healthy"
+
 
 class UpdatePolicy(StrEnum):
     """节点的更新方式，在节点本机选择，管理后台只显示。"""
@@ -73,6 +87,10 @@ HEARTBEAT_MAX_PER_SOURCE_PER_HOUR = 3600
 NODE_REQUEST_MAX_BYTES = 4096
 NODE_STALE_MINUTES = 60
 """超过这么久没有消息，页面显示「很久没有消息」。"""
+NODE_STALE_MILLIS = NODE_STALE_MINUTES * MILLIS_PER_MINUTE
+
+MAX_VERSION_OPTIONS = 50
+"""服务器列表的版本下拉最多列出几个；版本号由服务器上报，不能让它无限变长。"""
 
 # ---------- 列宽 ----------
 NODE_PUBLIC_ID_BYTES = 16

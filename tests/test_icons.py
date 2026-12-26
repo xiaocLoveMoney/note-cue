@@ -224,6 +224,35 @@ def test_extract_keeps_only_what_the_platform_uses(tmp_path: Path) -> None:
         build_icons.extract(data)
 
 
+def _lucide_package(directory: Path, version: str, svg: str) -> Path:
+    """仿 ``lucide-static`` 的目录：``package.json`` 与 ``icons/server.svg``。"""
+    (directory / "icons").mkdir(parents=True)
+    (directory / "package.json").write_text(json.dumps({"version": version}), encoding="utf-8")
+    (directory / "icons" / "server.svg").write_text(svg, encoding="utf-8")
+    return directory
+
+
+def test_add_shapes_only_fills_in_what_is_missing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    committed = json.loads(build_icons.SUBSET_FILE.read_text(encoding="utf-8"))
+    stored = committed["shapes"].pop("server")
+    subset_file = tmp_path / "subset.json"
+    subset_file.write_text(json.dumps(committed), encoding="utf-8")
+    monkeypatch.setattr(build_icons, "SUBSET_FILE", subset_file)
+    svg = '<!-- @license -->\n<svg\n  fill="none"\n>\n' + "\n".join(f"  {one[:-2]} />" for one in stored) + "\n</svg>"
+
+    subset = build_icons.add_shapes(_lucide_package(tmp_path / "same", committed["version"], svg))
+    assert subset["shapes"] == committed["shapes"] | {"server": stored}
+    assert subset["motions"] == committed["motions"]
+
+    for name, version, source, message in (
+        ("other", "0.0.1", svg, "版本不同"),
+        ("active", committed["version"], '<svg><path onclick="x" /></svg>', "不认识"),
+        ("empty", committed["version"], "<svg></svg>", "没有形状"),
+    ):
+        with pytest.raises(build_icons.IconBuildError, match=message):
+            build_icons.add_shapes(_lucide_package(tmp_path / name, version, source))
+
+
 def test_generator_rejects_shapes_with_active_content() -> None:
     for shape in ('<path onclick="x"/>', '<path style="fill:red"/>', "<script/>", '<path d="M0 0">'):
         with pytest.raises(build_icons.IconBuildError):

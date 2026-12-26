@@ -48,6 +48,9 @@
   const VERDICT_RELEVANT = "relevant";
   const INBOX_COUNT_SELECTOR = "[data-inbox-count]";
   const TOTAL_SELECTOR = "[data-live-total]";
+  // 分组标题里的条数，与它数的那些行在同一个分组里
+  const SECTION_SELECTOR = ".mail-section";
+  const SECTION_COUNT_SELECTOR = "[data-section-count]";
   // 「1–50 / 共 57」，三个数另写在 data-first、data-last、data-total 上（templates/_macros.html 的 pager）
   const RANGE_SELECTOR = ".pager-range";
   // 页面内容换过、或行的显示变过；不代表服务端的数据变了
@@ -810,7 +813,7 @@
     element.textContent = String(Number(element.getAttribute("data-base")) - reducedBy);
   }
 
-  // 收起来的行不算在总数里：标题旁的「N 件待确认」与右上角的「1–N / 共 N」一起减。
+  // 收起来的行不算在总数里：标题旁的「N 件待确认」、右上角的「1–N / 共 N」与分组标题里的条数一起减。
   // 每次都从服务端给的数算起；换过页面片段后元素是新的，自然以新的数为准
   function showTotals() {
     const hiddenCount = document.querySelectorAll("[data-live='list'] " + ITEM_SELECTOR + "[hidden]").length;
@@ -819,6 +822,9 @@
     if (range) {
       range.textContent = rangeText(range, hiddenCount);
     }
+    document.querySelectorAll(SECTION_COUNT_SELECTOR).forEach(function (count) {
+      replaceBase(count, count.closest(SECTION_SELECTOR).querySelectorAll(ITEM_SELECTOR + "[hidden]").length);
+    });
   }
 
   function vanishes(element, acted) {

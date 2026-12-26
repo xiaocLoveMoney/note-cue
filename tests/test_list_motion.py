@@ -77,6 +77,18 @@ def test_section_titles_move_with_rows() -> None:
     assert '<h2 class="mail-section-title" data-flip="section-{{ section.bucket }}">' in source
 
 
+def test_day_strip_is_a_twelve_column_scroller() -> None:
+    css = _css("day-strip")
+    # 默认今天 9 格、明天露出 3 格；滚过去后明天 9 格
+    assert "--grid-columns: 12; --today-columns: 9; --peek-columns: 3; --tomorrow-columns: 9;" in css
+    assert "scroll-snap-type: x mandatory" in css and "scroll-snap-align: start" in css
+    # 平滑滚动也是动效，要能关掉；脚本不能绕过样式自己指定
+    reduced = css.split("@media (prefers-reduced-motion: reduce)", 1)[1]
+    assert css.count("scroll-behavior: smooth") == 1
+    assert ".day-scroller { scroll-behavior: auto; }" in reduced
+    assert "behavior:" not in (STATIC_DIR / "js" / "day-strip.js").read_text(encoding="utf-8")
+
+
 async def test_empty_list_shows_an_icon_once(list_web) -> None:  # noqa: F811 -- 夹具按名字注入
     client, _, _ = list_web
     page = await client.get("/inbox?urgency=board_only")

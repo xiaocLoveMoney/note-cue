@@ -1,4 +1,4 @@
-"""用户自己的服务器：首页、列表、接入向导、详情与各项操作。
+"""用户自己的服务器：首页跳转、列表、接入向导、详情与各项操作。
 
 业务规则在 ``NodeService``；这里做参数校验、频控提示与页面。别人的服务器、不存在的服务器与格式不对的编号
 都返回同一个 404 页面。安装码的明文只出现在生成它的那次响应里，不进重定向地址。
@@ -29,6 +29,7 @@ from note_cue.consts.web_consts import CACHE_CONTROL_HEADER, NO_STORE
 from note_cue.service.user_admin_service import Reauth, ReauthFailedError
 from note_cue_hub.api import admin_reauth
 from note_cue_hub.api.deps import get_context
+from note_cue_hub.api.hub_security import is_console_user
 from note_cue_hub.api.pages import NODE_NOT_FOUND_MESSAGE, not_found_page
 from note_cue_hub.consts.node_consts import (
     INSTALL_TOKEN_TTL_MINUTES,
@@ -37,7 +38,7 @@ from note_cue_hub.consts.node_consts import (
     MAX_NODES_PER_USER,
     WIZARD_POLL_SECONDS,
 )
-from note_cue_hub.consts.web_consts import NODES_PATH, HubNavKey
+from note_cue_hub.consts.web_consts import ADMIN_OVERVIEW_PATH, NODES_PATH, HubNavKey
 from note_cue_hub.model.orm import Node
 from note_cue_hub.service.node_errors import InstallCommandLimitedError, NodeNotFoundError
 from note_cue_hub.service.node_service import (
@@ -147,9 +148,9 @@ async def _render_node_step(
 
 
 @router.get("/")
-async def home(_user: CurrentUserDep) -> RedirectResponse:
-    """首页就是「我的服务器」。"""
-    return redirect(NODES_PATH)
+async def home(user: CurrentUserDep) -> RedirectResponse:
+    """首页只是跳转：管理角色去概览，普通用户去「我的服务器」。"""
+    return redirect(ADMIN_OVERVIEW_PATH if is_console_user(user) else NODES_PATH)
 
 
 @router.get(NODES_PATH, response_class=HTMLResponse)

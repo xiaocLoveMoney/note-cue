@@ -6,12 +6,27 @@
 from collections.abc import Awaitable, Callable
 
 from note_cue.api.security import CurrentUser, CurrentUserDep, PermissionDeniedError
-from note_cue.consts.auth_consts import Role, UserStatus
+from note_cue.consts.auth_consts import Permission, Role, UserStatus
 from note_cue.dao import user_dao
 from note_cue.dao.database import SessionFactory
 from note_cue.model.account_orm import AppUser
 from note_cue.service.user_admin_service import AdminForbiddenError
 from note_cue_hub.consts.auth_consts import HubPermission, has_hub_permission
+
+CONSOLE_PERMISSION = Permission.USER_VIEW_META
+"""有它的角色用管理端外壳、登录后落在概览；也是概览页的权限点。"""
+
+
+def is_console_user(user: CurrentUser) -> bool:
+    """是否使用管理端外壳。只决定看到哪种外壳与默认去处，不代替任何路由的权限校验。"""
+    return has_hub_permission(user.role, CONSOLE_PERMISSION)
+
+
+def granted_permissions(user: CurrentUser) -> frozenset[str]:
+    """该用户拥有的全部权限点（两套枚举的值）。模板用它决定显示哪些区块，不代替路由的权限校验。"""
+    return frozenset(
+        permission.value for permission in (*Permission, *HubPermission) if has_hub_permission(user.role, permission)
+    )
 
 
 def require_hub_permission(permission: HubPermission) -> Callable[[CurrentUser], Awaitable[CurrentUser]]:

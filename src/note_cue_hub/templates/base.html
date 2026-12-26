@@ -1,13 +1,21 @@
-{# 外壳，与事务前台的 base.html 同构：顶栏、侧栏、白色内容卡片、快速设置；没有搜索、新建按钮、右侧图标条与阅读窗格。
-   样式与交互在共用的 css/shell.css 与 app.js。render_page 注入 current_user、main_nav、admin_nav；
-   不经 render_page 的错误页没有这些变量，按未登录渲染。页面用变量 nav（HubNavKey）标明自己是哪一项。 #}
+{# 外壳。登录后分两种，由 render_page 注入的 is_console 决定：
+   - 管理端（管理角色）：分组侧栏 + 窄顶栏；
+   - 普通用户：没有侧栏，顶栏写「我的服务器」，内容居中，不出现「管理后台」。
+   登录后的样式全部是自己的（css/hub-*.css），不引用事务前台的 shell.css；未登录的页面（登录、注册、找回口令）
+   以及不经 render_page 的错误页没有这些变量，仍按共用的 shell.css 显示。
+   render_page 注入 current_user、is_console、granted、nav_groups、nav_counts、site_title；页面用变量 nav（HubNavKey）
+   标明自己是哪一项。共用的 app.js 靠 id、data-* 与 .nav-item、.topbar、.menu-item 等标记找元素，见
+   docs/design/hub-admin/CONTRACT.md 第 3 节，不能改名。 #}
 {% from "_icons.html" import icon %}
-{% from "_macros.html" import csrf_field, appearance_choices with context %}
+{% from "_macros.html" import csrf_field with context %}
 {% set user = current_user if current_user is defined else none %}
 {% set is_logged_in = user is not none %}
-{% macro nav_links(entries) -%}
-{% for entry in entries %}<a class="nav-item" href="{{ entry.href }}" {% if nav == entry.key %}aria-current="page"{% endif %}>{{ icon(entry.icon) }}<span class="nav-text">{{ entry.text }}</span></a>
-{% endfor %}
+{% set shell_name = '管理后台' if is_console else '我的服务器' %}
+{% macro brand(tag, href='') -%}
+<{{ tag }} class="brand"{% if href %} href="{{ href }}"{% endif %}><span class="brand-mark" aria-hidden="true"></span><span class="brand-name">{{ shell_name }}</span></{{ tag }}>
+{%- endmacro %}
+{% macro nav_count(count) -%}
+{% if count %}<span class="nav-count numeric">{{ count.value }}<span class="visually-hidden"> {{ count.hint }}</span></span>{% endif %}
 {%- endmacro %}
 <!DOCTYPE html>
 <html lang="zh-CN" data-density="default">
@@ -20,11 +28,17 @@
   <link rel="stylesheet" href="/static/css/tokens.css">
   <link rel="stylesheet" href="/static/css/ui.css">
   <link rel="stylesheet" href="/static/css/app-tokens.css">
+  {% if is_logged_in %}
+  <link rel="stylesheet" href="/static/css/hub-tokens.css">
+  <link rel="stylesheet" href="/static/css/hub-shell.css">
+  {% else %}
   <link rel="stylesheet" href="/static/css/shell.css">
+  {% endif %}
   <link rel="stylesheet" href="/static/css/icons-motion.css">
   <link rel="stylesheet" href="/static/css/components.css">
   <link rel="stylesheet" href="/static/css/hub.css">
   {% block styles %}{% endblock %}
+  {% if is_logged_in %}<link rel="stylesheet" href="/static/css/hub-ui.css">{% endif %}
   <script src="/static/app.js" defer></script>
   <script src="/static/js/hub.js" defer></script>
   {% block scripts %}{% endblock %}
@@ -32,20 +46,21 @@
 <body>
   {% if is_logged_in %}<a class="skip-link" href="#main">跳到正文</a>{% endif %}
   <div class="top-progress" aria-hidden="true"><div class="top-progress-bar"></div></div>
-  <div class="shell{% if not is_logged_in %} shell-bare{% endif %}">
+  <div class="shell{% if not is_logged_in %} shell-bare{% endif %}"{% if is_logged_in %} data-shell="{{ 'console' if is_console else 'portal' }}"{% endif %}>
     {% if is_logged_in %}
-    <header class="topbar hub-topbar">
+    <header class="topbar">
       <div class="topbar-start">
-        <button type="button" class="icon-btn js-only" data-nav-toggle aria-controls="sidebar" aria-expanded="true" aria-label="主菜单" title="主菜单">{{ icon('menu') }}</button>
-        <a class="brand" href="/"><span class="brand-mark" aria-hidden="true"></span><span class="brand-name">管理后台</span></a>
+        {% if is_console %}<button type="button" class="icon-btn js-only" data-nav-toggle aria-controls="sidebar" aria-expanded="false" aria-label="主菜单" title="主菜单">{{ icon('menu') }}</button>{% endif %}
+        {{ brand('a', '/' if is_console else '/nodes') }}
       </div>
       <div class="topbar-actions">
-        <button type="button" class="icon-btn js-only" data-quick-settings aria-label="快速设置" title="快速设置">{{ icon('settings') }}</button>
+        <button type="button" class="appearance-btn js-only" data-quick-settings aria-label="外观" title="外观">{{ icon('tune') }}<span class="wide-only">外观</span></button>
         <details class="account-menu" data-menu>
-          <summary class="avatar-btn" aria-label="账号：{{ user.display_name }}" title="{{ user.display_name }}"><span class="avatar" aria-hidden="true">{{ user.display_name[:1] | upper }}</span></summary>
+          <summary class="account-btn" aria-label="账号菜单：{{ user.display_name }} · {{ user.role | label }}"><span class="avatar" aria-hidden="true">{{ user.display_name[:1] | upper }}</span><span class="account-name wide-only">{{ user.display_name }}</span><span class="account-role wide-only">· {{ user.role | label }}</span>{{ icon('chevron-down') }}</summary>
           <div class="menu-panel">
-            <div class="account-card"><span class="avatar" data-size="lg" aria-hidden="true">{{ user.display_name[:1] | upper }}</span><span class="account-name">{{ user.display_name }}</span></div>
-            <a class="menu-item" href="/account">{{ icon('user') }}管理账号</a>
+            <p class="account-card">{{ user.display_name }} <span class="muted">· {{ user.role | label }}</span></p>
+            <a class="menu-item" href="/nodes">{{ icon('server') }}{{ '我接入的服务器' if is_console else '我的服务器' }}</a>
+            <a class="menu-item" href="/account">{{ icon('user') }}我的账号</a>
             <form method="post" action="/logout">
               {{ csrf_field() }}
               <button type="submit" class="menu-item">{{ icon('log-out') }}退出登录</button>
@@ -55,34 +70,46 @@
       </div>
     </header>
     <div class="shell-body">
-      <aside class="sidebar hub-sidebar" id="sidebar">
+      {% if is_console %}
+      <aside class="sidebar" id="sidebar">
         <div class="drawer-head">
-          <button type="button" class="icon-btn js-only" data-drawer-close aria-label="收起主菜单" title="收起主菜单">{{ icon('menu') }}</button>
-          <span class="brand"><span class="brand-mark" aria-hidden="true"></span><span class="brand-name">管理后台</span></span>
+          {{ brand('span') }}
+          <button type="button" class="icon-btn js-only" data-drawer-close aria-label="收起主菜单" title="收起主菜单">{{ icon('x') }}</button>
         </div>
         <nav class="nav" aria-label="主导航">
-          {{ nav_links(main_nav) }}
+          {% for group in nav_groups %}
+          <section class="nav-group"{% if group.title %} aria-labelledby="nav-group-{{ loop.index }}"{% endif %}>
+            {% if group.title %}<h2 class="nav-group-title" id="nav-group-{{ loop.index }}">{{ group.title }}</h2>{% endif %}
+            {% for entry in group.entries %}<a class="nav-item" href="{{ entry.href }}"{% if nav == entry.key %} aria-current="page"{% endif %}>{{ icon(entry.icon) }}<span class="nav-text">{{ entry.text }}</span>{{ nav_count(nav_counts.get(entry.key)) }}</a>
+            {% endfor %}
+          </section>
+          {% endfor %}
         </nav>
-        {% if admin_nav %}
-        <hr class="pk-separator">
-        <nav class="nav" aria-label="管理">
-          {{ nav_links(admin_nav) }}
-        </nav>
-        {% endif %}
       </aside>
+      {% endif %}
     {% endif %}
       <main class="content{% block content_class %}{% endblock %}" id="main" tabindex="-1">
         {% block content %}{% endblock %}
       </main>
     {% if is_logged_in %}
     </div>
-    <div class="shell-scrim" data-drawer-close></div>
+    {% if is_console %}<div class="shell-scrim" data-drawer-close></div>{% endif %}
     <aside class="quick-settings" id="quick-settings" aria-labelledby="quick-settings-title" hidden>
       <div class="quick-settings-head">
-        <h2 class="quick-settings-title" id="quick-settings-title">快速设置</h2>
-        <button type="button" class="icon-btn" data-quick-settings-close aria-label="关闭快速设置" title="关闭快速设置">{{ icon('x') }}</button>
+        <h2 class="quick-settings-title" id="quick-settings-title">外观</h2>
+        <button type="button" class="icon-btn" data-quick-settings-close aria-label="关闭外观设置" title="关闭外观设置">{{ icon('x') }}</button>
       </div>
-      {{ appearance_choices() }}
+      {# 只有两档密度：这里的「默认」就是事务前台的「适中」，见 css/hub-tokens.css。存取由 app.js 处理。 #}
+      <section class="qs-section" aria-labelledby="qs-density">
+        <h3 class="qs-title" id="qs-density">显示密度</h3>
+        {% for value, text in [('default', '默认'), ('compact', '紧凑')] %}<button type="button" class="qs-choice" data-density-choice="{{ value }}" aria-pressed="false"><i class="qs-radio" aria-hidden="true"></i><span>{{ text }}</span></button>
+        {% endfor %}
+      </section>
+      <section class="qs-section" aria-labelledby="qs-theme">
+        <h3 class="qs-title" id="qs-theme">主题</h3>
+        {% for value, text in [('light', '浅色'), ('dark', '深色'), ('system', '跟随系统')] %}<button type="button" class="qs-choice" data-theme-choice="{{ value }}" aria-pressed="false"><i class="qs-radio" aria-hidden="true"></i><span>{{ text }}</span></button>
+        {% endfor %}
+      </section>
     </aside>
     {% endif %}
   </div>

@@ -3,7 +3,6 @@
 
 .node-wizard { display: grid; gap: var(--space-section); max-width: 44rem; min-width: 0; }
 .node-page, .node-notice { width: 100%; max-width: 44rem; }
-.node-page:has(+ .node-rows), .node-page:has(+ .node-notice + .node-rows), .node-page:has(~ .node-rows) { max-width: 60rem; }
 
 /* ---------------- 卡片 ---------------- */
 .node-card {
@@ -15,7 +14,7 @@
 .node-wizard > .node-card { animation: rise-in var(--duration-base) var(--ease-power3-out) var(--duration-fast) backwards; }
 .node-card-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); }
 .node-card-title { font-size: var(--text-lg); line-height: 1.4; }
-.node-empty { justify-items: center; padding-block: var(--space-12); text-align: center; }
+.node-empty { max-width: none; justify-items: center; padding-block: var(--space-12); text-align: center; }
 .node-primary { min-height: 2.5rem; }
 .node-form { display: grid; gap: var(--space-2); justify-items: start; max-width: 28rem; }
 .node-form > .pk-input, .node-form > .admin-stack { width: 100%; }
@@ -85,22 +84,12 @@
 .node-help-body { display: grid; gap: var(--space-gap); padding-top: var(--space-gap); }
 .node-help-body > * { min-width: 0; }
 
-/* ---------------- 列表：一张卡片，一台一行 ---------------- */
-.node-rows { display: grid; max-width: 60rem; overflow: clip; border: 1px solid var(--border); border-radius: var(--radius-xl); }
-.node-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); padding: var(--space-3) var(--space-4); }
-.node-row > :last-child { margin-left: auto; }
-.node-row + .node-row { border-top: 1px solid var(--border); }
-.node-row { transition: background-color var(--duration-fast) var(--ease-power2-out); }
-.node-row:hover { background: var(--state-hover); }
-.node-row-icon {
-  display: grid; flex-shrink: 0; place-content: center; width: 2.5rem; height: 2.5rem;
-  border-radius: var(--radius-full); background: var(--nav-active-bg); color: var(--nav-active-fg);
-}
-.node-row-icon[data-size="lg"] { width: 4rem; height: 4rem; }
-.node-row-icon[data-size="lg"] .icon { --icon-stroke: 1.5; width: 2rem; height: 2rem; }
-.node-row-text { display: grid; flex: 1 1 12rem; gap: 0.125rem; min-width: 0; overflow-wrap: anywhere; }
-.node-row-name { font-size: var(--text-base); font-weight: var(--font-weight-medium); }
+/* ---------------- 服务器列表 ---------------- */
+.node-update-failed { color: var(--warning); }
 
+@media (max-width: 768px) {
+  .hub-table .node-actions { white-space: normal; }
+}
 @media (max-width: 720px) {
   .node-steps li:not([aria-current]) > span { visibility: hidden; }
   .node-steps li > span { white-space: nowrap; }
@@ -110,5 +99,5 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .node-pulse, .node-wizard > .node-card { animation: none; }
-  .node-row, .node-danger > summary .icon { transition: none; }
+  .node-danger > summary .icon { transition: none; }
 }

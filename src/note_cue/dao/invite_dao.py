@@ -1,10 +1,21 @@
 """invite_code 表数据访问。邀请码只存 SHA-256 摘要；消耗用带条件的 UPDATE，并发下不会超发。"""
 
-from sqlalchemy import func, or_, select, update
+from dataclasses import dataclass
+
+from sqlalchemy import ColumnElement, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from note_cue.dao.errors import wrap_dao_errors
 from note_cue.model.account_orm import InviteCode
+
+
+@dataclass(frozen=True, slots=True)
+class UsableInvites:
+    """现在仍可用的邀请码的汇总。"""
+
+    count: int
+    nearest_expiry: int | None
+    """其中最早到期的时间，毫秒时间戳；都不过期或一个都没有时为 None。"""
 
 
 @wrap_dao_errors
@@ -56,16 +67,36 @@ async def consume(session: AsyncSession, code_hash: str, now: int) -> InviteCode
     )
 
 
-@wrap_dao_errors
-async def count_usable_by_creator(session: AsyncSession, created_by: int, now: int) -> int:
-    """某个操作者建的、现在仍可用（未吊销、未过期、还有次数）的邀请码条数。"""
-    statement = select(func.count()).where(
-        InviteCode.created_by == created_by,
+def _usable_conditions(now: int) -> tuple[ColumnElement[bool], ...]:
+    """现在仍可用：未吊销、未过期、还有次数。"""
+    return (
         InviteCode.used_count < InviteCode.max_uses,
         InviteCode.is_revoked.is_(False),
         or_(InviteCode.expires_at.is_(None), InviteCode.expires_at > now),
     )
+
+
+@wrap_dao_errors
+async def count_usable_by_creator(session: AsyncSession, created_by: int, now: int) -> int:
+    """某个操作者建的、现在仍可用（未吊销、未过期、还有次数）的邀请码条数。"""
+    statement = select(func.count()).where(InviteCode.created_by == created_by, *_usable_conditions(now))
     return int(await session.scalar(statement) or 0)
+
+
+@wrap_dao_errors
+async def summarize_usable(session: AsyncSession, now: int, *, created_by: int | None = None) -> UsableInvites:
+    """现在仍可用的邀请码有几个、最早的什么时候到期。
+
+    Args:
+        session: 数据库会话。
+        now: 当前时间，毫秒时间戳。
+        created_by: 非空时只数这个人建的（staff 只看到自己建的）。
+    """
+    statement = select(func.count(), func.min(InviteCode.expires_at)).where(*_usable_conditions(now))
+    if created_by is not None:
+        statement = statement.where(InviteCode.created_by == created_by)
+    count, nearest_expiry = (await session.execute(statement)).one()
+    return UsableInvites(int(count), nearest_expiry)
 
 
 @wrap_dao_errors

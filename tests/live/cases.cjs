@@ -1,37 +1,61 @@
-// js/live.js 的行为用例：node cases.cjs <live.js 的路径> <用例名>。由 tests/test_live_behavior.py 逐条执行。
+// js/live.js 与 js/day-strip.js 的行为用例：node cases.cjs <脚本目录> <用例名>。由 tests/test_live_behavior.py 逐条执行。
 "use strict";
 
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
+const path = require("node:path");
 const { openPage, drain, FakeEvent } = require("./dom.cjs");
 
-const SOURCE = fs.readFileSync(process.argv[2], "utf8");
+// 日概要条的脚本与它在同一个目录；页面上没有概要条时它什么都不做
+const SOURCE = ["live.js", "day-strip.js"].map((name) => fs.readFileSync(path.join(process.argv[2], name), "utf8")).join("\n");
 const LIST_PATH = "/inbox";
 const IGNORE = "[data-verdict='irrelevant']";
+const CONFIRM = "[data-verdict='relevant']";
 const STAR = "[name='is_starred']";
 const EXIT_MILLIS = 150;
 const MOTION_MILLIS = 250;
 const UNDO_MILLIS = 8000;
 const STEP_MILLIS = 1000;
 
-function rowHtml(id, isRead, isStarred) {
-  return `<article data-item="${id}" data-vanish="relevant irrelevant snooze unstar"${isRead ? "" : " data-unread"}>
+function rowHtml(id, isRead, isStarred, vanish = "relevant irrelevant snooze unstar") {
+  return `<article data-item="${id}" data-vanish="${vanish}"${isRead ? "" : " data-unread"}>
     <input type="checkbox" name="item_ids" value="${id}" form="bulk" data-bulk-check>
     <a data-row-link href="/inbox?item=${id}">第 ${id} 条</a>
     <form action="/items/${id}/star" data-live-form="state" data-item-id="${id}" data-item-title="第 ${id} 条">
       <button name="is_starred" value="${isStarred ? "false" : "true"}">星标</button></form>
     <form action="/items/${id}/feedback" data-live-form="item" data-item-id="${id}" data-item-title="第 ${id} 条">
-      <button data-verdict="irrelevant">忽略</button></form>
+      <button data-verdict="irrelevant">忽略</button><button data-verdict="relevant">确认</button></form>
+    <span data-confirmed-mark hidden>已确认</span>
   </article>`;
 }
 
+// 按时间分的一组：名字与里面的事务
+function sectionHtml([bucket, ids]) {
+  const rows = ids.map((id) => rowHtml(id, false, false, "irrelevant snooze")).join("");
+  return `<section class="mail-section" data-bucket="${bucket}"><h2><span data-section-count>${ids.length}</span></h2>${rows}</section>`;
+}
+
+// 「今天」页的日概要条：几个数与两天里的事务都由服务端给
+function stripHtml({ counts, upcoming, tomorrow }) {
+  const total = (name) => `<li class="day-count"><span data-day-count="${name}">${counts[name]}</span></li>`;
+  return `<div data-day-strip><div data-day-scroller><div data-live="days">
+      <ul>${Object.keys(counts).map(total).join("")}</ul>
+      ${upcoming.map((id) => `<a data-day-item="${id}" href="/items/${id}">第 ${id} 条</a>`).join("")}
+      <section class="day-tomorrow"><p data-day-some><span data-day-total>${tomorrow.length}</span><span data-day-first>${tomorrow[0][1]}</span></p>
+        <p data-day-none hidden>暂无安排</p>
+        ${tomorrow.map(([id, clock]) => `<p data-day-item="${id}"><a href="/items/${id}"><span data-day-clock>${clock}</span></a></p>`).join("")}
+      </section></div></div>
+    <a data-day-next href="#day-tomorrow">明天</a></div>`;
+}
+
 // 一整页；unread 是侧栏的未读数，read 是已读的几条，open 是右栏打开的那条
-function pageHtml({ ids, unread, read = [], open = "", notice = "", isStarred = false }) {
-  const list = ids.length ? ids.map((id) => rowHtml(id, read.includes(id), isStarred)).join("") : '<p class="empty-state"><svg class="icon is-playing"></svg>空</p>';
+function pageHtml({ ids, unread, read = [], open = "", notice = "", isStarred = false, sections = [], strip = null }) {
+  const list = sections.length ? sections.map(sectionHtml).join("") : ids.length ? ids.map((id) => rowHtml(id, read.includes(id), isStarred)).join("") : '<p class="empty-state"><svg class="icon is-playing"></svg>空</p>';
   return `<nav data-live="nav"><span data-inbox-count>${unread}</span></nav>
     <div data-live="bulk"><form id="bulk" action="/items/bulk" data-live-form="bulk" data-bulk-form>
       <button name="action" value="irrelevant">忽略</button><button name="action" value="read">已读</button></form></div>
     <div data-live="notice">${notice}</div>
+    ${strip ? stripHtml(strip) : ""}
     <div data-live="list">${list}</div>
     <aside data-live="pane" data-pane${open ? ` data-item="${open}"` : ""}></aside>
     <div data-snackbar hidden><span data-snackbar-text></span>
@@ -206,7 +230,72 @@ const cases = {
     assert.equal(page.document.activeElement, page.row("3").querySelector("[data-row-link]"));
   },
 
+  // 分组标题里的条数跟着收起来的行减，撤销时加回来
+  async section_count_follows_hidden_rows() {
+    const page = open({ ids: [], unread: 3, sections: [["today", ["1", "2"]], ["tomorrow", ["3"]]] });
+    const counts = () => page.document.querySelectorAll("[data-section-count]").map((count) => count.textContent);
+    page.act("1", IGNORE);
+    assert.deepEqual(counts(), ["1", "1"]);
+    page.find("[data-snackbar-undo]").click();
+    assert.deepEqual(counts(), ["2", "1"]);
+  },
+
+  // 收起、撤销、确认时，概要条在提交之前就跟着列表走；提交后换成服务端给的，滚动位置不动
+  async day_strip_follows_the_list() {
+    const strip = { counts: { overdue: 0, today: 2, confirmed: 0 }, upcoming: ["1", "2"], tomorrow: [["3", "09:00"], ["4", "14:00"]] };
+    const sections = [["today", ["1", "2"]], ["tomorrow", ["3", "4"]]];
+    const page = open({ ids: [], unread: 4, sections, strip });
+    const count = (name) => page.find(`[data-day-count='${name}']`).textContent;
+    const isShown = (id) => !page.find(`[data-day-item='${id}']`).hidden;
+    const undo = () => page.find("[data-snackbar-undo]").click();
+    const scroller = page.find("[data-day-scroller]");
+    scroller.scrollLeft = 300;
+
+    page.act("1", IGNORE);
+    assert.deepEqual([count("today"), isShown("1"), isShown("2")], ["1", false, true]);
+    undo();
+    assert.deepEqual([count("today"), isShown("1")], ["2", true]);
+    page.act("2", CONFIRM);
+    assert.deepEqual([count("today"), count("confirmed"), isShown("2")], ["2", "1", true]);
+    undo();
+    assert.equal(count("confirmed"), "0");
+
+    page.act("3", IGNORE);
+    assert.deepEqual([page.find("[data-day-total]").textContent, page.find("[data-day-first]").textContent], ["1", "14:00"]);
+    page.act("4", IGNORE);
+    assert.ok(page.find("[data-day-some]").hidden && !page.find("[data-day-none]").hidden);
+
+    // 第 3 条的答复先到，第 4 条还没提交：换上的内容里它还在，仍要藏着
+    await drain();
+    await page.answer("/items/3/feedback", { ids: [], unread: 3, sections: [["today", ["1", "2"]], ["tomorrow", ["4"]]], strip: { ...strip, tomorrow: [["4", "14:00"]] } });
+    await page.advance(MOTION_MILLIS);
+    assert.ok(!page.find("[data-day-item='3']") && !isShown("4") && page.find("[data-day-some]").hidden);
+    undo();
+    assert.deepEqual([isShown("4"), page.find("[data-day-total]").textContent], [true, "1"]);
+    assert.ok(page.find("[data-day-scroller]") === scroller && scroller.scrollLeft === 300);
+  },
+
+  // 右侧分屏时点概要条里的一件事，等于点列表里的那一行；点箭头只滚动，不算离开页面，还能撤销
+  async day_strip_links_stay_on_the_page() {
+    const strip = { counts: { today: 2 }, upcoming: ["1", "2"], tomorrow: [["3", "09:00"]] };
+    const page = open({ ids: [], unread: 3, sections: [["today", ["1", "2"]], ["tomorrow", ["3"]]], strip });
+    const scrolled = [];
+    page.find(".day-tomorrow").setAttribute("id", "day-tomorrow");
+    page.find(".day-tomorrow").scrollIntoView = () => scrolled.push("tomorrow");
+    page.act("1", IGNORE);
+    page.find("[data-day-next]").click();
+    await drain();
+    assert.deepEqual(scrolled, ["tomorrow"]);
+    assert.equal(page.sent.length, 0);
+    page.find("[data-snackbar-undo]").click();
+    page.find("[data-day-item='3'] a").click();
+    await drain();
+    assert.deepEqual(page.sent.map((request) => request.path), [LIST_PATH]);
+    assert.equal(page.document.location.search, "?item=3");
+  },
+
   // 空列表换成空列表时图标不再动；刚变空时动一次
+
   async empty_icon_plays_only_when_the_list_becomes_empty() {
     const page = open({ ids: ["1"], unread: 1 });
     const refresh = async () => {

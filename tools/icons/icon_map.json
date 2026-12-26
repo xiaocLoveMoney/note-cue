@@ -49,5 +49,12 @@
   "plus": {"shape": "plus"},
   "lock": {"shape": "lock"},
   "tune": {"shape": "sliders-horizontal"},
-  "loader": {"shape": "loader-circle", "class": "icon-loop", "loop": true}
+  "loader": {"shape": "loader-circle", "class": "icon-loop", "loop": true},
+  "layout-dashboard": {"shape": "layout-dashboard", "motion": "layers"},
+  "ticket": {"shape": "ticket", "motion": "triangle-exclamation-point"},
+  "server": {"shape": "server", "motion": "shield"},
+  "package": {"shape": "package", "motion": "archive"},
+  "history": {"shape": "history", "motion": "qr-code"},
+  "arrow-up": {"shape": "arrow-up", "motion": "users"},
+  "arrow-down": {"shape": "arrow-down", "motion": "users"}
 }

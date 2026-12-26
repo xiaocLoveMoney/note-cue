@@ -37,10 +37,12 @@ from note_cue.dao.llm_usage_dao import UsageSummary
 from note_cue.model.orm import Feedback, GroupInfo, NoticeItem, NotificationLog
 from note_cue.service.agenda import (
     AgendaSection,
+    DayStrip,
     DetailDay,
     ItemOrigins,
     ItemView,
     RailView,
+    build_day_strip,
     build_rail,
     build_view,
     detail_week,
@@ -169,6 +171,8 @@ class ListPage:
     """分组页的事务多于上限，只列出了最紧迫的那些（页面上给出提示）。"""
     offset: int = 0
     """本页之前还有多少条。"""
+    day_strip: DayStrip | None = None
+    """列表上方的日概要条；只有「今天」页有。"""
 
     @property
     def range_start(self) -> int:
@@ -494,10 +498,12 @@ class DashboardService:
         # 快照按别的条件载入、这里又筛掉了一部分时，只能报出筛出来的条数
         total = snapshot.total if len(views) == len(snapshot.views) else len(views)
         sort_key = INBOX_SORT_KEYS.get(sort)
-        if sort_key is None:
-            return ListPage(scope, group_into_sections(views), total, 1, 1, is_truncated=snapshot.is_truncated)
-        sections = [AgendaSection(None, sorted(views, key=sort_key))]
-        return ListPage(scope, sections, total, 1, 1, is_truncated=snapshot.is_truncated)
+        if sort_key is not None:
+            sections = [AgendaSection(None, sorted(views, key=sort_key))]
+            return ListPage(scope, sections, total, 1, 1, is_truncated=snapshot.is_truncated)
+        sections = group_into_sections(views, snapshot.now, self._tz)
+        day_strip = build_day_strip(sections, snapshot.now, self._tz) if scope == ListScope.TODAY else None
+        return ListPage(scope, sections, total, 1, 1, is_truncated=snapshot.is_truncated, day_strip=day_strip)
 
     def rail(self, snapshot: BoardSnapshot, month: date | None = None) -> RailView:
         """侧边面板：只看还在活跃的事务，已逾期的不进倒计时和月历。

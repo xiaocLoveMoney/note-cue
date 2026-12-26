@@ -28,7 +28,7 @@ SECRET_BYTES = 24
 GROUP_ID = 900000001
 CSRF_PATTERN = re.compile(r'name="csrf_token" value="([^"]+)"')
 ROW_PATTERN = re.compile(r'<li class="mail-row" [^>]*data-item="(\d+)"')
-HEADING_PATTERN = re.compile(r'<h2 class="mail-section-title"[^>]*>([^<]+)</h2>')
+HEADING_PATTERN = re.compile(r'<span class="mail-section-name">([^<]+)</span>')
 MONTH_TITLE_PATTERN = re.compile(r'id="rail-month-title">([^<]+)</h2>')
 BACK_LINK_PATTERN = re.compile(r'<a class="icon-btn detail-back" href="([^"]*)" data-back-link aria-label="([^"]*)"')
 TOOLBAR_PATTERN = re.compile(r'<div class="detail-toolbar".*?(?=<article class="detail")', re.S)

@@ -1,0 +1,29 @@
+/* 管理后台登录后的页面对 app-tokens.css 的覆盖，在它之后加载。只管尺寸与行高，颜色一律沿用。
+   「默认」档取事务前台「适中」档的值，所以外观面板里只有默认、紧凑两档；以前存过「适中」的浏览器由 js/hub.js 改成默认。
+   行高不能写在 :root 上：它与 [data-density] 优先级相同、又后加载，会把紧凑档盖掉。 */
+
+:root {
+  --topbar-height: var(--space-12);
+  --sidebar-width: 14rem;
+  /* 表单、确认页与普通用户的页面用的正文宽度；列表、详情、概览铺满 */
+  --page-narrow: 60rem;
+  /* 面板、菜单、弹窗的圆角都小一档：共用的 components.css、admin.css、auth.css 按名字引用它们 */
+  --radius-xl: var(--radius-md);
+  --radius-2xl: var(--radius-lg);
+}
+[data-density="default"] {
+  --row-height: 36px;
+  --row-min-height: 2.25rem;
+  --space-row: var(--space-1-5);
+  --space-gap: var(--space-3);
+  --space-section: var(--space-4);
+  --space-card: var(--space-5);
+  --content-padding: var(--space-5);
+}
+/* 触屏：上面的默认档与 app-tokens.css 的触屏规则优先级相同，会盖掉它，这里重写一遍 */
+@media (pointer: coarse) {
+  [data-density="default"], [data-density="compact"] {
+    --row-height: 44px;
+    --row-min-height: 2.75rem;
+  }
+}

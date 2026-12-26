@@ -8,11 +8,14 @@ HUB_SESSION_COOKIE_NAME = "note_cue_hub_session"
 """Cookie 不区分端口：与事务前台同名时，同一主机上的两个应用会互相覆盖登录态。"""
 HUB_SESSION_SECRET_INFO = b"note-cue-hub session v1"
 """派生会话签名密钥用的上下文。"""
-HUB_TOTP_ISSUER = f"{PRODUCT_NAME} 管理后台"
+CONSOLE_TITLE = f"{PRODUCT_NAME} 管理后台"
+"""管理角色与未登录页面的 ``<title>`` 后缀；普通用户的页面只写产品名，不提管理后台。"""
+HUB_TOTP_ISSUER = CONSOLE_TITLE
 """显示在认证器里的站点名，与事务前台的区分开。"""
 
 NODES_PATH = "/nodes"
 ACCOUNT_PATH = "/account"
+ADMIN_OVERVIEW_PATH = "/admin"
 ADMIN_USERS_PATH = "/admin/users"
 ADMIN_INVITES_PATH = "/admin/invites"
 ADMIN_NODES_PATH = "/admin/nodes"
@@ -22,10 +25,14 @@ ADMIN_SYSTEM_PATH = "/admin/system"
 
 
 class HubNavKey(StrEnum):
-    """侧栏导航项。模板变量 ``nav`` 等于它时高亮；``account`` 与共用的账号页路由写入的值一致。"""
+    """页面所属的导航项。模板变量 ``nav`` 等于它时高亮；``account`` 与共用的账号页路由写入的值一致。
+
+    ``nodes`` 与 ``account`` 是个人的事，入口在头像菜单，不在侧栏。
+    """
 
     NODES = "nodes"
     ACCOUNT = "account"
+    ADMIN_OVERVIEW = "admin_overview"
     ADMIN_USERS = "admin_users"
     ADMIN_INVITES = "admin_invites"
     ADMIN_NODES = "admin_nodes"

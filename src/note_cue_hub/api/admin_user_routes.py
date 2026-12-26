@@ -31,7 +31,7 @@ from note_cue.consts.auth_consts import (
     UserStatus,
 )
 from note_cue.consts.web_consts import MAX_PAGE_NUMBER
-from note_cue.dao.user_dao import UserQuery
+from note_cue.dao.user_dao import UserQuery, UserSort
 from note_cue.service.user_admin_service import (
     AdminForbiddenError,
     AdminStateConflictError,
@@ -44,7 +44,7 @@ from note_cue.service.user_admin_service import (
 from note_cue_hub.api import admin_reauth
 from note_cue_hub.api.deps import get_context
 from note_cue_hub.api.pages import not_found_page
-from note_cue_hub.consts.web_consts import ADMIN_USERS_PATH, HubNavKey
+from note_cue_hub.consts.web_consts import ADMIN_INVITES_PATH, ADMIN_USERS_PATH, HubNavKey
 from note_cue_hub.service.user_action_policy import build_user_action_view
 
 router = APIRouter()
@@ -146,10 +146,11 @@ async def users_page(
     status: Annotated[UserStatus | EmptyFilter, Query()] = "",
     role: Annotated[Role | EmptyFilter, Query()] = "",
     q: Annotated[str, Query(max_length=MAX_ADMIN_SEARCH_LENGTH)] = "",
+    sort: Annotated[UserSort, Query()] = UserSort.CREATED_DESC,
     page: PageParam = 1,
     notice: NoticeParam = None,
 ) -> HTMLResponse:
-    """用户列表：按状态、角色筛选，按用户名、昵称、邮箱搜索；邮箱脱敏。"""
+    """用户列表：按状态、角色筛选，按用户名、昵称、邮箱搜索，按白名单里的字段排序；邮箱脱敏。"""
     keyword = q.strip()
     query = UserQuery(
         status=UserStatus(status) if status else None,
@@ -157,6 +158,7 @@ async def users_page(
         keyword=keyword,
         page=page,
         page_size=ADMIN_PAGE_SIZE,
+        sort=sort,
     )
     result = await get_context(request).user_admin.list_users(user, query)
     values = {
@@ -168,6 +170,9 @@ async def users_page(
         "filter_status": status,
         "filter_role": role,
         "keyword": keyword,
+        "sort": sort.value,
+        "default_sort": UserSort.CREATED_DESC.value,
+        "invites_path": ADMIN_INVITES_PATH,
         "notice": notice,
     }
     return await render_page(request, "admin/users.html", values)

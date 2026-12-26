@@ -4,7 +4,7 @@
 {% from "_icons.html" import icon %}
 {% from "_macros.html" import csrf_field with context %}
 {% import "_ui.html" as hub with context %}
-{% set INVITE_STATES = {'active': ('可用', 'success'), 'used_up': ('已用完', 'secondary'), 'expired': ('已过期', 'outline'), 'revoked': ('已吊销', 'destructive')} %}
+{% set INVITE_STATES = {'active': ('可用', 'success'), 'used_up': ('已用完', 'secondary'), 'expired': ('已过期', 'outline'), 'revoked': ('已吊销', 'secondary')} %}
 {% set SECRET_SOURCES = {'dashboard': ('已在本页设置', 'success'), 'env': ('来自 .env.hub', 'secondary'), 'unset': ('未设置', 'outline'), 'unreadable': ('无法解密，请重填', 'destructive')} %}
 {% set SMTP_SECURITIES = {'ssl': 'SSL（通常 465 端口）', 'starttls': 'STARTTLS（通常 587 端口）', 'plain': '不加密（仅本机调试）'} %}
 {% set ACTION_LABELS = {
@@ -69,30 +69,14 @@
 <span class="pk-badge" data-variant="{{ pair[1] }}">{{ pair[0] }}</span>
 {%- endmacro %}
 
-{# 页头：标题与说明。back 是（列表地址, 读屏文字），详情页用，脚本会补上列表页刚才的筛选；
-   主操作按钮放在 call 块里：{% call admin.header('标题', '说明') %}…{% endcall %}。 #}
-{% macro header(title, hint='', back=none) -%}
-<header class="page-header admin-header">
-  <div class="admin-heading">
-    {% if back %}<a class="icon-btn" data-back href="{{ back[0] }}" aria-label="{{ back[1] }}" title="{{ back[1] }}">{{ icon('arrow-left') }}</a>{% endif %}
-    <div class="page-heading">
-      <h1 class="page-title">{{ title }}</h1>
-      {% if hint %}<p class="page-subtitle">{{ hint }}</p>{% endif %}
-    </div>
-  </div>
-  {% if caller %}<div class="page-actions">{{ caller() }}</div>{% endif %}
-</header>
+{# 管理页的页头，是 hub.page_header 的简写。back 是上级页面的（地址, 名字），详情页用，显示成面包屑；
+   status 是标题旁的状态。主操作按钮放在 call 块里：{% call admin.header('标题', '说明') %}…{% endcall %}。 #}
+{% macro header(title, hint='', back=none, status='') -%}
+{{ hub.page_header(title, hint, [(back[1], back[0])] if back else [], status, caller() if caller else '') }}
 {%- endmacro %}
 
 {% macro notice_bar(notice) -%}
-{% if notice and notice in NOTICES %}
-{% set variant, title, text = NOTICES[notice] %}
-<div class="pk-alert" data-variant="{{ variant }}" role="status" data-notice>
-  {{ icon('check' if variant == 'success' else 'alert') }}
-  <div class="pk-alert-title">{{ title }}</div>
-  <div class="pk-alert-description">{{ text }}</div>
-</div>
-{% endif %}
+{% if notice and notice in NOTICES %}{{ hub.banner(*NOTICES[notice]) }}{% endif %}
 {%- endmacro %}
 
 {# 折叠起来的敏感操作：点标题才展开。调用处用 call 块给出说明与额外的输入框。

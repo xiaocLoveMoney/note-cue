@@ -35,6 +35,7 @@ from note_cue.consts.agenda_consts import (
     PASSED_DAYS_TEXT,
     PASSED_TODAY_TEXT,
     REMAINING_DAYS_TEXT,
+    SECTION_DATE_FORMAT,
     SUNDAY_WEEKDAY,
     TIME_FORMAT,
     TODAY_TEXT,
@@ -44,7 +45,7 @@ from note_cue.consts.agenda_consts import (
     WEEKDAY_TEXTS,
     YEAR_OMIT_DAYS,
 )
-from note_cue.consts.calendar_view_consts import MAX_CALENDAR_YEAR, MIN_CALENDAR_YEAR
+from note_cue.consts.calendar_view_consts import MAX_CALENDAR_YEAR, MIN_CALENDAR_YEAR, WEEKDAY_HEADER_FORMAT
 from note_cue.consts.compose_consts import MANUAL_SOURCE_LABEL
 from note_cue.consts.item_consts import ItemStatus
 from note_cue.consts.time_consts import MILLIS_PER_MINUTE
@@ -111,6 +112,39 @@ class AgendaSection:
 
     bucket: AgendaBucket | None
     views: list[ItemView]
+    date_text: str = ""
+    """标题里的日期，如「12月24日 周四」；只有「今天」「明天」对应确切的一天，其余为空串。"""
+
+
+@dataclass(frozen=True, slots=True)
+class DayEntry:
+    """日概要条里的一件事。"""
+
+    view: ItemView
+    clock_text: str
+    """当天的几点，如「09:00」；取自时间锚点。"""
+
+
+@dataclass(frozen=True, slots=True)
+class DayStrip:
+    """「今天」页列表上方的日概要条：今天的几个数与下一件事，明天的逐条安排。
+
+    几个数与列表里的分组同口径；``upcoming`` 与 ``tomorrow`` 按时间落在哪天算，延后到点的也在内，
+    否则它们排在「延后到点」分组里时，这里会误报那天没有安排。
+    """
+
+    today_text: str
+    """今天的日期，如「12月24日 周四」。"""
+    tomorrow_text: str
+    resurfaced_count: int
+    overdue_count: int
+    today_count: int
+    confirmed_count: int
+    """「今天」分组里已确认的，是 ``today_count`` 的一部分。"""
+    upcoming: list[DayEntry]
+    """今天还没到点的事，按时间先后；第一件就是「下一件」。"""
+    tomorrow: list[DayEntry]
+    """明天的事，按时间先后。"""
 
 
 @dataclass(frozen=True, slots=True)
@@ -334,12 +368,62 @@ def _sort_key(view: ItemView) -> tuple[bool, int, int]:
     return view.anchor_at is None, view.anchor_at or 0, view.item.id
 
 
-def group_into_sections(views: Sequence[ItemView]) -> list[AgendaSection]:
-    """按时间分组，组内按时间先后排。所有分组（``BUCKET_ORDER``）都会返回，没有事务的分组 ``views`` 为空。"""
+def _section_date(day: date) -> str:
+    return SECTION_DATE_FORMAT.format(
+        date=DATE_FORMAT.format(month=day.month, day=day.day),
+        weekday=WEEKDAY_HEADER_FORMAT.format(weekday=WEEKDAY_TEXTS[day.weekday()]),
+    )
+
+
+def group_into_sections(views: Sequence[ItemView], now: int, tz: ZoneInfo) -> list[AgendaSection]:
+    """按时间分组，组内按时间先后排。所有分组（``BUCKET_ORDER``）都会返回，没有事务的分组 ``views`` 为空。
+
+    Args:
+        now: 当前毫秒时间戳，与算 ``views`` 时用的是同一个。
+        tz: 用户时区，「今天」「明天」标题里的日期按它算。
+    """
+    today = to_local(now, tz).date()
+    dates = {
+        AgendaBucket.TODAY: _section_date(today),
+        AgendaBucket.TOMORROW: _section_date(today + timedelta(days=1)),
+    }
     grouped: dict[AgendaBucket, list[ItemView]] = {bucket: [] for bucket in BUCKET_ORDER}
     for view in views:
         grouped[view.bucket].append(view)
-    return [AgendaSection(bucket, sorted(grouped[bucket], key=_sort_key)) for bucket in BUCKET_ORDER]
+    return [
+        AgendaSection(bucket, sorted(grouped[bucket], key=_sort_key), dates.get(bucket, "")) for bucket in BUCKET_ORDER
+    ]
+
+
+def build_day_strip(sections: Sequence[AgendaSection], now: int, tz: ZoneInfo) -> DayStrip:
+    """从「今天」页的分组算出日概要条。
+
+    Args:
+        sections: ``group_into_sections`` 的结果。
+        now: 当前毫秒时间戳，与分组时用的是同一个。
+        tz: 用户时区，「今天」「明天」按它算。
+    """
+    today = to_local(now, tz).date()
+    tomorrow = today + timedelta(days=1)
+    grouped = {section.bucket: section.views for section in sections}
+    todays = grouped.get(AgendaBucket.TODAY, [])
+    by_day: dict[date, list[DayEntry]] = {today: [], tomorrow: []}
+    dated = [view for section in sections for view in section.views if view.anchor_at is not None]
+    for view in sorted(dated, key=_sort_key):
+        moment = to_local(view.anchor_at, tz)
+        if moment.date() in by_day and view.anchor_at >= now and not view.is_overdue:
+            clock = TIME_FORMAT.format(hour=moment.hour, minute=moment.minute)
+            by_day[moment.date()].append(DayEntry(view, clock))
+    return DayStrip(
+        today_text=_section_date(today),
+        tomorrow_text=_section_date(tomorrow),
+        resurfaced_count=len(grouped.get(AgendaBucket.RESURFACED, [])),
+        overdue_count=len(grouped.get(AgendaBucket.OVERDUE, [])),
+        today_count=len(todays),
+        confirmed_count=sum(view.item.status == ItemStatus.CONFIRMED for view in todays),
+        upcoming=by_day[today],
+        tomorrow=by_day[tomorrow],
+    )
 
 
 def _categories_by_day(views: Sequence[ItemView], tz: ZoneInfo) -> dict[date, list[str]]:

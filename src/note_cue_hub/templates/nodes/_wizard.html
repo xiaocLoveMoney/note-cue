@@ -4,7 +4,7 @@
 {% from "_icons.html" import icon %}
 {% import "nodes/_nodes.html" as ui with context %}
 {% set STEP_LABELS = ['起个名字', '复制命令', '等它报到', '填域名', '创建账号'] %}
-{% block title %}第 {{ step }} 步 · 接入服务器 · notice·cue 管理后台{% endblock %}
+{% block title %}第 {{ step }} 步 · 接入服务器 · {{ site_title }}{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/auth.css"><link rel="stylesheet" href="/static/css/nodes.css">{% endblock %}
 {% block scripts %}<script src="/static/js/node-wizard.js" defer></script>{% endblock %}
 {% block content %}

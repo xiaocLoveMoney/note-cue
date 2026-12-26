@@ -1,38 +1,42 @@
-{# 我的服务器。变量：entries（(Node, NodeStatus) 列表）、can_add、max_nodes、notice。 #}
+{# 自己的服务器；管理角色从头像菜单进来，叫「我接入的服务器」。变量：entries（(Node, NodeStatus) 列表）、can_add、max_nodes、notice。 #}
 {% extends "base.html" %}
 {% from "_icons.html" import icon %}
 {% import "nodes/_nodes.html" as ui with context %}
 {% import "_ui.html" as hub with context %}
-{% block title %}我的服务器 · notice·cue 管理后台{% endblock %}
+{% set page_name = '我接入的服务器' if is_console else '我的服务器' %}
+{% block title %}{{ page_name }} · {{ site_title }}{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/nodes.css">{% endblock %}
 {% block content %}
-<header class="page-header node-page">
-  <div class="page-heading">
-    <h1 class="page-title">我的服务器</h1>
-    <p class="page-subtitle">在自己的服务器上运行 notice·cue，在这里查看版本与运行状态。</p>
-  </div>
-  {% if entries and can_add %}<div class="page-actions"><a class="pk-btn" href="/nodes/new">{{ icon('plus') }}接入新服务器</a></div>{% endif %}
-</header>
+{% set actions %}{% if entries and can_add %}<a class="pk-btn" href="/nodes/new">{{ icon('plus') }}接入新服务器</a>{% endif %}{% endset %}
+{{ hub.page_header(page_name, '在自己的服务器上运行 notice·cue，在这里查看版本与运行状态。', actions=actions) }}
 {{ ui.notice_bar(notice) }}
 {% if entries %}
-<ul class="node-rows">
-  {% for node, status in entries %}
-  <li class="node-row" data-row>
-    <span class="node-row-icon">{{ icon('layers') }}</span>
-    <div class="node-row-text">
-      <a class="node-row-name" data-row-link href="/nodes/{{ node.public_id }}{{ '/setup' if status == 'not_ready' }}">{{ node.name }}</a>
-      <span class="muted numeric">{% if node.version %}{{ node.version }} · {% endif %}{% if node.last_seen_at %}最近消息 {{ hub.when(node.last_seen_at) }}{% else %}还没有收到过消息{% endif %}</span>
-    </div>
-    {{ ui.status_badge(status) }}
-    {% if status == 'not_ready' %}<a class="pk-btn" data-size="sm" href="/nodes/{{ node.public_id }}/setup">继续接入</a>{% endif %}
-    <a class="pk-btn" data-variant="ghost" data-size="sm" href="/nodes/{{ node.public_id }}" aria-label="管理{{ node.name }}">管理</a>
-  </li>
-  {% endfor %}
-</ul>
 {% if not can_add %}<p class="muted">每人最多登记 {{ max_nodes }} 台。想接入新的，先删掉一台不用的。</p>{% endif %}
+{% call hub.data_table(page_name) %}
+<thead><tr>
+  <th scope="col">名字</th>
+  <th scope="col">状态</th>
+  <th scope="col" class="hub-col-wide">版本</th>
+  <th scope="col" class="hub-col-wide">最近消息</th>
+  <th scope="col"><span class="visually-hidden">操作</span></th>
+</tr></thead>
+<tbody>
+{% for node, status in entries %}
+<tr data-row>
+  <th scope="row"><a class="link" href="/nodes/{{ node.public_id }}{{ '/setup' if status == 'not_ready' }}" data-row-link>{{ node.name }}</a></th>
+  <td>{{ ui.status_badge(status) }}</td>
+  <td class="mono hub-col-wide">{{ node.version or '—' }}</td>
+  <td class="hub-col-wide">{{ hub.when(node.last_seen_at) }}</td>
+  <td class="hub-cell-actions node-actions">
+    {% if status == 'not_ready' %}<a class="pk-btn" data-size="sm" href="/nodes/{{ node.public_id }}/setup" aria-label="继续接入{{ node.name }}">继续接入</a>{% endif %}
+    <a class="pk-btn" data-variant="ghost" data-size="sm" href="/nodes/{{ node.public_id }}" aria-label="管理{{ node.name }}">管理</a>
+  </td>
+</tr>
+{% endfor %}
+</tbody>
+{% endcall %}
 {% else %}
 <section class="node-card node-empty">
-  <span class="node-row-icon" data-size="lg">{{ icon('layers') }}</span>
   <h2 class="node-card-title">还没有接入服务器</h2>
   <p>跟着步骤一步一步来，不需要懂服务器，大约半小时。</p>
   <p><a class="pk-btn node-primary" href="/nodes/new">开始接入{{ icon('arrow-right') }}</a></p>

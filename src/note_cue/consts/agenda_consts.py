@@ -23,6 +23,8 @@ YEAR_OMIT_DAYS = 180
 
 TIME_FORMAT = "{hour:02d}:{minute:02d}"
 DATE_FORMAT = "{month}月{day}日"
+SECTION_DATE_FORMAT = "{date} {weekday}"
+"""分组标题与日概要条里的日期，如「12月24日 周四」。"""
 DATE_WITH_YEAR_FORMAT = "{year}年{month}月{day}日"
 MONTH_TITLE_FORMAT = "{year}年{month}月"
 MONTH_PARAM_FORMAT = "{year:04d}-{month:02d}"

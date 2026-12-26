@@ -7,12 +7,12 @@
 {% from "_icons.html" import icon %}
 {% from "_macros.html" import csrf_field, field_error, invalid_attrs with context %}
 {% import "_ui.html" as hub with context %}
-{% block title %}账号 · notice·cue 管理后台{% endblock %}
+{% block title %}我的账号 · {{ site_title }}{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/auth.css">{% endblock %}
 {% block scripts %}<script src="/static/js/auth.js" defer></script>{% endblock %}
 {% set TABS = {
   'profile': ('资料', 'user', '用户名、昵称和用来找回口令的邮箱'),
-  'password': ('口令', 'lock', '登录管理后台用的口令'),
+  'password': ('口令', 'lock', '登录本站用的口令'),
   'totp': ('二步验证', 'shield', '口令之外的第二道保护'),
   'data': ('数据与注销', 'archive', '带走你的数据，或者永久离开'),
 } %}

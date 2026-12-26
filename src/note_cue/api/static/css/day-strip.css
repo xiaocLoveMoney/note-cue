@@ -1,0 +1,124 @@
+/* 「今天」页列表上方的日概要条（lists/_day_strip.html）。
+   可见宽度分 12 栅格：今天占 9，明天露出 3；向右滚动后停在明天占 9 的位置，明天事务多时还能接着滚。
+   窄的时候（手机、右侧分屏）改成 8 + 4，滚过去后明天占满。只引用 tokens.css 与 app-tokens.css 的变量。 */
+
+.day-strip {
+  container: day-strip / inline-size; position: relative; flex-shrink: 0;
+  padding: 0 var(--space-4) var(--space-2); border-bottom: 1px solid var(--border);
+}
+.day-scroller {
+  overflow-x: auto; overscroll-behavior-x: contain; padding-bottom: var(--space-2); border-radius: var(--radius-lg); outline: none;
+  scroll-snap-type: x mandatory; scroll-behavior: smooth; scrollbar-width: thin; scrollbar-color: var(--outline) transparent;
+}
+.day-scroller:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+
+/* 占 n 格的宽度 = n 列加中间的 n-1 条间隔 = n * --day-column - --day-gap */
+.day-track {
+  --grid-columns: 12; --today-columns: 9; --peek-columns: 3; --tomorrow-columns: 9; --item-columns: 3;
+  --day-gap: var(--space-3); --day-column: calc((100cqi + var(--day-gap)) / var(--grid-columns));
+  display: flex; gap: var(--day-gap);
+}
+.day-card { display: flex; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--row-read-bg); scroll-snap-align: start; }
+.day-today {
+  flex: none; flex-wrap: wrap; align-content: center; align-items: baseline; gap: var(--space-2) var(--space-6);
+  width: calc(var(--today-columns) * var(--day-column) - var(--day-gap)); padding: var(--space-3) var(--space-4);
+}
+.day-tomorrow {
+  flex: none; min-width: calc(var(--peek-columns) * var(--day-column) - var(--day-gap));
+  /* 停下来时左边还露着今天的一截，不是贴着左边 */
+  scroll-margin-left: calc((var(--grid-columns) - var(--tomorrow-columns)) * var(--day-column));
+}
+.day-tomorrow:has(.day-item:not([hidden])) { min-width: calc(var(--tomorrow-columns) * var(--day-column) - var(--day-gap)); }
+
+.day-title { font-size: var(--text-base); line-height: var(--leading-base); font-weight: var(--font-weight-semibold); white-space: nowrap; }
+.day-date { margin-left: var(--space-1); color: var(--muted-foreground); font-size: var(--text-sm); font-weight: var(--font-weight-normal); }
+.day-clock { flex-shrink: 0; font-weight: var(--font-weight-semibold); white-space: nowrap; }
+
+/* ---------------- 今天 ---------------- */
+.day-today > .day-title { flex-basis: 100%; }
+.day-counts { display: flex; flex-shrink: 0; margin: 0; padding: 0; list-style: none; white-space: nowrap; }
+.day-count { display: flex; gap: var(--space-1); }
+.day-count:not([data-hides-zero][data-zero]) ~ .day-count { margin-left: var(--space-3); padding-left: var(--space-3); border-left: 1px solid var(--border); }
+.day-count > .numeric { font-weight: var(--font-weight-semibold); }
+.day-count[data-tone="danger"] { color: var(--destructive); }
+.day-count[data-zero] { color: var(--muted-foreground); }
+.day-count[data-hides-zero][data-zero] { display: none; }
+.day-next { flex: 1 1 0; min-width: 0; text-align: right; }
+.day-next-item { display: inline-flex; align-items: baseline; gap: var(--space-2); max-width: 100%; border-radius: var(--radius-sm); color: inherit; outline: none; }
+.day-next-item:hover .day-next-title { text-decoration: underline; }
+.day-next-item:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.day-next-item:not([hidden]) ~ * { display: none; }
+.day-next-label, .day-next-none, .day-place { color: var(--muted-foreground); }
+.day-next-label { flex-shrink: 0; }
+.day-next-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---------------- 明天 ---------------- */
+.day-summary {
+  display: flex; flex: none; flex-direction: column; justify-content: center; gap: var(--space-2);
+  /* 与卡片的边框重叠，加起来正好是露出的那几格，不会多出两像素的滚动 */
+  margin-inline: -1px; width: calc(var(--peek-columns) * var(--day-column) - var(--day-gap)); padding: var(--space-3) var(--space-4); overflow: hidden;
+}
+.day-brief { color: var(--muted-foreground); white-space: nowrap; }
+.day-items { display: flex; flex: 1; gap: var(--space-2); margin: 0; padding: var(--space-2) var(--space-2) var(--space-2) 0; list-style: none; }
+.day-items:not(:has(.day-item:not([hidden]))) { display: none; }
+/* 明天很长、接着往后翻时停在整张小卡上，左边给箭头留出位置 */
+.day-item {
+  flex: 1 0 calc(var(--item-columns) * var(--day-column) - var(--day-gap)); width: 0;
+  scroll-margin-left: var(--space-8); scroll-snap-align: start;
+}
+.day-item-link {
+  display: flex; flex-direction: column; justify-content: center; height: 100%; padding: var(--space-1-5) var(--space-3);
+  border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--card); color: inherit; outline: none;
+}
+.day-item-link:hover { box-shadow: var(--shadow-row); }
+.day-item-link:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.day-item-head { display: flex; align-items: center; gap: var(--space-1); min-height: 1.375rem; overflow: hidden; white-space: nowrap; }
+.day-item-head > .day-clock { margin-right: var(--space-1); }
+.day-item-title, .day-item-place { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.day-item-title { font-weight: var(--font-weight-semibold); }
+.day-item-place { min-height: var(--leading-xs); color: var(--muted-foreground); font-size: var(--text-xs); line-height: var(--leading-xs); }
+
+/* ---------------- 两端的箭头 ---------------- */
+.day-arrow {
+  position: absolute; z-index: 1; top: calc(50% - var(--space-2)); width: 2rem; min-width: 2rem; height: 2rem; min-height: 0;
+  border: 1px solid var(--border); background: var(--popover); box-shadow: var(--shadow-menu); transform: translateY(-50%);
+}
+.day-arrow:hover { background: var(--muted); }
+.day-prev { left: var(--space-2); }
+.day-next-arrow { right: var(--space-2); }
+.day-strip:not(:has(.day-item:not([hidden]))) .day-arrow { display: none; }
+@media (scripting: enabled) {
+  .day-strip:not([data-can-prev]) .day-prev, .day-strip:not([data-can-next]) .day-next-arrow { display: none; }
+}
+/* 没有脚本时不知道滚到了哪里，两个箭头都在：两侧留出位置，不盖住字 */
+@media (scripting: none) and (min-width: 769px) {
+  .day-strip:has(.day-item) { padding-inline: var(--space-12); }
+}
+
+/* ---------------- 窄：概要分行写，箭头并排放在右上角 ---------------- */
+@container day-strip (max-width: 44rem) {
+  .day-track { --today-columns: 8; --peek-columns: 4; --tomorrow-columns: 12; --item-columns: 7; --day-gap: var(--space-2); }
+  .day-today { flex-flow: column nowrap; align-items: stretch; justify-content: center; gap: var(--space-1); padding: var(--space-2) var(--space-3); }
+  .day-today > .day-title { flex-basis: auto; }
+  .day-counts, .day-next, .day-brief, .day-date { font-size: var(--text-xs); line-height: var(--leading-xs); }
+  /* 放不下时换行，分隔线会落在行首，改用间距 */
+  .day-counts { flex-wrap: wrap; column-gap: var(--space-3); }
+  .day-count:not([data-hides-zero][data-zero]) ~ .day-count { margin-left: 0; padding-left: 0; border-left: 0; }
+  .day-next { flex: none; text-align: left; }
+  .day-summary { gap: var(--space-1); padding: var(--space-2); }
+  .day-summary .day-date { display: block; margin-left: 0; }
+  .day-arrows { position: absolute; top: var(--space-1); right: calc(var(--space-4) + var(--space-1)); display: flex; gap: var(--space-1); }
+  .day-arrow { position: static; width: 1.75rem; min-width: 1.75rem; height: 1.75rem; transform: none; }
+}
+/* 触屏直接滑，不用箭头 */
+@media (pointer: coarse) {
+  .day-arrows { display: none; }
+}
+/* 整页滚动时页内链接会把卡片滚到顶栏下面，留出顶栏的高度 */
+@media (max-width: 768px) {
+  .day-card { scroll-margin-top: calc(var(--topbar-height) + var(--space-16)); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .day-scroller { scroll-behavior: auto; }
+}

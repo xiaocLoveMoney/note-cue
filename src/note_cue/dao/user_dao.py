@@ -6,6 +6,7 @@
 
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
+from enum import StrEnum
 
 from sqlalchemy import ColumnElement, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -13,6 +14,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from note_cue.consts.auth_consts import IDENTIFIER_EMAIL_MARKER, Role, UserStatus
 from note_cue.dao.errors import wrap_dao_errors
 from note_cue.model.account_orm import AppUser
+
+
+class UserSort(StrEnum):
+    """管理端用户列表的排序：字段名，倒序在前面加 ``-``。取值就是查询参数的白名单。"""
+
+    CREATED = "created"
+    CREATED_DESC = "-created"
+    LAST_LOGIN = "last_login"
+    LAST_LOGIN_DESC = "-last_login"
+    USERNAME = "username"
+    USERNAME_DESC = "-username"
 
 
 @dataclass(frozen=True, slots=True)
@@ -25,6 +37,18 @@ class UserQuery:
     """按用户名、昵称、邮箱包含匹配（不区分大小写）；空串表示不限。"""
     page: int
     page_size: int
+    sort: UserSort = UserSort.CREATED_DESC
+
+
+# 注册先后就是 id 的先后。没登录过的显式排最后：SQLite 与 PostgreSQL 对 NULL 的缺省顺序不同
+_SORT_COLUMNS: dict[UserSort, ColumnElement] = {
+    UserSort.CREATED: AppUser.id.asc(),
+    UserSort.CREATED_DESC: AppUser.id.desc(),
+    UserSort.LAST_LOGIN: AppUser.last_login_at.asc().nulls_last(),
+    UserSort.LAST_LOGIN_DESC: AppUser.last_login_at.desc().nulls_last(),
+    UserSort.USERNAME: AppUser.username.asc(),
+    UserSort.USERNAME_DESC: AppUser.username.desc(),
+}
 
 
 @wrap_dao_errors
@@ -101,7 +125,7 @@ def _user_filters(query: UserQuery) -> list[ColumnElement[bool]]:
 
 @wrap_dao_errors
 async def list_users_page(session: AsyncSession, query: UserQuery) -> tuple[list[AppUser], int]:
-    """分页列出账号（管理端），新注册的在前。
+    """分页列出账号（管理端），按 ``query.sort`` 排序，缺省新注册的在前；并列的再按 id 倒序，翻页不重不漏。
 
     Returns:
         (当前页账号, 符合条件的总数)。
@@ -111,7 +135,7 @@ async def list_users_page(session: AsyncSession, query: UserQuery) -> tuple[list
     statement = (
         select(AppUser)
         .where(*conditions)
-        .order_by(AppUser.id.desc())
+        .order_by(_SORT_COLUMNS[query.sort], AppUser.id.desc())
         .offset((query.page - 1) * query.page_size)
         .limit(query.page_size)
     )

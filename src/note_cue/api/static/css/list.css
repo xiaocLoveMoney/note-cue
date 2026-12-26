@@ -1,7 +1,8 @@
 /* 列表页（lists/*.html）与搜索结果页：工具栏、分类标签、事务行、右侧分屏。观感仿 Gmail 收件箱。
    只引用 tokens.css 与 app-tokens.css 的变量；延后菜单在 snooze.css。
    宽屏时卡片铺满，列表与右栏各自滚动；手机上整页滚动，工具栏贴在顶栏下面。
-   事务行按列表自己的宽度（不是窗口宽度）在单行与两行之间切换，右侧分屏时也适用。 */
+   事务行按列表自己的宽度（不是窗口宽度）在单行与两行之间切换，右侧分屏时也适用。
+   「今天」页列表上方的日概要条在 day-strip.css。 */
 
 .mail { display: grid; grid-template-columns: minmax(0, 1fr); height: 100%; min-height: 0; }
 .mail[data-split] { grid-template-columns: minmax(20rem, 2fr) minmax(0, 3fr); }
@@ -61,9 +62,15 @@
 .mail-sort .pk-select { width: auto; min-width: 8.5rem; }
 
 /* ---------------- 分组 ---------------- */
-.mail-section-title { padding: var(--space-3) var(--space-4) var(--space-1); color: var(--muted-foreground); font-size: var(--text-xs); font-weight: var(--font-weight-medium); }
-.mail-section[data-bucket="overdue"] .mail-section-title { color: var(--destructive); }
-.mail-section-empty, .mail-truncated { padding: var(--space-2) var(--space-4); color: var(--muted-foreground); font-size: var(--text-sm); }
+/* relative：读屏用的「条」是绝对定位的，不以标题为准就会跑出滚动容器，把整页撑出滚动条 */
+.mail-section-title {
+  position: relative; display: flex; align-items: baseline; gap: var(--space-2); padding: var(--space-2) var(--space-4); border-bottom: 1px solid var(--border);
+  font-size: var(--text-sm); line-height: var(--leading-sm); font-weight: var(--font-weight-normal); white-space: nowrap;
+}
+.mail-section-name { font-weight: var(--font-weight-semibold); }
+.mail-section[data-bucket="overdue"] .mail-section-name { color: var(--destructive); }
+.mail-section-date, .mail-section-count { color: var(--muted-foreground); }
+.mail-truncated { padding: var(--space-2) var(--space-4); color: var(--muted-foreground); font-size: var(--text-sm); }
 
 /* ---------------- 事务行 ---------------- */
 .mail-row {

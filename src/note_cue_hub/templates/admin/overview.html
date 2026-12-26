@@ -1,0 +1,156 @@
+{# 概览。变量：overview (Overview)；没有权限的区块为 none，不显示。只读，没有表单。 #}
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% import "_ui.html" as hub with context %}
+{% import "admin/_admin.html" as admin with context %}
+{% import "admin/releases_labels.html" as labels %}
+{% block title %}概览 · {{ site_title }}{% endblock %}
+{% block styles %}<link rel="stylesheet" href="/static/css/hub-overview.css">{% endblock %}
+
+{# 待处理的一条：（语气, 文字, 地址, 链接文字）。语气的图标与其他页面的状态标记相同。 #}
+{% macro todo_row(todo, tone, text, href, link='查看', note='') -%}
+<li class="overview-todo-item" data-tone="{{ hub.STATUS_TONES[tone][1] }}">
+  {{ icon(hub.STATUS_TONES[tone][0]) }}
+  <span class="overview-todo-text">{{ text }}</span>
+  {% if note or not todo.can_handle %}<span class="overview-todo-note">{{ note }}{% if not todo.can_handle %}{{ '，' if note }}等所有者处理{% endif %}</span>{% endif %}
+  <a class="link" href="{{ href }}" aria-label="{{ link }}：{{ text }}">{{ link }}</a>
+</li>
+{%- endmacro %}
+
+{% macro release_todo(todo, tone, suffix) -%}
+{% set is_single = todo.count == 1 %}
+{% set text = todo.release.version ~ (' ' if is_single else ' 等 %d 个版本' % todo.count) ~ suffix %}
+{% set href = '/admin/releases/%d' % todo.release.sequence if is_single else '/admin/releases' %}
+{{ todo_row(todo, tone, text, href, note=labels.PAUSE_REASONS[todo.release.pause_reason] if is_single and todo.release.pause_reason else '') }}
+{%- endmacro %}
+
+{% macro todo_item(todo) -%}
+{% if todo.kind == 'users_pending' %}{{ todo_row(todo, 'waiting', '%d 个账号等待审核' % todo.count, '/admin/users?status=pending', '去审核') }}
+{% elif todo.kind == 'servers_unhealthy' %}{{ todo_row(todo, 'problem', '%d 台服务器不正常' % todo.count, '/admin/nodes?status=unhealthy') }}
+{% elif todo.kind == 'servers_stale' %}{{ todo_row(todo, 'attention', '%d 台服务器很久没有消息' % todo.count, '/admin/nodes?status=stale') }}
+{% elif todo.kind == 'releases_waiting' %}{{ release_todo(todo, 'waiting', '等待放行') }}
+{% elif todo.kind == 'releases_paused' %}{{ release_todo(todo, 'problem', '已暂停推荐') }}
+{% elif todo.kind == 'release_page_unreachable' %}{{ todo_row(todo, 'problem', '访问不了发布页', '/admin/releases') }}
+{% elif todo.kind == 'release_page_rejected' %}{{ todo_row(todo, 'problem', '拒绝了发布页上的内容', '/admin/releases', note=labels.REJECT_REASONS.get(overview.releases.last_sync.reason, '')) }}
+{% elif todo.kind == 'mail_not_configured' %}{{ todo_row(todo, 'problem', '发件服务器没有配置', '/admin/system', '去配置') }}
+{% endif %}
+{%- endmacro %}
+
+{# 数字条的一格；说明写在 call 块里。 #}
+{% macro stat(label, href, value) -%}
+<div class="hub-stat"><dt><a href="{{ href }}">{{ label }}</a></dt><dd class="numeric">{{ value }}</dd><dd class="overview-note">{{ caller() }}</dd></div>
+{%- endmacro %}
+
+{% macro installed(results) -%}
+{{ results.succeeded }} 台已更新{% if results.failed %}，{{ results.failed }} 台失败{% endif %}
+{%- endmacro %}
+
+{% macro release_status(detail) -%}
+{% set state = detail.release.state %}
+{% if state == 'completed' and detail.results.failed %}{{ hub.status('partial', labels.COMPLETED_WITH_FAILURES[0]) }}
+{% else %}{{ hub.status('ok' if state == 'completed' else 'running', labels.STATES[state][0]) }}{% endif %}
+{%- endmacro %}
+
+{# 操作者为空时：版本的变化由定时任务触发，登记由服务器自己发起；其余的是没有登录的人。 #}
+{% macro log_actor(log) -%}
+{% if log.actor_name %}<span class="mono">{{ log.actor_name }}</span>{% elif log.action.startswith('release.') %}系统{% elif log.action == 'node.register' %}服务器{% else %}—{% endif %}
+{%- endmacro %}
+
+{% macro log_target(log) -%}
+{% if log.target_user_id %}<a class="link mono" href="/admin/users/{{ log.target_user_id }}">{{ log.target_name or ('#%d' % log.target_user_id) }}</a>
+{% elif log.target_name %}<span class="mono">{{ log.target_name }}</span>
+{% elif log.action.startswith('release.') and log.detail and log.detail.version %}<span class="mono">{{ log.detail.version }}</span>
+{% else %}—{% endif %}
+{%- endmacro %}
+
+{% set SYNC_TONES = {'discovered': 'ok', 'unchanged': 'ok', 'rejected': 'problem', 'unreachable': 'problem', 'not_configured': 'incomplete'} %}
+
+{% block content %}
+{% set releases = overview.releases %}
+{{ hub.page_header('概览', '先看有什么要处理。') }}
+<div class="overview-grid"{% if releases or overview.system %} data-aside{% endif %}>
+  <dl class="hub-stats" aria-label="数字">
+    {% call stat('用户', '/admin/users', overview.users.total) %}{% if overview.users.pending %}{{ overview.users.pending }} 个待审核{% else %}没有待审核{% endif %}{% endcall %}
+    {% if overview.servers %}{% call stat('服务器', '/admin/nodes', overview.servers.total) %}{% if overview.servers.total %}{{ overview.servers.healthy }} 台正常{% else %}还没有接入{% endif %}{% endcall %}{% endif %}
+    {% if releases %}{% call stat('当前推荐版本', '/admin/releases', releases.current.release.version if releases.current else '—') %}
+      {%- if not releases.current %}还没有推荐过
+      {%- elif releases.current.release.state == 'rolling' %}{{ releases.current.plan.updated }} / {{ releases.current.plan.total }} 台已更新
+      {%- else %}{{ installed(releases.current.results) }}{% endif -%}
+    {% endcall %}{% endif %}
+    {% if overview.invites %}{% call stat('可用邀请码', '/admin/invites', overview.invites.count) %}
+      {%- if not overview.invites.count %}没有可用的
+      {%- elif overview.invites.nearest_expiry %}最近一个 {{ hub.when(overview.invites.nearest_expiry) }}到期
+      {%- else %}都不会过期{% endif -%}
+    {% endcall %}{% endif %}
+  </dl>
+
+  {% call hub.panel('待处理', 'todo', count=overview.todos | length) %}
+  {% if overview.todos %}<ul class="overview-todos">{% for todo in overview.todos %}{{ todo_item(todo) }}{% endfor %}</ul>
+  {% else %}<p class="muted">没有待处理的事项</p>{% endif %}
+  {% if overview.pending_accounts %}
+  {% call hub.data_table('最近注册、等待审核的账号') %}
+    <thead><tr><th scope="col">用户名</th><th scope="col" class="hub-col-wide">昵称</th><th scope="col">邮箱</th><th scope="col">注册时间</th></tr></thead>
+    <tbody>
+    {% for row in overview.pending_accounts %}
+      <tr data-row>
+        <th scope="row"><a class="link mono" href="/admin/users/{{ row.id }}" data-row-link>{{ row.username }}</a></th>
+        <td class="hub-col-wide">{{ row.nickname or '—' }}</td>
+        <td class="mono">{{ row.masked_email }}</td>
+        <td>{{ hub.when(row.gmt_create) }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  {% endcall %}
+  {% endif %}
+  {% endcall %}
+
+  {% if releases or overview.system %}
+  <div class="hub-column">
+    {% if releases %}
+    {% call hub.panel('版本推荐', 'rollout') %}
+    {% if releases.shown %}
+      {% set release = releases.shown.release %}
+      {% set plan = releases.shown.plan %}
+      <p class="overview-release"><a class="link" href="/admin/releases/{{ release.sequence }}">{{ release.version }}</a> {{ release_status(releases.shown) }}</p>
+      {% if release.state == 'completed' %}
+      <p class="muted">{{ installed(releases.shown.results) }}</p>
+      {% else %}
+      <progress class="overview-progress" value="{{ plan.updated }}" max="{{ [plan.total, 1] | max }}" aria-label="已更新的服务器"></progress>
+      <p class="muted">已更新 {{ plan.updated }} / {{ plan.total }} 台 · 正在更新 {{ plan.in_flight }} 台 · 失败 {{ plan.failed_users }} 人</p>
+      {% if plan.hold %}<p class="muted">{{ labels.HOLDS[plan.hold] }}</p>{% endif %}
+      {% endif %}
+    {% else %}<p class="muted">还没有推荐过版本</p>{% endif %}
+    {% endcall %}
+    {% endif %}
+
+    {% if overview.system or releases %}
+    {% call hub.panel('系统状态', 'system') %}
+    <dl class="hub-facts overview-facts">
+      {% if overview.system %}
+      <dt>开放注册</dt><dd>{{ hub.status('ok', '开启') if overview.system.is_registration_open else hub.status('stopped', '关闭') }}</dd>
+      {% if overview.system.is_smtp_ready is not none %}<dt>发件服务器</dt><dd>{{ hub.status('ok', '已配置') if overview.system.is_smtp_ready else hub.status('problem', '未配置') }}</dd>{% endif %}
+      {% endif %}
+      {% if releases %}<dt>发布页检查</dt><dd>{% if releases.last_sync %}{{ hub.status(SYNC_TONES[releases.last_sync.outcome], labels.SYNC_OUTCOMES[releases.last_sync.outcome][0]) }} <span class="muted">{{ hub.when(releases.last_sync.at) }}</span>{% else %}<span class="muted">启动后还没有检查过</span>{% endif %}</dd>{% endif %}
+    </dl>
+    {% endcall %}
+    {% endif %}
+  </div>
+  {% endif %}
+</div>
+
+{% if overview.recent is not none %}
+<div class="overview-recent">
+{% call hub.panel('最近操作', 'recent', ('查看全部', '/admin/audit')) %}
+{% call hub.data_table('最近操作') %}
+  <thead><tr><th scope="col">时间</th><th scope="col" class="hub-col-wide">操作者</th><th scope="col">动作</th><th scope="col">目标</th></tr></thead>
+  <tbody>
+  {% for log in overview.recent %}
+    <tr><td class="muted">{{ hub.when(log.gmt_create) }}</td><td class="hub-col-wide">{{ log_actor(log) }}</td><td>{{ admin.ACTION_LABELS.get(log.action, log.action) }}</td><td>{{ log_target(log) }}</td></tr>
+  {% else %}{{ hub.empty_row(4, '还没有记录') }}
+  {% endfor %}
+  </tbody>
+{% endcall %}
+{% endcall %}
+</div>
+{% endif %}
+{% endblock %}

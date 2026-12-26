@@ -539,6 +539,8 @@ hub 页面 `/nodes/{public_id}/setup`，当前屏由事实推出（`wizard_step(
 | 登录、注册、找回口令、二步验证、`/account*` | 一 G4 | 共享 router |
 | `GET /healthz` | 一 G4 | 只返回 `{"status": "ok"}` |
 | `GET /nodes` | 一 G4 | 自己的服务器列表；第一段只有空状态「接入功能还在准备中」 |
+| `GET /` | 改版 W0 | 只跳转：有 `user.view_meta` 的去 `/admin`，其余去 `/nodes`；见 `docs/design/hub-admin/CONTRACT.md` |
+| `GET /admin` | 改版 W0 | `user.view_meta`；概览，各区块再按自己的权限点显示 |
 | `GET /admin/nodes` | 一 H4 | `node.view_all`；列表与分页，第一段为空 |
 | `GET /admin/nodes/{public_id}` | 一 H4 | `node.view_all`；查不到 404；第一段只有登记信息，心跳、版本与吊销按钮由第二段补 |
 | `/admin/users*`、`/admin/invites*`、`/admin/audit`、`/admin/system*` | 一 H4 | 沿用第一期权限点 |

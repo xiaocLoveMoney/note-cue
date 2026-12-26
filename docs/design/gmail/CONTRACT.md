@@ -58,7 +58,9 @@
 
 图标：`_icons.html` 的 `icon(name, class='')` 接口和现有图标名全部保留，形状用 Lucide（ISC，描边 `stroke="currentColor"`），由 `tools/icons/build_icons.py` 生成，不手改；名称映射、生成流程与动画见 `docs/design/motion/CONTRACT.md` 第 4 节。新增：`menu` `star` `star-filled` `snooze` `mark-read` `mark-unread` `edit`（新建）`more`（三点）`help` `chevron-down` `minimize` `expand` `block`（忽略）`calendar-month` `timer` `trash` `plus` `tune`。
 
-## 4. 外壳（`base.html`，hub 的 `base.html` 同构）
+## 4. 外壳（事务前台的 `base.html`）
+
+管理后台登录后的外壳不再与这里同构，也不引用 `shell.css`，以 `docs/design/hub-admin/CONTRACT.md` 为准；管理后台未登录的页面仍用下面的 `shell-bare`。
 
 ```
 .shell
@@ -119,7 +121,11 @@
 
 - 工具栏：全选框带下拉（全部 / 无 / 已读 / 未读 / 已加星标 / 待确认 / 已确认）、刷新、更多；有勾选时换成 确认、忽略、标为已读 / 未读、延后、更多（星标）。右侧 `1–50 / 共 57` 与翻页箭头。
 - 筛选做成 Gmail 分类标签样式：收件箱按紧急度，全部事务按状态；QQ 标签与排序也在这一带。
-- 单行：`勾选 ☆ 来源（160px 左右）[分类标签] 标题 - 摘要…  时间`；未读加粗白底，已读常规字重灰底；悬停时时间换成 确认 / 忽略 / 已读未读 / 延后 四个图标。分组标题是小号灰字。
+- 单行：`勾选 ☆ 来源（160px 左右）[分类标签] 标题 - 摘要…  时间`；未读加粗白底，已读常规字重灰底；悬停时时间换成 确认 / 忽略 / 已读未读 / 延后 四个图标。分组标题是一条紧凑标题行：分组名、日期（仅今天、明天）、条数；没有事务的分组不列。
+- 「今天」页在工具栏与列表之间有一条日概要条（`lists/_day_strip.html`、`css/day-strip.css`、`js/day-strip.js`，数据是 `ListPage.day_strip`），横向滚动，按 12 栅格算宽：今天占 9（几个数与「下一件」），明天露出 3（条数、最早时间），滚过去后明天占 9，逐条排出，事务多时更宽。窄于 44rem（手机、右侧分屏）改为 8 + 4，滚过去后明天占满。
+  - 「已逾期」「今天」「延后到点」（为 0 时不显示）与列表分组同口径，「其中已确认」只数「今天」分组；「下一件」与明天的安排按时间落在哪天算，含延后到点的。
+  - 滚动容器在 `data-live="days"` 外面，就地替换后滚动位置不变；行先收起、还没提交时，`day-strip.js` 听 `note-cue:swapped` 按列表现在的样子重数。
+  - 两端的箭头是指向卡片的页内链接，没有脚本也能用；有脚本时只滚动、不改地址。
 - 右侧分屏时列表收窄，行变两行；窄屏同样两行，来源前放彩色首字头像。
 - 行标记：`<li class="mail-row" data-row data-bulk-row data-item data-status data-unread data-starred data-created data-vanish>`，行内链接 `a.mail-row-link[data-row-link]`。`data-unread` / `data-starred` 只在成立时出现。
 - `live.js` 继续用 `data-live` 区块机制；新增 `data-live-form="state"`（星标 / 已读 / 延后）：先改界面再提交，失败回滚；延后要有「撤销」。
@@ -138,12 +144,12 @@
 | **A1 数据与列表后端** | `migrations/versions/` 新迁移、`src/note_cue/model/orm.py`、`dao/item_dao.py` `dao/bulk_dao.py`、`service/agenda.py` `dashboard_service.py` `bulk_service.py` `feedback_service.py` `item_service.py` `user_settings_service.py`、新 `service/item_state_service.py`、`consts/*`、`labels.py`、`item_routes.py` `render.py` `settings_routes.py`（外观部分）`deps.py`、`tools/seed_demo.py`；测试 `test_board_web` `test_bulk_actions` `test_bulk_migration` `test_list_feedback_review` `test_tenant_isolation` `test_agenda`，新 `test_item_state*.py` | 8121 |
 | **A2 新建与面板后端** | 新 `service/manual_item_service.py`、`compose_routes.py`、`panel_routes.py`、`templates/item_new.html` `panel.html`（先做可用的基础版）、`app.py` 与 `app_context.py` 的注册、`forms.py`、`dao/feedback_dao.py`、`service/account_data_service.py` `mail_template_service.py` `notify_service.py`（仅手动事务的来源显示）；新 `test_manual_item*.py` `test_panel.py` | 8122 |
 | **B1 设计系统** | `static/css/tokens.css` `ui.css` `app-tokens.css` `components.css`、`static/fonts/`、`templates/_icons.html`；删除 `static/protokit/`；`tests/test_reduced_motion.py` | 8123 |
-| **B2 外壳** | `templates/base.html` `_macros.html` `_qq_board.html`、`css/shell.css` `front.css` `qq-board.css`、`app.js` `theme-init.js` `js/front.js`；hub `templates/base.html` `static/css/hub.css` `static/js/hub.js`、`SHARED_STATIC_FILES`；测试 `test_web` `test_template_consts` `test_qq_board` | 8124 |
+| **B2 外壳** | `templates/base.html` `_macros.html` `_qq_board.html`、`css/shell.css` `front.css` `qq-board.css`、`app.js` `theme-init.js` `js/front.js`；hub `templates/base.html` `static/css/hub.css` `static/js/hub.js`、`SHARED_STATIC_FILES`（hub 部分现归 `docs/design/hub-admin/CONTRACT.md`）；测试 `test_web` `test_template_consts` `test_qq_board` | 8124 |
 | **C 列表** | `templates/lists/*` `search.html` `_snooze.html`、`css/list.css`（取代 `focus.css` `triage.css` `bulk.css`）、`js/live.js` `bulk.js` `keys.js` `snooze.js`（删除 `triage.js`）；测试 `test_focus_pages` `test_triage_pages` 合并为 `test_list_pages.py`，`test_polish_pages` 的列表部分 | 8125 |
 | **D 详情与新建** | `templates/_item_detail.html` `item_detail.html` `item_new.html`、`css/detail.css` `compose.css`、`js/compose.js`；`test_polish_pages` 其余、`test_detail_settings_pages` 的详情部分 | 8126 |
 | **E 日历与面板** | `templates/calendar.html` `panel.html`、`css/calendar.css` `panel.css`、`js/calendar.js` `side-panel.js`；`test_calendar_page` | 8127 |
 | **F 设置类** | `templates/settings.html` `groups*.html` `_group_quota.html` `qq.html` `_qq_*.html`（除 `_qq_board.html`）、`css/settings.css` `groups.css` `qq-*.css`（除 `qq-board.css`）、`js/groups.js` `qq-*.js` `poll.js`；对应测试 | 8128 |
-| **G 账号与管理** | `templates/auth/*` `login.html` `account.html` `error.html` `admin/*`、`css/auth.css` `admin.css`、`js/node-update.js`；hub 其余模板、`admin.css` `nodes.css`、`node-wizard.js`；对应测试 | 8129 |
+| **G 账号与管理** | `templates/auth/*` `login.html` `account.html` `error.html` `admin/*`、`css/auth.css` `admin.css`、`js/node-update.js`；hub 其余模板、`admin.css` `nodes.css`、`node-wizard.js`（hub 部分现归 `docs/design/hub-admin/CONTRACT.md`）；对应测试 | 8129 |
 
 阶段 1 同时开 A1、A2、B1、B2、C；看过收件箱效果后开 D、E、F、G。
 

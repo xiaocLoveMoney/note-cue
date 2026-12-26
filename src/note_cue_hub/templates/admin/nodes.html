@@ -1,34 +1,65 @@
-{# 全部服务器。变量：listing (Page[Node])、owner_names（用户 id → 用户名）、statuses（服务器 id → NodeStatus）。 #}
+{# 服务器。变量：listing (Page[Node])、owner_names（用户 id → 用户名）、statuses（服务器 id → NodeStatus）、
+   status_views（(状态, 数量) 列表）、total_count、versions、policies、filter_status、filter_version、filter_policy、keyword、sort。 #}
 {% extends "base.html" %}
-{% from "_macros.html" import pager, empty_state with context %}
 {% import "admin/_admin.html" as admin with context %}
 {% import "_ui.html" as hub with context %}
 {% import "nodes/_nodes.html" as ui with context %}
-{% block title %}全部服务器 · notice·cue 管理后台{% endblock %}
-{% block styles %}<link rel="stylesheet" href="/static/css/admin.css">{% endblock %}
+{% block title %}服务器 · {{ site_title }}{% endblock %}
+{% block styles %}<link rel="stylesheet" href="/static/css/nodes.css">{% endblock %}
 {% block content %}
-<div data-list hidden></div>
-{{ admin.header('全部服务器', '所有用户接入的服务器。状态由服务器自己上报，这里不保存服务器的地址。') }}
-<section class="admin-card admin-list" aria-label="服务器列表">
-<div class="table-wrap">
-  <table class="pk-table admin-table">
-    <thead><tr><th>名字</th><th>主人</th><th>状态</th><th>版本</th><th>更新方式</th><th>最近消息</th></tr></thead>
-    <tbody>
-    {% for node in listing.rows %}
-      <tr data-row>
-        <td class="admin-name admin-grow"><a class="link" href="/admin/nodes/{{ node.public_id }}" data-row-link>{{ node.name }}</a></td>
-        <td data-label="主人"><a class="link mono" href="/admin/users/{{ node.user_id }}">{{ owner_names[node.user_id] }}</a></td>
-        <td data-label="状态">{{ ui.status_badge(statuses[node.id]) }}</td>
-        <td class="mono" data-label="版本">{{ node.version or '—' }}</td>
-        <td data-label="更新方式">{{ admin.UPDATE_POLICIES.get(node.update_policy, node.update_policy) }}</td>
-        <td data-label="最近消息">{{ hub.when(node.last_seen_at) }}</td>
-      </tr>
-    {% else %}
-      <tr><td class="admin-empty" colspan="6">{{ empty_state('还没有服务器接入') }}</td></tr>
-    {% endfor %}
-    </tbody>
-  </table>
-</div>
-{{ pager(listing) }}
-</section>
+{{ admin.header('服务器', '所有用户接入的服务器。状态由服务器自己上报，这里不保存服务器的地址。') }}
+
+{% set views = [('全部', page_url(request, status=none, page=none), not filter_status, total_count)] %}
+{% for value, count in status_views %}
+{% set _ = views.append((ui.STATUSES[value][0], page_url(request, status=value, page=none), filter_status == value, count)) %}
+{% endfor %}
+{{ hub.view_tabs('按状态查看', views, '全部服务器中的数量') }}
+
+{% set active = [keyword, filter_version, filter_policy] | select | list | length %}
+{% set reset_href = page_url(request, q=none, version=none, policy=none, page=none) %}
+{% call hub.filter_bar('/admin/nodes', active, reset_href, {'status': filter_status, 'sort': request.query_params.get('sort')}) %}
+<input class="pk-input" type="search" name="q" value="{{ keyword }}" maxlength="{{ form_limits.admin_search }}" placeholder="服务器名字或主人" aria-label="服务器名字或主人">
+<select class="pk-select" name="version" aria-label="版本" data-autosubmit>
+  <option value="">全部版本</option>
+  {% for value in versions %}<option value="{{ value }}"{% if value == filter_version %} selected{% endif %}>{{ value }}</option>
+  {% endfor %}
+</select>
+<select class="pk-select" name="policy" aria-label="更新方式" data-autosubmit>
+  <option value="">全部更新方式</option>
+  {% for value in policies %}<option value="{{ value }}"{% if value == filter_policy %} selected{% endif %}>{{ admin.UPDATE_POLICIES[value] }}</option>
+  {% endfor %}
+</select>
+{% endcall %}
+
+{% call hub.data_table('服务器列表') %}
+<thead><tr>
+  {{ hub.sort_header('名字', 'name', sort) }}
+  <th scope="col">状态</th>
+  <th scope="col" class="hub-col-wide">主人</th>
+  <th scope="col" class="hub-col-wide">版本</th>
+  <th scope="col" class="hub-col-wide">更新方式</th>
+  <th scope="col" class="hub-col-wide">上次更新</th>
+  {{ hub.sort_header('最近消息', 'last_seen', sort, '-') }}
+  {{ hub.sort_header('添加时间', 'created', sort, '-', 'hub-col-wide') }}
+</tr></thead>
+<tbody>
+{% for node in listing.rows %}
+<tr data-row>
+  <th scope="row"><a class="link" href="/admin/nodes/{{ node.public_id }}" data-row-link>{{ node.name }}</a></th>
+  <td>{{ ui.status_badge(statuses[node.id]) }}</td>
+  <td class="hub-col-wide"><a class="link mono" href="/admin/users/{{ node.user_id }}">{{ owner_names[node.user_id] }}</a></td>
+  <td class="mono hub-col-wide">{{ node.version or '—' }}</td>
+  <td class="hub-col-wide">{{ admin.UPDATE_POLICIES.get(node.update_policy, node.update_policy) }}</td>
+  <td class="hub-col-wide{% if node.last_update_result in ('failed', 'rolled_back') %} node-update-failed{% endif %}">{{ admin.UPDATE_RESULTS[node.last_update_result][0] if node.last_update_result in admin.UPDATE_RESULTS else '—' }}</td>
+  <td>{{ hub.when(node.last_seen_at) }}</td>
+  <td class="hub-col-wide">{{ hub.when(node.gmt_create) }}</td>
+</tr>
+{% else %}
+{% if not total_count %}{{ hub.empty_row(8, '还没有服务器接入。用户在「我的服务器」里接入后会出现在这里。') }}
+{% elif listing.total %}{{ hub.empty_row(8, '这一页没有内容。', page_url(request, page=none), '回到第 1 页') }}
+{% else %}{{ hub.empty_row(8, '没有符合条件的服务器。', '/admin/nodes', '清除筛选') }}{% endif %}
+{% endfor %}
+</tbody>
+{% endcall %}
+{% if listing.rows %}{{ hub.pagination(listing) }}{% endif %}
 {% endblock %}

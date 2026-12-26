@@ -4,13 +4,66 @@
 不带 ``user_id`` 的查询只给管理端用，调用方先校验 ``node.view_all``。
 """
 
-from sqlalchemy import delete, func, insert, literal, select, update
+from dataclasses import dataclass
+from enum import StrEnum
+
+from sqlalchemy import ColumnElement, case, delete, func, insert, literal, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from note_cue.dao.errors import wrap_dao_errors
+from note_cue.model.account_orm import AppUser
+from note_cue_hub.consts.node_consts import NODE_STALE_MILLIS, NodeStatus, UpdatePolicy
 from note_cue_hub.dao import node_token_dao
 from note_cue_hub.dao.page import Page
 from note_cue_hub.model.orm import Node, NodeInstallToken
+
+
+class NodeSort(StrEnum):
+    """管理端服务器列表的排序，取值就是查询参数 ``sort``；倒序在前面加 ``-``。"""
+
+    NAME = "name"
+    NAME_DESC = "-name"
+    LAST_SEEN = "last_seen"
+    LAST_SEEN_DESC = "-last_seen"
+    CREATED = "created"
+    CREATED_DESC = "-created"
+
+
+# 末位都按 id 排，值相同时翻页才稳定。空值的位置要写明：SQLite 与 PostgreSQL 的缺省顺序不同
+_ORDERINGS: dict[NodeSort, tuple[ColumnElement, ...]] = {
+    NodeSort.NAME: (func.lower(Node.name).asc(), Node.id.asc()),
+    NodeSort.NAME_DESC: (func.lower(Node.name).desc(), Node.id.desc()),
+    NodeSort.LAST_SEEN: (Node.last_seen_at.asc().nulls_last(), Node.id.asc()),
+    NodeSort.LAST_SEEN_DESC: (Node.last_seen_at.desc().nulls_last(), Node.id.desc()),
+    NodeSort.CREATED: (Node.gmt_create.asc(), Node.id.asc()),
+    NodeSort.CREATED_DESC: (Node.gmt_create.desc(), Node.id.desc()),
+}
+
+
+@dataclass(frozen=True, slots=True)
+class NodeQuery:
+    """管理端服务器列表的查询条件。页码、每页条数与关键词长度由 Web 层校验上限。"""
+
+    page: int
+    size: int
+    status: NodeStatus | None = None
+    version: str = ""
+    """准确的版本号；空串表示不限。"""
+    policy: UpdatePolicy | None = None
+    keyword: str = ""
+    """按服务器名字或主人用户名包含匹配（不区分大小写）；空串表示不限。"""
+    sort: NodeSort = NodeSort.CREATED_DESC
+
+
+def _status_expression(now: int) -> ColumnElement[str]:
+    """``service.node_state.node_status`` 的 SQL 写法，判断的先后顺序相同；改一边要一起改另一边。"""
+    return case(
+        (Node.revoked_at.is_not(None), NodeStatus.REVOKED.value),
+        (or_(Node.version == "", Node.last_seen_at.is_(None)), NodeStatus.NOT_READY.value),
+        (Node.last_seen_at < now - NODE_STALE_MILLIS, NodeStatus.STALE.value),
+        (Node.is_healthy, NodeStatus.HEALTHY.value),
+        else_=NodeStatus.UNHEALTHY.value,
+    )
 
 
 @wrap_dao_errors
@@ -34,24 +87,69 @@ async def list_for_user(session: AsyncSession, user_id: int) -> list[Node]:
     return list(await session.scalars(select(Node).where(Node.user_id == user_id).order_by(Node.id)))
 
 
+def _filters(query: NodeQuery, now: int) -> list[ColumnElement[bool]]:
+    conditions: list[ColumnElement[bool]] = []
+    if query.status is not None:
+        conditions.append(_status_expression(now) == query.status.value)
+    if query.version:
+        conditions.append(Node.version == query.version)
+    if query.policy is not None:
+        conditions.append(Node.update_policy == query.policy.value)
+    if query.keyword:
+        lowered = query.keyword.lower()
+        owners = select(AppUser.id).where(func.lower(AppUser.username).contains(lowered, autoescape=True))
+        conditions.append(
+            or_(func.lower(Node.name).contains(lowered, autoescape=True), Node.user_id.in_(owners)),
+        )
+    return conditions
+
+
 @wrap_dao_errors
-async def list_page(session: AsyncSession, *, page: int, size: int) -> Page[Node]:
-    """分页列出全部用户的节点（管理端），新建的在前。
+async def list_page(session: AsyncSession, query: NodeQuery, now: int) -> Page[Node]:
+    """分页列出全部用户的节点（管理端）。
 
     Args:
         session: 数据库会话。
-        page: 页码，从 1 开始。
-        size: 每页条数；上限由 Web 层校验。
+        query: 筛选、排序与分页。
+        now: 当前毫秒时间戳，按状态筛选时用。
     """
-    total = await count_all(session)
-    statement = select(Node).order_by(Node.id.desc()).offset((page - 1) * size).limit(size)
-    return Page(list(await session.scalars(statement)), total, page, size)
+    conditions = _filters(query, now)
+    total = int(await session.scalar(select(func.count()).select_from(Node).where(*conditions)) or 0)
+    statement = (
+        select(Node)
+        .where(*conditions)
+        .order_by(*_ORDERINGS[query.sort])
+        .offset((query.page - 1) * query.size)
+        .limit(query.size)
+    )
+    return Page(list(await session.scalars(statement)), total, query.page, query.size)
 
 
 @wrap_dao_errors
-async def count_all(session: AsyncSession) -> int:
-    """节点总数。"""
-    return int(await session.scalar(select(func.count()).select_from(Node)) or 0)
+async def list_versions(session: AsyncSession, limit: int) -> list[str]:
+    """服务器上正在用的版本号，新的在前，最多 ``limit`` 个（管理端筛选用）。"""
+    statement = (
+        select(Node.version)
+        .where(Node.version != "")
+        .group_by(Node.version)
+        .order_by(func.max(Node.sequence).desc(), Node.version.desc())
+        .limit(limit)
+    )
+    return list(await session.scalars(statement))
+
+
+@wrap_dao_errors
+async def count_by_status(session: AsyncSession, now: int) -> dict[NodeStatus, int]:
+    """各状态的服务器数量（管理端），五个状态的键都在，没有的为 0。
+
+    Args:
+        session: 数据库会话。
+        now: 当前毫秒时间戳，用来判断是不是很久没有消息。
+    """
+    # 状态放进子查询再分组：CASE 带绑定参数，PostgreSQL 会把 SELECT 与 GROUP BY 里的两份当成不同的表达式
+    statuses = select(_status_expression(now).label("status")).subquery()
+    rows = await session.execute(select(statuses.c.status, func.count()).group_by(statuses.c.status))
+    return {**dict.fromkeys(NodeStatus, 0), **{NodeStatus(status): count for status, count in rows}}
 
 
 @wrap_dao_errors

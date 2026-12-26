@@ -9,6 +9,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from note_cue.dao.errors import wrap_dao_errors
 from note_cue.model.account_orm import AuditLog
 
+MAX_RECENT_LOGS_LIMIT = 100
+"""``list_recent`` 一次最多取几条。"""
+
 
 @dataclass(frozen=True, slots=True)
 class AuditQuery:
@@ -57,6 +60,24 @@ async def list_page(session: AsyncSession, query: AuditQuery) -> tuple[list[Audi
         .limit(query.page_size)
     )
     return list(await session.scalars(statement)), total
+
+
+@wrap_dao_errors
+async def list_recent(session: AsyncSession, limit: int) -> list[AuditLog]:
+    """最近的审计记录，新的在前。不数总条数：审计表只增不减，只看最近几条时不必每次数一遍。
+
+    Args:
+        session: 数据库会话。
+        limit: 最多几条，1 到 ``MAX_RECENT_LOGS_LIMIT``。
+
+    Raises:
+        ValueError: ``limit`` 超出范围。
+        DAOError: 读库失败。
+    """
+    if not 1 <= limit <= MAX_RECENT_LOGS_LIMIT:
+        raise ValueError(f"limit must be between 1 and {MAX_RECENT_LOGS_LIMIT}, got {limit}")
+    statement = select(AuditLog).order_by(AuditLog.gmt_create.desc(), AuditLog.id.desc()).limit(limit)
+    return list(await session.scalars(statement))
 
 
 @wrap_dao_errors

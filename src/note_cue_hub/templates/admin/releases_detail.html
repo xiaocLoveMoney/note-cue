@@ -9,10 +9,10 @@
   <p class="form-hint">{{ hint }}</p>
 {% endcall %}
 {%- endmacro %}
-{% block title %}{{ release.version }} · 版本发布 · notice·cue 管理后台{% endblock %}
+{% block title %}{{ release.version }} · 版本 · {{ site_title }}{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/admin.css"><link rel="stylesheet" href="/static/css/auth.css">{% endblock %}
 {% block content %}
-{% call admin.header(release.version, '', ('/admin/releases', '返回全部版本')) %}{{ labels.state_badge(release, detail.results) }}{% endcall %}
+{{ admin.header(release.version, '', ('/admin/releases', '版本'), labels.state_badge(release, detail.results)) }}
 {{ admin.notice_bar(notice) }}
 {# 暂停的版本停在它暂停时的那一步；撤回、被取代的不再往下走，不显示。 #}
 {% set stage = labels.STAGES.index(release.state) + 1 if release.state in labels.STAGES else ((3 if release.rollout_started_at else 2) if release.state == 'paused' else 0) %}

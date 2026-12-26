@@ -1,4 +1,4 @@
-// 执行 js/live.js 用的最小浏览器：只实现它用到的那部分 DOM、历史记录与时钟，不追求完整。
+// 执行 js/live.js 与 js/day-strip.js 用的最小浏览器：只实现它用到的那部分 DOM、历史记录与时钟，不追求完整。
 // 时钟由用例拨动，请求由用例答复，所以先后顺序是确定的；布局、样式与真实动画要在浏览器里看。
 "use strict";
 
@@ -149,6 +149,9 @@ class Element extends Target {
     this.parentElement = null;
     this.isRoot = false;
     this.scrollTop = 0;
+    this.scrollLeft = 0;
+    this.scrollWidth = 0;
+    this.clientWidth = 0;
     this.isChecked = this.hasAttribute("checked");
     this.currentValue = null;
     const properties = new Map();
@@ -345,7 +348,7 @@ function drain() {
 
 /**
  * 打开一个页面并执行脚本。
- * @param {string} source live.js 的源码。
+ * @param {string} source 要执行的脚本源码。
  * @param {string} html 页面 body 的内容。
  * @param {string} path 页面地址。
  * @returns {object} document、requests（还没答复的请求）、sent（发过的全部请求）、advance（拨动时钟）。
@@ -401,8 +404,12 @@ function openPage(source, html, path) {
   class FakeParser {
     parseFromString(text) { return createDocument(text, location); }
   }
-  const names = ["window", "document", "performance", "FormData", "DOMParser", "CustomEvent", "HTMLFormElement"];
-  new Function(...names, source)(window, document, { now: () => now }, FakeFormData, FakeParser, FakeEvent, Element);
+  // 没有布局，大小不会变
+  class FakeResizeObserver {
+    observe() {}
+  }
+  const names = ["window", "document", "ResizeObserver", "performance", "FormData", "DOMParser", "CustomEvent", "HTMLFormElement"];
+  new Function(...names, source)(window, document, FakeResizeObserver, { now: () => now }, FakeFormData, FakeParser, FakeEvent, Element);
 
   async function advance(millis) {
     const end = now + millis;

@@ -7,6 +7,7 @@
 {% from "_icons.html" import icon %}
 {% from "_qq_board.html" import qq_tabs, qq_fields with context %}
 {% from "lists/_row.html" import mail_row, row_icons, row_form with context %}
+{% from "lists/_day_strip.html" import day_strip with context %}
 {% from "lists/_empty.html" import list_empty with context %}
 {% from "lists/_toolbar.html" import bulk_notice, bulk_bar, bulk_banner with context %}
 {% set is_split = ui.reading_pane == 'right' %}
@@ -14,8 +15,6 @@
 {% set picked_status = status if status is defined else none %}
 {% set URGENCY_ICONS = {'immediate': 'zap', 'digest': 'mail', 'board_only': 'eye'} %}
 {% set STATUS_ICONS = {'pending': 'clock', 'confirmed': 'check', 'ignored': 'block', 'expired': 'archive'} %}
-{# 分组里没有事务也照样列出来的：今天、明天没有安排本身就是有用的信息 #}
-{% set PLACEHOLDER_BUCKETS = ['today', 'tomorrow'] if scope == 'today' else [] %}
 
 {# 换筛选条件的地址：页码、打开的事务、勾选与提示都不带过去 #}
 {% macro filter_url(name, value) -%}
@@ -37,13 +36,29 @@
 </form>
 {%- endmacro %}
 
+{# 一个分组：一条标题行加事务行。
+   data-section-count：处理掉一行时 js/live.js 把这个数减掉，元素里只能有数字 #}
+{% macro section_block(section) -%}
+<section class="mail-section"{% if section.bucket %} data-bucket="{{ section.bucket }}"{% endif %}>
+  {% if section.bucket %}
+  <h2 class="mail-section-title" data-flip="section-{{ section.bucket }}">
+    <span class="mail-section-name">{{ section.bucket | bucket_label }}</span>
+    {% if section.date_text %}<span class="mail-section-date numeric">{{ section.date_text }}</span>{% endif %}
+    <span class="mail-section-count numeric"><span data-section-count>{{ section.views | length }}</span><span class="visually-hidden"> 条</span></span>
+  </h2>
+  {% endif %}
+  <ul class="mail-rows">{% for view in section.views %}{{ mail_row(view, scope, bulk, picked_status, is_split, selected_id) }}{% endfor %}</ul>
+</section>
+{%- endmacro %}
+
 {% block title %}{{ scope | scope_label }} · notice·cue{% endblock %}
 {% block styles %}
 {% if is_split %}<link rel="stylesheet" href="/static/css/detail.css">{% endif %}
 <link rel="stylesheet" href="/static/css/snooze.css">
 <link rel="stylesheet" href="/static/css/list.css">
+{% if listing.day_strip %}<link rel="stylesheet" href="/static/css/day-strip.css">{% endif %}
 {% endblock %}
-{% block scripts %}<script src="/static/js/bulk.js" defer></script><script src="/static/js/snooze.js" defer></script>{% endblock %}
+{% block scripts %}<script src="/static/js/bulk.js" defer></script><script src="/static/js/snooze.js" defer></script>{% if listing.day_strip %}<script src="/static/js/day-strip.js" defer></script>{% endif %}{% endblock %}
 {% block content_class %} content-fill{% endblock %}
 {% block content %}
 <div class="mail" data-list{% if is_split %} data-split{% endif %}>
@@ -78,6 +93,8 @@
     <div class="mail-banner" data-live="banner">{{ bulk_banner(bulk, listing) }}</div>
     <div data-live="notice">{{ bulk_notice(bulk, scope) }}</div>
 
+    {% if listing.day_strip %}{{ day_strip(listing.day_strip, scope, is_split) }}{% endif %}
+
     <div class="mail-scroll" data-keep-scroll>
       {% if scope == 'inbox' %}
       <div class="mail-filters">
@@ -104,16 +121,7 @@
         <p class="mail-truncated" role="note">仅显示最紧迫的前 {{ listing.views | length }} 条，共 {{ listing.total }} 条。</p>
         {% endif %}
         {% if listing.views %}
-        {% for section in listing.sections if section.views or section.bucket in PLACEHOLDER_BUCKETS %}
-        <section class="mail-section"{% if section.bucket %} data-bucket="{{ section.bucket }}"{% endif %}>
-          {% if section.bucket %}<h2 class="mail-section-title" data-flip="section-{{ section.bucket }}">{{ section.bucket | bucket_label }}</h2>{% endif %}
-          {% if section.views %}
-          <ul class="mail-rows">{% for view in section.views %}{{ mail_row(view, scope, bulk, picked_status, is_split, selected_id) }}{% endfor %}</ul>
-          {% else %}
-          <p class="mail-section-empty">暂无安排</p>
-          {% endif %}
-        </section>
-        {% endfor %}
+        {% for section in listing.sections if section.views %}{{ section_block(section) }}{% endfor %}
         {% else %}
         {{ list_empty(scope) }}
         {% endif %}

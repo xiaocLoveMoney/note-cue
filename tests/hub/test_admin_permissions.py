@@ -84,6 +84,7 @@ PERMISSION_ROLES: dict[Permission | HubPermission, frozenset[Role]] = {
 }
 """按契约的权限表抄写，不从代码里的映射推导。"""
 ROUTE_PERMISSIONS: dict[RouteKey, Permission | HubPermission] = {
+    ("GET", "/admin"): Permission.USER_VIEW_META,
     ("GET", "/admin/users"): Permission.USER_VIEW_META,
     ("GET", "/admin/users/{user_id}"): Permission.USER_VIEW_META,
     ("POST", "/admin/users/{user_id}/approve"): Permission.USER_APPROVE,

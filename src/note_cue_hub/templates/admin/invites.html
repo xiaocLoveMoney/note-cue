@@ -5,7 +5,7 @@
 {% from "_macros.html" import csrf_field, pager, empty_state with context %}
 {% import "admin/_admin.html" as admin with context %}
 {% import "_ui.html" as hub with context %}
-{% block title %}邀请码 · notice·cue 管理后台{% endblock %}
+{% block title %}邀请码 · {{ site_title }}{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/admin.css">{% endblock %}
 {% macro invite_form(is_dialog) -%}
 <form method="post" action="/admin/invites" class="admin-stack" data-busy-text="正在生成…" {% if typed %}data-page-url="/admin/invites"{% endif %}>

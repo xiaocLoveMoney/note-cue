@@ -293,9 +293,11 @@ async def test_node_pages_show_reported_state(
 
 
 def status_badges(page: str) -> set[str]:
-    """页面上服务器状态的徽章文案。"""
+    """页面上服务器状态的徽章文案：``hub.status`` 的（带图标）与普通徽章都算，两种说法不一致时能看出来。"""
     words = "正常|不正常|很久没有消息|还没装好|已断开|已登记|未登记|还没有上报"
-    return set(re.findall(rf'<span class="pk-badge" data-variant="[a-z]+">({words})</span>', page))
+    icon = r'<svg class="icon [^>]*>(?:(?!</svg>).)*</svg>'
+    badge = rf'<span class="pk-badge(?: hub-status)?" data-variant="[a-z]+">(?:{icon})?({words})</span>'
+    return set(re.findall(badge, page))
 
 
 @pytest.mark.parametrize(

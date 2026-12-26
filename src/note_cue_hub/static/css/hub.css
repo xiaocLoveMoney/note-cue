@@ -1,9 +1,5 @@
-/* 管理后台各页共用：页面主次、行内错误、确认弹层、忙碌状态、整行可点、手机上的输入框。
-   外壳在共用的 css/shell.css。只引用 css/tokens.css 与 css/app-tokens.css 的变量。 */
-
-/* ---------------- 外壳的不同之处：没有搜索框与新建按钮 ---------------- */
-.hub-topbar { grid-template-columns: minmax(0, 1fr) auto; }
-.hub-sidebar { padding-top: var(--space-2); }
+/* 管理后台各页共用，登录前后都加载：焦点、行内错误、确认弹层、整行可点、一次性内容、手机上的输入框。
+   登录后的外壳在 hub-shell.css、部件在 hub-ui.css；未登录的页面用共用的 css/shell.css。只引用 css/tokens.css 与 css/app-tokens.css 的变量。 */
 
 .content a:not(.pk-btn):focus-visible, .content summary:focus-visible, .auth-card a:not(.pk-btn):focus-visible {
   outline: 2px solid var(--ring); outline-offset: 2px; border-radius: var(--radius-sm);
@@ -16,7 +12,7 @@
 /* ---------------- 确认弹层 ---------------- */
 .hub-dialog {
   width: calc(100% - 2rem); max-width: 28rem; margin: auto; padding: var(--space-6);
-  border: 0; border-radius: var(--radius-2xl);
+  border: 0; border-radius: var(--radius-lg);
   background: var(--popover); color: var(--popover-foreground); box-shadow: var(--shadow-xl);
 }
 .hub-dialog[open] { display: grid; gap: var(--space-4); }

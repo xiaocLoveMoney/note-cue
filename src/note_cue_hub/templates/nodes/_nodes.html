@@ -3,13 +3,13 @@
 {% from "_icons.html" import icon %}
 {% import "_ui.html" as hub with context %}
 
-{# NodeStatus →（文案, 徽章样式, 一句说明）。管理端的页面也用这里的文案，同一台服务器两边说法一致。 #}
+{# NodeStatus →（文案, 语气, 一句说明），语气见 _ui.html 的 STATUS_TONES。管理端的页面也用这里的文案，同一台服务器两边说法一致。 #}
 {% set STATUSES = {
-  'healthy': ('正常', 'success', '服务器在正常运行。'),
-  'unhealthy': ('不正常', 'destructive', '服务器还在联系我们，但上面的 notice·cue 没有正常运行。'),
-  'stale': ('很久没有消息', 'warning', '超过 1 小时没有收到这台服务器的消息。'),
-  'not_ready': ('还没装好', 'outline', '接着上次的步骤做完就能用了。'),
-  'revoked': ('已断开', 'secondary', '这里不再接收它的消息。服务器上的 notice·cue 不受影响，照常运行。'),
+  'healthy': ('正常', 'ok', '服务器在正常运行。'),
+  'unhealthy': ('不正常', 'problem', '服务器还在联系我们，但上面的 notice·cue 没有正常运行。'),
+  'stale': ('很久没有消息', 'attention', '超过 1 小时没有收到这台服务器的消息。'),
+  'not_ready': ('还没装好', 'incomplete', '接着上次的步骤做完就能用了。'),
+  'revoked': ('已断开', 'stopped', '这里不再接收它的消息。服务器上的 notice·cue 不受影响，照常运行。'),
 } %}
 
 {# SetupError → 文案。 #}
@@ -63,7 +63,7 @@
 {%- endmacro %}
 
 {% macro status_badge(status) -%}
-<span class="pk-badge" data-variant="{{ STATUSES[status][1] }}">{{ STATUSES[status][0] }}</span>
+{{ hub.status(STATUSES[status][1], STATUSES[status][0]) }}
 {%- endmacro %}
 
 {% macro alert(variant, title, text='') -%}
@@ -75,7 +75,7 @@
 {%- endmacro %}
 
 {% macro notice_bar(notice) -%}
-{% if notice and notice in NOTICES %}{{ alert(*NOTICES[notice]) }}{% endif %}
+{% if notice and notice in NOTICES %}{{ hub.banner(*NOTICES[notice]) }}{% endif %}
 {%- endmacro %}
 
 {# 一段可以复制的内容。复制按钮要脚本才能用，没有脚本时不显示。 #}

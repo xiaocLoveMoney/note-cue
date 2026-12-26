@@ -1,5 +1,5 @@
-// 管理后台各页共用的交互：防重复提交、操作前确认、复制、相对时间、整行可点、返回时保留筛选、出错时找回填过的内容。
-// 侧栏、菜单、快速设置在共用的 app.js。
+// 管理后台各页共用的交互：防重复提交、操作前确认、复制、相对时间、整行可点、返回时保留筛选、窄屏收起筛选栏、出错时找回填过的内容。
+// 侧栏、菜单、外观面板在共用的 app.js。
 // 没有脚本时页面照常可用。
 (function () {
   "use strict";
@@ -16,6 +16,8 @@
   var LIST_KEY_PREFIX = "note-cue-hub-list:";
   var DRAFT_KEY_PREFIX = "note-cue-hub-draft:";
   var REAUTH_KEY = "note-cue-hub-reauth";
+  var NARROW_QUERY = "(max-width: 768px)";
+  var RETIRED_DENSITY = "comfortable";
   // 只在这次操作后有意义的参数：显示过就从地址栏去掉，刷新、后退不会再看到旧提示
   var ONE_TIME_PARAMS = ["notice"];
 
@@ -379,6 +381,29 @@
     });
   }
 
+  // 窄屏时把筛选栏收成一行标题，转成宽屏再展开；没有脚本时一直展开
+  function initFilters() {
+    var narrow = window.matchMedia(NARROW_QUERY);
+    function sync() {
+      document.querySelectorAll("[data-filter]").forEach(function (filter) {
+        filter.open = !narrow.matches;
+      });
+    }
+    sync();
+    narrow.addEventListener("change", sync);
+  }
+
+  // ---------- 外观 ----------
+
+  // 外观面板没有「适中」这一档（它就是这里的默认）：以前选过它的，改记成默认，面板上才有选中的一项
+  function initDensity() {
+    var root = document.documentElement;
+    var choice = document.querySelector('[data-density-choice="default"]');
+    if (choice && root.getAttribute("data-density") === RETIRED_DENSITY) {
+      choice.click();
+    }
+  }
+
   initAddress();
   initSubmit();
   initReauth();
@@ -387,4 +412,6 @@
   initTimes();
   initRows();
   initLists();
+  initFilters();
+  initDensity();
 })();

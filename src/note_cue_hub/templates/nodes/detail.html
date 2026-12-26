@@ -5,7 +5,7 @@
 {% import "nodes/_nodes.html" as ui with context %}
 {% import "_ui.html" as hub with context %}
 {% import "admin/_admin.html" as admin with context %}
-{% block title %}{{ node.name }} · 我的服务器 · notice·cue 管理后台{% endblock %}
+{% block title %}{{ node.name }} · 我的服务器 · {{ site_title }}{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/admin.css"><link rel="stylesheet" href="/static/css/nodes.css">{% endblock %}
 {% macro reconnect(text) %}
 <form method="post" action="/nodes/{{ node.public_id }}/command">
@@ -14,7 +14,7 @@
 </form>
 {% endmacro %}
 {% block content %}
-<div class="node-page">{% call admin.header(node.name, ui.STATUSES[status][2], ('/nodes', '返回我的服务器')) %}{{ ui.status_badge(status) }}{% endcall %}</div>
+<div class="node-page">{{ admin.header(node.name, ui.STATUSES[status][2], ('/nodes', '我接入的服务器' if is_console else '我的服务器'), ui.status_badge(status)) }}</div>
 {% if notice %}<div data-notice>{{ ui.notice_bar(notice) }}</div>{% endif %}
 
 {% if status == 'not_ready' %}

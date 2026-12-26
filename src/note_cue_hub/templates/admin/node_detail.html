@@ -3,10 +3,10 @@
 {% import "admin/_admin.html" as admin with context %}
 {% import "_ui.html" as hub with context %}
 {% import "nodes/_nodes.html" as ui with context %}
-{% block title %}{{ node.name }} · 全部服务器 · notice·cue 管理后台{% endblock %}
+{% block title %}{{ node.name }} · 服务器 · {{ site_title }}{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/admin.css">{% endblock %}
 {% block content %}
-{% call admin.header(node.name, ui.STATUSES[status][2], ('/admin/nodes', '返回全部服务器')) %}{{ ui.status_badge(status) }}{% endcall %}
+{{ admin.header(node.name, ui.STATUSES[status][2], ('/admin/nodes', '服务器'), ui.status_badge(status)) }}
 {{ admin.notice_bar(notice) }}
 <section class="admin-card">
   <header class="admin-card-head"><h2 class="admin-card-title">登记信息</h2></header>

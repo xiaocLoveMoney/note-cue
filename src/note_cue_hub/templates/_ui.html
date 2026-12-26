@@ -1,5 +1,134 @@
-{# 管理后台各页共用的小部件。导入时带上下文：{% import "_ui.html" as hub with context %} #}
+{# 管理后台各页共用的小部件，样式在 css/hub-ui.css。导入时带上下文：{% import "_ui.html" as hub with context %}
+   各部件的用法与约定见 docs/design/hub-admin/CONTRACT.md 第 4 节。 #}
+{% from "_icons.html" import icon %}
 {% from "_macros.html" import column_error with context %}
+
+{# 状态的语气 →（图标, 徽章样式）。图标、文字、底色三者同时表达，不只靠颜色；红色只留给要处理的问题。
+   ok 平常；waiting 等人处理；running 进行中；attention 很久没消息一类要留意的；partial 已完成但有失败；
+   problem 出问题；stopped 有意停下的；ended 已结束；incomplete 还没做完。 #}
+{% set STATUS_TONES = {
+  'ok': ('check', 'success'), 'waiting': ('clock', 'warning'), 'running': ('refresh', 'default'),
+  'attention': ('timer', 'warning'), 'partial': ('alert', 'warning'), 'problem': ('alert', 'destructive'),
+  'stopped': ('block', 'secondary'), 'ended': ('x', 'secondary'), 'incomplete': ('more', 'outline'),
+} %}
+
+{# 状态标记。tone 是上面的键，写错会直接报错。 #}
+{% macro status(tone, text) -%}
+{% set icon_name, variant = STATUS_TONES[tone] %}
+<span class="pk-badge hub-status" data-variant="{{ variant }}">{{ icon(icon_name) }}{{ text }}</span>
+{%- endmacro %}
+
+{# 面包屑，只在详情页与确认页出现。crumbs 是上级页面的（文字, 地址）列表，current 是当前页；
+   有脚本时回到列表仍带着原来的筛选（data-back）。 #}
+{% macro breadcrumb(crumbs, current) -%}
+<nav class="hub-crumbs" aria-label="面包屑"><ol>
+  {% for text, href in crumbs %}<li><a data-back href="{{ href }}">{{ text }}</a></li>
+  {% endfor %}<li aria-current="page">{{ current }}</li>
+</ol></nav>
+{%- endmacro %}
+
+{# 页头：标题、一句说明、标题旁的状态；详情页给出 crumbs。
+   页面级操作放在 call 块里：{% call hub.page_header('标题', '说明') %}…{% endcall %}，主操作放最后。 #}
+{% macro page_header(title, hint='', crumbs=(), status='', actions='') -%}
+{% if caller %}{% set actions = caller() %}{% endif %}
+<header class="page-header hub-page-header">
+  <div class="page-heading">
+    {% if crumbs %}{{ breadcrumb(crumbs, title) }}{% endif %}
+    <div class="hub-title-row"><h1 class="page-title">{{ title }}</h1>{% if status %}<div class="hub-title-status">{{ status }}</div>{% endif %}</div>
+    {% if hint %}<p class="page-subtitle">{{ hint }}</p>{% endif %}
+  </div>
+  {% if actions %}<div class="page-actions">{{ actions }}</div>{% endif %}
+</header>
+{%- endmacro %}
+
+{# 操作结果横幅：在页头下面，一页最多一条，不自动消失，下次跳转后不再出现。
+   variant：success / warning / destructive。要放按钮或更多内容时用 call 块。 #}
+{% macro banner(variant, title, text='') -%}
+<div class="pk-alert hub-banner" data-variant="{{ variant }}" role="{{ 'alert' if variant == 'destructive' else 'status' }}" data-notice>
+  {{ icon('check' if variant == 'success' else 'alert') }}
+  <div class="pk-alert-title">{{ title }}</div>
+  {% if text or caller %}<div class="pk-alert-description">{{ text }}{% if caller %}{{ caller() }}{% endif %}</div>{% endif %}
+</div>
+{%- endmacro %}
+
+{# 面板：一条细边框，不嵌套。id 用来把标题与面板对上；link 是右上角的（文字, 地址）。
+   count 是里面有几条，写在标题后面、不算标题的一部分，读屏念成「4 条」；不传或为 0 时不显示。 #}
+{% macro panel(title, id, link=none, count=none) -%}
+<section class="hub-panel" aria-labelledby="{{ id }}-title">
+  <header class="hub-panel-head"><h2 class="hub-panel-title" id="{{ id }}-title">{{ title }}</h2>{% if count %}<span class="hub-panel-count numeric">{{ count }}<span class="visually-hidden"> 条</span></span>{% endif %}{% if link %}<a class="link" href="{{ link[1] }}">{{ link[0] }}</a>{% endif %}</header>
+  <div class="hub-panel-body">{{ caller() }}</div>
+</section>
+{%- endmacro %}
+
+{# 状态视图：一排带数量的链接。views 是（文字, 地址, 是否当前, 数量）列表；hint 说明数量指什么，悬停可见。 #}
+{% macro view_tabs(label, views, hint='') -%}
+<nav class="hub-views" aria-label="{{ label }}">
+  {% for text, href, is_current, count in views %}<a class="hub-view" href="{{ href }}"{% if is_current %} aria-current="page"{% endif %}{% if hint %} title="{{ hint }}"{% endif %}>{{ text }} <span class="hub-view-count numeric">{{ count }}</span></a>
+  {% endfor %}
+</nav>
+{%- endmacro %}
+
+{# 筛选栏：GET 表单，输入框与下拉写在 call 块里（下拉加 data-autosubmit，有脚本时选中即提交）。
+   active 是正在用的条件个数，大于 0 时出现「清除」；reset_href 是清除后的地址；hidden 是要一起带上的参数（状态视图、排序）。
+   窄屏时收成「筛选（2）」，由 hub.js 合上；没有脚本时一直展开。 #}
+{% macro filter_bar(action, active, reset_href, hidden={}) -%}
+<details class="hub-filter" data-filter open>
+  <summary>筛选{% if active %}（{{ active }}）{% endif %}{{ icon('chevron-down') }}</summary>
+  <form class="hub-filter-form" method="get" action="{{ action }}" role="search" data-list>
+    {% for name, value in hidden.items() %}{% if value %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endif %}{% endfor %}
+    {{ caller() }}
+    <button type="submit" class="pk-btn" data-variant="outline">筛选</button>
+    {% if active %}<a class="pk-btn" data-variant="ghost" href="{{ reset_href }}">清除</a>{% endif %}
+  </form>
+</details>
+{%- endmacro %}
+
+{# 可排序的表头。sort 是当前的排序（字段名，倒序时前面加 -）；first 是第一次点它的方向：'' 升序，'-' 倒序。
+   class_name 是 <th> 上的类名，窄屏要去掉的列传 'hub-col-wide'。取值由路由按白名单校验。换排序后回到第 1 页。 #}
+{% macro sort_header(text, field, sort, first='', class_name='') -%}
+{% set is_down = sort == '-' ~ field %}
+{% set is_up = sort == field %}
+{% set target = field if is_down else ('-' ~ field if is_up else first ~ field) %}
+<th scope="col"{% if class_name %} class="{{ class_name }}"{% endif %}{% if is_down or is_up %} aria-sort="{{ 'descending' if is_down else 'ascending' }}"{% endif %}><a class="hub-sort" href="{{ page_url(request, page=none, sort=target) }}">{{ text }}{% if is_down or is_up %}{{ icon('arrow-down' if is_down else 'arrow-up') }}{% endif %}</a></th>
+{%- endmacro %}
+
+{# 数据表：thead、tbody 写在 call 块里，caption 给读屏。窄屏时先去掉 .hub-col-wide 的列，仍放不下就在框里横向滚动
+   （tabindex 让键盘也能滚）。首列用 <th scope="row"> 或带 .hub-cell-name 的 td，链接到详情。 #}
+{% macro data_table(caption) -%}
+<div class="table-wrap hub-table-wrap" role="region" aria-label="{{ caption }}" tabindex="0">
+  <table class="pk-table hub-table">
+    <caption class="visually-hidden">{{ caption }}</caption>
+    {{ caller() }}
+  </table>
+</div>
+{%- endmacro %}
+
+{# 没有数据时的一行：写清为什么是空的，能给下一步就给。 #}
+{% macro empty_row(columns, text, href=none, link='') -%}
+<tr><td class="hub-empty" colspan="{{ columns }}">{{ text }}{% if href %} <a class="link" href="{{ href }}">{{ link }}</a>{% endif %}</td></tr>
+{%- endmacro %}
+
+{# 分页：范围文字与 _macros.html 的 pager 相同，另有页码；只有一页时只写范围。listing 有 page、size（或 page_size）、
+   total、page_count。 #}
+{% macro pagination(listing) -%}
+{% if listing.total %}
+{% set size = listing.page_size or listing.size %}
+{% set first = (listing.page - 1) * size + 1 %}
+{% set last = [listing.page * size, listing.total] | min %}
+<nav class="hub-pagination" aria-label="分页">
+  <span class="numeric">{{ first }}–{{ last }} / 共 {{ listing.total }}</span>
+  {% if listing.page_count > 1 %}
+  <ul>
+    {% if listing.page > 1 %}<li><a rel="prev" href="{{ page_url(request, page=listing.page - 1) }}" aria-label="上一页">{{ icon('chevron-left') }}</a></li>{% endif %}
+    {% for number in page_window(listing.page, listing.page_count) %}
+    <li>{% if number is none %}<span aria-hidden="true">…</span>{% else %}<a class="numeric" href="{{ page_url(request, page=number) }}"{% if number == listing.page %} aria-current="page"{% endif %} aria-label="第 {{ number }} 页">{{ number }}</a>{% endif %}</li>
+    {% endfor %}
+    {% if listing.page < listing.page_count %}<li><a rel="next" href="{{ page_url(request, page=listing.page + 1) }}" aria-label="下一页">{{ icon('chevron-right') }}</a></li>{% endif %}
+  </ul>
+  {% endif %}
+</nav>
+{% endif %}
+{%- endmacro %}
 
 {# 相对时间：脚本把它换成「3 小时前」，悬停看完整时间；没有脚本时就是完整时间。空值显示占位符。 #}
 {% macro when(millis) -%}
@@ -22,7 +151,7 @@
 {% if errors and errors[name] %}aria-invalid="true" aria-describedby="{{ name }}-error" autofocus{% endif %}
 {%- endmacro %}
 
-{# 要先确认的表单上的属性。text 写清楚后果，action 是确认按钮上的字。 #}
+{# 要先确认的表单上的属性（弹层，要脚本；第二期换成 confirm.html 的确认页后删掉）。text 写清楚后果，action 是确认按钮上的字。 #}
 {% macro confirm(title, text, action) -%}
 data-confirm-title="{{ title }}" data-confirm-text="{{ text }}" data-confirm-action="{{ action }}"
 {%- endmacro %}

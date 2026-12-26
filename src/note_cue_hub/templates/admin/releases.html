@@ -1,14 +1,14 @@
-{# 版本发布。变量：listing (Page[Release])、results（推荐完成的版本的 ReleaseResults，按序号）、settings (RolloutSettings)、last_sync (SyncStatus，启动后没同步过时为空)。 #}
+{# 版本。变量：listing (Page[Release])、results（推荐完成的版本的 ReleaseResults，按序号）、settings (RolloutSettings)、last_sync (SyncStatus，启动后没同步过时为空)。 #}
 {% extends "base.html" %}
 {% from "_macros.html" import pager, empty_state with context %}
 {% import "admin/_admin.html" as admin with context %}
 {% import "_ui.html" as hub with context %}
 {% import "admin/releases_labels.html" as labels %}
-{% block title %}版本发布 · notice·cue 管理后台{% endblock %}
+{% block title %}版本 · {{ site_title }}{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/admin.css">{% endblock %}
 {% block content %}
 <div data-list hidden></div>
-{{ admin.header('版本发布', '这里决定推荐哪个版本。装不装、何时装由服务器自己执行，已经更新的不会退回。') }}
+{{ admin.header('版本', '这里决定推荐哪个版本。装不装、何时装由服务器自己执行，已经更新的不会退回。') }}
 <section class="admin-card">
   <dl class="admin-meta">
     <dt>发布页</dt>

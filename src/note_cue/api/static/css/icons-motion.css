@@ -276,6 +276,34 @@
 .icon-loader.icon-loop > * { transform-origin: 12px 12px; animation: icon-loader-r 1s linear infinite; }
 @keyframes icon-loader-r { 0% { transform: rotate(0); } 100% { transform: rotate(360deg); } }
 
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-layout-dashboard > *,
+.icon-layout-dashboard.is-playing > * { transform-origin: 12px 20px; animation: icon-layout-dashboard-l var(--duration-reveal) ease-in-out; }
+@keyframes icon-layout-dashboard-l { 0%, 100% { transform: translateY(0) rotate(0); } 42.86% { transform: translateY(-1.5px) rotate(-4deg); } 78.57% { transform: translateY(0) rotate(1deg); } }
+
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-ticket > *,
+.icon-ticket.is-playing > * { transform-origin: 12px 20px; animation: icon-ticket-l var(--duration-reveal) ease-in-out; }
+@keyframes icon-ticket-l { 0%, 100% { transform: translateY(0) rotate(0); } 42.86% { transform: translateY(-1.5px) rotate(-4deg); } 78.57% { transform: translateY(0) rotate(1deg); } }
+
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-server > *,
+.icon-server.is-playing > * { animation: icon-server-d var(--duration-reveal) ease-out both; }
+@keyframes icon-server-d { 0% { transform: translateY(-5px); opacity: 0; } 65.22%, 100% { transform: translateY(0); opacity: 1; } 82.61% { transform: translateY(.8px); } }
+
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-package > *,
+.icon-package.is-playing > * { transform-origin: 12px 22px; animation: icon-package-b var(--duration-reveal) ease-in both; }
+@keyframes icon-package-b { 0% { transform: translateY(-5px) scale(1,1); opacity: 0; } 62.5%, 100% { transform: translateY(0) scale(1,1); opacity: 1; } 79.17% { transform: translateY(0) scale(1.06,.94); } }
+
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-history > *,
+.icon-history.is-playing > * { transform-origin: 12px 20px; animation: icon-history-l var(--duration-reveal) ease-in-out; }
+@keyframes icon-history-l { 0%, 100% { transform: translateY(0) rotate(0); } 42.86% { transform: translateY(-1.5px) rotate(-4deg); } 78.57% { transform: translateY(0) rotate(1deg); } }
+
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-arrow-up > *,
+.icon-arrow-up.is-playing > * { animation: icon-arrow-up-h var(--duration-reveal) ease-in-out; }
+@keyframes icon-arrow-up-h { 0%, 50%, 100% { transform: translateY(0); } 25%, 75% { transform: translateY(-2.5px); } }
+
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-arrow-down > *,
+.icon-arrow-down.is-playing > * { animation: icon-arrow-down-h var(--duration-reveal) ease-in-out; }
+@keyframes icon-arrow-down-h { 0%, 50%, 100% { transform: translateY(0); } 25%, 75% { transform: translateY(-2.5px); } }
+
 @media (prefers-reduced-motion: reduce) {
   :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-sun > :not(.e1),
   .icon-sun.is-playing > :not(.e1),
@@ -403,5 +431,19 @@
   .icon-lock.is-playing .e1,
   :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-tune > *,
   .icon-tune.is-playing > *,
-  .icon-loader.icon-loop > * { animation: none; }
+  .icon-loader.icon-loop > *,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-layout-dashboard > *,
+  .icon-layout-dashboard.is-playing > *,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-ticket > *,
+  .icon-ticket.is-playing > *,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-server > *,
+  .icon-server.is-playing > *,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-package > *,
+  .icon-package.is-playing > *,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-history > *,
+  .icon-history.is-playing > *,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-arrow-up > *,
+  .icon-arrow-up.is-playing > *,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-arrow-down > *,
+  .icon-arrow-down.is-playing > * { animation: none; }
 }

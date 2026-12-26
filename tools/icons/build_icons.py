@@ -4,6 +4,9 @@
 只用标准库，不访问网络；开发期运行，产物入库，页面只引用产物。同样的输入总得到同样的字节。子命令：
 
 - ``extract <data.json>``：按 ``icon_map.json`` 从完整数据（约 1MB，不入库）取出形状与动画，写 ``lucide-subset.json``。
+- ``add-shapes <lucide-static 包目录>``：手上没有完整数据时补图标：只把 ``icon_map.json`` 里缺的形状从官方 SVG 加进
+  ``lucide-subset.json``，已有的不动；包的版本要与 ``lucide-subset.json`` 相同。新图标的 ``motion`` 借用已有的、
+  作用于整枚图标的动画。
 - ``build``：只读 ``lucide-subset.json`` 与 ``icon_map.json``，生成 ``templates/_icons.html`` 与
   ``static/css/icons-motion.css``。
 
@@ -50,6 +53,8 @@ SHAPE_PATTERN = re.compile(
 )
 """只认形状标签与几何属性：数据来自外部，不能带进样式、脚本或事件属性。"""
 NAME_PATTERN = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+SVG_ELEMENT_PATTERN = re.compile(r"<(?!/|!|svg\b)[^>]+>")
+SELF_CLOSING_PATTERN = re.compile(r"\s*/>$")
 RULE_PATTERN = re.compile(r"(@keyframes [^{]+)\{((?:[^{}]*\{[^{}]*\})*)\}|([^{}]+)\{([^{}]*)\}")
 STOP_PATTERN = re.compile(r"([^{}]+)\{([^{}]*)\}")
 TIME_PATTERN = re.compile(r"\d*\.?\d+s")
@@ -429,6 +434,30 @@ def extract(data_file: Path) -> dict[str, Any]:
     }
 
 
+def add_shapes(package_dir: Path) -> dict[str, Any]:
+    """返回补上缺失形状后的 ``lucide-subset.json`` 内容，不写文件；已有的形状与动画原样保留。
+
+    Args:
+        package_dir: 解开的 ``lucide-static`` npm 包目录，含 ``package.json`` 与 ``icons/``。
+
+    Raises:
+        IconBuildError: 包的版本不同，或图标含有不认识的内容、没有子元素。
+        OSError: 包里没有要用的图标。
+    """
+    subset = json.loads(SUBSET_FILE.read_text(encoding="utf-8"))
+    version = json.loads((package_dir / "package.json").read_text(encoding="utf-8"))["version"]
+    if version != subset["version"]:
+        raise IconBuildError(f"版本不同：包是 {version}，入库的是 {subset['version']}")
+    shapes: dict[str, list[str]] = dict(subset["shapes"])
+    for name in sorted({entry["shape"] for entry in _load_map().values()} - shapes.keys()):
+        source = (package_dir / "icons" / f"{name}.svg").read_text(encoding="utf-8")
+        elements = [SELF_CLOSING_PATTERN.sub("/>", element) for element in SVG_ELEMENT_PATTERN.findall(source)]
+        if not elements:
+            raise IconBuildError(f"图标 {name} 里没有形状")
+        shapes[name] = [check_shape(name, element) for element in elements]
+    return {**subset, "shapes": dict(sorted(shapes.items()))}
+
+
 def build() -> Artifacts:
     """由入库的 ``lucide-subset.json`` 生成模板与样式表的全文，不写文件。
 
@@ -440,9 +469,16 @@ def build() -> Artifacts:
     return Artifacts(_build_template(icons, subset), _build_stylesheet(icons, subset))
 
 
-def _run_extract(arguments: argparse.Namespace) -> None:
-    subset = extract(arguments.data)
+def _write_subset(subset: Mapping[str, Any]) -> None:
     SUBSET_FILE.write_text(json.dumps(subset, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _run_extract(arguments: argparse.Namespace) -> None:
+    _write_subset(extract(arguments.data))
+
+
+def _run_add_shapes(arguments: argparse.Namespace) -> None:
+    _write_subset(add_shapes(arguments.package))
 
 
 def _run_build(_: argparse.Namespace) -> None:
@@ -458,6 +494,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     extract_command = commands.add_parser("extract", help="从完整数据取出用到的图标")
     extract_command.add_argument("data", type=Path, help="「Icons in motion」的 data.json")
     extract_command.set_defaults(handler=_run_extract)
+    add_command = commands.add_parser("add-shapes", help="从官方 SVG 补上缺的形状")
+    add_command.add_argument("package", type=Path, help="解开的 lucide-static 包目录")
+    add_command.set_defaults(handler=_run_add_shapes)
     commands.add_parser("build", help="生成模板与样式表").set_defaults(handler=_run_build)
     arguments = parser.parse_args(argv)
     try:

@@ -18,7 +18,7 @@ from note_cue.app_context import AppContext, build_context
 from note_cue.clock import now_millis, to_local
 from note_cue.config import Settings
 from note_cue.consts.item_consts import ItemStatus, Urgency
-from note_cue.consts.time_consts import MILLIS_PER_DAY, MILLIS_PER_MINUTE
+from note_cue.consts.time_consts import MILLIS_PER_DAY, MILLIS_PER_HOUR, MILLIS_PER_MINUTE
 from note_cue.consts.web_consts import HomePage, ReadingPane
 from note_cue.model.orm import GroupInfo, NoticeItem
 from note_cue.service.user_settings_service import UiPreferences
@@ -34,9 +34,14 @@ ROW_LINK_PATTERN = re.compile(r'<a class="mail-row-link" href="([^"]+)" data-row
 RETURN_TO_PATTERN = re.compile(r'name="return_to" value="(\w+)"')
 SECTION_PATTERN = re.compile(
     r'<section class="mail-section" data-bucket="(\w+)">\s*'
-    r'<h2 class="mail-section-title"[^>]*>([^<]+)</h2>(.*?)</section>',
+    r'<h2 class="mail-section-title"[^>]*>\s*<span class="mail-section-name">([^<]+)</span>(.*?)</section>',
     re.S,
 )
+STRIP_PATTERN = re.compile(r'<div class="day-strip" data-day-strip>.*?(?=<div class="mail-scroll")', re.S)
+DAY_COUNT_PATTERN = re.compile(r'data-day-count="(\w+)">(\d+)<')
+DAY_ITEM_PATTERN = re.compile(r'data-day-item="(\d+)"')
+SECTION_DATE_PATTERN = re.compile(r'<span class="mail-section-date numeric">([^<]+)</span>')
+SECTION_COUNT_PATTERN = re.compile(r"<span data-section-count>(\d+)</span>")
 STATIC_PATTERN = re.compile(r'(?:src|href)="/static/([^"]+)"')
 HTML_TITLE = "<b>期末</b>考试"
 ESCAPED_TITLE = html.escape(HTML_TITLE, quote=False)
@@ -172,10 +177,9 @@ async def test_today_groups_subtitle_and_rows(list_web: ListWeb, pane: ReadingPa
     client, ids, context = list_web
     await _use_pane(context, pane)
     page = (await client.get("/today")).text
-    # 「今天」「明天」没有事务也保留并显示「暂无安排」；「本周」为空就不出现
+    # 没有事务的分组不出现：明天没有安排由上方的概要条说
     sections = SECTION_PATTERN.findall(page)
-    assert [text for _, text, _ in sections] == ["已逾期", "今天", "明天", "之后", "无日期"]
-    assert page.count("暂无安排") == 1 and "暂无安排" in sections[2][2]
+    assert [text for _, text, _ in sections] == ["已逾期", "今天", "之后", "无日期"]
     assert {bucket: len(_rows(body)) for bucket, _, body in sections}["later"] == 2
     assert "2 件事需要你处理" in page
     assert set(RETURN_TO_PATTERN.findall(page.split('data-live="list"', 1)[1])) >= {"today"}
@@ -193,6 +197,91 @@ async def test_today_groups_subtitle_and_rows(list_web: ListWeb, pane: ReadingPa
     assert re.search(r'data-confirmed-mark title="已确认" hidden>', pending)
     assert "班级通知群" in pending and "无明确时间" in pending
     assert ids["ignored"] not in _item_ids(page)
+
+
+async def _add_item(context: AppContext, item: NoticeItem) -> int:
+    item.user_id = context.operator_id
+    async with context.session_factory() as session:
+        session.add(item)
+        await session.commit()
+    return item.id
+
+
+def _tomorrow_item(context: AppContext, title: str, hour: int, **fields) -> NoticeItem:
+    now = now_millis()
+    start_at = _next_local_midnight(now, context.settings) + hour * MILLIS_PER_HOUR
+    return _item(title, now, start_at=start_at, **fields)
+
+
+def _strip(page: str) -> str:
+    return STRIP_PATTERN.search(page).group(0)
+
+
+async def test_section_titles_carry_date_and_count(list_web: ListWeb) -> None:
+    client, _, context = list_web
+    await _add_item(context, _tomorrow_item(context, "高数考试", 9))
+    today = to_local(now_millis(), context.settings.tz)
+    for path in ("/today", "/inbox"):
+        sections = {bucket: body for bucket, _, body in SECTION_PATTERN.findall((await client.get(path)).text)}
+        assert {"today", "tomorrow"} <= set(sections)
+        for bucket, body in sections.items():
+            head = body.split("</h2>", 1)[0]
+            assert SECTION_COUNT_PATTERN.findall(head) == [str(len(_rows(body)))], (path, bucket)
+            assert bool(SECTION_DATE_PATTERN.search(head)) is (bucket in ("today", "tomorrow"))
+        assert f"{today.month}月{today.day}日 周" in SECTION_DATE_PATTERN.search(sections["today"]).group(1)
+
+
+@pytest.mark.parametrize("pane", list(ReadingPane))
+async def test_day_strip_sums_up_today_and_tomorrow(list_web: ListWeb, pane: ReadingPane) -> None:
+    client, ids, context = list_web
+    await _use_pane(context, pane)
+    late = await _add_item(context, _tomorrow_item(context, "英语课", 14, reschedule_count=1))
+    early = await _add_item(
+        context, _tomorrow_item(context, HTML_TITLE, 9, urgency=Urgency.IMMEDIATE, category="exam", location="综合楼")
+    )
+    page = (await client.get("/today")).text
+    strip = _strip(page)
+    assert dict(DAY_COUNT_PATTERN.findall(strip)) == {"resurfaced": "0", "overdue": "1", "today": "1", "confirmed": "0"}
+    # 今天的下一件在前，明天的按时间排；每件都链接到该事务，地址与列表里的那一行相同
+    assert [int(item_id) for item_id in DAY_ITEM_PATTERN.findall(strip)] == [ids["today"], early, late]
+    for item_id in (ids["today"], early, late):
+        assert ROW_LINK_PATTERN.search(_row_of(page, item_id)).group(1) in strip
+    assert re.search(r"<span data-day-total>2</span> 件 · 最早 <span data-day-first>09:00</span>", strip)
+    assert re.search(r"data-day-none hidden>暂无安排", strip)
+    assert ESCAPED_TITLE in strip and HTML_TITLE not in strip
+    assert "综合楼" in strip and "改期 1" in strip and 'data-category="exam"' in strip and "A301" in strip
+    # 明天的事务在列表里照样有，批量与键盘要用
+    assert {early, late} <= set(_item_ids(page))
+
+
+async def test_day_strip_scrolls_without_script_and_survives_swaps(list_web: ListWeb) -> None:
+    client, _, _ = list_web
+    page = (await client.get("/today")).text
+    strip = _strip(page)
+    scroller = re.search(r"<div class=\"day-scroller\"[^>]*>", strip)
+    assert all(text in scroller.group(0) for text in ('role="region"', 'aria-label="', 'tabindex="0"'))
+    # 换内容的是滚动容器里面的那一块
+    assert scroller.end() < strip.index('data-live="days"')
+    for target in ("day-today", "day-tomorrow"):
+        assert f'href="#{target}"' in strip and f'id="{target}"' in strip
+    assert "style=" not in strip
+
+
+async def test_day_strip_without_plans(list_web: ListWeb) -> None:
+    client, ids, _ = list_web
+    await _post(client, f"/items/{ids['today']}/feedback", [("verdict", "irrelevant"), ("return_to", "today")])
+    page = (await client.get("/today")).text
+    strip = _strip(page)
+    assert DAY_ITEM_PATTERN.findall(strip) == [] and "今天接下来没有安排" in strip
+    assert re.search(r"data-day-none>暂无安排", strip) and re.search(r"data-day-some hidden", strip)
+    # 没有事务的今天、明天不在列表里占一行
+    assert _buckets(page) == ["overdue", "later", "undated"]
+
+
+async def test_day_strip_only_on_today(list_web: ListWeb) -> None:
+    client, _, _ = list_web
+    for path in LIST_PATHS[1:]:
+        assert "day-strip" not in (await client.get(path)).text, path
 
 
 async def test_row_shows_state_and_offers_the_opposite(list_web: ListWeb) -> None:

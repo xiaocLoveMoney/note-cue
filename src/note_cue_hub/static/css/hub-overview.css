@@ -1,0 +1,44 @@
+/* 概览页自己的样式。在 hub-ui.css 之前加载，要覆盖它时用更具体的选择器。只引用 token，不写死颜色。 */
+
+.overview-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-section); }
+.hub-stat .overview-note { color: var(--muted-foreground); font-size: var(--text-xs); line-height: var(--leading-xs); font-weight: inherit; }
+
+/* ---------------- 待处理 ---------------- */
+.overview-todo-item {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3);
+  min-height: var(--row-min-height); padding-block: var(--space-2); border-bottom: 1px solid var(--border);
+}
+.overview-todo-item:last-child { border-bottom: 0; }
+.overview-todo-item .icon { flex-shrink: 0; width: 1.25rem; height: 1.25rem; }
+.overview-todo-item[data-tone="warning"] .icon { color: var(--warning); }
+.overview-todo-item[data-tone="destructive"] .icon { color: var(--destructive); }
+.overview-todo-text { min-width: 0; overflow-wrap: anywhere; }
+.overview-todo-note { color: var(--muted-foreground); font-size: var(--text-sm); }
+.overview-todo-item .link { flex-shrink: 0; margin-left: auto; }
+
+/* ---------------- 版本推荐与系统状态 ---------------- */
+.overview-release { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); }
+.overview-release .link { font-size: var(--text-lg); line-height: var(--leading-lg); font-weight: var(--font-weight-medium); }
+.overview-facts { align-items: center; }
+/* 宽度由浏览器按 value / max 画，不用内联样式 */
+.overview-progress {
+  display: block; width: 100%; height: 0.5rem; overflow: hidden; appearance: none; border: 0; border-radius: var(--radius-full); background: var(--nav-active-bg);
+}
+.overview-progress::-webkit-progress-bar { background: var(--nav-active-bg); }
+.overview-progress::-webkit-progress-value { border-radius: var(--radius-full); background: var(--primary); }
+.overview-progress::-moz-progress-bar { border-radius: var(--radius-full); background: var(--primary); }
+
+/* ---------------- 最近操作：表格贴着面板的边，不再套一层框 ---------------- */
+.overview-recent .hub-panel-body { padding: 0; }
+.overview-recent .hub-table-wrap { border: 0; border-radius: 0 0 var(--radius-md) var(--radius-md); }
+
+@media (min-width: 1024px) {
+  .overview-grid[data-aside] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .overview-grid[data-aside] > .hub-stats { grid-column: 1 / -1; }
+}
+@media (max-width: 768px) {
+  /* 手机上先看到要处理的事，再看数字 */
+  .overview-grid > .hub-panel { order: -1; }
+  .hub-facts.overview-facts { grid-template-columns: 7rem minmax(0, 1fr); gap: var(--space-3) var(--space-4); }
+  .hub-facts.overview-facts dd + dt { margin-top: 0; }
+}

@@ -29,6 +29,7 @@ from note_cue_hub.consts.auth_consts import HubAuditAction, HubPermission, has_h
 from note_cue_hub.consts.node_consts import NODE_PUBLIC_ID_LENGTH, UPDATE_ERROR_LENGTH, UpdateErrorCode
 from note_cue_hub.consts.web_consts import HUB_SESSION_COOKIE_NAME, SHARED_STATIC_FILES, SHARED_TEMPLATES
 from note_cue_hub.dao import node_dao
+from note_cue_hub.dao.node_dao import NodeQuery
 from tests.hub.conftest import HubWebEnv, MakeHubUser, MakeNode, hub_login, make_hub_settings
 from tests.validation_support import MISSING_PATH, assert_friendly_http_errors
 
@@ -44,12 +45,9 @@ ADMIN_PERMISSIONS = {
     HubPermission.RELEASE_VIEW,
     HubPermission.RELEASE_PAUSE,
 }
-NAV_BY_ROLE = {
-    Role.USER: set(),
-    Role.STAFF: {"/admin/users", "/admin/invites"},
-    Role.ADMIN: {"/admin/users", "/admin/invites", "/admin/nodes", "/admin/releases", "/admin/audit", "/admin/system"},
-    Role.OWNER: {"/admin/users", "/admin/invites", "/admin/nodes", "/admin/releases", "/admin/audit", "/admin/system"},
-}
+STAFF_NAV = {"/admin", "/admin/users", "/admin/invites"}
+ADMIN_NAV = STAFF_NAV | {"/admin/nodes", "/admin/releases", "/admin/audit", "/admin/system"}
+NAV_BY_ROLE = {Role.USER: set(), Role.STAFF: STAFF_NAV, Role.ADMIN: ADMIN_NAV, Role.OWNER: ADMIN_NAV}
 
 
 # ---------- 配置 ----------
@@ -289,14 +287,14 @@ async def test_nodes_are_scoped_to_their_owner(
 
 async def test_node_pages(hub_context: HubContext, make_hub_user: MakeHubUser, make_node: MakeNode) -> None:
     user = await make_hub_user()
+    now = now_millis()
     async with hub_context.session_factory() as session:
-        empty = await node_dao.list_page(session, page=1, size=2)
+        empty = await node_dao.list_page(session, NodeQuery(page=1, size=2), now)
     assert (empty.rows, empty.total, empty.page_count) == ([], 0, 1)
     ids = [(await make_node(user)).id for _ in range(3)]
     async with hub_context.session_factory() as session:
-        assert await node_dao.count_all(session) == len(ids)
-        first = await node_dao.list_page(session, page=1, size=2)
-        last = await node_dao.list_page(session, page=2, size=2)
+        first = await node_dao.list_page(session, NodeQuery(page=1, size=2), now)
+        last = await node_dao.list_page(session, NodeQuery(page=2, size=2), now)
     assert [node.id for node in first.rows + last.rows] == ids[::-1]
     assert (last.page, last.size, last.total, last.page_count) == (2, 2, 3, 2)
 

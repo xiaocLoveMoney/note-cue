@@ -15,6 +15,7 @@ from note_cue.model.orm import NoticeItem
 from note_cue.service.agenda import (
     anchor_time,
     bucket_of,
+    build_day_strip,
     build_rail,
     build_view,
     countdown_text,
@@ -51,6 +52,7 @@ def _item(
     category: ItemCategory = ItemCategory.MEETING,
     group_id: int | None = GROUP_ID,
     summary: str = "",
+    status: ItemStatus = ItemStatus.PENDING,
     **fields,
 ) -> NoticeItem:
     return NoticeItem(
@@ -59,7 +61,7 @@ def _item(
         summary=summary,
         category=category,
         urgency=Urgency.DIGEST,
-        status=ItemStatus.PENDING,
+        status=status,
         fingerprint=str(item_id),
         group_id=group_id,
         start_at=start_at,
@@ -253,7 +255,7 @@ def test_group_into_sections_order_and_sorting() -> None:
         _item(7, start_at=_at(2026, 12, 16, 11)),
         _item(8, start_at=_at(2026, 12, 25, 9), snoozed_until=NOW - MILLIS_PER_HOUR),
     ]
-    sections = group_into_sections([build_view(item, NOW, TZ, LABELS) for item in items])
+    sections = group_into_sections([build_view(item, NOW, TZ, LABELS) for item in items], NOW, TZ)
     assert [section.bucket for section in sections] == list(BUCKET_ORDER)
     ids = {section.bucket: [view.item.id for view in section.views] for section in sections}
     assert ids == {
@@ -265,6 +267,69 @@ def test_group_into_sections_order_and_sorting() -> None:
         AgendaBucket.LATER: [2],
         AgendaBucket.UNDATED: [1],
     }
+
+
+@pytest.mark.parametrize(
+    ("now", "tz", "today_text", "tomorrow_text"),
+    [
+        (NOW, TZ, "12月16日 周三", "12月17日 周四"),
+        # 同一时刻，换个时区可能是另一天；跨年照常
+        (_at(2026, 12, 31, 7), TZ, "12月31日 周四", "1月1日 周五"),
+        (_at(2026, 12, 31, 7), UTC, "12月30日 周三", "12月31日 周四"),
+    ],
+)
+def test_section_dates_follow_the_timezone(now: int, tz: ZoneInfo, today_text: str, tomorrow_text: str) -> None:
+    dates = {section.bucket: section.date_text for section in group_into_sections([], now, tz)}
+    expected = {AgendaBucket.TODAY: today_text, AgendaBucket.TOMORROW: tomorrow_text}
+    assert dates == {bucket: expected.get(bucket, "") for bucket in BUCKET_ORDER}
+
+
+def _strip(items: list[NoticeItem], now: int = NOW, tz: ZoneInfo = TZ, overdue_ids: tuple[int, ...] = ()):
+    views = [build_view(item, now, tz, LABELS, is_overdue=item.id in overdue_ids) for item in items]
+    return build_day_strip(group_into_sections(views, now, tz), now, tz)
+
+
+def test_day_strip_counts_match_sections() -> None:
+    strip = _strip(
+        [
+            _item(1, start_at=_at(2026, 12, 16, 8)),
+            _item(2, start_at=_at(2026, 12, 16, 20), status=ItemStatus.CONFIRMED),
+            _item(3, start_at=_at(2026, 12, 16, 18)),
+            _item(4, deadline_at=_at(2026, 12, 14, 9), status=ItemStatus.EXPIRED),
+            _item(5, start_at=_at(2026, 12, 17, 14)),
+            _item(6, deadline_at=_at(2026, 12, 17, 9), status=ItemStatus.CONFIRMED),
+            _item(7, start_at=_at(2026, 12, 18, 9), status=ItemStatus.CONFIRMED),
+            _item(8),
+        ],
+        overdue_ids=(4,),
+    )
+    assert (strip.today_text, strip.tomorrow_text) == ("12月16日 周三", "12月17日 周四")
+    # 已确认只数「今天」分组里的，明天、以后的不算
+    assert (strip.overdue_count, strip.today_count, strip.confirmed_count, strip.resurfaced_count) == (1, 3, 1, 0)
+    # 今天已经过了的不是「下一件」
+    assert [(entry.view.item.id, entry.clock_text) for entry in strip.upcoming] == [(3, "18:00"), (2, "20:00")]
+    assert [(entry.view.item.id, entry.clock_text) for entry in strip.tomorrow] == [(6, "09:00"), (5, "14:00")]
+
+
+def test_day_strip_keeps_resurfaced_items_on_their_day() -> None:
+    # 延后到点的排在自己的分组里，但事情仍在今天、明天发生，概要条不能说那天没有安排
+    snoozed_until = NOW - MILLIS_PER_HOUR
+    strip = _strip(
+        [
+            _item(1, start_at=_at(2026, 12, 16, 20), snoozed_until=snoozed_until),
+            _item(2, start_at=_at(2026, 12, 17, 9), snoozed_until=snoozed_until),
+        ]
+    )
+    assert (strip.today_count, strip.resurfaced_count) == (0, 2)
+    assert [entry.view.item.id for entry in strip.upcoming] == [1]
+    assert [entry.view.item.id for entry in strip.tomorrow] == [2]
+
+
+def test_day_strip_follows_the_timezone() -> None:
+    item = _item(1, start_at=_at(2026, 12, 17, 7))
+    assert [entry.clock_text for entry in _strip([item]).tomorrow] == ["07:00"]
+    strip = _strip([item], tz=UTC)
+    assert ([entry.clock_text for entry in strip.upcoming], strip.tomorrow) == (["23:00"], [])
 
 
 # ---- 周条、月历、时间轴 ----
