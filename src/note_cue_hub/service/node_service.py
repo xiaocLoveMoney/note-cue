@@ -25,6 +25,7 @@ from note_cue_hub.dao import node_dao, node_token_dao
 from note_cue_hub.model.orm import Node, Release, new_public_id
 from note_cue_hub.service.node_enroll_service import NodeEnrollService
 from note_cue_hub.service.node_errors import NodeNotFoundError
+from note_cue_hub.service.release_address_service import ReleaseAddresses, ReleaseAddressService
 from note_cue_hub.service.release_service import ReleaseService
 from note_cue_hub.service.wizard import WizardState, wizard_step
 from note_cue_release.consts import INSTALL_SCRIPT_FILE_NAME
@@ -33,7 +34,8 @@ from note_cue_release.source import version_url
 logger = logging.getLogger(__name__)
 
 LOCAL_SCRIPT_NAME = "note-cue-install.sh"
-RELEASES_SUFFIX = "releases"
+ADOPT_OPTION = "--adopt ~/note-cue"
+"""接管旧部署的参数。目录不加引号，要由用户自己的 shell 展开成他的主目录。"""
 _PUBLIC_ID_PATTERN = re.compile(NODE_PUBLIC_ID_REGEX)
 
 
@@ -67,6 +69,8 @@ class NodeCommand:
     """安装命令；没有可装的版本时为空串（只会出现在装过的服务器上）。"""
     enroll: str
     """重新接入命令；从没登记过的服务器为空串。登记过的再运行安装命令时，安装脚本会跳过登记，要用这一条。"""
+    adopt: str
+    """接管命令，给已经在用单用户版的服务器；没有可装的版本时为空串。"""
 
 
 def clean_node_name(raw: str) -> str:
@@ -84,28 +88,41 @@ def clean_node_name(raw: str) -> str:
     return name
 
 
-def install_command(release: Release, release_base_url: str, hub_url: str) -> str:
+def install_command(release: Release, addresses: ReleaseAddresses, hub_url: str) -> str:
     """安装命令：下载脚本、核对校验值、运行。
 
-    各部分都来自签过名的清单与部署配置，仍逐个加引号，配置里有特殊字符时也不会被 shell 解释。
+    各部分都来自签过名的清单与校验过的设置，仍逐个加引号，里面有特殊字符时也不会被 shell 解释。
 
     Args:
         release: 要安装的版本。
-        release_base_url: 发布页地址。
+        addresses: 发布地址，命令里用给服务器的那两个。
         hub_url: 管理后台对外的地址。
     """
-    script_url = f"{version_url(release_base_url, release.version)}/{INSTALL_SCRIPT_FILE_NAME}"
+    script_url = f"{version_url(addresses.node_release_base_url, release.version)}/{INSTALL_SCRIPT_FILE_NAME}"
     checksum = f"{release.install_sha256}  {LOCAL_SCRIPT_NAME}"
     return (
         f"curl -fsSL {shlex.quote(script_url)} -o {LOCAL_SCRIPT_NAME}"
         f' && echo "{checksum}" | sha256sum -c -'
         f" && sudo bash {LOCAL_SCRIPT_NAME} {shlex.quote(hub_url)}"
+        f" {_address_options(addresses)}"
     )
 
 
-def enroll_command(hub_url: str) -> str:
-    """在装好的服务器上重新接入的命令。"""
-    return f"sudo note-cue-node enroll {shlex.quote(hub_url)}"
+def enroll_command(addresses: ReleaseAddresses, hub_url: str) -> str:
+    """在装好的服务器上重新接入的命令；换了发布地址也靠它生效。
+
+    Args:
+        addresses: 发布地址，命令里用给服务器的那两个。
+        hub_url: 管理后台对外的地址。
+    """
+    return f"sudo note-cue-node enroll {shlex.quote(hub_url)} {_address_options(addresses)}"
+
+
+def _address_options(addresses: ReleaseAddresses) -> str:
+    return (
+        f"--release-base-url {shlex.quote(addresses.node_release_base_url)}"
+        f" --image-prefix {shlex.quote(addresses.node_image_prefix)}"
+    )
 
 
 class NodeService:
@@ -119,8 +136,8 @@ class NodeService:
         totp: TotpService,
         enroll: NodeEnrollService,
         releases: ReleaseService,
+        addresses: ReleaseAddressService,
         *,
-        release_base_url: str,
         public_base_url: str,
     ) -> None:
         """
@@ -131,7 +148,7 @@ class NodeService:
             totp: 二步验证服务。
             enroll: 发放安装码，频控也在它里面。
             releases: 提供新服务器该装的版本。
-            release_base_url: 发布页地址。
+            addresses: 提供写进命令的发布地址。
             public_base_url: 管理后台对外的地址；空串时不能生成安装命令。
         """
         self._session_factory = session_factory
@@ -140,13 +157,18 @@ class NodeService:
         self._totp = totp
         self._enroll = enroll
         self._releases = releases
-        self._release_base_url = release_base_url
+        self._addresses = addresses
         self._public_base_url = public_base_url
 
-    @property
-    def download_prefix(self) -> str:
-        """安装命令里下载地址应有的开头，显示给用户核对。"""
-        return self._release_base_url.removesuffix(RELEASES_SUFFIX)
+    async def load_download_prefix(self) -> str:
+        """安装命令里下载地址应有的开头（给服务器用的发布页加斜杠），显示给用户核对。
+
+        Raises:
+            DAOError: 读库失败。
+        """
+        async with self._session_factory() as session:
+            addresses = await self._addresses.load(session)
+        return f"{addresses.node_release_base_url}/"
 
     async def list_nodes(self, user_id: int) -> list[Node]:
         """自己的全部服务器，先建的在前。"""
@@ -214,7 +236,7 @@ class NodeService:
             await session.commit()
 
     async def issue_command(self, user_id: int, public_id: str, request: Request | None = None) -> NodeCommand:
-        """生成安装命令与安装码；先确认有版本可装，免得白白作废上一个安装码。
+        """生成安装、重新登记、接管三条命令与安装码；先确认有版本可装，免得白白作废上一个安装码。
 
         Raises:
             NodeNotFoundError: 不存在，或属于别人。
@@ -225,13 +247,19 @@ class NodeService:
         async with self._session_factory() as session:
             node = await self._get(session, user_id, public_id)
             release = await self._releases.latest_installable(session)
+            addresses = await self._addresses.load(session)
         if not self._public_base_url:
             raise HubAddressMissingError("PUBLIC_BASE_URL is not set")
         if release is None and not node.version:
             raise ReleaseUnavailableError("no installable release")
         token = await self._enroll.issue_token(user_id, public_id, request)
-        install = "" if release is None else install_command(release, self._release_base_url, self._public_base_url)
-        return NodeCommand(token.plain, install, enroll_command(self._public_base_url) if node.registered_at else "")
+        install = "" if release is None else install_command(release, addresses, self._public_base_url)
+        return NodeCommand(
+            code=token.plain,
+            install=install,
+            enroll=enroll_command(addresses, self._public_base_url) if node.registered_at else "",
+            adopt=f"{install} {ADOPT_OPTION}" if install else "",
+        )
 
     async def revoke(self, actor: AuditActor, public_id: str, reauth: Reauth, request: Request | None = None) -> None:
         """断开：节点令牌立即失效，写审计 ``node.revoke``。已经断开的再断开一次没有效果。

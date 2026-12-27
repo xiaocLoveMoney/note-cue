@@ -44,6 +44,9 @@ from note_cue_release.consts import ARCHITECTURES
 
 DOMAIN_VARIABLE = "NOTE_CUE_DOMAIN"
 SETUP_CODE_VARIABLE = "SETUP_CODE_HASH"
+EXTERNAL_PROXY_VARIABLE = "DEPLOY_EXTERNAL_PROXY"
+"""为 ``true`` 时，节点前面是本机已有的反向代理。"""
+ENABLED_VALUE = "true"
 _SITE_HINT = "网站还打不开。请在安全组放行 80 和 443 端口；国内服务器请确认已经备案"
 
 ERROR_MESSAGES = {
@@ -174,6 +177,10 @@ class SetupWizard:
             self._say(f"忘了开通码就运行：sudo {PROGRAM_NAME} setup-code")
             self._runner.report()
             return
+        if read_env_value(env_file, EXTERNAL_PROXY_VARIABLE) == ENABLED_VALUE:
+            raise NodeError(
+                f"这台服务器用的是外部入口，不能从头安装。要接管原来的部署，运行：sudo {PROGRAM_NAME} adopt"
+            )
         if target is not None:
             self._state.install_target = target
             self._context.save_state(self._state)

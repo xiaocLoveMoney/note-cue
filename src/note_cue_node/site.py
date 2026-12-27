@@ -8,7 +8,14 @@ import urllib.error
 import urllib.request
 from http.client import HTTPException
 
-from note_cue_node.consts import COMMAND_TIMEOUT_SECONDS, MAX_HUB_RESPONSE_BYTES, PROGRAM_NAME, SITE_HEALTH_PATH
+from note_cue_node.consts import (
+    COMMAND_TIMEOUT_SECONDS,
+    HUB_HEALTH_PATH,
+    HUB_TIMEOUT_SECONDS,
+    MAX_HUB_RESPONSE_BYTES,
+    PROGRAM_NAME,
+    SITE_HEALTH_PATH,
+)
 from note_cue_node.errors import ConfigError
 from note_cue_node.patterns import DOMAIN_PATTERN
 from note_cue_release.fetch import create_opener
@@ -83,6 +90,14 @@ def fetch_health(url: str, timeout: float) -> bool:
     with create_opener().open(request, timeout=timeout) as response:
         document = json.loads(response.read(MAX_HUB_RESPONSE_BYTES))
     return isinstance(document, dict) and document.get("status") == "ok"
+
+
+def is_hub_reachable(hub_url: str) -> bool:
+    """能否打开管理后台。"""
+    try:
+        return fetch_health(f"{hub_url}{HUB_HEALTH_PATH}", HUB_TIMEOUT_SECONDS)
+    except (OSError, HTTPException, ValueError, RecursionError):
+        return False
 
 
 def site_problem(domain: str) -> str:

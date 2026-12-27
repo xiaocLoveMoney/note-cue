@@ -100,14 +100,19 @@ def feed(hub_context: HubContext) -> Callable[[ReleaseManifest | Exception], Awa
     """让下一次同步取到给定的清单或抛出给定的异常，返回同步结果。"""
     current: list[ReleaseManifest | Exception] = []
 
-    def load() -> ReleaseManifest:
+    def load(_base_url: str) -> ReleaseManifest:
         if isinstance(current[-1], Exception):
             raise current[-1]
         return current[-1]
 
     context = hub_context
     context.releases = ReleaseService(
-        context.session_factory, context.audit, context.password_hasher, context.totp, load
+        context.session_factory,
+        context.audit,
+        context.password_hasher,
+        context.totp,
+        context.release_addresses,
+        load,
     )
 
     async def sync(item: ReleaseManifest | Exception) -> Any:
@@ -175,7 +180,7 @@ async def enable_rollout(context: HubContext, hours: int = DEFAULT_CANARY_HOURS)
 
 def test_source_verifies_then_parses(key: SigningKey, signers: Path) -> None:
     page = signed(encode(make_document()), key)
-    result = ReleaseSource(BASE_URL, signers_path=signers, fetch=page.fetch).load_latest()
+    result = ReleaseSource(signers_path=signers, fetch=page.fetch).load_latest(BASE_URL)
     assert result.sequence == make_document()["sequence"]
     assert page.requests == [
         (f"{BASE_URL}/latest/download/manifest.json", MAX_MANIFEST_BYTES),
@@ -190,12 +195,12 @@ def test_source_rejects_changed_or_foreign_manifest(key: SigningKey, signers: Pa
     foreign = signed(raw, SigningKey(tmp_path, "foreign"))
     for page in (changed, foreign):
         with pytest.raises(SignatureError):
-            ReleaseSource(BASE_URL, signers_path=signers, fetch=page.fetch).load_latest()
+            ReleaseSource(signers_path=signers, fetch=page.fetch).load_latest(BASE_URL)
 
 
 def test_source_rejects_signed_garbage(key: SigningKey, signers: Path) -> None:
     with pytest.raises(ManifestError):
-        ReleaseSource(BASE_URL, signers_path=signers, fetch=signed(b"{}", key).fetch).load_latest()
+        ReleaseSource(signers_path=signers, fetch=signed(b"{}", key).fetch).load_latest(BASE_URL)
 
 
 @pytest.mark.parametrize("content", [None, "", "# 占位说明\n\n"])
@@ -205,7 +210,7 @@ def test_source_without_public_key_does_not_fetch(tmp_path: Path, content: str |
         path.write_text(content, encoding="utf-8")
     page = Page({})
     with pytest.raises(SignersUnavailableError):
-        ReleaseSource(BASE_URL, signers_path=path, fetch=page.fetch).load_latest()
+        ReleaseSource(signers_path=path, fetch=page.fetch).load_latest(BASE_URL)
     assert page.requests == []
 
 

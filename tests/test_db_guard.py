@@ -22,6 +22,11 @@ SCRIPT = (ROOT / "deploy/db_guard.py").read_text(encoding="utf-8")
 SINGLE_USER_REVISION = "e6b1c4d8f203"
 TAG = "a" * 40
 SECRET_BYTES = 24
+SETUP_CODE_HASH_BYTES = 32
+LEGACY_PASSWORD_STATEMENT = (
+    "INSERT INTO app_setting (key, value, gmt_create, gmt_modified) "
+    "VALUES ('dashboard_password_hash', 'scrypt$x', 0, 0)"
+)
 TIMEOUT_SECONDS = 60
 EXIT_OK = 0
 EXIT_FAILED = 1
@@ -160,12 +165,46 @@ def test_initial_password_is_optional_once_owner_has_one(
     environment["DASHBOARD_PASSWORD"] = ""
     _migrate_to(app_dir, SINGLE_USER_REVISION)
     assert guard("check").returncode == EXIT_INVALID_CONFIG
-    _execute(
-        app_dir / "data/note_cue.db",
-        "INSERT INTO app_setting (key, value, gmt_create, gmt_modified) "
-        "VALUES ('dashboard_password_hash', 'scrypt$x', 0, 0)",
-    )
+    _execute(app_dir / "data/note_cue.db", LEGACY_PASSWORD_STATEMENT)
     assert _report(guard("check"))["state"] == "single_user"
+
+
+@pytest.fixture
+def node_environment(environment: dict[str, str]) -> dict[str, str]:
+    """合格的节点配置，``OWNER_*`` 与 ``DASHBOARD_PASSWORD`` 齐全。"""
+    environment |= {"NODE_MODE": "true", "SETUP_CODE_HASH": secrets.token_hex(SETUP_CODE_HASH_BYTES)}
+    return environment
+
+
+@pytest.mark.parametrize("name", ["OWNER_USERNAME", "OWNER_EMAIL", "DASHBOARD_PASSWORD"])
+def test_node_taking_over_single_user_database_needs_owner(
+    app_dir: Path, guard: Guard, node_environment: dict[str, str], name: str
+) -> None:
+    """节点接手单用户库时迁移会建 owner 账号：缺一项就会得到占位账号，或谁也登录不了。"""
+    _migrate_to(app_dir, SINGLE_USER_REVISION)
+    assert _report(guard("check", "--node"))["state"] == "single_user"
+    del node_environment[name]
+    completed = guard("check", "--node")
+    assert completed.returncode == EXIT_INVALID_CONFIG
+    assert name in completed.stderr.decode()
+
+
+def test_node_accepts_password_already_in_single_user_database(
+    app_dir: Path, guard: Guard, node_environment: dict[str, str]
+) -> None:
+    del node_environment["DASHBOARD_PASSWORD"]
+    _migrate_to(app_dir, SINGLE_USER_REVISION)
+    _execute(app_dir / "data/note_cue.db", LEGACY_PASSWORD_STATEMENT)
+    assert _report(guard("check", "--node"))["state"] == "single_user"
+
+
+def test_node_with_multi_user_database_does_not_need_owner(
+    app_dir: Path, guard: Guard, node_environment: dict[str, str]
+) -> None:
+    _upgrade(f"sqlite+aiosqlite:///{app_dir}/data/note_cue.db", app_dir / "alembic.ini")
+    for name in ("OWNER_USERNAME", "OWNER_EMAIL", "DASHBOARD_PASSWORD"):
+        del node_environment[name]
+    assert _report(guard("check", "--node"))["state"] == "current"
 
 
 # ---------- 备份、恢复、轮转 ----------

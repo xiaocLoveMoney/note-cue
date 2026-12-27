@@ -143,7 +143,7 @@ async def _render_node_step(
         command=command,
         code_minutes=INSTALL_TOKEN_TTL_MINUTES,
         poll_seconds=WIZARD_POLL_SECONDS,
-        download_prefix=get_context(request).nodes.download_prefix,
+        download_prefix=await get_context(request).nodes.load_download_prefix(),
     )
 
 

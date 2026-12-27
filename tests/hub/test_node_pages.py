@@ -121,7 +121,8 @@ async def test_walk_through_all_five_screens(visitor: Visitor) -> None:
     assert (issued.status_code, shown_step(issued)) == (200, 2)
     assert issued.headers["cache-control"] == "no-store"
     assert "30 分钟内有效，只能用一次" in issued.text
-    assert "https://github.com/xiaocLoveMoney/note-cue/</strong> 开头，不是的话不要运行" in issued.text
+    assert "https://notice.xiaoclab.top/releases/</strong> 开头，不是的话不要运行" in issued.text
+    assert "第一次安装，请再到 GitHub 发布页核对一次校验值。" in issued.text
     code = CODE_PATTERN.search(issued.text)
     assert code is not None
     assert issued.text.count(code.group(1)) == 1
@@ -398,6 +399,20 @@ async def test_registered_but_unfinished_server_gets_both_commands(visitor: Visi
     page = (await visitor.post(f"/nodes/{node.public_id}/command")).text
     assert "sudo bash note-cue-install.sh" in page
     assert "已经登记过，跳过" in page and "sudo note-cue-node enroll https://" in page
+
+
+async def test_adopt_command_is_only_for_unfinished_servers(visitor: Visitor, make_node: MakeNode) -> None:
+    await add_release(visitor.env.context)
+    fresh = await make_node(visitor.user, token_hash=None, registered_at=None)
+    registered = await make_node(visitor.user)
+    for node in (fresh, registered):
+        page = (await visitor.post(f"/nodes/{node.public_id}/command")).text
+        assert "这台服务器上已经在用 notice·cue？" in page
+        assert re.search(r'id="node-adopt"[^>]*>[^<]* --adopt ~/note-cue</code>', page)
+        assert "先在命令末尾加" in page and "--check" in page and "只检查，不改动" in page
+    installed = await make_node(visitor.user, version="v1.3.0", is_healthy=True, last_seen_at=now_millis())
+    page = (await visitor.post(f"/nodes/{installed.public_id}/command")).text
+    assert "node-install" in page and "--adopt" not in page and "已经在用" not in page
 
 
 async def test_labels_cover_every_value(visitor: Visitor) -> None:

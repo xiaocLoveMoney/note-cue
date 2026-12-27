@@ -153,7 +153,10 @@ class Node:
         assert self.database.startswith(schema + "\n")
         assert (self.root / "deploy/Caddyfile").read_text(encoding="utf-8").endswith(f"# {commit}\n")
         assert self.images[LLBOT_IMAGE] == self.digests[commit]["llbot-slot"]
-        assert self.images[CADDY_IMAGE] == self.digests[commit]["caddy"]
+        if self.variables.get("DEPLOY_PUBLIC") == "true":
+            assert self.images[CADDY_IMAGE] == self.digests[commit]["caddy"]
+        else:
+            assert CADDY_IMAGE not in self.images
 
 
 def _prepare(tmp_path: Path) -> Node:

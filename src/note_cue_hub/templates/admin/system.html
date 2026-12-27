@@ -1,6 +1,7 @@
 {# 系统设置。变量：overview (SystemSettingsOverview)、can_manage_smtp、notice、
    typed_smtp、typed_rollout（没通过校验时刚填的内容）、field_errors（没通过校验的栏目 → 说明，这次什么都没保存）、smtp_securities、limits、
-   rollout (RolloutSettings，没有权限时为空)、rollout_reauth（灰度设置要二次验证时的说明，其余时候为空串）。
+   rollout (RolloutSettings，没有权限时为空)、rollout_reauth（灰度设置要二次验证时的说明，其余时候为空串）、
+   addresses (ReleaseAddressView，没有权限时为空)、typed_address（没保存成时刚填的地址）、address_reauth（二次验证没通过时的说明）。
    发件服务器只给有 system.smtp 的人看；授权码只显示来源。 #}
 {% extends "base.html" %}
 {% from "_icons.html" import icon %}
@@ -11,6 +12,14 @@
   'host': overview.smtp_host, 'port': overview.smtp_port, 'security': overview.smtp_security, 'user': overview.smtp_user,
   'from_name': overview.mail_from_name} %}
 {% set has_auth_code = overview.smtp_auth_code_origin in ('dashboard', 'env') %}
+{% macro address_field(name, label, saved, default, typed, limit, hint) %}
+<label class="pk-label" for="{{ name }}">{{ label }} {{ admin.pair_badge(('网页设置', 'success') if saved else ('默认值', 'secondary')) }}</label>
+<div class="admin-stack">
+  <input class="pk-input mono" id="{{ name }}" name="{{ name }}" value="{{ saved if typed is none else typed }}" maxlength="{{ limit }}" placeholder="{{ default }}" autocapitalize="none" spellcheck="false" autocomplete="off" {{ hub.field_attrs(field_errors, name) }}>
+  {{ hub.field_error(field_errors, name) }}
+  <p class="form-hint">{{ hint }}</p>
+</div>
+{% endmacro %}
 {% block title %}系统设置 · {{ site_title }}{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/admin.css">{% endblock %}
 {% block content %}
@@ -99,6 +108,25 @@
     {% endif %}
   </form>
   <div class="admin-actions"><button type="submit" class="pk-btn" form="rollout-form">保存灰度设置</button></div>
+</section>
+{% endif %}
+
+{% if addresses %}
+<section class="admin-card">
+  <header class="admin-card-head"><h2 class="admin-card-title">发布地址</h2></header>
+  <p class="muted">改了只影响之后生成的命令。已经装好的服务器要重新登记才会换地址。</p>
+  <form method="post" action="/admin/system/release-address" id="address-form" class="admin-field"{% if typed_address %} data-page-url="/admin/system"{% endif %}>
+    {{ csrf_field() }}
+    <div class="admin-form-grid">
+      {{ address_field('release_source_url', '本站读取新版本的发布页', addresses.saved.source_url, addresses.defaults.source_url, typed_address.source_url if typed_address else none, limits.release_url, '下次检查新版本时生效，不用重启。') }}
+      {{ address_field('node_release_base_url', '给服务器用的发布页', addresses.saved.node_release_base_url, addresses.defaults.node_release_base_url, typed_address.node_release_base_url if typed_address else none, limits.release_url, '写进安装命令，服务器从这里下载。') }}
+      {{ address_field('node_image_prefix', '给服务器用的镜像前缀', addresses.saved.node_image_prefix, addresses.defaults.node_image_prefix, typed_address.node_image_prefix if typed_address else none, limits.image_prefix, '写进安装命令，服务器从这里拉取镜像。') }}
+    </div>
+    <p class="form-hint">留空就用输入框里灰色的默认值。保存时要输入当前口令。</p>
+    {% if address_reauth %}<p class="field-error" id="address-reauth-text" role="alert">{{ address_reauth }}</p>{% endif %}
+    {{ admin.reauth_fields('address', 'address-reauth-text' if address_reauth else '') }}
+  </form>
+  <div class="admin-actions"><button type="submit" class="pk-btn" form="address-form">保存发布地址</button></div>
 </section>
 {% endif %}
 {% endblock %}

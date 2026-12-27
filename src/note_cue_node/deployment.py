@@ -9,7 +9,8 @@ import select
 import signal
 import subprocess
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -48,6 +49,7 @@ _DEPLOY_LOG_PREFIX = "deploy-"
 _DEPLOY_LOG_TIME_FORMAT = "%Y%m%dT%H%M%SZ"
 _NODE_STATUS_COMMAND = ("python", "-m", "note_cue.tools.node_status")
 _WITH_HEALTH_OPTION = "--with-health"
+_STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM)
 _SLOT_COUNT_KEYS = ("slots_total", "slots_used")
 _HEALTH_KEY = "is_healthy"
 _HEALTH_CODE = """\
@@ -133,6 +135,9 @@ class Deployment:
 
         Returns:
             脚本报告的结果；脚本没跑起来、没写结果，或结果与退出码矛盾时返回空值。
+
+        抛出异常时脚本一定已经退出：接管会马上撤回，两边不能同时改动。
+        只有 ``KeyboardInterrupt`` 例外，平时更新按 Ctrl-C 后脚本在后台做完。
         """
         script = self._paths.release_dir(script_commit) / DEPLOY_SCRIPT
         environment = {
@@ -142,8 +147,9 @@ class Deployment:
             "NOTE_CUE_STEP_FILE": str(self._paths.step_file),
             "NOTE_CUE_RESULT_FILE": str(self._paths.result_file),
         }
+        process: subprocess.Popen[bytes] | None = None
         try:
-            with open(self._new_log(), "ab") as log:
+            with open(self._new_log(), "ab") as log, _delayed_signals():
                 process = subprocess.Popen(  # noqa: S603 -- 参数列表，不经 shell
                     [BASH_PATH, str(script), "--node", *arguments],
                     cwd=self._paths.deploy_dir,
@@ -154,10 +160,16 @@ class Deployment:
                     pass_fds=(lock_descriptor,),
                     start_new_session=True,
                 )
-        except OSError as error:
-            _logger.error("部署脚本没能运行：%s", error)
-            return None
-        exit_code = self._wait(process, on_step)
+            exit_code = self._wait(process, on_step)
+        except Exception as error:
+            if process is None:
+                if not isinstance(error, OSError):
+                    raise
+                _logger.error("部署脚本没能运行：%s", error)
+                return None
+            with _delayed_signals():
+                _stop(process)
+            raise
         outcome = self.read_outcome()
         if outcome is not None and (outcome.result is UpdateResult.SUCCEEDED) != (exit_code == 0):
             _logger.error("部署脚本的退出码 %s 与它报告的结果不符", exit_code)
@@ -249,6 +261,7 @@ class Deployment:
                 return process.wait(timeout=DEPLOY_POLL_SECONDS)
             except subprocess.TimeoutExpired:
                 if time.monotonic() >= deadline:
+                    _logger.error("部署超过 %s 秒", DEPLOY_TIMEOUT_SECONDS)
                     return _stop(process)
 
     def _read_step(self) -> RunningStep | None:
@@ -274,7 +287,9 @@ def _parse_slot_counts(fields: Mapping[str, Any]) -> SlotCounts:
     return SlotCounts(total=total, used=used)
 
 
-def run_command(command: Sequence[str], environment: Mapping[str, str], timeout: int) -> bytes | None:
+def run_command(
+    command: Sequence[str], environment: Mapping[str, str], timeout: int, directory: Path | None = None
+) -> bytes | None:
     """运行一条命令，成功时返回标准输出。
 
     有的命令在前台容器里执行，输出不可信：超过 ``MAX_COMMAND_OUTPUT_BYTES`` 就结束它，不会读进内存。
@@ -283,6 +298,7 @@ def run_command(command: Sequence[str], environment: Mapping[str, str], timeout:
         command: 参数列表。
         environment: 全部环境变量。
         timeout: 最多运行多少秒。
+        directory: 在哪个目录里运行；空值表示沿用当前目录。
 
     Returns:
         标准输出；失败、超时、输出太长时记日志并返回空值。
@@ -291,6 +307,7 @@ def run_command(command: Sequence[str], environment: Mapping[str, str], timeout:
         process = subprocess.Popen(  # noqa: S603 -- 参数列表，不经 shell
             list(command),
             env=dict(environment),
+            cwd=directory,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
@@ -332,22 +349,41 @@ def _read_output(process: "subprocess.Popen[bytes]", deadline: float) -> bytes:
     raise subprocess.TimeoutExpired(process.args, 0)
 
 
-def _kill_group(process: "subprocess.Popen[bytes]") -> None:
-    """结束命令和它的子进程；它在自己的会话里，进程组号就是进程号。"""
+@contextmanager
+def _delayed_signals() -> Iterator[None]:
+    """里面收到的停止信号推迟到结束时再处理；原来就不理会或用默认处理的，照旧。
+
+    不用信号屏蔽字：子进程会继承它，部署脚本就停不下来了。
+    """
+    previous = {number: handler for number in _STOP_SIGNALS if callable(handler := signal.getsignal(number))}
+    received: list[int] = []
+    for number in previous:
+        signal.signal(number, lambda caught, _: received.append(caught))
     try:
-        os.killpg(process.pid, signal.SIGKILL)
+        yield
+    finally:
+        for number, handler in previous.items():
+            signal.signal(number, handler)
+        if received:
+            signal.raise_signal(received[0])
+
+
+def _kill_group(process: "subprocess.Popen[bytes]", number: signal.Signals = signal.SIGKILL) -> None:
+    """通知命令和它的子进程，默认强制结束；它在自己的会话里，进程组号就是进程号。"""
+    try:
+        os.killpg(process.pid, number)
     except (ProcessLookupError, PermissionError):
         # 已经退出；macOS 对只剩僵尸进程的组报 PermissionError
         _logger.info("命令已经自己退出")
 
 
 def _stop(process: "subprocess.Popen[bytes]") -> int:
-    """部署超时：先请它停下并恢复旧版本，过了宽限时间再强制结束。"""
-    _logger.error("部署超过 %s 秒，正在停止", DEPLOY_TIMEOUT_SECONDS)
-    # 脚本在自己的会话里，进程组号就是它的进程号；一起通知，卡住的子命令也会停
-    os.killpg(process.pid, signal.SIGTERM)
+    """先请部署脚本停下并恢复旧版本，过了宽限时间再强制结束。"""
+    _logger.warning("正在停止部署脚本")
+    # 整组一起通知，卡住的子命令也会停
+    _kill_group(process, signal.SIGTERM)
     try:
         return process.wait(timeout=DEPLOY_STOP_GRACE_SECONDS)
     except subprocess.TimeoutExpired:
-        os.killpg(process.pid, signal.SIGKILL)
+        _kill_group(process)
         return process.wait()

@@ -241,7 +241,20 @@ LLBot 的管理接口连续 4 次口令错误（不分来源）会锁定 1 小�
 
 ## 服务器部署
 
-push 到 `main` 后，GitHub Actions 在测试和依赖扫描都通过后自动部署（`.github/workflows/ci.yml` 的 `deploy` 任务）。服务器访问不了 GitHub 和 Docker Hub，跨境直传镜像也太慢，所以只把构建所需的源码打包（约 300KB）经 SSH 传到 `~/note-cue/releases/<提交哈希>/`，由其中的 `deploy/deploy.sh` 在服务器上构建：基础镜像和 LLBot 镜像走 Docker 的国内镜像源，Python 依赖走腾讯云 PyPI 镜像（可用环境变量 `PIP_MIRROR` 改）。构建成功后才切换版本；要改表结构时先停看板、自动备份数据库，迁移或健康检查失败就恢复备份并回到旧版本。只保留最近 3 个版本。
+这一节讲怎样自己从源码部署，更新也要自己动手。想用一条命令安装、之后在网页上更新，看下一节「装到自己的服务器」。
+
+在自己的电脑上把构建所需的源码传到服务器，再运行其中的部署脚本：
+
+```bash
+commit="$(git rev-parse HEAD)"
+git archive --format=tar.gz HEAD \
+  Dockerfile .dockerignore requirements.lock pyproject.toml alembic.ini \
+  migrations src tests/fixtures compose.yaml deploy \
+  | ssh <服务器> "mkdir -p note-cue/releases/$commit && tar -xz -C note-cue/releases/$commit"
+ssh <服务器> "bash note-cue/releases/$commit/deploy/deploy.sh $commit"
+```
+
+`deploy.sh` 在服务器上构建：基础镜像和 LLBot 镜像走 Docker 的国内镜像源，Python 依赖走腾讯云 PyPI 镜像（可用环境变量 `PIP_MIRROR` 改），所以服务器不需要访问 GitHub 和 Docker Hub。构建成功后才切换版本；要改表结构时先停看板、自动备份数据库，迁移或健康检查失败就恢复备份并回到旧版本。只保留最近 3 个版本。
 
 完整步骤见 [docs/deploy.md](docs/deploy.md)。**从单用户版升级前必须先看其中第 8 节**：要先补几个环境变量，且上线后再退回单用户版会丢数据。已经是多用户版的，升级到「一个账号多个 QQ」看第 10 节。
 
@@ -249,32 +262,37 @@ push 到 `main` 后，GitHub Actions 在测试和依赖扫描都通过后自动�
 - `~/note-cue/.env` 只在服务器上手工创建（权限 600），至少包含 `SESSION_SECRET`、`ONEBOT_TOKEN`、`OWNER_USERNAME`、`OWNER_EMAIL`、`PUBLIC_BASE_URL`、`DASHBOARD_PASSWORD`（首次建 owner 用，见「首次部署怎么建 owner」），`PUBLIC_BASE_URL` 是 https 时还要 `WEB_HTTPS_ONLY`；缺了会在动数据库之前部署失败并指出缺哪个。要发账号邮件还要配系统发件服务器。模型、邮件、Bark 各人在看板「设置」页填写。
 - 数据库选 SQLite 还是 PostgreSQL、怎么从 SQLite 搬到 PostgreSQL、怎么开公网入口（Caddy）、怎么备份，见 [docs/deploy.md](docs/deploy.md)。
 - 槽位、PostgreSQL、Caddy 公网入口是否启用由服务器上的配置决定（`deploy/compose.slots.yaml` 是否存在、`.env` 的 `DEPLOY_PG` 与 `DEPLOY_PUBLIC`），默认都不启用。服务器上手工执行 compose 命令用 `bash ~/note-cue/deploy/compose.sh <子命令>`，它会带齐这些文件。
-- 仓库 Secrets：`DEPLOY_SSH_KEY`（部署专用私钥）、`DEPLOY_KNOWN_HOSTS`（`ssh-keyscan -p <端口> <主机>` 的输出）、`DEPLOY_HOST`、`DEPLOY_PORT`、`DEPLOY_USER`。
 - 不开公网入口时，所有端口只绑定服务器的 127.0.0.1；看板用 `ssh -L 8000:127.0.0.1:8000 <服务器>` 后打开 http://127.0.0.1:8000 。
 - 从单用户版（已有看板口令）升级：原来的看板口令继续有效，登录时用户名填 `OWNER_USERNAME`（没配就是 `owner`）；数据库里的 scrypt 哈希在第一次登录成功后自动换成 argon2id。看板上生成过的日历订阅地址继续可用，关闭过的保持关闭。所有人需要重新登录一次，owner 登录后要先开启二步验证。升级前先备份数据库。
 - 所有按来源的频控（登录、注册、找回口令、验证码、发信测试、日历订阅等）都按真实客户端 IP 统计：`deploy/compose.deploy.yaml` 给 app 设置 `CLIENT_IP_HEADER=EO-Connecting-IP`（EdgeOne 回源时携带的客户端 IP），并把 compose 的 default 网络固定为 `172.29.254.0/24`、只信任其网关 `TRUSTED_PROXY_CIDRS=172.29.254.1/32`——经 docker 端口映射进来的请求在容器里看到的对端地址都是这个网关。用 Caddy 公网入口（`deploy/compose.public.yaml`）时改为 `X-Real-IP`、只信任 Caddy 的固定地址。对端不在受信网段时忽略该头；头的取值缺失、非法、多值或超长时回退到对端地址并记 WARNING。IPv6 按 /64 归并计数。网段与服务器上已有网络冲突时，两处一起改。本机 `compose.yaml` 不开启。源站必须只允许 EdgeOne 访问，否则这个头可以伪造，见 [docs/deploy.md](docs/deploy.md) 第 9 节。
-- 手工重新部署：Actions 页面重跑最近一次 `ci`；或在服务器上 `bash ~/note-cue/releases/<提交哈希>/deploy/deploy.sh <提交哈希>`。
+- 重新部署当前版本：在服务器上运行 `bash ~/note-cue/releases/<提交哈希>/deploy/deploy.sh <提交哈希>`。
 
 ## 装到自己的服务器
 
 > 还没有发布过可安装的版本，下面的命令要等第一次发布之后才能用。
 
-在管理后台的「我的服务器」里点「生成安装命令」，会得到下面这样一条命令，在自己的服务器上运行。`<版本>`、`<校验值>` 和最后的管理后台网址由页面填好：
+在管理后台的「我的服务器」里点「生成安装命令」，会得到下面这样一条命令，在自己的服务器上运行。`<版本>`、`<校验值>` 和管理后台网址由页面填好：
 
 ```bash
-curl -fsSL https://github.com/xiaocLoveMoney/note-cue/releases/download/<版本>/install.sh -o note-cue-install.sh \
+curl -fsSL https://notice.xiaoclab.top/releases/download/<版本>/install.sh -o note-cue-install.sh \
   && echo "<校验值>  note-cue-install.sh" | sha256sum -c - \
-  && sudo bash note-cue-install.sh https://<管理后台网址>
+  && sudo bash note-cue-install.sh https://<管理后台网址> \
+  --release-base-url https://notice.xiaoclab.top/releases \
+  --image-prefix notice.xiaoclab.top/xiaoclovemoney
 ```
 
-**运行前请对照**：下载地址必须以 `https://github.com/xiaocLoveMoney/note-cue/` 开头，其余部分除了上面三处都应当相同，不一样就不要运行。校验值可以在[发布页](https://github.com/xiaocLoveMoney/note-cue/releases)对应版本的 `manifest.json` 里核对（`files` 下 `install.sh` 的 `sha256`）。安装码不在命令里，脚本提示时再粘贴。
+**运行前请对照**：下载地址必须以 `https://notice.xiaoclab.top/releases/` 开头，其余部分除了上面三处都应当相同，不一样就不要运行。
 
-支持 Ubuntu 22.04、24.04 与 Debian 12、13。维护者发布新版本的步骤见 [docs/release.md](docs/release.md)。
+**第一次安装，还要到 GitHub 核对一次校验值。** 下载地址与管理后台是同一个域名，只看域名认不出假命令。用自己的电脑打开 [GitHub 发布页](https://github.com/xiaocLoveMoney/note-cue/releases)，下载对应版本的 `manifest.json`，其中 `files` 下 `install.sh` 的 `sha256` 应当与命令里的校验值相同。
+
+安装码不在命令里，脚本提示时再粘贴。发布文件与镜像都从镜像站 `notice.xiaoclab.top` 下载，服务器不需要能访问 GitHub；内容由 GitHub Actions 签名，安装与更新时都会验证。
+
+支持 Ubuntu 22.04、24.04、26.04 与 Debian 12、13；Ubuntu 26.04 要先自己装好 Docker。服务器上已经在用从源码部署的单用户版时，不要直接安装，先看 [docs/adopt.md](docs/adopt.md)。维护者发布新版本的步骤见 [docs/release.md](docs/release.md)。
 
 ## 当前状态
 
 - 已完成：M1 监听落库、M2 预筛与模型判断、M3 事务整理与推送、M4 ICS 日历、M5 看板与反馈学习、邮件对接，以及多用户第一期（账号、角色、注册审批、数据按用户隔离、个人设置与画像、出口代理第一层、SQLite / PostgreSQL 双方案）。全部有单元测试和端到端测试（模拟 OneBot + 假模型），CI 跑 ruff 和 pytest（SQLite 与 PostgreSQL 各一遍）。
-- 代码已完成、待真实环境验证：多用户第二期（每人自己的 LLBot 槽位、接自己的 QQ）、第三期（配额、公网部署）、一个账号最多 3 个 QQ，以及第四期：独立的管理后台（部署见 [docs/hub-deploy.md](docs/hub-deploy.md)）、在自己的服务器上一键安装与更新（见 [docs/node.md](docs/node.md)，还没有发布过版本）。已用真实 LLBot 与边车容器走通不需要 QQ 号的流程，真实 QQ 登录待验证。
+- 代码已完成、待真实环境验证：多用户第二期（每人自己的 LLBot 槽位、接自己的 QQ）、第三期（配额、公网部署）、一个账号最多 3 个 QQ，以及第四期：独立的管理后台（部署见 [docs/hub-deploy.md](docs/hub-deploy.md)）、在自己的服务器上一键安装与更新（见 [docs/node.md](docs/node.md)，还没有发布过版本）、把单用户版原机转换过来（见 [docs/adopt.md](docs/adopt.md)）。已用真实 LLBot 与边车容器走通不需要 QQ 号的流程，真实 QQ 登录待验证。
 - 待完成：第五期（每日催办、QQ 私聊通道），见 [docs/roadmap.md](docs/roadmap.md) 与 `docs/design/multi-user/`。
 
 ## License

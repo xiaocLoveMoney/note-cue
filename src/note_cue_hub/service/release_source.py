@@ -1,4 +1,4 @@
-"""从发布页取最新的清单与签名，验过签才解析。只访问配置的发布页，不调用别的接口。"""
+"""从发布页取最新的清单与签名，验过签才解析。只访问调用方给的发布页，不调用别的接口。"""
 
 from collections.abc import Callable
 from pathlib import Path
@@ -25,35 +25,34 @@ class FetchFile(Protocol):
         ...
 
 
-LoadManifest = Callable[[], ReleaseManifest]
-"""取一次最新清单的同步函数，在线程里执行。"""
+LoadManifest = Callable[[str], ReleaseManifest]
+"""按发布页地址取一次最新清单的同步函数，在线程里执行。"""
 
 
 class ReleaseSource:
     """发布页（单例）。方法是同步的，调用方放到线程里执行。"""
 
-    def __init__(
-        self, base_url: str, *, signers_path: Path = ALLOWED_SIGNERS_PATH, fetch: FetchFile = fetch_file
-    ) -> None:
+    def __init__(self, *, signers_path: Path = ALLOWED_SIGNERS_PATH, fetch: FetchFile = fetch_file) -> None:
         """
         Args:
-            base_url: 发布页地址，末尾没有斜杠。
             signers_path: 验签公钥文件。
             fetch: 下载函数。
         """
-        self._base_url = base_url
         self._signers_path = signers_path
         self._fetch = fetch
 
-    def load_latest(self) -> ReleaseManifest:
+    def load_latest(self, base_url: str) -> ReleaseManifest:
         """取最新版本的清单，先验签后解析。
+
+        Args:
+            base_url: 发布页地址，末尾没有斜杠。
 
         Raises:
             SignersUnavailableError: 没有可用的验签公钥；此时不访问发布页。
             ReleaseError: 下载失败、签名不对、验签工具不可用或清单不合格式。
         """
         signers = self._read_signers()
-        return fetch_verified_manifest(latest_url(self._base_url), signers, self._fetch)[0]
+        return fetch_verified_manifest(latest_url(base_url), signers, self._fetch)[0]
 
     def _read_signers(self) -> str:
         try:

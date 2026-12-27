@@ -65,6 +65,8 @@ STYLESHEET_PATTERN = re.compile(r'<link rel="stylesheet" href="/static/css/([^"]
 GROUP_PATTERN = re.compile(r'<section class="nav-group".*?</section>', re.S)
 FORBIDDEN_MARKUP = re.compile(r"<style|\sstyle=|\son[a-z]+=|<script(?![^>]*\ssrc=)|https?://(?!www\.w3\.org)")
 """CSP 会拦下的写法：内联样式与脚本、外站资源。"""
+PLACEHOLDER_PATTERN = re.compile(r' placeholder="[^"]*"')
+"""占位文字只是显示，不会加载；「发布地址」的输入框用它显示默认网址。"""
 
 
 def text_of(html: str) -> str:
@@ -161,7 +163,7 @@ async def test_only_signed_out_pages_use_the_front_shell(hub_web: HubWebEnv, mak
         assert [name for name in CONSOLE_CSS if name not in styles] == [], response.url
         assert styles.index("app-tokens.css") < styles.index("hub-tokens.css") < styles.index("hub-shell.css")
         assert styles.index("components.css") < styles.index("hub-ui.css")
-        assert FORBIDDEN_MARKUP.search(response.text) is None, response.url
+        assert FORBIDDEN_MARKUP.search(PLACEHOLDER_PATTERN.sub("", response.text)) is None, response.url
     visitor = hub_web.open_client()
     for path in ("/login", "/register", "/forgot-password"):
         styles = STYLESHEET_PATTERN.findall((await visitor.get(path)).text)

@@ -1,13 +1,16 @@
 """命令行：各子命令、退出码、定时检查的步骤，以及令牌不外泄。"""
 
 import hashlib
+import io
 import re
 import secrets
+import sys
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
+from note_cue_node.cli import Application
 from note_cue_node.config import load_config
 from note_cue_node.consts import (
     FORCED_CHECK_MINUTES,
@@ -506,6 +509,31 @@ def test_doctor_before_enrolling(fresh: Machine) -> None:
 def test_doctor_command_exit_code(machine: Machine) -> None:
     assert machine.command("doctor") == 1
     assert "有问题" in machine.text
+
+
+# ---------- 输出 ----------
+
+
+def test_progress_is_written_line_by_line(machine: Machine, monkeypatch: pytest.MonkeyPatch) -> None:
+    """标准输出接管道时 Python 会攒着不写；停机期间看不到进度，会让人以为卡死了。"""
+    pipe = io.BytesIO()
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(io.BufferedWriter(pipe), encoding="utf-8"))  # type: ignore[type-var]
+    application = Application(machine.context())
+    application.say("正在备份……")
+    assert pipe.getvalue().decode() == "正在备份……\n"
+    application.say("正在移动……")
+    assert pipe.getvalue().decode().endswith("正在移动……\n")
+
+
+def test_closed_output_does_not_stop_the_command(machine: Machine, monkeypatch: pytest.MonkeyPatch) -> None:
+    """逐行写之后，读的一方先退出（如接 ``head``）时会马上出错；命令要照常做完。"""
+
+    class ClosedPipe(io.StringIO):
+        def flush(self) -> None:
+            raise BrokenPipeError
+
+    monkeypatch.setattr(sys, "stdout", ClosedPipe())
+    Application(machine.context()).say("正在更新……")
 
 
 # ---------- 保密 ----------

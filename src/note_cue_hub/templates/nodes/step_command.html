@@ -12,6 +12,7 @@
 <div class="node-tip" data-tip="warning">
   <p class="node-tip-title">运行之前看一眼</p>
   <p>命令里的下载地址应该以 <strong class="node-cmd">{{ download_prefix }}</strong> 开头，不是的话不要运行。</p>
+  <p>第一次安装，请再到 GitHub 发布页核对一次校验值。</p>
 </div>
 {% endmacro %}
 {% block step_title %}{% if command and node.version %}复制命令，到服务器上重新接入{% else %}复制一条命令，到服务器上运行{% endif %}{% endblock %}
@@ -42,6 +43,15 @@
   <div class="node-help-body">
     <p>先运行下面这条命令，粘贴上面的安装码；再运行 {{ ui.cmd('sudo note-cue-node setup') }} 接着装完。</p>
     {{ ui.copy_box('node-enroll', '重新登记命令', command.enroll) }}
+  </div>
+</details>
+{% endif %}
+{% if not node.version and command.adopt %}
+<details class="node-help">
+  <summary>这台服务器上已经在用 notice·cue？</summary>
+  <div class="node-help-body">
+    <p>改用下面这条命令，原来的数据会留在这台服务器上。先在命令末尾加 {{ ui.cmd('--check') }} 运行一次，只检查，不改动。</p>
+    {{ ui.copy_box('node-adopt', '接管命令', command.adopt) }}
   </div>
 </details>
 {% endif %}

@@ -1,10 +1,19 @@
 """更新程序的异常。``str(e)`` 都可以直接显示给用户，不含令牌、安装码与开通码。"""
 
-from note_cue_node.consts import UpdateErrorCode
+from note_cue_node.consts import (
+    EXIT_ADOPT_REFUSED,
+    EXIT_ADOPT_RESTORE_FAILED,
+    EXIT_ADOPT_RESTORED,
+    EXIT_FAILED,
+    UpdateErrorCode,
+)
 
 
 class NodeError(Exception):
     """操作没有完成。"""
+
+    exit_code = EXIT_FAILED
+    """命令行因这个异常结束时的退出码。"""
 
 
 class UsageError(NodeError):
@@ -17,6 +26,32 @@ class BusyError(NodeError):
 
 class ConfigError(NodeError):
     """本机配置缺失或不合法。"""
+
+
+class NoTerminalError(NodeError):
+    """要提问，但没有终端可用。"""
+
+
+class InterruptedOperationError(NodeError):
+    """收到停止信号；正在运行的部署脚本要先停下再处理。"""
+
+
+class AdoptRefusedError(NodeError):
+    """接管的预检没过，什么都没改。"""
+
+    exit_code = EXIT_ADOPT_REFUSED
+
+
+class AdoptRestoredError(NodeError):
+    """接管没有成功，旧部署已恢复运行。"""
+
+    exit_code = EXIT_ADOPT_RESTORED
+
+
+class AdoptRestoreFailedError(NodeError):
+    """旧部署没能恢复，网站可能打不开。"""
+
+    exit_code = EXIT_ADOPT_RESTORE_FAILED
 
 
 class StateError(NodeError):

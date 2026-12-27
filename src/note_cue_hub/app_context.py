@@ -24,6 +24,7 @@ from note_cue_hub.service.node_admin_service import NodeAdminService
 from note_cue_hub.service.node_enroll_service import NodeEnrollService
 from note_cue_hub.service.node_service import NodeService
 from note_cue_hub.service.overview_service import OverviewService
+from note_cue_hub.service.release_address_service import ReleaseAddressService
 from note_cue_hub.service.release_service import ReleaseService
 from note_cue_hub.service.release_source import ReleaseSource
 
@@ -45,6 +46,7 @@ class HubContext:
     user_admin: UserAdminService
     invites: InviteService
     node_enroll: NodeEnrollService
+    release_addresses: ReleaseAddressService
     releases: ReleaseService
     node_admin: NodeAdminService
     heartbeats: HeartbeatService
@@ -73,9 +75,8 @@ def build_context(settings: HubSettings) -> HubContext:
     user_admin = UserAdminService(
         session_factory, hasher, audit, totp, system_settings, reset_mailer=auth, account_hooks=HubAccountHooks()
     )
-    releases = ReleaseService(
-        session_factory, audit, hasher, totp, ReleaseSource(settings.release_base_url).load_latest
-    )
+    release_addresses = ReleaseAddressService(session_factory, audit, hasher, totp, settings)
+    releases = ReleaseService(session_factory, audit, hasher, totp, release_addresses, ReleaseSource().load_latest)
     node_enroll = NodeEnrollService(session_factory, audit, WindowRateLimiter(INSTALL_COMMAND_MAX_PER_HOUR))
     return HubContext(
         settings=settings,
@@ -91,6 +92,7 @@ def build_context(settings: HubSettings) -> HubContext:
         user_admin=user_admin,
         invites=InviteService(session_factory, audit),
         node_enroll=node_enroll,
+        release_addresses=release_addresses,
         releases=releases,
         heartbeats=HeartbeatService(session_factory, releases, WindowRateLimiter(HEARTBEAT_MAX_PER_HOUR)),
         node_admin=NodeAdminService(session_factory, audit, hasher, totp),
@@ -101,7 +103,7 @@ def build_context(settings: HubSettings) -> HubContext:
             totp,
             node_enroll,
             releases,
-            release_base_url=settings.release_base_url,
+            release_addresses,
             public_base_url=settings.public_base_url,
         ),
         overview=OverviewService(session_factory, user_admin, releases),

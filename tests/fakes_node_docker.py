@@ -4,6 +4,7 @@
 
 - ``images.json``：镜像名 → 镜像 ID；``app``：app 容器创建时的镜像名（没有这个文件就是没有容器）。
 - ``schemas.json``：版本哈希 → 数据库结构。当前结构写在部署目录的 ``data/note_cue.db`` 第一行，后面是数据。
+- ``services``：除 app 以外还有哪些服务的容器（含已停止的），每行一个；没有这个文件就是没有。
 - ``log``：每次调用一行，``[<NOTE_CUE_TAG 首字母>] <参数>``。
 
 ``FAKE_FAIL`` 命中这一行就以非 0 退出，``FAKE_KILL`` 命中就强行结束整个进程组（部署脚本也在内）；后者在
@@ -22,6 +23,7 @@ DATABASE = Path("data/note_cue.db")
 BACKUPS = Path("data/backups")
 TAG = os.environ.get("NOTE_CUE_TAG", "")
 APP_REPO = "note-cue:"
+SERVICE_FORMAT = '{{.Label "com.docker.compose.service"}}'
 
 
 def _load(name: str) -> dict[str, str]:
@@ -89,6 +91,12 @@ def _compose(arguments: list[str]) -> int:
     return 0
 
 
+def _services() -> list[str]:
+    path = STATE / "services"
+    others = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+    return (["app"] if _app_tag() else []) + others
+
+
 def _run(arguments: list[str]) -> int:
     images = _load("images.json")
     if arguments[0] == "compose":
@@ -99,6 +107,8 @@ def _run(arguments: list[str]) -> int:
         images[arguments[-1]] = "sha256:" + arguments[-1].rpartition(":")[2]
     elif arguments[0] == "tag":
         images[arguments[2]] = images.get(arguments[1], arguments[1])
+    elif arguments[0] == "ps" and arguments[-1] == SERVICE_FORMAT:
+        print("\n".join(_services()))
     elif arguments[0] == "ps" and "label=com.docker.compose.oneoff=False" in arguments and _app_tag():
         print("app-container")
     elif arguments[0] == "inspect":

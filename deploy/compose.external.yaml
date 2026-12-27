@@ -1,0 +1,20 @@
+# 外部入口覆盖文件：节点前面用本机已有的反向代理（如 EdgeOne → nginx），不用自带的 Caddy。
+# .env 里 DEPLOY_EXTERNAL_PROXY=true 时，由 deploy/deploy.sh --node 叠加在 deploy/compose.node.yaml 之后。
+#
+# 应用只在 compose.yaml 里的 127.0.0.1:8000 上提供服务。来源地址两项、网段与 deploy/compose.deploy.yaml 相同，
+# 要改就一起改；前提条件见 docs/deploy.md 第 9 节。
+services:
+  app:
+    environment:
+      WEB_HTTPS_ONLY: "true"
+      CLIENT_IP_HEADER: EO-Connecting-IP
+      TRUSTED_PROXY_CIDRS: 172.29.254.1/32
+  # compose.node.yaml 给它写了镜像但没写 profile；外部入口不用它，没有服务启用这个 profile
+  caddy:
+    profiles: !override ["external-off"]
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.29.254.0/24
+          gateway: 172.29.254.1

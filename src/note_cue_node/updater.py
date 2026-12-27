@@ -101,6 +101,43 @@ def fetch_target_manifest(
     return manifest, raw, signature
 
 
+def require_installable(
+    context: NodeContext, config: NodeConfig, state: NodeState, manifest: ReleaseManifest
+) -> dict[str, str]:
+    """核对这一版能装在本机：不降级、不跳过必经的中间版本、有本机架构的镜像。
+
+    Returns:
+        镜像名到完整引用的映射。
+
+    Raises:
+        UpdateRefusedError: 不能装。
+    """
+    if manifest.sequence <= state.highest_sequence:
+        raise UpdateRefusedError(UpdateErrorCode.DOWNGRADE_REFUSED, "这个版本不比装过的新，拒绝安装")
+    if state.current is not None and manifest.min_sequence > state.current.sequence:
+        raise UpdateRefusedError(UpdateErrorCode.VERSION_TOO_OLD, "当前版本太旧，要先更新到中间版本")
+    if context.arch not in ARCHITECTURES:
+        raise UpdateRefusedError(UpdateErrorCode.ARCH_UNSUPPORTED, "不支持这台服务器的 CPU 架构")
+    try:
+        return {name: image_reference(manifest, name, context.arch, config.image_prefix) for name in IMAGE_NAMES}
+    except ValueError as error:
+        raise UpdateRefusedError(UpdateErrorCode.INTERNAL, str(error)) from error
+
+
+def fetch_bundle(context: NodeContext, config: NodeConfig, manifest: ReleaseManifest) -> bytes:
+    """下载发布包，并按已验签的清单核对大小与校验值。
+
+    Raises:
+        ReleaseError: 下载失败。
+        UpdateRefusedError: 与清单不符。
+    """
+    expected = manifest.files[BUNDLE_FILE_NAME]
+    content = context.fetch(f"{release_url(config, manifest.version)}/{BUNDLE_FILE_NAME}", max_bytes=expected.size)
+    if len(content) != expected.size or hashlib.sha256(content).hexdigest() != expected.sha256:
+        raise UpdateRefusedError(UpdateErrorCode.BUNDLE_INVALID, "发布包与清单里的校验值不符")
+    return content
+
+
 def _is_unsettled(outcome: DeployOutcome) -> bool:
     """改动之后既没成功，也没能恢复，部署脚本的现场还留着。"""
     return outcome.result is UpdateResult.FAILED and outcome.error_code == UpdateErrorCode.RESTORE_FAILED.value
@@ -171,29 +208,13 @@ class Updater:
         return manifest.commit
 
     def _check_installable(self, manifest: ReleaseManifest) -> None:
-        state = self._state
-        if manifest.sequence <= state.highest_sequence:
-            raise UpdateRefusedError(UpdateErrorCode.DOWNGRADE_REFUSED, "这个版本不比装过的新，拒绝安装")
-        if state.current is not None and manifest.min_sequence > state.current.sequence:
-            raise UpdateRefusedError(UpdateErrorCode.VERSION_TOO_OLD, "当前版本太旧，要先更新到中间版本")
-        arch = self._context.arch
-        if arch not in ARCHITECTURES:
-            raise UpdateRefusedError(UpdateErrorCode.ARCH_UNSUPPORTED, "不支持这台服务器的 CPU 架构")
-        try:
-            for name in IMAGE_NAMES:
-                image_reference(manifest, name, arch, self._config.image_prefix)
-        except ValueError as error:
-            raise UpdateRefusedError(UpdateErrorCode.INTERNAL, str(error)) from error
+        require_installable(self._context, self._config, self._state, manifest)
         if self._context.free_bytes(self._context.paths.deploy_dir) < MIN_FREE_DISK_GB * BYTES_PER_GB:
             raise UpdateRefusedError(UpdateErrorCode.DISK_FULL, f"硬盘剩余不足 {MIN_FREE_DISK_GB} GB")
 
     def _install_release_files(self, manifest: ReleaseManifest, raw: bytes, signature: bytes) -> None:
         paths = self._context.paths
-        expected = manifest.files[BUNDLE_FILE_NAME]
-        url = f"{release_url(self._config, manifest.version)}/{BUNDLE_FILE_NAME}"
-        content = self._context.fetch(url, max_bytes=expected.size)
-        if len(content) != expected.size or hashlib.sha256(content).hexdigest() != expected.sha256:
-            raise UpdateRefusedError(UpdateErrorCode.BUNDLE_INVALID, "发布包与清单里的校验值不符")
+        content = fetch_bundle(self._context, self._config, manifest)
         self._clean_partial_files()
         write_atomic(paths.bundle_file, content, PRIVATE_FILE_MODE)
         paths.releases_dir.mkdir(mode=PUBLIC_DIR_MODE, exist_ok=True)

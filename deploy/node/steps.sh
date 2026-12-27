@@ -44,7 +44,7 @@ readonly ROLLBACK_ABANDONED=2
 setup_node() {
   readonly DEPLOY_DIR="${NOTE_CUE_DEPLOY_DIR:-$DEFAULT_NODE_DEPLOY_DIR}"
   export NOTE_CUE_NODE_STATE_DIR="${NOTE_CUE_NODE_STATE_DIR:-$DEFAULT_NODE_STATE_DIR}"
-  DEPLOYED_PATHS+=("$NODE_COMPOSE")
+  DEPLOYED_PATHS+=("$NODE_COMPOSE" "$EXTERNAL_COMPOSE")
   REQUIRED_VARIABLES=(SESSION_SECRET PUBLIC_BASE_URL SETUP_CODE_HASH)
   RELEASE_MARKER="$BASE_COMPOSE"
   # 本机没有的镜像一律报错，不去 Docker Hub 找同名的
@@ -77,7 +77,7 @@ prepare_action() {
 check_node_options() {
   local name
   is_enabled NODE_MODE || fail "$ENV_FILE 里没有设置 NODE_MODE=true"
-  [[ "$HAS_PUBLIC" == true ]] || fail "$ENV_FILE 里没有设置 DEPLOY_PUBLIC=true；请运行 sudo note-cue-node setup"
+  [[ "$HAS_PUBLIC" == true || "$HAS_EXTERNAL" == true ]] || fail "$ENV_FILE 里没有设置 DEPLOY_PUBLIC=true；请运行 sudo note-cue-node setup"
   [[ "$(env_value SETUP_CODE_HASH)" =~ $SETUP_CODE_HASH_PATTERN ]] \
     || fail "$ENV_FILE 里的 SETUP_CODE_HASH 格式不对；请运行 sudo note-cue-node setup-code"
   for name in PROXY_SLOT_IMAGE LLBOT_SLOT_IMAGE; do
@@ -106,6 +106,21 @@ refuse_pending_journal() {
   if [[ ! -f "$JOURNAL" ]]; then return 0; fi
   step_error_code=interrupted
   fail "上次部署（$(state_value "$JOURNAL" tag)）中断了，请先用 --recover 恢复"
+}
+
+# 有不是节点方式部署的旧版本时拒绝。直接覆盖它的话，失败后回不去：旧部署没有 NODE_COMPOSE，回退时这个文件会被删掉，
+# compose 报错，网站停住。有现场时不在这里判断，由 refuse_pending_journal 处理
+refuse_legacy_deployment() {
+  local service services
+  if [[ -f "$JOURNAL" || -f "$NODE_COMPOSE" ]]; then return 0; fi
+  services="$(docker ps --all --filter "label=com.docker.compose.project=$PROJECT_NAME" \
+    --filter "label=com.docker.compose.oneoff=False" --format '{{.Label "com.docker.compose.service"}}')" \
+    || fail "读不到本机的容器列表，没有改动任何东西"
+  while read -r service; do
+    if [[ "$service" == app || "$service" == llbot ]]; then
+      fail "这台服务器上有不是节点方式部署的 note-cue，请用 note-cue-node adopt 接管"
+    fi
+  done <<<"$services"
 }
 
 # ---------- 本机文件 ----------
@@ -200,7 +215,10 @@ pull_release_image() {
   local image previous_id
   case "$1" in
     note-cue) image="$APP_IMAGE_REPO:$tag" ;;
-    caddy) image="$NODE_CADDY_IMAGE" ;;
+    caddy)
+      if [[ "$HAS_PUBLIC" == false ]]; then return 0; fi
+      image="$NODE_CADDY_IMAGE"
+      ;;
     postgres)
       if [[ "$HAS_PG" == false ]]; then return 0; fi
       image="$NODE_POSTGRES_IMAGE"

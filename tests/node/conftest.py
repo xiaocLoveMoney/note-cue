@@ -13,10 +13,10 @@ import signal
 import subprocess
 import tarfile
 import traceback
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -31,6 +31,9 @@ from note_cue_node.state import NodeState, ReleaseTarget, load_state, save_state
 from note_cue_release.consts import ARCHITECTURES, IMAGE_NAMES, SIGNATURE_NAMESPACE, SIGNER_IDENTITY
 from note_cue_release.errors import FetchError
 from note_cue_release.signature import sign_payload
+
+if TYPE_CHECKING:
+    from .adopt_world import AdoptWorld
 
 FIXTURES = Path(__file__).parent / "fixtures"
 BASE_URL = "https://releases.test/note-cue"
@@ -346,15 +349,14 @@ def site(signing_key: SigningKey) -> ReleaseSite:
     return ReleaseSite(signing_key)
 
 
-@pytest.fixture
-def fresh(tmp_path: Path, site: ReleaseSite) -> Machine:
-    """安装脚本刚跑完前几步的机器：有更新程序、公钥与 ``.env``，还没登记。"""
+def create_machine(root: Path, site: ReleaseSite) -> Machine:
+    """在 ``root`` 下建一台机器，见 ``fresh``。"""
     paths = NodePaths(
-        deploy_dir=tmp_path / "opt",
-        config_dir=tmp_path / "etc",
-        state_dir=tmp_path / "var",
-        log_dir=tmp_path / "log",
-        program=tmp_path / "sbin" / "note-cue-node",
+        deploy_dir=root / "opt",
+        config_dir=root / "etc",
+        state_dir=root / "var",
+        log_dir=root / "log",
+        program=root / "sbin" / "note-cue-node",
     )
     for directory in (paths.deploy_dir, paths.config_dir, paths.program.parent, paths.state_dir):
         directory.mkdir()
@@ -364,6 +366,12 @@ def fresh(tmp_path: Path, site: ReleaseSite) -> Machine:
     paths.allowed_signers.write_text(site.key.allowed_line, encoding="utf-8")
     paths.env_file.write_text("# 由安装脚本生成\nDEPLOY_PG=false\n", encoding="utf-8")
     return Machine(paths, site, FakeHub())
+
+
+@pytest.fixture
+def fresh(tmp_path: Path, site: ReleaseSite) -> Machine:
+    """安装脚本刚跑完前几步的机器：有更新程序、公钥与 ``.env``，还没登记。"""
+    return create_machine(tmp_path, site)
 
 
 @pytest.fixture
@@ -379,3 +387,20 @@ def machine(fresh: Machine) -> Machine:
     fresh.hub.reports.clear()
     fresh.site.fetched.clear()
     return fresh
+
+
+@pytest.fixture
+def world(tmp_path: Path, site: ReleaseSite, monkeypatch: pytest.MonkeyPatch) -> "Iterator[AdoptWorld]":
+    """装着旧部署的服务器，用来测试接管；失败时不真的等。"""
+    # adopt_world 要用这个文件里的替身，只能在这里导入
+    from .adopt_world import TRAIL, create_world
+
+    for module, name in (
+        ("adopt", "HEALTH_WAIT_SECONDS"),
+        ("adopt", "SITE_WAIT_SECONDS"),
+        ("adopt_undo", "OLD_SITE_WAIT_SECONDS"),
+        ("adopt_rehearsal", "HEALTH_WAIT_SECONDS"),
+    ):
+        monkeypatch.setattr(f"note_cue_node.{module}.{name}", 0)
+    yield create_world(site, tmp_path / "server")
+    TRAIL.reset()

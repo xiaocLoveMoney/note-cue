@@ -1,8 +1,6 @@
 # 发布镜像站
 
-镜像站让国内的服务器从 `notice.xiaoclab.top` 下载发布文件与镜像，不必直连 GitHub 与 ghcr.io。它与管理后台装在同一台服务器上，经同一个入口网关对外提供。设计与取舍见 [CONTRACT.md](design/hub-ops/CONTRACT.md)。
-
-> 目前只是把镜像站建好并验证：安装命令、节点默认值与管理后台的 `RELEASE_BASE_URL` 都还指向 GitHub。上游也还没有正式版本，`deploy/node/allowed_signers` 仍是占位，所以同步会安静地成功，什么都不做。
+镜像站让国内的服务器从 `notice.xiaoclab.top` 下载发布文件与镜像，不必直连 GitHub 与 ghcr.io。管理后台生成的安装命令默认就用它。它与管理后台装在同一台服务器上，经同一个入口网关对外提供。设计与取舍见 [CONTRACT.md](design/hub-ops/CONTRACT.md)。
 
 ## 它做什么
 
@@ -77,7 +75,8 @@ sudo docker compose --env-file /etc/note-cue-mirror/mirror.env -f compose.mirror
 
 | 日志 | 原因与处理 |
 |---|---|
-| 还没有发布用的公钥 / 上游还没有正式版本 | 正常，等第一次发布 |
+| 还没有发布用的公钥 | 管理后台部署的版本里还没有公钥，见 [release.md](release.md)「把公钥部署到管理后台」 |
+| 上游还没有正式版本 | 正常，等第一次发布 |
 | 没能取得上游的版本列表 | 连不上 GitHub，或超过匿名访问的次数限制，等下一轮 |
 | 跳过 v…：没通过验签 | 换过签名密钥后，还没存入的旧版本会这样，不算失败 |
 | `ssh-keygen 拒绝`，且没有「跳过」 | 最新版本验签失败，不会对外提供。核对发布流程与 `allowed_signers` |
@@ -93,10 +92,17 @@ sudo docker compose --env-file /etc/note-cue-mirror/mirror.env -f compose.mirror
 
 ## 停用
 
+已经装好的服务器从镜像站取更新，**停用前要先把它们换走**，否则之后收不到新版本：
+
+1. 在管理后台「系统设置 → 发布地址」把三项都改为 GitHub 与 ghcr.io 的地址：发布页 `https://github.com/xiaocLoveMoney/note-cue/releases`，镜像前缀 `ghcr.io/xiaoclovemoney`。
+2. 改动只影响之后生成的命令，所以每台已经装好的服务器都要用管理后台给出的命令重新登记一次。访问不了 GitHub 的服务器没有别的下载来源。
+
+然后停掉镜像站：
+
 ```bash
 sudo systemctl disable --now note-cue-mirror-sync.timer note-cue-mirror-gc.timer
 cd /opt/note-cue-mirror/deploy
 sudo docker compose --env-file /etc/note-cue-mirror/mirror.env -f compose.mirror.yaml stop
 ```
 
-管理后台不受影响，节点本来就直连 GitHub。`/opt/note-cue-mirror/` 里没有不能重新取得的数据，确认不再使用后可以删除；其中 `releases/` 被入口网关挂载，网关还在运行时只清空内容，不要删目录本身。
+管理后台的其他功能不受影响。`/opt/note-cue-mirror/` 里没有不能重新取得的数据，确认不再使用后可以删除；其中 `releases/` 被入口网关挂载，网关还在运行时只清空内容，不要删目录本身。

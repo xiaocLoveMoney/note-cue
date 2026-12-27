@@ -18,7 +18,7 @@ class HubPermission(StrEnum):
     RELEASE_PAUSE = "release.pause"
     """暂停推荐：只会让更新停下，出事时要有更多人能按。"""
     RELEASE_MANAGE = "release.manage"
-    """放行、恢复、撤回与灰度参数（只有 owner）：决定所有自动更新的服务器跑哪个版本。"""
+    """放行、恢复、撤回、灰度参数与发布地址（只有 owner）：决定所有自动更新的服务器跑哪个版本。"""
 
 
 _ADMIN_PERMISSIONS = frozenset(
@@ -69,3 +69,4 @@ class HubAuditAction(StrEnum):
     RELEASE_APPROVE = "release.approve"
     RELEASE_WITHDRAW = "release.withdraw"
     ROLLOUT_POLICY_CHANGE = "rollout.policy_change"
+    RELEASE_ADDRESS_CHANGE = "release.address_change"

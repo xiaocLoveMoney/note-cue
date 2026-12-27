@@ -3,14 +3,14 @@
 import json
 from collections.abc import Callable
 from dataclasses import dataclass
-from http.client import HTTPException
 
+from note_cue_node.adopt_host import AdoptHost
 from note_cue_node.config import NodeConfig, load_config
 from note_cue_node.consts import (
+    ADOPT_PROJECT_NAME,
     BYTES_PER_GB,
     COMMAND_TIMEOUT_SECONDS,
-    HUB_HEALTH_PATH,
-    HUB_TIMEOUT_SECONDS,
+    LOOPBACK_ADDRESS,
     MAX_STATUS_BYTES,
     MILLIS_PER_MINUTE,
     MIN_FREE_DISK_GB,
@@ -23,20 +23,19 @@ from note_cue_node.consts import (
     WATCHDOG_TIMER_UNIT,
 )
 from note_cue_node.context import NodeContext
-from note_cue_node.deployment import DEPLOY_JOURNAL, run_command
+from note_cue_node.deployment import APP_SERVICE, DEPLOY_JOURNAL, run_command
 from note_cue_node.env_file import read_env_value
 from note_cue_node.errors import NodeError
 from note_cue_node.exchange import STATUS_FILE_NAME
 from note_cue_node.files import read_limited
-from note_cue_node.setup import DOMAIN_VARIABLE, SiteChecks
-from note_cue_node.site import fetch_health
+from note_cue_node.setup import DOMAIN_VARIABLE, ENABLED_VALUE, EXTERNAL_PROXY_VARIABLE, SiteChecks
+from note_cue_node.site import is_hub_reachable
 from note_cue_node.state import NodeState
 from note_cue_release.errors import ReleaseError
 from note_cue_release.fetch import fetch_file
 
 _PERMISSION_BITS = 0o777
 _STALE_MILLIS = STATUS_STALE_MINUTES * MILLIS_PER_MINUTE
-_HTTPS_ERRORS = (OSError, HTTPException, ValueError, RecursionError)
 
 
 @dataclass(frozen=True)
@@ -53,14 +52,6 @@ def is_timer_active(unit: str) -> bool:
     return run_command(command, {"LANG": "C.UTF-8"}, COMMAND_TIMEOUT_SECONDS) is not None
 
 
-def is_hub_reachable(hub_url: str) -> bool:
-    """能否打开管理后台。"""
-    try:
-        return fetch_health(f"{hub_url}{HUB_HEALTH_PATH}", HUB_TIMEOUT_SECONDS)
-    except _HTTPS_ERRORS:
-        return False
-
-
 class Doctor:
     """逐项自检。"""
 
@@ -70,12 +61,14 @@ class Doctor:
         checks: SiteChecks | None = None,
         timer_active: Callable[[str], bool] = is_timer_active,
         hub_reachable: Callable[[str], bool] = is_hub_reachable,
+        host: AdoptHost | None = None,
     ) -> None:
-        """后三个参数是要访问系统或网络的检查，测试时替换。"""
+        """后四个参数是要访问系统或网络的检查，测试时替换。"""
         self._context = context
         self._checks = checks if checks is not None else SiteChecks()
         self._timer_active = timer_active
         self._hub_reachable = hub_reachable
+        self._host = host if host is not None else AdoptHost()
 
     def run(self) -> list[CheckResult]:
         """依次执行全部检查。"""
@@ -169,11 +162,14 @@ class Doctor:
     def _domain_results(self) -> list[CheckResult]:
         try:
             domain = read_env_value(self._context.paths.env_file, DOMAIN_VARIABLE)
+            is_external = read_env_value(self._context.paths.env_file, EXTERNAL_PROXY_VARIABLE) == ENABLED_VALUE
         except NodeError as error:
             return [CheckResult("域名", str(error))]
         addresses = self._checks.resolve_domain(domain) if domain else ()
         if not addresses:
             return [CheckResult("域名", "查不到解析记录，请到买域名的地方检查")]
+        if is_external:
+            return self._external_results(domain)
         public_ip = self._checks.detect_public_ip()
         is_elsewhere = bool(public_ip) and addresses != (public_ip,)
         domain_problem = (
@@ -183,6 +179,30 @@ class Doctor:
         if site_problem:
             site_problem = f"{site_problem}，请确认安全组放行了 80 和 443 端口；国内服务器还要确认已经备案"
         return [CheckResult("域名", domain_problem), CheckResult("网址与证书", site_problem)]
+
+    def _external_results(self, domain: str) -> list[CheckResult]:
+        """前面是本机已有的反向代理与 CDN：解析到哪里由它们决定，不能要求指向本机。"""
+        site_problem = self._checks.site_problem(domain)
+        if site_problem:
+            site_problem = f"{site_problem}，请检查本机的反向代理与 CDN"
+        return [
+            CheckResult("域名"),
+            CheckResult("网址与证书", site_problem),
+            CheckResult("应用端口", self._port_problem()),
+        ]
+
+    def _port_problem(self) -> str:
+        """绕过反向代理就能伪造来源地址，所以端口只能本机访问。"""
+        try:
+            containers = self._host.containers(ADOPT_PROJECT_NAME)
+        except (NodeError, ValueError) as error:
+            return f"查不到（{type(error).__name__}），请确认 Docker 正在运行"
+        addresses = [address for item in containers if item.service == APP_SERVICE for _, address, _ in item.bindings]
+        if not addresses:
+            return f"网站没有发布端口，请运行 sudo {PROGRAM_NAME} restart，仍不行就联系管理员"
+        if any(address != LOOPBACK_ADDRESS for address in addresses):
+            return f"能从外面直接访问，应当只绑定 {LOOPBACK_ADDRESS}，请联系管理员"
+        return ""
 
     def _slot_problem(self) -> str:
         total = self._context.deployment.slot_counts().total

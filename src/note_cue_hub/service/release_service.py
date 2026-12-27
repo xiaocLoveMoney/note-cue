@@ -49,6 +49,7 @@ from note_cue_hub.dao.page import Page
 from note_cue_hub.dao.release_dao import ReleaseResults
 from note_cue_hub.model.orm import Node, Release
 from note_cue_hub.service.recommend import RECOMMENDABLE_STATES, is_eligible, recommend
+from note_cue_hub.service.release_address_service import ReleaseAddressService
 from note_cue_hub.service.release_source import LoadManifest, SignersUnavailableError
 from note_cue_hub.service.rollout import (
     RolloutPlan,
@@ -143,6 +144,7 @@ class ReleaseService:
         audit: AuditService,
         hasher: PasswordHasher,
         totp: TotpService,
+        addresses: ReleaseAddressService,
         load_latest: LoadManifest,
     ) -> None:
         """
@@ -151,12 +153,14 @@ class ReleaseService:
             audit: 审计服务。
             hasher: 口令哈希器（二次验证）。
             totp: 二步验证服务（二次验证）。
+            addresses: 提供发布页地址，每次同步都重新读，改了设置不用重启。
             load_latest: 取发布页最新清单的同步函数，见 ``ReleaseSource.load_latest``。
         """
         self._session_factory = session_factory
         self._audit = audit
         self._hasher = hasher
         self._totp = totp
+        self._addresses = addresses
         self._load_latest = load_latest
         self._last_sync: SyncStatus | None = None
         self._audited_reject: RejectReason | None = None
@@ -229,8 +233,10 @@ class ReleaseService:
         Raises:
             DAOError: 读写库失败。
         """
+        async with self._session_factory() as session:
+            base_url = (await self._addresses.load(session)).source_url
         try:
-            manifest = await asyncio.to_thread(self._load_latest)
+            manifest = await asyncio.to_thread(self._load_latest, base_url)
             is_new = await self._register(manifest)
             self._audited_reject = None
             status = SyncStatus(now_millis(), SyncOutcome.DISCOVERED if is_new else SyncOutcome.UNCHANGED)

@@ -1,6 +1,6 @@
 """反向代理之后的客户端标识：全部按来源计数的频控都按真实客户端 IP 统计，伪造的请求头不起作用。
 
-两种部署各有一组端到端测试，请求头名与受信任网段直接读自部署用的 compose 文件，改了部署配置这里会跟着变。
+各种部署各有一组端到端测试，请求头名与受信任网段直接读自部署用的 compose 文件，改了部署配置这里会跟着变。
 """
 
 import logging
@@ -54,6 +54,7 @@ HTTP_TOO_MANY_REQUESTS = 429
 CLIENT_IP_LOGGER = "note_cue.api.client_ip"
 DEPLOY_DIR = Path(__file__).parent.parent / "deploy"
 EDGEONE_COMPOSE = DEPLOY_DIR / "compose.deploy.yaml"
+EXTERNAL_COMPOSE = DEPLOY_DIR / "compose.external.yaml"
 CADDY_COMPOSE = DEPLOY_DIR / "compose.public.yaml"
 CADDYFILE = DEPLOY_DIR / "Caddyfile"
 
@@ -366,14 +367,15 @@ async def test_audit_records_header_ip_only_from_trusted_proxy(
         assert list(await session.scalars(statement)) == [CLIENT_A, UNTRUSTED_PEER]
 
 
-# ---------- 两种部署 ----------
+# ---------- 各种部署 ----------
 
 
 class _ComposeLoader(yaml.SafeLoader):
-    """compose 的 ``!reset`` 标签不是标准 YAML，按空值读。"""
+    """compose 的 ``!reset`` 与 ``!override`` 标签不是标准 YAML：前者按空值读，后者按普通列表读。"""
 
 
 _ComposeLoader.add_constructor("!reset", lambda _loader, _node: None)
+_ComposeLoader.add_constructor("!override", lambda loader, node: loader.construct_sequence(node))
 
 
 def _compose(path: Path) -> dict[str, Any]:
@@ -400,9 +402,10 @@ async def _assert_real_client_is_counted(env: ProxyEnv, proxy: str) -> None:
         assert await _good_login(env, b) == HTTP_REDIRECT
 
 
-async def test_edgeone_nginx_deployment(make_env) -> None:
+@pytest.mark.parametrize("path", [EDGEONE_COMPOSE, EXTERNAL_COMPOSE], ids=["server", "node"])
+async def test_edgeone_nginx_deployment(make_env, path: Path) -> None:
     """用户 → EdgeOne → nginx → docker 端口映射 → 容器：对端是 default 网络的网关，头是 EO-Connecting-IP。"""
-    compose = _compose(EDGEONE_COMPOSE)
+    compose = _compose(path)
     settings = _proxy_settings(compose)
     gateway = compose["networks"]["default"]["ipam"]["config"][0]["gateway"]
     assert settings["client_ip_header"] == HEADER

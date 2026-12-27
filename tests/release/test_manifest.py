@@ -20,7 +20,7 @@ from note_cue_release.consts import (
     MAX_SEQUENCE,
 )
 from note_cue_release.errors import ManifestError, ReleaseError
-from note_cue_release.manifest import ReleaseFile, dump_manifest, image_reference, parse_manifest
+from note_cue_release.manifest import ReleaseFile, dump_manifest, image_reference, is_image_prefix, parse_manifest
 from tests.release.conftest import encode, make_document
 
 PREFIX = "ghcr.io/example"
@@ -343,6 +343,19 @@ def test_image_reference_rejects_bad_arguments(name: str, arch: str, prefix: str
     manifest = parse_manifest(encode(document))
     with pytest.raises(ValueError, match="镜像|架构"):
         image_reference(manifest, name, arch, prefix)
+
+
+@pytest.mark.parametrize("prefix", ["ghcr.io", "localhost:5000/a", "mirror.example.com/a-b/c_d", "a" * 255])
+def test_is_image_prefix_accepts_registry_prefix(prefix: str) -> None:
+    assert is_image_prefix(prefix)
+
+
+@pytest.mark.parametrize(
+    "prefix",
+    ["", f"{PREFIX}/", "ghcr.io/Example", "https://ghcr.io/a", "u@ghcr.io/a", f"{PREFIX}\n", f"{PREFIX} x", "a" * 256],
+)
+def test_is_image_prefix_rejects_others(prefix: str) -> None:
+    assert not is_image_prefix(prefix)
 
 
 def test_manifest_error_is_a_release_error() -> None:

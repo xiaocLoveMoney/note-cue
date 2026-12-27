@@ -40,7 +40,11 @@ defaults:
     shell: bash
 
 env:
+  # 推送与匿名拉取检查用
   IMAGE_PREFIX: ghcr.io/xiaoclovemoney
+  # 写进安装脚本的默认值；页面给出的命令会显式覆盖
+  NODE_IMAGE_PREFIX: notice.xiaoclab.top/xiaoclovemoney
+  NODE_RELEASE_BASE_URL: https://notice.xiaoclab.top/releases
 
 jobs:
   check:
@@ -261,8 +265,8 @@ jobs:
           python3 tools/build_release.py build --output release --images digests/*.json \
             --version="$VERSION" --sequence "$SEQUENCE" --min-sequence "$MIN_SEQUENCE" \
             --security-sequence "$SECURITY_SEQUENCE" --commit "$GITHUB_SHA" --created-at "$CREATED_AT" \
-            --notes="$NOTES" --image-prefix "$IMAGE_PREFIX" \
-            --release-base-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases" | tee -a "$GITHUB_STEP_SUMMARY"
+            --notes="$NOTES" --image-prefix "$NODE_IMAGE_PREFIX" \
+            --release-base-url "$NODE_RELEASE_BASE_URL" | tee -a "$GITHUB_STEP_SUMMARY"
           bash -n release/install.sh
 
       - name: Check images can be pulled anonymously

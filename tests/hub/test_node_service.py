@@ -8,10 +8,11 @@ import pytest
 from sqlalchemy import func, select, update
 
 from note_cue.clock import now_millis
+from note_cue.consts.auth_consts import Role
 from note_cue.model.account_orm import AuditLog
 from note_cue.service.user_admin_service import Reauth, ReauthFailedError
 from note_cue_hub.app_context import HubContext
-from note_cue_hub.config import DEFAULT_RELEASE_BASE_URL
+from note_cue_hub.config import DEFAULT_NODE_IMAGE_PREFIX, DEFAULT_NODE_RELEASE_BASE_URL, DEFAULT_RELEASE_BASE_URL
 from note_cue_hub.consts.auth_consts import HubAuditAction
 from note_cue_hub.consts.node_consts import INSTALL_COMMAND_MAX_PER_HOUR, MAX_NODE_NAME_LENGTH, MAX_NODES_PER_USER
 from note_cue_hub.consts.release_consts import SHA256_HEX_LENGTH, ReleaseState
@@ -25,8 +26,10 @@ from note_cue_hub.service.node_service import (
     NodeService,
     ReleaseUnavailableError,
     clean_node_name,
+    enroll_command,
     install_command,
 )
+from note_cue_hub.service.release_address_service import ReleaseAddresses
 from note_cue_hub.service.wizard import WizardStep
 from tests.fakes import TestUser
 from tests.hub.conftest import HUB_PUBLIC_BASE_URL, MakeHubUser, MakeNode
@@ -34,6 +37,10 @@ from tests.hub.node_api_helpers import enroll, load_node, register_form
 
 CONCURRENT_CREATES = 8
 VERSION = "v1.4.0"
+ADDRESS_OPTIONS = (
+    " --release-base-url https://notice.xiaoclab.top/releases --image-prefix notice.xiaoclab.top/xiaoclovemoney"
+)
+"""契约 §7.4 的字面写法，不从代码的常量推导。"""
 
 
 async def add_release(context: HubContext, sequence: int = 12, state: ReleaseState = ReleaseState.COMPLETED) -> Release:
@@ -140,23 +147,53 @@ async def test_install_command(hub_context: HubContext, make_hub_user: MakeHubUs
     await add_release(hub_context, 13, ReleaseState.ROLLING)
     command = await hub_context.nodes.issue_command(user.id, public_id)
     assert command.install == (
-        f"curl -fsSL {DEFAULT_RELEASE_BASE_URL}/download/v1.12.0/install.sh -o note-cue-install.sh"
+        "curl -fsSL https://notice.xiaoclab.top/releases/download/v1.12.0/install.sh -o note-cue-install.sh"
         f' && echo "{release.install_sha256}  note-cue-install.sh" | sha256sum -c -'
-        f" && sudo bash note-cue-install.sh {HUB_PUBLIC_BASE_URL}"
+        f" && sudo bash note-cue-install.sh {HUB_PUBLIC_BASE_URL}{ADDRESS_OPTIONS}"
     )
+    assert command.adopt == f"{command.install} --adopt ~/note-cue"
+    assert shlex.split(command.adopt)[-7:] == [
+        HUB_PUBLIC_BASE_URL,
+        "--release-base-url",
+        DEFAULT_NODE_RELEASE_BASE_URL,
+        "--image-prefix",
+        DEFAULT_NODE_IMAGE_PREFIX,
+        "--adopt",
+        "~/note-cue",
+    ]
     assert command.enroll == ""
     assert command.code not in command.install and command.code not in repr(command)
-    assert hub_context.nodes.download_prefix == "https://github.com/xiaocLoveMoney/note-cue/"
+    assert await hub_context.nodes.load_download_prefix() == "https://notice.xiaoclab.top/releases/"
     assert (await hub_context.nodes.get_wizard(user.id, public_id))[1].step == WizardStep.WAIT
     await hub_context.node_enroll.register(register_form(command.code))
 
 
-def test_install_command_quotes_configured_addresses() -> None:
+def test_commands_quote_configured_addresses() -> None:
     release = Release(version=VERSION, install_sha256="0" * SHA256_HEX_LENGTH)
-    hub_url = "https://hub.example.test/$(id);x"
-    words = shlex.split(install_command(release, "https://mirror.example.test/a b", hub_url))
-    assert f"https://mirror.example.test/a b/download/{VERSION}/install.sh" in words
-    assert words[-1] == hub_url
+    hub_url, base_url, prefix = "https://hub.example.test/$(id);x", "https://mirror.example.test/a b", "a'b/$(id)"
+    addresses = ReleaseAddresses(DEFAULT_RELEASE_BASE_URL, base_url, prefix)
+    options = [hub_url, "--release-base-url", base_url, "--image-prefix", prefix]
+    words = shlex.split(install_command(release, addresses, hub_url))
+    assert f"{base_url}/download/{VERSION}/install.sh" in words
+    assert words[-7:] == ["bash", "note-cue-install.sh", *options]
+    assert shlex.split(enroll_command(addresses, hub_url)) == ["sudo", "note-cue-node", "enroll", *options]
+
+
+async def test_saved_addresses_are_used_in_every_command(
+    hub_context: HubContext, make_hub_user: MakeHubUser, make_node: MakeNode
+) -> None:
+    owner = await make_hub_user(role=Role.OWNER, totp=False)
+    node = await make_node(owner)
+    await add_release(hub_context)
+    base_url, prefix = "https://mirror.example.test/note/releases", "mirror.example.test:5000/team"
+    form = ReleaseAddresses("", base_url, prefix)
+    await hub_context.release_addresses.update(owner, form, Reauth(owner.password, ""))
+    command = await hub_context.nodes.issue_command(owner.id, node.public_id)
+    options = f" {HUB_PUBLIC_BASE_URL} --release-base-url {base_url} --image-prefix {prefix}"
+    assert f"curl -fsSL {base_url}/download/v1.12.0/install.sh " in command.install
+    assert command.install.endswith(f"note-cue-install.sh{options}")
+    assert command.enroll == f"sudo note-cue-node enroll{options}"
+    assert await hub_context.nodes.load_download_prefix() == f"{base_url}/"
 
 
 async def test_no_release_does_not_waste_a_code(hub_context: HubContext, make_hub_user: MakeHubUser) -> None:
@@ -173,7 +210,8 @@ async def test_installed_server_can_reconnect_without_a_release(
     user = await make_hub_user()
     node = await make_node(user, version=VERSION)
     command = await hub_context.nodes.issue_command(user.id, node.public_id)
-    assert (command.install, command.enroll) == ("", f"sudo note-cue-node enroll {HUB_PUBLIC_BASE_URL}")
+    assert (command.install, command.adopt) == ("", "")
+    assert command.enroll == f"sudo note-cue-node enroll {HUB_PUBLIC_BASE_URL}{ADDRESS_OPTIONS}"
 
 
 async def test_missing_public_address(hub_context: HubContext, make_hub_user: MakeHubUser) -> None:
@@ -187,7 +225,7 @@ async def test_missing_public_address(hub_context: HubContext, make_hub_user: Ma
         hub_context.totp,
         hub_context.node_enroll,
         hub_context.releases,
-        release_base_url=DEFAULT_RELEASE_BASE_URL,
+        hub_context.release_addresses,
         public_base_url="",
     )
     with pytest.raises(HubAddressMissingError):

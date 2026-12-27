@@ -9,6 +9,7 @@ import io
 import json
 import re
 import secrets
+import shlex
 import shutil
 import subprocess
 import tarfile
@@ -34,6 +35,7 @@ from note_cue_release.consts import (
     SIGNATURE_NAMESPACE,
     SIGNER_IDENTITY,
 )
+from note_cue_release.manifest import is_image_prefix
 from note_cue_release.signature import sign_payload
 
 ROOT = Path(__file__).parents[1]
@@ -51,6 +53,11 @@ EXIT_USAGE = 64
 NODE_DEPLOY_DIR = "/opt/note-cue"
 WATCHDOG = "note-cue-slot-watchdog"
 PRIVATE_FILE_MODE = 0o600
+OLD_DIR = "/srv/old-note-cue"
+MIRROR_URL = "https://mirror.example.com/releases"
+MIRROR_PREFIX = "mirror.example.com:5000/notecue"
+# 有的测试机在 /usr/bin 里就有 docker，去不掉，只能让脚本看不见它
+WITHOUT_DOCKER = 'command() { [[ "$2" != docker ]] && builtin command "$@"; }'
 UNBRACED_VARIABLE = re.compile(r"\$[A-Za-z0-9_]+[^\x00-\x7f]")
 
 
@@ -98,6 +105,7 @@ class Installer:
             "SYSTEMD_MARK": "systemd",
             "UNIT_DIR": "units",
             "CONFIG_DIR": "config",
+            "CA_FILE": "ca.crt",
         }.items():
             text, count = re.subn(rf'readonly {name}="[^"]*"', f'readonly {name}="{self.base / path}"', text)
             assert count == 1, name
@@ -189,7 +197,25 @@ def test_rendered_script_passes_shellcheck(installer: Installer) -> None:
     assert completed.returncode == 0, completed.stdout
 
 
-@pytest.mark.parametrize("arguments", [[], ["http://hub.example.com"], ["https://a b"], [HUB_URL, "extra"]])
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        [],
+        ["http://hub.example.com"],
+        ["https://a b"],
+        [HUB_URL, "extra"],
+        [HUB_URL, "--unknown", "x"],
+        [HUB_URL, "--release-base-url"],
+        [HUB_URL, "--release-base-url", "http://mirror.example.com"],
+        [HUB_URL, "--image-prefix", "Registry.example.com/x"],
+        [HUB_URL, "--image-prefix", ""],
+        [HUB_URL, "--adopt", "relative/path"],
+        [HUB_URL, "--check"],
+        [HUB_URL, "--rehearse"],
+        [HUB_URL, "--owner-username", "someone"],
+        [HUB_URL, "--adopt", "/srv/old", "--check", "--rehearse"],
+    ],
+)
 def test_usage(installer: Installer, arguments: list[str]) -> None:
     script = installer.base / "install.sh"
     script.write_text(installer.source(), encoding="utf-8")
@@ -214,6 +240,7 @@ def test_supported_server_passes(installer: Installer) -> None:
         ("debian", "12", True),
         ("ubuntu", "20.04", False),
         ("debian", "11", False),
+        ("ubuntu", "25.10", False),
         ("centos", "9", False),
     ],
 )
@@ -224,6 +251,16 @@ def test_operating_systems(installer: Installer, system: str, version: str, is_s
         assert completed.returncode == 0, completed.stderr
     else:
         _assert_failure(completed, "不支持这个系统")
+
+
+@pytest.mark.parametrize("has_docker", [True, False])
+def test_ubuntu_26_needs_an_installed_docker(installer: Installer, has_docker: bool) -> None:
+    (installer.base / "os-release").write_text('ID=ubuntu\nVERSION_ID="26.04"\n', encoding="utf-8")
+    if has_docker:
+        completed = installer.call("docker() { :; }; check_system")
+        assert completed.returncode == 0, completed.stderr
+        return
+    _assert_failure(installer.call(f"{WITHOUT_DOCKER}; check_system"), "先自己装好 Docker")
 
 
 def test_unsupported_servers(installer: Installer) -> None:
@@ -493,3 +530,269 @@ def test_service_time_limit_is_longer_than_any_operation() -> None:
     match = re.search(r"^TimeoutStartSec=(\d+)h$", text, re.MULTILINE)
     assert match is not None
     assert int(match[1]) * 3600 > 2 * (DEPLOY_TIMEOUT_SECONDS + DEPLOY_STOP_GRACE_SECONDS) + 3600
+
+
+# ---------- 参数 ----------
+
+
+@pytest.mark.parametrize(
+    "prefix",
+    [
+        "registry.example.com",
+        "registry.example.com:5000/a/b_c.d",
+        "a",
+        "",
+        "-a",
+        "a-",
+        "a/",
+        "a//b",
+        "a:123456",
+        "A/b",
+        "a b",
+        "a\nb",
+        "a" * 255,
+        "a" * 256,
+    ],
+)
+def test_image_prefix_rule_matches_the_release_format(installer: Installer, prefix: str) -> None:
+    completed = installer.call(f"parse_arguments {HUB_URL} --image-prefix {shlex.quote(prefix)}")
+    assert (completed.returncode == 0) is is_image_prefix(prefix), completed.stderr
+
+
+def test_addresses_can_be_overridden(installer: Installer) -> None:
+    show = 'echo "$hub_url $release_base_url $image_prefix"'
+    assert installer.call(f"parse_arguments {HUB_URL}/; {show}").stdout.split() == [
+        HUB_URL,
+        RELEASE_BASE_URL,
+        IMAGE_PREFIX,
+    ]
+    completed = installer.call(
+        f"parse_arguments {HUB_URL} --release-base-url {MIRROR_URL}/ --image-prefix {MIRROR_PREFIX}; {show}"
+    )
+    assert completed.stdout.split() == [HUB_URL, MIRROR_URL, MIRROR_PREFIX]
+
+
+# ---------- 外部入口与旧部署 ----------
+
+
+@pytest.mark.parametrize(("value", "is_skipped"), [("true", True), ("false", False)])
+def test_external_proxy_node_skips_the_port_check(installer: Installer, value: str, is_skipped: bool) -> None:
+    (installer.base / "deploy/.env").write_text(f"DEPLOY_EXTERNAL_PROXY={value}\n", encoding="utf-8")
+    completed = installer.call(f"{WITHOUT_DOCKER}; is_port_used() {{ return 0; }}; check_ports")
+    if is_skipped:
+        assert completed.returncode == 0, completed.stderr
+    else:
+        _assert_failure(completed, "端口已经被别的程序占用")
+
+
+@dataclass
+class Server:
+    """跑整个流程用的假服务器：外部命令只记账，发布文件是真签名的。"""
+
+    installer: Installer
+
+    @property
+    def base(self) -> Path:
+        """临时目录。"""
+        return self.installer.base
+
+    def add_command(self, name: str, script: str) -> None:
+        """放一条假命令，每次调用都记进 ``commands.log``。"""
+        path = self.base / "bin" / name
+        path.write_text(f'#!/bin/bash\necho "{name} $*" >>"{self.base}/commands.log"\n{script}\n', encoding="utf-8")
+        path.chmod(0o755)
+
+    def commands(self, name: str) -> list[str]:
+        """某条命令每次收到的参数。"""
+        log = self.base / "commands.log"
+        lines = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+        return [line.removeprefix(f"{name} ") for line in lines if line.startswith(f"{name} ")]
+
+    def run(self, *arguments: str, stdin: str = "") -> subprocess.CompletedProcess[str]:
+        """按给定参数跑完整的 ``main``；只替换要 root 与要联网的两处。"""
+        return self.installer.call(
+            f"""prepare_environment() {{ :; }}
+download_release_file() {{ echo "$release_base_url/$1" >>"{self.base}/downloads"
+  cp "{self.base}/work/$1" "$work_dir/$1"; }}
+work_dir=""
+main {shlex.join([HUB_URL, *arguments])}""",
+            stdin=stdin,
+        )
+
+    def snapshot(self) -> set[str]:
+        """服务器上除假命令与记账文件之外的全部路径。"""
+        ignored = {"functions.sh", "commands.log", "downloads"}
+        return {str(path.relative_to(self.base)) for path in self.base.rglob("*") if path.name not in ignored}
+
+
+@pytest.fixture
+def server(installer: Installer) -> Server:
+    """装着 Docker、旧部署在别处、还没有 /opt/note-cue 的服务器。"""
+    server = Server(installer)
+    base = installer.base
+    (base / "deploy").rmdir()
+    (base / "units").mkdir()
+    (base / "ca.crt").write_text("", encoding="utf-8")
+    (base / "containers").write_text(f"{OLD_DIR}\n{OLD_DIR}\n", encoding="utf-8")
+    server.add_command("systemctl", "")
+    server.add_command("apt-get", "")
+    server.add_command("mktemp", f'mkdir "{base}/scratch" && echo "{base}/scratch"')
+    server.add_command(
+        "docker",
+        f"""case "$1" in
+  version) echo 29.1.0 ;;
+  compose) echo 5.1.0 ;;
+  ps) cat "{base}/containers" ;;
+esac""",
+    )
+    # 测试不以 root 运行，不能改属主
+    server.add_command(
+        "install",
+        """arguments=()
+while (($# > 0)); do
+  case "$1" in -o | -g) shift 2 ;; *) arguments+=("$1"); shift ;; esac
+done
+exec /usr/bin/install "${arguments[@]}\"""",
+    )
+    program = f"""#!/usr/bin/env python3
+import os, sys
+if sys.argv[1:] == ["--self-test"]:
+    sys.exit(0)
+with open({str(base / "commands.log")!r}, "a", encoding="utf-8") as log:
+    print("program", *sys.argv[1:], file=log)
+if sys.argv[1] == "enroll":
+    sys.stdin.read()
+    open({str(base / "config/config.json")!r}, "w").close()
+name = "check" if "--check" in sys.argv else sys.argv[1]
+status = {str(base)!r} + "/status-" + name
+sys.exit(int(open(status).read()) if os.path.exists(status) else 0)
+"""
+    units = {f"deploy/node/{path.name}": path.read_bytes() for path in NODE_DIR.glob("note-cue-*.*")}
+    installer.write_release({"note-cue-node": program.encode(), **units})
+    return server
+
+
+ADDRESSES = f"--release-base-url {RELEASE_BASE_URL} --image-prefix {IMAGE_PREFIX} --hub-url {HUB_URL}"
+SOURCE = f"--from {OLD_DIR} --version {VERSION} --sequence {SEQUENCE}"
+
+
+def _install_program(server: Server) -> None:
+    """上次已经装好了更新程序。"""
+    completed = server.run("--adopt", OLD_DIR, "--check")
+    assert completed.returncode == 0, completed.stderr
+    (server.base / "commands.log").unlink()
+
+
+def _write_stage(server: Server, stage: str) -> None:
+    (server.base / "state/adopt.json").write_text(json.dumps({"stage": stage}), encoding="utf-8")
+
+
+def test_old_deployment_elsewhere_is_refused_before_any_change(server: Server) -> None:
+    before = server.snapshot()
+    completed = server.run()
+    _assert_failure(completed, f"已经有一份 note-cue，在 {OLD_DIR}")
+    assert f"--adopt {OLD_DIR}" in completed.stderr
+    assert "--check" in completed.stderr
+    assert server.snapshot() == before
+    assert server.commands("apt-get") == server.commands("systemctl") == []
+
+
+@pytest.mark.parametrize("has_containers", [True, False])
+def test_own_deployment_is_not_mistaken_for_an_old_one(server: Server, has_containers: bool) -> None:
+    text = f"{server.base / 'deploy'}\n" if has_containers else ""
+    (server.base / "containers").write_text(text, encoding="utf-8")
+    completed = server.installer.call("refuse_other_deployment; echo passed")
+    assert completed.stdout == "passed\n", completed.stderr
+
+
+def test_adoption_changes_no_software_and_starts_nothing(server: Server) -> None:
+    code = secrets.token_urlsafe(TOKEN_BYTES)
+    completed = server.run("--adopt", OLD_DIR, "--owner-username", "someone", stdin=f"{code}\n")
+    assert completed.returncode == 0, completed.stderr
+    options = f"{SOURCE} --owner-username someone"
+    assert server.commands("program") == [
+        f"adopt --check {ADDRESSES} {options}",
+        f"enroll {HUB_URL} --release-base-url {RELEASE_BASE_URL} --image-prefix {IMAGE_PREFIX}",
+        f"adopt {options}",
+    ]
+    assert server.commands("apt-get") == []
+    assert server.commands("systemctl") == ["daemon-reload"], "不启用、不启动任何东西"
+    assert not (server.base / "deploy").exists(), "部署目录由 note-cue-node 移动过来"
+    assert not (server.base / "scratch").exists(), "临时目录要清理"
+    assert code not in completed.stdout + completed.stderr
+
+
+@pytest.mark.parametrize("mode", ["check", "rehearse"])
+@pytest.mark.parametrize("status", [0, 1, 4])
+def test_trial_ends_with_the_exit_code_and_needs_no_code(server: Server, mode: str, status: int) -> None:
+    name = "check" if mode == "check" else "adopt"
+    (server.base / f"status-{name}").write_text(str(status), encoding="utf-8")
+    completed = server.run("--adopt", OLD_DIR, f"--{mode}", "--release-base-url", MIRROR_URL)
+    assert completed.returncode == status, completed.stderr
+    assert "意外中断" not in completed.stderr
+    addresses = ADDRESSES.replace(RELEASE_BASE_URL, MIRROR_URL)
+    assert server.commands("program") == [f"adopt --{mode} {addresses} {SOURCE}"]
+    assert (server.base / "downloads").read_text(encoding="utf-8").startswith(f"{MIRROR_URL}/")
+    assert server.commands("systemctl") == ["daemon-reload"]
+    assert not (server.base / "scratch").exists()
+
+
+def test_failed_check_does_not_ask_for_the_install_code(server: Server) -> None:
+    (server.base / "status-check").write_text("1", encoding="utf-8")
+    completed = server.run("--adopt", OLD_DIR)
+    assert completed.returncode == 1
+    assert len(server.commands("program")) == 1
+    assert "安装码" not in completed.stdout + completed.stderr
+
+
+@pytest.mark.parametrize("status", [3, 4, 5, 75])
+def test_adoption_exit_code_is_passed_on(server: Server, status: int) -> None:
+    (server.base / "config").mkdir()
+    (server.base / "config/config.json").write_text("{}", encoding="utf-8")
+    (server.base / "status-adopt").write_text(str(status), encoding="utf-8")
+    completed = server.run("--adopt", OLD_DIR)
+    assert completed.returncode == status
+    assert "意外中断" not in completed.stderr
+    assert server.commands("program") == [f"adopt {SOURCE}"], "登记过就不再读安装码"
+
+
+@pytest.mark.parametrize("stage", ["moving", "done", "undoing"])
+def test_started_adoption_goes_straight_to_the_program(server: Server, stage: str) -> None:
+    _install_program(server)
+    _write_stage(server, stage)
+    (server.base / "deploy").mkdir()
+    completed = server.run("--adopt", OLD_DIR)
+    assert completed.returncode == 0, completed.stderr
+    assert server.commands("program") == [f"adopt {SOURCE}"]
+    assert server.commands("systemctl") == server.commands("mktemp") == []
+
+
+@pytest.mark.parametrize("stage", ["", "undone"])
+def test_existing_deploy_directory_blocks_adoption(server: Server, stage: str) -> None:
+    if stage:
+        _write_stage(server, stage)
+    (server.base / "deploy").mkdir()
+    _assert_failure(server.run("--adopt", OLD_DIR), "已经存在，不能接管")
+    assert server.commands("program") == []
+
+
+def test_plain_install_is_refused_during_an_unfinished_adoption(server: Server) -> None:
+    (server.base / "containers").write_text("", encoding="utf-8")
+    _write_stage(server, "moving")
+    completed = server.run()
+    _assert_failure(completed, "没有做完")
+    assert "adopt --undo" in completed.stderr
+    assert not (server.base / "deploy").exists()
+
+
+@pytest.mark.parametrize("missing", ["ca", "docker-stopped", "compose-old"])
+def test_adoption_only_reports_missing_software(server: Server, missing: str) -> None:
+    if missing == "ca":
+        (server.base / "ca.crt").unlink()
+    elif missing == "docker-stopped":
+        server.add_command("docker", '[ "$1" = compose ] && echo 5.1.0 || exit 1')
+    else:
+        server.add_command("docker", '[ "$1" = compose ] && echo 2.9.0 || echo 29.1.0')
+    reason = {"ca": "根证书", "docker-stopped": "Docker 没有运行", "compose-old": "Compose 版本太旧"}[missing]
+    _assert_failure(server.run("--adopt", OLD_DIR), reason)
+    assert server.commands("apt-get") == server.commands("systemctl") == server.commands("program") == []

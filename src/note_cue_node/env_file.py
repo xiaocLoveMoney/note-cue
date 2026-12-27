@@ -9,7 +9,8 @@ from note_cue_node.errors import ConfigError
 from note_cue_node.files import read_limited, write_atomic
 
 _ASSIGNMENT_PATTERN = re.compile(r"\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)")
-_PLAIN_VALUE_PATTERN = re.compile(r"[A-Za-z0-9._:/-]*")
+_PLAIN_VALUE_PATTERN = re.compile(r"[A-Za-z0-9._:/@+-]*")
+_COMMENT_PATTERN = re.compile(r"\s#.*")
 _QUOTES = "\"'"
 
 
@@ -18,7 +19,7 @@ def set_env_values(path: Path, values: Mapping[str, str]) -> None:
 
     Args:
         path: ``.env``，必须已存在（由安装脚本生成）。
-        values: 变量名与值；值只能含字母、数字与 ``._:/-``，不需要转义。
+        values: 变量名与值；值只能含字母、数字与 ``._:/@+-``，不需要转义。
 
     Raises:
         ConfigError: 文件不存在、读写失败。
@@ -42,7 +43,7 @@ def set_env_values(path: Path, values: Mapping[str, str]) -> None:
 
 
 def read_env_value(path: Path, name: str) -> str:
-    """读取一个变量，取最后一次赋值；没有时返回空串。
+    """读取一个变量，取最后一次赋值；没有时返回空串。引号与行尾注释的规则同 ``deploy/lib.sh`` 的 ``env_value``。
 
     Raises:
         ConfigError: 文件不存在或读不了。
@@ -51,8 +52,17 @@ def read_env_value(path: Path, name: str) -> str:
     for line in _read_lines(path):
         match = _ASSIGNMENT_PATTERN.fullmatch(line)
         if match is not None and match.group(1) == name:
-            value = match.group(2).strip().strip(_QUOTES)
+            value = _plain_value(match.group(2).strip())
     return value
+
+
+def _plain_value(text: str) -> str:
+    """去掉成对的引号；没加引号时去掉行尾的「 # 注释」。"""
+    if text[:1] and text[0] in _QUOTES:
+        return text[1:].split(text[0], 1)[0]
+    if text.startswith("#"):
+        return ""
+    return _COMMENT_PATTERN.sub("", text, count=1).rstrip()
 
 
 def _assigned_name(line: str) -> str:

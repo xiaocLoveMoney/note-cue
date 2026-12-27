@@ -23,6 +23,12 @@ JOBS: dict[str, dict[str, Any]] = WORKFLOW["jobs"]
 PINNED_ACTION_PATTERN = re.compile(r"[a-z-]+/[a-z-]+@[0-9a-f]{40}")
 PINNED_LINE_PATTERN = re.compile(r"uses: \S+@[0-9a-f]{40} # v\d+\.\d+\.\d+$")
 SIGNING_SECRET = "RELEASE_SIGNING_KEY"
+# 推送到上游仓库；写进安装脚本的是镜像站。取值见 docs/design/node-adopt/CONTRACT.md「地址」
+UPSTREAM_IMAGE_PREFIX = "ghcr.io/xiaoclovemoney"
+MIRROR_IMAGE_PREFIX = "notice.xiaoclab.top/xiaoclovemoney"
+MIRROR_RELEASE_BASE_URL = "https://notice.xiaoclab.top/releases"
+IMAGE_PREFIX_VARIABLE = re.compile(r"\bIMAGE_PREFIX\b")
+NODE_VARIABLE = re.compile(r"\bNODE_[A-Z_]+")
 SCRIPT_TIMEOUT_SECONDS = 30
 SHA = "c" * 40
 
@@ -136,6 +142,34 @@ def test_images_are_pushed_by_digest_without_provenance() -> None:
 
 def test_image_prefix_matches_the_node_default() -> None:
     assert WORKFLOW["env"]["IMAGE_PREFIX"] == DEFAULT_IMAGE_PREFIX
+
+
+def test_images_go_upstream_and_nodes_use_the_mirror() -> None:
+    assert WORKFLOW["env"] == {
+        "IMAGE_PREFIX": UPSTREAM_IMAGE_PREFIX,
+        "NODE_IMAGE_PREFIX": MIRROR_IMAGE_PREFIX,
+        "NODE_RELEASE_BASE_URL": MIRROR_RELEASE_BASE_URL,
+    }
+    # 任务或步骤里再定义同名变量会盖过顶层的值
+    scopes = [*JOBS.values(), *_all_steps()]
+    assert [scope for scope in scopes if set(WORKFLOW["env"]) & set(scope.get("env", {}))] == []
+
+
+def test_install_script_defaults_to_the_mirror() -> None:
+    script = _step("package", "Build release files")["run"]
+    assert '--image-prefix "$NODE_IMAGE_PREFIX"' in script
+    assert '--release-base-url "$NODE_RELEASE_BASE_URL"' in script
+    assert IMAGE_PREFIX_VARIABLE.findall(script) == []
+
+
+def test_only_packaging_uses_the_mirror_addresses() -> None:
+    """推送、复制与匿名拉取检查都对着上游：镜像站要等发布之后才有这一版。"""
+    users = [step.get("name") for step in _all_steps() if NODE_VARIABLE.search(str(step))]
+    assert users == ["Build release files"]
+    assert '--prefix "$IMAGE_PREFIX"' in _step("package", "Check images can be pulled anonymously")["run"]
+    assert 'target="$IMAGE_PREFIX/$IMAGE"' in _step("mirror", "Copy image and record digests")["run"]
+    outputs = _step("build", "Build and push by digest")["with"]["outputs"]
+    assert "name=${{ env.IMAGE_PREFIX }}/${{ matrix.image }}" in outputs.split(",")
 
 
 # ---------- check 任务的脚本 ----------

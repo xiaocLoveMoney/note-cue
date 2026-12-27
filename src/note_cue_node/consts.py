@@ -100,6 +100,12 @@ PROGRAM_NAME = "note-cue-node"
 # ---------- 退出码 ----------
 EXIT_OK = 0
 EXIT_FAILED = 1
+EXIT_ADOPT_REFUSED = 3
+"""接管的预检没过，什么都没改。"""
+EXIT_ADOPT_RESTORED = 4
+"""接管失败，旧部署已恢复运行。"""
+EXIT_ADOPT_RESTORE_FAILED = 5
+"""接管失败，旧部署没能恢复，网站可能打不开。"""
 EXIT_USAGE = 64
 EXIT_BUSY = 75
 
@@ -176,7 +182,10 @@ BASH_PATH = "/bin/bash"
 SYSTEMCTL_PATH = "/usr/bin/systemctl"
 SAFE_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 TIMER_UNIT = "note-cue-node.timer"
+PATH_UNIT = "note-cue-node.path"
 WATCHDOG_TIMER_UNIT = "note-cue-slot-watchdog.timer"
+NODE_UNITS = (TIMER_UNIT, PATH_UNIT, WATCHDOG_TIMER_UNIT)
+"""网站装好后要开着的单元；对应的 ``.service`` 由它们触发。"""
 
 COMMAND_TIMEOUT_SECONDS = 60
 MAX_COMMAND_OUTPUT_BYTES = 64 * 1024
@@ -197,3 +206,78 @@ DNS_POLL_SECONDS = 10.0
 DNS_WAIT_SECONDS = 30 * 60
 SITE_WAIT_SECONDS = 120
 SITE_POLL_SECONDS = 5.0
+
+# ---------- 接管旧部署（契约见 docs/design/node-adopt/CONTRACT.md） ----------
+ADOPT_PROJECT_NAME = "note-cue"
+ADOPT_NETWORK_NAME = "note-cue_default"
+ADOPT_SUBNET = "172.29.254.0/24"
+ADOPT_GATEWAY = "172.29.254.1"
+ADOPT_SOURCE_SERVICES = ("app", "llbot")
+ADOPT_NODE_SERVICES = ("app", "slot1-egress", "slot1-llbot")
+"""接管完成后项目里应当有的全部服务。"""
+ADOPT_APP_PORT = "8000/tcp"
+ADOPT_APP_BINDING = ("127.0.0.1", "8000")
+LOOPBACK_ADDRESS = "127.0.0.1"
+APP_IMAGE_REPOSITORY = "note-cue"
+ADOPT_IMAGE_REPOSITORY = "note-cue-adopt"
+"""给旧应用镜像加的保留标签，部署脚本清理旧版本时不会碰它。"""
+ADOPT_IMAGE_NAMES = ("note-cue", "llbot-slot", "proxy-slot")
+ADOPT_SLOT_COUNT = 1
+SINGLE_USER_REVISION = "e6b1c4d8f203"
+"""单用户版最后一个数据库版本，也是多用户迁移的上一版；由测试核对。"""
+ADOPT_DATABASE_URL = "sqlite+aiosqlite:///data/note_cue.db"
+APP_UID = 1000
+APP_GID = 1000
+"""前台与槽位容器的用户，与 ``deploy/gen_slots.py`` 的 ``SLOT_UID`` 相同。"""
+MIN_SECRET_LENGTH = 16
+
+ADOPT_FORMAT = 1
+ADOPT_FILE_NAME = "adopt.json"
+ADOPT_BACKUP_DIR_NAME = "adopt-backup"
+ADOPT_WORK_DIR_NAME = "adopt-work"
+"""解开的发布包等临时文件，只有 root 能读，用完就删。"""
+REHEARSAL_DIR_NAME = "adopt-rehearsal"
+REHEARSAL_REPORT_NAME = "adopt-rehearsal.json"
+MAX_ADOPT_BYTES = 8 * 1024
+MAX_BACKUP_INDEX_BYTES = 32 * 1024 * 1024
+
+REHEARSAL_PROJECT_NAME = "note-cue-rehearsal"
+REHEARSAL_SUBNET = "172.29.253.0/24"
+REHEARSAL_APP_IP = "172.29.253.2"
+REHEARSAL_MEMORY_LIMIT = "512m"
+REHEARSAL_BASE_URL = "http://127.0.0.1:18000"
+"""用 ``ssh -L 18000:172.29.253.2:8000`` 查看演练的网站。"""
+
+MIN_AVAILABLE_MEMORY_MB = 600
+ADOPT_IMAGE_RESERVE_GB = 5
+MIN_DOCKER_VERSION = (25, 0, 0)
+MIN_COMPOSE_VERSION = (2, 24, 4)
+IMAGE_PULL_TIMEOUT_SECONDS = 1800
+MIGRATE_TIMEOUT_SECONDS = 1800
+STOP_TIMEOUT_SECONDS = 60
+OLD_SITE_WAIT_SECONDS = 180
+ORIGIN_REFUSED_STATUS = 403
+HTTP_OK_STATUS = 200
+LOCAL_SITE_URL = "http://127.0.0.1:8000/login"
+LOCAL_HTTPS_PORT = 443
+PROBE_TIMEOUT_SECONDS = 10
+MEMINFO_PATH = "/proc/meminfo"
+SYSTEMD_MARK_PATH = "/run/systemd/system"
+NGINX_DIR = "/etc/nginx"
+SYSTEMD_UNIT_DIR = "/etc/systemd/system"
+
+ADOPT_WRITABLE_PATHS = (
+    DEFAULT_DEPLOY_DIR,
+    CONFIG_DIR,
+    STATE_DIR,
+    LOG_DIR,
+    PROGRAM_PATH,
+    f"{PROGRAM_PATH}.new",
+    f"{PROGRAM_PATH}.previous",
+    f"{SYSTEMD_UNIT_DIR}/note-cue-node.service",
+    f"{SYSTEMD_UNIT_DIR}/note-cue-node.timer",
+    f"{SYSTEMD_UNIT_DIR}/note-cue-node.path",
+    f"{SYSTEMD_UNIT_DIR}/note-cue-slot-watchdog.service",
+    f"{SYSTEMD_UNIT_DIR}/note-cue-slot-watchdog.timer",
+)
+"""接管与撤回只能写这些位置（契约 N8），另加命令行给出的旧目录。单元文件由安装脚本写。"""

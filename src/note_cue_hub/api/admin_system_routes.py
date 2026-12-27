@@ -1,5 +1,5 @@
 """管理端：系统设置（``/admin/system*``）：注册开关，以及只有 ``system.smtp`` 能看能改的系统发件服务器，
-以及只有 ``release.manage`` 能看能改的灰度设置。"""
+以及只有 ``release.manage`` 能看能改的灰度设置与发布地址。"""
 
 import re
 from enum import StrEnum
@@ -41,15 +41,19 @@ from note_cue.service.user_admin_service import AdminForbiddenError, SmtpTestRes
 from note_cue_hub.api.admin_reauth import ActionResult, run_sensitive_action
 from note_cue_hub.api.deps import get_context
 from note_cue_hub.api.hub_security import require_hub_permission
+from note_cue_hub.config import MAX_RELEASE_BASE_URL_LENGTH
 from note_cue_hub.consts.auth_consts import HubPermission
-from note_cue_hub.consts.setting_consts import MAX_CANARY_HOURS, MIN_CANARY_HOURS
+from note_cue_hub.consts.setting_consts import MAX_CANARY_HOURS, MIN_CANARY_HOURS, HubSettingKey
 from note_cue_hub.consts.web_consts import ADMIN_SYSTEM_PATH, HubNavKey
+from note_cue_hub.service.release_address_service import ReleaseAddresses, ReleaseAddressInvalidError
 from note_cue_hub.service.release_service import RolloutReauthRequiredError, RolloutSettings
+from note_cue_release.consts import MAX_IMAGE_PREFIX_LENGTH
 
 router = APIRouter()
 
 SMTP_PATH = f"{ADMIN_SYSTEM_PATH}/smtp"
 ROLLOUT_PATH = f"{ADMIN_SYSTEM_PATH}/rollout"
+RELEASE_ADDRESS_PATH = f"{ADMIN_SYSTEM_PATH}/release-address"
 SMTP_TEST_PATH = f"{SMTP_PATH}/test"
 HOSTNAME_PATTERN = re.compile(r"[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){0,8}")
 """主机名，用 ``fullmatch``：两段字符类被点号隔开、重复次数有上限，不会回溯爆炸。"""
@@ -68,10 +72,19 @@ SMTP_FIELD_ERRORS = {
 CANARY_HOURS_FIELD = "canary_hours"
 CANARY_HOURS_MESSAGE = f"填 {MIN_CANARY_HOURS} 到 {MAX_CANARY_HOURS} 之间的整数"
 ROLLOUT_REAUTH_MESSAGE = "打开自动灰度或缩短观察时间，等于让新版本更快推荐出去，请再输入一次当前口令"
-ROLLOUT_REAUTH_ERRORS = {
+SETTINGS_REAUTH_ERRORS = {
     ActionResult.REAUTH_FAILED: "没有保存：当前口令或验证码不正确，请重新输入",
     ActionResult.REAUTH_LOCKED: "没有保存：验证失败次数过多，请稍后再试",
 }
+RELEASE_URL_MESSAGE = "填 https 开头的完整网址，比如 https://github.com/账号/仓库/releases，不要带问号、空格和引号"
+ADDRESS_FIELD_MESSAGES = {
+    HubSettingKey.RELEASE_SOURCE_URL: RELEASE_URL_MESSAGE,
+    HubSettingKey.NODE_RELEASE_BASE_URL: RELEASE_URL_MESSAGE,
+    HubSettingKey.NODE_IMAGE_PREFIX: "形如 ghcr.io/账号：全部小写，前面不带 https://，末尾不带斜杠",
+}
+"""发布地址设置项出错时的说明；键的取值就是页面上的输入框名。"""
+MAX_ADDRESS_INPUT_LENGTH = 2048
+"""表单收下的上限，比真正允许的长：超长时能留在页面上说明，而不是整页报错。"""
 HTTP_OK = 200
 CHECKBOX_LENGTH = len(CHECKBOX_ON)
 NUMBER_FIELD_LENGTH = 16
@@ -100,6 +113,7 @@ SMTP_TEST_NOTICES = {
 SystemUser = Annotated[CurrentUser, Depends(require_permission(Permission.SYSTEM_SETTINGS))]
 SmtpUser = Annotated[CurrentUser, Depends(require_permission(Permission.SYSTEM_SMTP))]
 RolloutUser = Annotated[CurrentUser, Depends(require_hub_permission(HubPermission.RELEASE_MANAGE))]
+AddressField = Annotated[str, Form(max_length=MAX_ADDRESS_INPUT_LENGTH)]
 CheckboxField = Annotated[str, Form(max_length=CHECKBOX_LENGTH)]
 SmtpCodeField = Annotated[str, Form(alias="smtp_password", max_length=MAX_SECRET_LENGTH)]
 ClearSmtpCodeField = Annotated[str, Form(alias="clear_smtp_password", max_length=CHECKBOX_LENGTH)]
@@ -167,22 +181,28 @@ async def _render_system(
     typed_smtp: dict[str, str] | None = None,
     typed_rollout: dict[str, bool | str] | None = None,
     rollout_reauth: str = "",
+    typed_address: ReleaseAddresses | None = None,
+    address_reauth: str = "",
     status_code: int = HTTP_OK,
 ) -> HTMLResponse:
     """渲染系统设置页。没通过校验时传入各栏的说明与刚填的内容；授权码与口令不回填。
 
     ``rollout_reauth`` 非空时，灰度设置的表单里多出二次验证的输入框，并显示这句话。
+    ``address_reauth`` 是发布地址的二次验证没通过时的说明；它的口令框一直显示。
     """
     values = {
         "nav": HubNavKey.ADMIN_SYSTEM.value,
         "overview": await get_context(request).user_admin.system_overview(user),
         "can_manage_smtp": user.can(Permission.SYSTEM_SMTP),
         "rollout": await get_context(request).releases.settings_for(user),
+        "addresses": await get_context(request).release_addresses.view_for(user),
         "notice": notice,
         "field_errors": field_errors or {},
         "typed_smtp": typed_smtp,
         "typed_rollout": typed_rollout,
         "rollout_reauth": rollout_reauth,
+        "typed_address": typed_address,
+        "address_reauth": address_reauth,
         "smtp_securities": list(SmtpSecurity),
         "limits": {
             "hostname": MAX_HOSTNAME_LENGTH,
@@ -192,6 +212,8 @@ async def _render_system(
             "port": MAX_PORT,
             "min_canary_hours": MIN_CANARY_HOURS,
             "max_canary_hours": MAX_CANARY_HOURS,
+            "release_url": MAX_RELEASE_BASE_URL_LENGTH,
+            "image_prefix": MAX_IMAGE_PREFIX_LENGTH,
         },
     }
     return await render_page(request, "admin/system.html", values, status_code)
@@ -274,8 +296,47 @@ async def update_rollout_settings(
         totp_code,
         lambda reauth: service.update_settings(user, settings, request, reauth=reauth),
     )
-    if result in ROLLOUT_REAUTH_ERRORS:
-        return await refused(reauth_text=ROLLOUT_REAUTH_ERRORS[result])
+    if result in SETTINGS_REAUTH_ERRORS:
+        return await refused(reauth_text=SETTINGS_REAUTH_ERRORS[result])
+    return _system_redirect(SystemNotice.SAVED)
+
+
+@router.post(RELEASE_ADDRESS_PATH)
+async def update_release_address(
+    request: Request,
+    user: RolloutUser,
+    csrf: CsrfField,
+    release_source_url: AddressField = "",
+    node_release_base_url: AddressField = "",
+    node_image_prefix: AddressField = "",
+    reauth_code: ReauthPasswordField = "",
+    totp_code: TotpField = "",
+) -> Response:
+    """保存三个发布地址，任何改动都要二次验证；没成功时留在页面上，保留填过的地址。"""
+    verify_csrf(request, csrf)
+    form = ReleaseAddresses(release_source_url, node_release_base_url, node_image_prefix)
+    field_errors: dict[str, str] = {}
+    reauth_text = ""
+    try:
+        result = await run_sensitive_action(
+            request,
+            user,
+            reauth_code,
+            totp_code,
+            lambda reauth: get_context(request).release_addresses.update(user, form, reauth, request),
+        )
+        reauth_text = SETTINGS_REAUTH_ERRORS.get(result, "")
+    except ReleaseAddressInvalidError as e:
+        field_errors = {key.value: ADDRESS_FIELD_MESSAGES[key] for key in e.keys}
+    if field_errors or reauth_text:
+        return await _render_system(
+            request,
+            user,
+            field_errors=field_errors,
+            typed_address=form,
+            address_reauth=reauth_text,
+            status_code=HTTP_BAD_REQUEST,
+        )
     return _system_redirect(SystemNotice.SAVED)
 
 

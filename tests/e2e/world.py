@@ -18,11 +18,18 @@ NETWORK = f"{PREFIX}net"
 # 这一段在公网地址里，节点会把自己的地址当成公网 IP，域名检查才走得通；只在这个 Docker 网络里有效
 SUBNET = "11.44.66.0/24"
 EDGE_ADDRESS = "11.44.66.10"
-NODE_ADDRESSES = {"n1": "11.44.66.21", "n2": "11.44.66.22"}
-NODE_BASES = {"n1": "debian:13", "n2": "ubuntu:22.04"}
+CDN_ADDRESS = "11.44.66.11"
+ADOPTED = "n3"
+"""接管旧部署的那台：前面有 CDN 与自己的 nginx，已经装好 Docker。"""
+NODE_ADDRESSES = {"n1": "11.44.66.21", "n2": "11.44.66.22", ADOPTED: "11.44.66.23"}
+NODE_BASES = {"n1": "debian:13", "n2": "ubuntu:22.04", ADOPTED: "ubuntu:26.04"}
+NODE_PACKAGES = {ADOPTED: "python3 openssh-client nginx-light docker.io docker-compose-v2 docker-buildx"}
+"""除了基本软件，还要预先装好的。"""
 # 只影响演练用的系统镜像；访问官方源不慢时可以去掉
-APT_MIRRORS = {"n1": "http://mirrors.ustc.edu.cn", "n2": "http://mirrors.ustc.edu.cn"}
+APT_MIRROR = "http://mirrors.ustc.edu.cn"
 NODE_MEMORY = "1300m"
+ADOPTED_MEMORY = "2200m"
+"""旧部署与 512 MB 的演练副本同时在运行。"""
 HUB_URL = f"https://hub.{ZONE}"
 RELEASE_BASE_URL = f"https://releases.{ZONE}/releases"
 IMAGE_PREFIX = f"registry.{ZONE}/e2e"
@@ -33,6 +40,7 @@ POSTGRES_IMAGE = "postgres:18.7-alpine3.25"
 REGISTRY_IMAGE = "registry:3"
 BASE_REVISION = "d7b4e8f1c203"
 CA_DAYS = "7"
+_EC_OPTIONS = ("-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", CA_DAYS)
 BUILD_ATTEMPTS = 4
 MANIFEST_TYPE = "application/vnd.oci.image.manifest.v1+json"
 
@@ -41,7 +49,7 @@ FROM {base}
 RUN sed -i -E 's#http://(deb|ports|archive|security)[.](debian[.]org|ubuntu[.]com)#{mirror}#' \\
   $(ls /etc/apt/sources.list /etc/apt/sources.list.d/* 2>/dev/null) && cat /etc/apt/sources.list* 2>/dev/null; \\
   apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \\
-  systemd systemd-sysv dbus sudo curl ca-certificates iproute2 procps && apt-get clean
+  systemd systemd-sysv dbus sudo curl ca-certificates iproute2 procps {packages} && apt-get clean
 RUN systemctl mask systemd-udevd.service systemd-udevd-control.socket systemd-udevd-kernel.socket \\
   getty@tty1.service console-getty.service systemd-logind.service systemd-resolved.service || true
 COPY root.crt /usr/local/share/ca-certificates/nc4e2e.crt
@@ -75,6 +83,25 @@ def upgrade() -> None:
 def downgrade() -> None:
     op.drop_table("e2e_{revision}")
 '''
+
+CDN_CONFIG = """
+{{
+	auto_https off
+	admin off
+}}
+https://{domain} {{
+	tls /etc/e2e/{name}.crt /etc/e2e/{name}.key
+	reverse_proxy https://{address} {{
+		header_up Host {{host}}
+		header_up X-Origin-Auth {secret}
+		header_up EO-Connecting-IP {{remote_host}}
+		transport http {{
+			tls_server_name {domain}
+			tls_trust_pool file /etc/e2e/root.crt
+		}}
+	}}
+}}
+"""
 
 EDGE_CONFIG = """
 {{
@@ -130,23 +157,27 @@ class World:
         tls, keys = self.work / "tls", self.work / "keys"
         tls.mkdir(exist_ok=True)
         keys.mkdir(exist_ok=True)
-        ec = ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", CA_DAYS]
         run(
-            ["openssl", "req", "-x509", *ec, "-subj", "/CN=nc4e2e test CA", "-keyout", str(tls / "root.key")]
+            ["openssl", "req", "-x509", *_EC_OPTIONS, "-subj", "/CN=nc4e2e test CA", "-keyout", str(tls / "root.key")]
             + ["-out", str(self.authority), "-addext", "basicConstraints=critical,CA:TRUE"]
             + ["-addext", "keyUsage=critical,keyCertSign,cRLSign"]
         )
-        names = ",".join(f"DNS:{name}.{ZONE}" for name in ("hub", "registry", "releases"))
-        run(
-            ["openssl", "req", "-x509", *ec, "-subj", "/CN=nc4e2e", "-keyout", str(tls / "server.key")]
-            + ["-out", str(tls / "server.crt"), "-CA", str(self.authority), "-CAkey", str(tls / "root.key")]
-            + ["-addext", f"subjectAltName={names}", "-addext", "basicConstraints=critical,CA:FALSE"]
-            + ["-addext", "keyUsage=critical,digitalSignature", "-addext", "extendedKeyUsage=serverAuth"]
-        )
+        self.create_certificate("server", [f"{name}.{ZONE}" for name in ("hub", "registry", "releases")])
         run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "nc4e2e", "-f", str(keys / "signing")])
         algorithm, public = (keys / "signing.pub").read_text().split()[:2]
         line = f'note-cue-release namespaces="release@note-cue" {algorithm} {public}\n'
         (keys / "allowed_signers").write_text(line)
+
+    def create_certificate(self, stem: str, domains: list[str]) -> None:
+        """用测试 CA 签一张证书，放在 ``tls/<stem>.crt`` 与 ``.key``。"""
+        tls = self.work / "tls"
+        names = ",".join(f"DNS:{domain}" for domain in domains)
+        run(
+            ["openssl", "req", "-x509", *_EC_OPTIONS, "-subj", "/CN=nc4e2e", "-keyout", str(tls / f"{stem}.key")]
+            + ["-out", str(tls / f"{stem}.crt"), "-CA", str(self.authority), "-CAkey", str(tls / "root.key")]
+            + ["-addext", f"subjectAltName={names}", "-addext", "basicConstraints=critical,CA:FALSE"]
+            + ["-addext", "keyUsage=critical,digitalSignature", "-addext", "extendedKeyUsage=serverAuth"]
+        )
 
     # ---------- 公共服务 ----------
 
@@ -176,6 +207,20 @@ class World:
             "--volume", f"{self.work}/tls:/etc/e2e:ro", "--volume", f"{self.work}/srv:/srv:ro", CADDY_IMAGE,
         )  # fmt: skip
 
+    def start_cdn(self) -> None:
+        """接管的那台前面的 CDN：域名指向它，它带上回源头再访问源站。"""
+        domain, folder = f"{ADOPTED}.{ZONE}", self.work / "cdn"
+        self.create_certificate(ADOPTED, [domain])
+        self.save(origin_secret=secrets.token_hex(24))
+        folder.mkdir(exist_ok=True)
+        values = {"address": NODE_ADDRESSES[ADOPTED], "secret": self.state["origin_secret"]}
+        (folder / "Caddyfile").write_text(CDN_CONFIG.format(domain=domain, name=ADOPTED, **values))
+        docker(
+            "run", "--detach", "--label", LABEL, "--network", NETWORK, "--name", f"{PREFIX}cdn", "--ip", CDN_ADDRESS,
+            "--network-alias", domain, "--memory", "128m", "--publish", f"127.0.0.1:{_free_port()}:443",
+            "--volume", f"{folder}:/etc/caddy:ro", "--volume", f"{self.work}/tls:/etc/e2e:ro", CADDY_IMAGE,
+        )  # fmt: skip
+
     def published_port(self, container: str, port: int) -> int:
         """容器端口在 127.0.0.1 上的映射。"""
         return int(docker("port", f"{PREFIX}{container}", str(port)).splitlines()[0].rpartition(":")[2])
@@ -196,6 +241,8 @@ class World:
             "CLIENT_IP_HEADER": "X-Real-IP",
             "TRUSTED_PROXY_CIDRS": f"{EDGE_ADDRESS}/32",
             "RELEASE_BASE_URL": RELEASE_BASE_URL,
+            "NODE_RELEASE_BASE_URL": RELEASE_BASE_URL,
+            "NODE_IMAGE_PREFIX": IMAGE_PREFIX,
             "SSL_CERT_FILE": "/etc/e2e/root.crt",
         }
         env_file = self.work / "hub.env"
@@ -324,24 +371,31 @@ class World:
         context = self.work / "images" / f"machine-{name}"
         context.mkdir(parents=True, exist_ok=True)
         shutil.copy(self.authority, context / "root.crt")
-        (context / "Dockerfile").write_text(NODE_DOCKERFILE.format(base=NODE_BASES[name], mirror=APT_MIRRORS[name]))
+        options = {"base": NODE_BASES[name], "mirror": APT_MIRROR, "packages": NODE_PACKAGES.get(name, "")}
+        (context / "Dockerfile").write_text(NODE_DOCKERFILE.format(**options))
         build("--quiet", "--label", LABEL, "--tag", f"{PREFIX}machine-{name}", str(context))
         volumes = []
         for part in ("docker", "containerd"):
             docker("volume", "create", "--label", LABEL, f"{PREFIX}{name}-{part}")
             volumes += ["--volume", f"{PREFIX}{name}-{part}:/var/lib/{part}"]
+        is_adopted = name == ADOPTED
+        alias = [] if is_adopted else ["--network-alias", f"{name}.{ZONE}"]
         docker(
             "run", "--detach", "--label", LABEL, "--name", f"{PREFIX}{name}", "--hostname", name,
-            "--privileged", "--cgroupns=private", "--tmpfs", "/run", "--memory", NODE_MEMORY,
-            "--network", NETWORK, "--ip", NODE_ADDRESSES[name], "--network-alias", f"{name}.{ZONE}",
+            "--privileged", "--cgroupns=private", "--tmpfs", "/run",
+            "--memory", ADOPTED_MEMORY if is_adopted else NODE_MEMORY,
+            "--network", NETWORK, "--ip", NODE_ADDRESSES[name], *alias,
             "--publish", f"127.0.0.1:{_free_port()}:443", *volumes, f"{PREFIX}machine-{name}",
         )  # fmt: skip
-        docker("exec", "--detach", f"{PREFIX}{name}", "bash", "-c", TRUST_LOOP)
+        if not is_adopted:
+            docker("exec", "--detach", f"{PREFIX}{name}", "bash", "-c", TRUST_LOOP)
         return self.node(name)
 
     def node(self, name: str) -> Node:
         """已经建好的节点。"""
-        return Node(name, NODE_ADDRESSES[name], self.published_port(name, 443), is_heavy=name == "n2")
+        # 接管的那台要经 CDN 访问，直连源站会被拒绝
+        entrance = "cdn" if name == ADOPTED else name
+        return Node(name, NODE_ADDRESSES[name], self.published_port(entrance, 443), is_heavy=name == "n2")
 
     def hub_site(self) -> Site:
         """访问管理后台的客户端，核对测试 CA 签的证书。"""

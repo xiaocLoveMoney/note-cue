@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 在服务器上构建并切换到指定版本的 note-cue；由 GitHub Actions 经 SSH 调用。
+# 在服务器上构建并切换到指定版本的 note-cue；从源码部署的人在服务器上手工运行。
 #
 # 用法：bash ~/note-cue/releases/<提交哈希>/deploy/deploy.sh [--dry-run] <提交哈希>
 #       自带服务器节点另有 --node <提交哈希>、--node --rollback、--node --recover <提交哈希>，由更新程序 note-cue-node 调用，
@@ -11,7 +11,7 @@
 #
 # 顺序：检查配置 → 构建镜像 → 用新镜像核对配置与数据库版本 → （需要迁移时）停应用、备份、迁移 → 切换 → 健康检查。
 # 前三步失败不影响正在运行的旧版本；之后任何一步失败都会恢复数据库备份与旧的部署文件，重新启动旧版本。
-# 失败时退出码非 0，GitHub Actions 的部署任务随之失败。
+# 失败时退出码非 0。
 set -euo pipefail
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -113,9 +113,9 @@ fi
 check_required_variables() {
   local name missing=() required=("${REQUIRED_VARIABLES[@]}")
   if [[ "$HAS_PG" == true ]]; then required+=(POSTGRES_PASSWORD DATABASE_URL); fi
-  if [[ "$HAS_PUBLIC" == true ]]; then required+=(NOTE_CUE_DOMAIN); fi
+  if [[ "$HAS_PUBLIC" == true || "$HAS_EXTERNAL" == true ]]; then required+=(NOTE_CUE_DOMAIN); fi
   # 公网入口的 compose 文件会固定设为 true
-  if [[ "$HAS_PUBLIC" == false && "$(env_value PUBLIC_BASE_URL)" == https://* ]]; then
+  if [[ "$HAS_EXTERNAL" == true || ("$HAS_PUBLIC" == false && "$(env_value PUBLIC_BASE_URL)" == https://*) ]]; then
     required+=(WEB_HTTPS_ONLY)
   fi
   for name in "${required[@]}"; do
@@ -150,6 +150,7 @@ print_plan() {
   echo "slots=$HAS_SLOTS"
   echo "pg=$HAS_PG"
   echo "public=$HAS_PUBLIC"
+  echo "external=$HAS_EXTERNAL"
   echo "compose=${COMPOSE[*]}"
 }
 
@@ -368,7 +369,7 @@ restore_slot_images() {
 }
 
 start_stack() {
-  build_compose .
+  build_compose . || return 1
   # 开始时查过一次，但下载期间前台容器还在运行
   on_node check_mount_sources || return 1
   # 清掉本项目里没有容器在用的网络（例如上次启用公网入口失败后留下的）：定义变过时，compose 想把 app 从里面断开再重建，
@@ -509,6 +510,9 @@ if [[ "$is_dry_run" == true ]]; then
   print_plan
   exit 0
 fi
+
+# 放在建目录、加锁之前：拒绝时部署目录要原样不动
+if [[ "$action" == deploy ]]; then on_node refuse_legacy_deployment; fi
 
 if command -v flock >/dev/null; then
   exec 9>"$LOCK_FILE"

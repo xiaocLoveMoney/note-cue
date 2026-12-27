@@ -7,6 +7,9 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from note_cue_node.consts import (
+    ADOPT_BACKUP_DIR_NAME,
+    ADOPT_FILE_NAME,
+    ADOPT_WORK_DIR_NAME,
     CONFIG_DIR,
     DEFAULT_DEPLOY_DIR,
     DEPLOY_DIR_VARIABLE,
@@ -16,6 +19,8 @@ from note_cue_node.consts import (
     PRIVATE_DIR_MODE,
     PRIVATE_FILE_MODE,
     PROGRAM_PATH,
+    REHEARSAL_DIR_NAME,
+    REHEARSAL_REPORT_NAME,
     STATE_DIR,
 )
 from note_cue_node.errors import ConfigError
@@ -62,6 +67,31 @@ class NodePaths:
     def state_file(self) -> Path:
         """当前版本、最高序号与进行中的步骤。"""
         return self.state_dir / "state.json"
+
+    @property
+    def adopt_file(self) -> Path:
+        """接管旧部署的进度；没有接管过时不存在。"""
+        return self.state_dir / ADOPT_FILE_NAME
+
+    @property
+    def adopt_backup_root(self) -> Path:
+        """每次接管各占一个子目录的备份。"""
+        return self.state_dir / ADOPT_BACKUP_DIR_NAME
+
+    @property
+    def adopt_work_dir(self) -> Path:
+        """接管与演练的临时目录。"""
+        return self.state_dir / ADOPT_WORK_DIR_NAME
+
+    @property
+    def rehearsal_dir(self) -> Path:
+        """演练用的数据副本。"""
+        return self.state_dir / REHEARSAL_DIR_NAME
+
+    @property
+    def rehearsal_report(self) -> Path:
+        """演练报告。"""
+        return self.state_dir / REHEARSAL_REPORT_NAME
 
     @property
     def lock_file(self) -> Path:

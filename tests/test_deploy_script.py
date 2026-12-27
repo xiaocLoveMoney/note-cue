@@ -17,6 +17,7 @@ import yaml
 
 ROOT = Path(__file__).parents[1]
 DEPLOY_DIR = ROOT / "deploy"
+CI_WORKFLOW_PATH = ROOT / ".github/workflows/ci.yml"
 SHELL_SCRIPTS = ("deploy.sh", "compose.sh", "lib.sh", "node/steps.sh", "node/install.template.sh")
 NEW_TAG = "a" * 40
 OLD_TAG = "b" * 40
@@ -25,6 +26,8 @@ TIMEOUT_SECONDS = 60
 EXIT_USAGE = 2
 UNBRACED_VARIABLE = re.compile(r"\$[A-Za-z0-9_]+[^\x00-\x7f]")
 BARE_RETURN = re.compile(r"(^|[;{]|then|do)\s*return\s*(;|\}|$)")
+# 旧通道用过的 Secrets（DEPLOY_HOST 等）与登录命令
+OLD_DEPLOY_REFERENCE = re.compile(r"\bDEPLOY_[A-Z_]+|\bssh\b")
 SLOTS_FILE = "deploy/compose.slots.yaml"
 EXTERNAL_HOST = "db.example.com"
 
@@ -214,15 +217,18 @@ def test_caddy_address_is_outside_the_dynamic_range() -> None:
     assert ip_network(pool["ip_range"]).subnet_of(ip_network(pool["subnet"]))
 
 
-def test_workflow_uploads_the_whole_deploy_directory() -> None:
-    workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
-    upload = next(step for step in workflow["jobs"]["deploy"]["steps"] if step.get("name") == "Upload source")
-    packaged = upload["run"].split("|")[0].replace("\\\n", " ").split()
-    assert {"deploy", "compose.yaml", "Dockerfile", "migrations", "alembic.ini"} <= set(packaged)
+def test_ci_no_longer_deploys_to_the_old_server() -> None:
+    """旧服务器改由节点更新程序更新；推送到 ``main`` 再经 SSH 部署，会绕过签名把它直接升级。"""
+    text = CI_WORKFLOW_PATH.read_text(encoding="utf-8")
+    jobs = yaml.safe_load(text)["jobs"]
+    assert "deploy" not in jobs
+    assert set(jobs) >= {"test", "test-postgres", "audit"}
+    assert "DEPLOY_SSH_KEY" not in text
+    assert OLD_DEPLOY_REFERENCE.findall(text) == []
 
 
 def test_ci_postgres_matches_compose_image() -> None:
-    workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
+    workflow = yaml.safe_load(CI_WORKFLOW_PATH.read_text(encoding="utf-8"))
     compose = yaml.safe_load((ROOT / "compose.yaml").read_text(encoding="utf-8"))
     service = workflow["jobs"]["test-postgres"]["services"]["postgres"]
     assert service["image"] == compose["services"]["postgres"]["image"]

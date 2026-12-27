@@ -108,6 +108,7 @@ ROUTE_PERMISSIONS: dict[RouteKey, Permission | HubPermission] = {
     ("GET", "/admin/nodes/{public_id}"): HubPermission.NODE_VIEW_ALL,
     ("POST", "/admin/nodes/{public_id}/revoke"): HubPermission.NODE_REVOKE,
     ("POST", "/admin/system/rollout"): HubPermission.RELEASE_MANAGE,
+    ("POST", "/admin/system/release-address"): HubPermission.RELEASE_MANAGE,
     ("GET", "/admin/releases"): HubPermission.RELEASE_VIEW,
     ("GET", "/admin/releases/{sequence}"): HubPermission.RELEASE_VIEW,
     ("POST", "/admin/releases/{sequence}/pause"): HubPermission.RELEASE_PAUSE,
@@ -256,7 +257,16 @@ def test_every_admin_route_is_registered(hub_web: HubWebEnv) -> None:
     assert routes == set(ROUTE_PERMISSIONS)
 
 
-SENSITIVE_SUFFIXES = ("/role", "/delete", "/transfer", "}/revoke", "/approve", "/resume", "/withdraw")
+SENSITIVE_SUFFIXES = (
+    "/role",
+    "/delete",
+    "/transfer",
+    "}/revoke",
+    "/approve",
+    "/resume",
+    "/withdraw",
+    "/release-address",
+)
 
 
 async def insert_release(env: HubWebEnv, route: RouteKey) -> Release:

@@ -156,6 +156,15 @@ def dump_manifest(manifest: ReleaseManifest) -> bytes:
     return raw
 
 
+def is_image_prefix(value: str) -> bool:
+    """是不是合格的镜像仓库前缀：主机名（可带端口）加若干级小写路径，不接受末尾斜杠。
+
+    Args:
+        value: 待核对的前缀，如 ``ghcr.io/example``。
+    """
+    return len(value) <= MAX_IMAGE_PREFIX_LENGTH and _IMAGE_PREFIX_PATTERN.fullmatch(value) is not None
+
+
 def image_reference(manifest: ReleaseManifest, name: str, arch: str, prefix: str) -> str:
     """拼出按摘要引用的镜像地址。
 
@@ -175,7 +184,7 @@ def image_reference(manifest: ReleaseManifest, name: str, arch: str, prefix: str
         raise ValueError(f"清单里没有这个镜像：{_quote(name)}")
     if arch not in manifest.images[name]:
         raise ValueError(f"不支持的架构：{_quote(arch)}")
-    if len(prefix) > MAX_IMAGE_PREFIX_LENGTH or not _IMAGE_PREFIX_PATTERN.fullmatch(prefix):
+    if not is_image_prefix(prefix):
         raise ValueError(f"镜像仓库前缀格式不对：{_quote(prefix)}")
     return f"{prefix}/{name}@{manifest.images[name][arch]}"
 

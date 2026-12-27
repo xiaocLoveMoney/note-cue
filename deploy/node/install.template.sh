@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # note-cue 节点安装脚本：在你自己的服务器上装好更新程序，再由它安装网站。
 #
-# 用法：sudo bash note-cue-install.sh https://<管理后台>
+# 用法：sudo bash note-cue-install.sh https://<管理后台> [--release-base-url <网址>] [--image-prefix <前缀>]
+#            [--adopt <旧目录> [--check | --rehearse] [--domain <域名>] [--owner-username <名>] [--owner-email <邮箱>]]
 # 完整命令由管理后台的网页给出；安装码在提示时粘贴，不要写进命令。说明见 docs/node.md。
+# --adopt 把这台服务器上原来的部署接管过来，说明见 docs/adopt.md；--check 只检查，--rehearse 用数据副本演练。
 # 可以重复运行：已经做完的部分会跳过，已有的 .env 不会被覆盖。
 #
 # 国内下载 Docker 很慢时，可以换成镜像站：
@@ -14,8 +16,8 @@ set -euo pipefail
 
 readonly VERSION="@@VERSION@@"
 readonly SEQUENCE="@@SEQUENCE@@"
-readonly RELEASE_BASE_URL="@@RELEASE_BASE_URL@@"
-readonly IMAGE_PREFIX="@@IMAGE_PREFIX@@"
+readonly DEFAULT_RELEASE_BASE_URL="@@RELEASE_BASE_URL@@"
+readonly DEFAULT_IMAGE_PREFIX="@@IMAGE_PREFIX@@"
 
 readonly DEPLOY_DIR="/opt/note-cue"
 readonly CONFIG_DIR="/etc/note-cue-node"
@@ -52,10 +54,20 @@ readonly MAX_BUNDLE_BYTES=$((8 * 1024 * 1024))
 readonly DOWNLOAD_TIMEOUT_SECONDS=300
 readonly MAX_REDIRECTS=3
 readonly URL_PATTERN='^https://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?(/[A-Za-z0-9._/-]*)?$'
+# 与 note_cue_release 的 is_image_prefix 相同，由测试核对
+readonly IMAGE_PREFIX_PATTERN='^[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]{1,5})?(/[a-z0-9]([a-z0-9._-]*[a-z0-9])?)*$'
+readonly MAX_IMAGE_PREFIX_LENGTH=255
 readonly INSTALL_CODE_PATTERN='^[A-Za-z0-9_-]{43}$'
 readonly MAX_ANSWER_ATTEMPTS=5
 readonly EXIT_USAGE=64
+readonly CA_FILE="/etc/ssl/certs/ca-certificates.crt"
 
+release_base_url="$DEFAULT_RELEASE_BASE_URL"
+image_prefix="$DEFAULT_IMAGE_PREFIX"
+# 接管旧部署时才有值；adopt_mode 为空表示正式接管
+adopt_dir=""
+adopt_mode=""
+owner_options=()
 work_dir=""
 step_number=0
 has_reported_failure=false
@@ -94,6 +106,11 @@ on_exit() {
   exit "$status"
 }
 
+usage() {
+  echo "用法：sudo bash note-cue-install.sh https://<管理后台>；请从网页复制完整的命令${1:+（${1}）}" >&2
+  exit "$EXIT_USAGE"
+}
+
 # 运行一条输出很多的命令，输出写进日志；标准输入留给后面的提问
 run_logged() { "$@" >>"$INSTALL_LOG" 2>&1 </dev/null; }
 
@@ -106,7 +123,12 @@ check_system() {
   name="$(os_value ID) $(os_value VERSION_ID)"
   case "$name" in
     "ubuntu 22.04" | "ubuntu 24.04" | "debian 12" | "debian 13") ;;
-    *) fail "不支持这个系统（${name}）" "换一台装 Ubuntu 22.04、24.04 或 Debian 12、13 的服务器" ;;
+    "ubuntu 26.04")
+      # Docker 官方软件源对它的支持没有核对过，不替用户安装
+      command -v docker >/dev/null \
+        || fail "Ubuntu 26.04 上要先自己装好 Docker" "按 Docker 官方文档装好 Docker，再运行一次同样的命令"
+      ;;
+    *) fail "不支持这个系统（${name}）" "换一台装 Ubuntu 22.04、24.04、26.04 或 Debian 12、13 的服务器" ;;
   esac
   case "$(uname -m)" in
     x86_64 | aarch64) ;;
@@ -156,9 +178,14 @@ is_own_site_running() {
     --filter label=com.docker.compose.service=caddy 2>/dev/null)" ]]
 }
 
+# 前面是本机已有的反向代理，80 与 443 本来就由它占着
+is_behind_external_proxy() {
+  [[ -f "$DEPLOY_DIR/.env" ]] && grep -q '^DEPLOY_EXTERNAL_PROXY=true$' "$DEPLOY_DIR/.env"
+}
+
 check_ports() {
   local port
-  if is_own_site_running; then return 0; fi
+  if is_own_site_running || is_behind_external_proxy; then return 0; fi
   for port in 80 443; do
     if is_port_used "$port"; then
       fail "$port 端口已经被别的程序占用" "停掉占用它的程序（用 sudo ss -ltnp 查看），或换一台空的服务器"
@@ -177,6 +204,92 @@ print(value if isinstance(value, int) else 0)' "$STATE_DIR/state.json")" \
   if ((highest > SEQUENCE)); then
     fail "这台服务器装过更新的版本，不能用旧的安装命令" "运行 sudo note-cue-node setup；要重新登记就回网页生成新的命令"
   fi
+}
+
+# ---------- 接管旧部署 ----------
+
+# 上次接管走到了哪一步；没有接管过时输出空串
+adoption_stage() {
+  if [[ ! -f "$STATE_DIR/adopt.json" ]]; then return 0; fi
+  python3 -I -c 'import json, sys
+print(json.load(open(sys.argv[1], encoding="utf-8"))["stage"])' "$STATE_DIR/adopt.json"
+}
+
+# 直接装的话会另建一个空的网站，旧数据留在原处
+refuse_other_deployment() {
+  local directory
+  command -v docker >/dev/null || return 0
+  directory="$(docker ps --all --filter label=com.docker.compose.project=note-cue \
+    --format '{{.Label "com.docker.compose.project.working_dir"}}' 2>/dev/null \
+    | awk -v own="$DEPLOY_DIR" 'NF && $0 != own && !found { print; found = 1 }')" || return 0
+  if [[ -z "$directory" ]]; then return 0; fi
+  fail "这台服务器上已经有一份 note-cue，在 $directory" \
+    "要接管它，在同样的命令末尾加上 --adopt ${directory}；先再加上 --check 运行一次，只检查，不改动"
+}
+
+# 做到一半的接管要靠旧目录与部署目录的现状恢复，这时不能新建任何东西
+refuse_unfinished_adoption() {
+  local stage
+  stage="$(adoption_stage)" || fail "$STATE_DIR/adopt.json 读不懂" "把这句话发给管理员"
+  case "$stage" in
+    "" | done | undone) ;;
+    *) fail "上次接管旧部署没有做完" "先恢复旧部署：sudo note-cue-node adopt --undo" ;;
+  esac
+}
+
+# 用法：finish_adoption <退出码>；原因由 note-cue-node 说明，这里不再重复
+finish_adoption() {
+  has_reported_failure=true
+  exit "$1"
+}
+
+# 用法：run_adopt [选项…]；返回 note-cue-node 的退出码
+run_adopt() {
+  "$PROGRAM" adopt "$@" --from "$adopt_dir" --version "$VERSION" --sequence "$SEQUENCE" \
+    ${owner_options[@]+"${owner_options[@]}"}
+}
+
+# 只检查或演练：还没登记，所以带上地址
+run_adopt_trial() {
+  run_adopt "$1" --release-base-url "$release_base_url" --image-prefix "$image_prefix" --hub-url "$hub_url"
+}
+
+# 上次接管已经开始过：不再下载与安装，由已经装好的更新程序按现场处理
+continue_adoption() {
+  local stage status=0
+  stage="$(adoption_stage)" || fail "$STATE_DIR/adopt.json 读不懂" "把这句话发给管理员"
+  if [[ -z "$stage" || "$stage" == undone ]]; then
+    [[ ! -e "$DEPLOY_DIR" && ! -L "$DEPLOY_DIR" ]] || fail "$DEPLOY_DIR 已经存在，不能接管" "把这句话发给管理员"
+    return 0
+  fi
+  if [[ -n "$adopt_mode" ]]; then
+    run_adopt_trial "--$adopt_mode" || status=$?
+  else
+    run_adopt || status=$?
+  fi
+  finish_adoption "$status"
+}
+
+# 生产服务器上还有别的服务：不安装、不升级、不启动任何东西，缺什么只说明
+check_adopt_tools() {
+  local name version
+  for name in curl python3 ssh-keygen docker; do
+    command -v "$name" >/dev/null || fail "缺少 $name" "自己装好它，再运行一次同样的命令"
+  done
+  [[ -f "$CA_FILE" ]] || fail "缺少系统的根证书" "自己装好 ca-certificates，再运行一次同样的命令"
+  check_docker_versions
+}
+
+# 接管的登记：先检查，通过了才读安装码，免得白白用掉
+register_for_adoption() {
+  local status=0
+  if [[ -f "$CONFIG_DIR/config.json" ]]; then
+    echo "已经登记过，跳过"
+    return 0
+  fi
+  run_adopt_trial --check || status=$?
+  if ((status != 0)); then finish_adoption "$status"; fi
+  register_node
 }
 
 # ---------- 第 2 步：安装需要的软件 ----------
@@ -201,7 +314,7 @@ install_tools() {
   command -v curl >/dev/null || missing+=(curl)
   command -v python3 >/dev/null || missing+=(python3)
   command -v ssh-keygen >/dev/null || missing+=(openssh-client)
-  [[ -f /etc/ssl/certs/ca-certificates.crt ]] || missing+=(ca-certificates)
+  [[ -f "$CA_FILE" ]] || missing+=(ca-certificates)
   if ((${#missing[@]} == 0)); then return 0; fi
   echo "正在安装 ${missing[*]}……"
   update_package_list
@@ -251,12 +364,16 @@ install_compose_plugin() {
 }
 
 check_docker() {
-  local version
   if [[ -z "$(compose_version)" ]]; then install_compose_plugin; fi
   run_logged systemctl enable --now docker || fail "Docker 没能启动" "运行 sudo systemctl status docker 查看原因"
+  check_docker_versions
+}
+
+check_docker_versions() {
+  local version
   version="$(docker version --format '{{.Server.Version}}' 2>/dev/null || true)"
   is_version_at_least "$version" "$MIN_DOCKER_VERSION" \
-    || fail "Docker 版本太旧（${version:-未知}），至少要 $MIN_DOCKER_VERSION" "按 Docker 官方文档升级后，再运行一次同样的命令"
+    || fail "Docker 没有运行或版本太旧（${version:-未知}），至少要 $MIN_DOCKER_VERSION" "按 Docker 官方文档升级后，再运行一次同样的命令"
   version="$(compose_version)"
   is_version_at_least "$version" "$MIN_COMPOSE_VERSION" \
     || fail "Docker Compose 版本太旧（${version:-未知}），至少要 $MIN_COMPOSE_VERSION" "按 Docker 官方文档升级后，再运行一次同样的命令"
@@ -274,7 +391,7 @@ download() {
 }
 
 download_release_file() {
-  download "$RELEASE_BASE_URL/download/$VERSION/$1" "$work_dir/$1" "$2" \
+  download "$release_base_url/download/$VERSION/$1" "$work_dir/$1" "$2" \
     || fail "没能下载 $1" "多半是网络不稳定，再运行一次同样的命令"
 }
 
@@ -406,11 +523,14 @@ write_env_file() {
   mv -f "$temporary" "$DEPLOY_DIR/.env"
 }
 
-create_directories() {
-  install -m 0755 -d "$DEPLOY_DIR" "$DEPLOY_DIR/deploy" "$DEPLOY_DIR/releases" "$DEPLOY_DIR/config"
+create_state_directories() {
   install -m 0755 -d "$CONFIG_DIR" "$STATE_DIR" "$STATE_DIR/public"
   # 前台容器以 uid 1000 运行
   install -m 0700 -o "$APP_UID" -g "$APP_UID" -d "$STATE_DIR/requests"
+}
+
+create_deploy_directories() {
+  install -m 0755 -d "$DEPLOY_DIR" "$DEPLOY_DIR/deploy" "$DEPLOY_DIR/releases" "$DEPLOY_DIR/config"
   if [[ ! -d "$DEPLOY_DIR/data" ]]; then
     install -m 0755 -o "$APP_UID" -g "$APP_UID" -d "$DEPLOY_DIR/data"
   fi
@@ -435,8 +555,8 @@ register_node() {
   done
   [[ -n "$answer" ]] || fail "没有收到安装码" "回网页复制安装码，再运行一次同样的命令"
   # printf 是 bash 内置命令，安装码不会出现在进程列表里
-  printf '%s\n' "$answer" | "$PROGRAM" enroll "$hub_url" --release-base-url "$RELEASE_BASE_URL" \
-    --image-prefix "$IMAGE_PREFIX" \
+  printf '%s\n' "$answer" | "$PROGRAM" enroll "$hub_url" --release-base-url "$release_base_url" \
+    --image-prefix "$image_prefix" \
     || fail "登记没有成功" "回网页重新生成安装码，再运行一次同样的命令"
 }
 
@@ -450,20 +570,109 @@ enable_units() {
 
 # ---------- 主流程 ----------
 
-main() {
-  if (($# != 1)) || [[ ! "$1" =~ $URL_PATTERN ]]; then
-    echo "用法：sudo bash note-cue-install.sh https://<管理后台>；请从网页复制完整的命令" >&2
-    exit "$EXIT_USAGE"
-  fi
+# 用法：set_adopt_mode <check|rehearse>
+set_adopt_mode() {
+  [[ -z "$adopt_mode" ]] || usage "--check 与 --rehearse 只能选一个"
+  adopt_mode="$1"
+}
+
+parse_arguments() {
+  if (($# == 0)) || [[ ! "$1" =~ $URL_PATTERN ]]; then usage; fi
   hub_url="${1%/}"
-  trap on_exit EXIT
-  begin_step 1 "检查服务器"
+  shift
+  while (($# > 0)); do
+    case "$1" in
+      --check | --rehearse)
+        set_adopt_mode "${1#--}"
+        shift
+        continue
+        ;;
+      --release-base-url | --image-prefix | --adopt | --domain | --owner-username | --owner-email) ;;
+      *) usage "不认识的参数" ;;
+    esac
+    if (($# < 2)) || [[ -z "$2" ]]; then usage "$1 后面缺少取值"; fi
+    case "$1" in
+      --release-base-url) release_base_url="${2%/}" ;;
+      --image-prefix) image_prefix="$2" ;;
+      --adopt) adopt_dir="$2" ;;
+      *) owner_options+=("$1" "$2") ;;
+    esac
+    shift 2
+  done
+  [[ "$release_base_url" =~ $URL_PATTERN ]] || usage "--release-base-url 要是 https 网址"
+  if [[ ! "$image_prefix" =~ $IMAGE_PREFIX_PATTERN ]] || ((${#image_prefix} > MAX_IMAGE_PREFIX_LENGTH)); then
+    usage "--image-prefix 的格式不对"
+  fi
+  if [[ -n "$adopt_dir" ]]; then
+    [[ "$adopt_dir" == /?* ]] || usage "--adopt 要写绝对路径"
+  elif [[ -n "$adopt_mode" ]] || ((${#owner_options[@]} > 0)); then
+    usage "缺少 --adopt <旧目录>"
+  fi
+}
+
+prepare_environment() {
   [[ "$(id -u)" == 0 ]] || fail "权限不够" "在命令前面加上 sudo 再运行"
   # 不沿用调用者的设置：PATH 里可能有别人能写的目录，umask 太严时容器读不到文件
   PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
   umask 022
+}
+
+prepare_log() {
   install -m 0700 -d "$LOG_DIR"
   work_dir="$(mktemp -d)"
+}
+
+download_release() {
+  create_state_directories
+  download_release_file manifest.json "$MAX_MANIFEST_BYTES"
+  download_release_file manifest.json.sig "$MAX_SIGNATURE_BYTES"
+  download_release_file bundle.tar.gz "$MAX_BUNDLE_BYTES"
+  verify_release
+  install_program
+}
+
+run_adoption() {
+  local status=0
+  begin_step 1 "检查服务器"
+  prepare_environment
+  continue_adoption
+  prepare_log
+  check_system
+  check_memory
+  finish_step
+
+  begin_step 2 "检查需要的软件"
+  check_adopt_tools
+  check_not_older
+  finish_step
+
+  begin_step 3 "下载并核对 note-cue $VERSION"
+  download_release
+  finish_step
+  if [[ -n "$adopt_mode" ]]; then
+    run_adopt_trial "--$adopt_mode" || status=$?
+    finish_adoption "$status"
+  fi
+
+  begin_step 4 "基本设置"
+  finish_step "沿用旧部署的设置"
+
+  begin_step 5 "向管理后台登记"
+  # 定时器由 note-cue-node 在接管成功之后打开
+  register_for_adoption
+  finish_step
+
+  begin_step 6 "接管旧部署"
+  run_adopt || status=$?
+  finish_adoption "$status"
+}
+
+run_installation() {
+  begin_step 1 "检查服务器"
+  prepare_environment
+  refuse_unfinished_adoption
+  refuse_other_deployment
+  prepare_log
   check_system
   check_memory
   # 已经登记过说明之前检查过，镜像与数据占掉的空间不能算作不够
@@ -476,15 +685,13 @@ main() {
   check_not_older
   if ! command -v docker >/dev/null; then install_docker; fi
   check_docker
+  # Docker 刚才可能没有运行，现在才查得到
+  refuse_other_deployment
   finish_step
 
   begin_step 3 "下载并核对 note-cue $VERSION"
-  create_directories
-  download_release_file manifest.json "$MAX_MANIFEST_BYTES"
-  download_release_file manifest.json.sig "$MAX_SIGNATURE_BYTES"
-  download_release_file bundle.tar.gz "$MAX_BUNDLE_BYTES"
-  verify_release
-  install_program
+  create_deploy_directories
+  download_release
   finish_step
 
   begin_step 4 "基本设置"
@@ -513,6 +720,16 @@ main() {
 
   begin_step 7 "创建你的账号"
   finish_step "用浏览器打开上面的网址，填开通码，设置你自己的用户名和密码；以前创建过的直接登录"
+}
+
+main() {
+  parse_arguments "$@"
+  trap on_exit EXIT
+  if [[ -n "$adopt_dir" ]]; then
+    run_adoption
+  else
+    run_installation
+  fi
 }
 
 main "$@"

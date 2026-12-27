@@ -38,6 +38,8 @@ HTTP_NOT_FOUND = 404
 HTTP_UNPROCESSABLE = 422
 MISSING_SEQUENCE = 999
 XSS_TEXT = "<script>alert(1)</script>"
+ROLLOUT_REAUTH_FIELDS = 'data-reauth="rollout"'
+"""灰度表单里的二次验证输入框；同一页的「发布地址」卡片一直有自己的口令框，不能只看有没有口令框。"""
 
 
 @pytest.fixture(autouse=True)
@@ -245,7 +247,7 @@ async def test_discovered_release_reaches_a_node(hub_web: HubWebEnv, make_node: 
     """从同步、放行到上报取得推荐，走一遍真实的服务。"""
     service = hub_web.context.releases
     document = {**make_document(), "min_sequence": 0}
-    service._load_latest = lambda: parse_manifest(encode(document))  # noqa: SLF001 -- 换掉取发布页的函数
+    service._load_latest = lambda _base_url: parse_manifest(encode(document))  # noqa: SLF001 -- 换掉取发布页的函数
     await service.sync()
     sequence = document["sequence"]
     node = await make_node(hub_web.owner, **node_values(1, last_seen_at=now_millis()))
@@ -416,7 +418,7 @@ async def test_faster_rollout_needs_reauth(hub_web: HubWebEnv) -> None:
     """打开自动灰度、缩短观察时间等于提前放行；关闭与加长不问口令，正在锁定也能做。"""
     path = "/admin/system/rollout"
     assert await rollout_settings(hub_web) == (False, DEFAULT_CANARY_HOURS)
-    assert 'name="current_password"' not in (await hub_web.client.get("/admin/system")).text
+    assert ROLLOUT_REAUTH_FIELDS not in (await hub_web.client.get("/admin/system")).text
     longer = str(DEFAULT_CANARY_HOURS + 1)
     assert (await post(hub_web, path, canary_hours=longer)).headers["location"].endswith("notice=saved")
 
@@ -424,7 +426,7 @@ async def test_faster_rollout_needs_reauth(hub_web: HubWebEnv) -> None:
     for fields in faster:
         asked = await post(hub_web, path, **fields)
         assert asked.status_code == HTTP_BAD_REQUEST and "请再输入一次当前口令" in asked.text
-        assert 'name="current_password"' in asked.text and f'value="{fields["canary_hours"]}"' in asked.text
+        assert ROLLOUT_REAUTH_FIELDS in asked.text and f'value="{fields["canary_hours"]}"' in asked.text
         assert bool(re.search(r'name="rollout_enabled" checked', asked.text)) == ("rollout_enabled" in fields)
         wrong_code = secrets.token_hex(4)
         wrong = await post(hub_web, path, **fields, current_password=wrong_code)

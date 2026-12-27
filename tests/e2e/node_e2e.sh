@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# 自带服务器节点的端到端演练：在本机 Docker 里走完安装、更新、灰度、恢复、回滚、吊销与重新登记。不进 CI。
+# 自带服务器节点的端到端演练：在本机 Docker 里走完安装、更新、灰度、恢复、回滚、吊销、重新登记与接管旧部署。不进 CI。
 #
 # 用法：tests/e2e/node_e2e.sh [阶段…]     不写阶段就从头到尾跑一遍，结束后全部清理
+#       tests/e2e/node_e2e.sh services images hub adopt     只演练接管旧部署，约需 2.6 GB 空闲内存
 #       NC4E2E_KEEP=1 tests/e2e/node_e2e.sh …   保留环境，之后可以只重跑某个阶段；最后用 clean 清理
 #
 # 隔离：

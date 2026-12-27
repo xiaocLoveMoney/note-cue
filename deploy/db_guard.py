@@ -9,7 +9,7 @@
 
 - ``check``：校验配置、读数据库版本，不改数据库。stdout 每行一个 ``键=值``，供 ``deploy.sh`` 读取。加 ``--node`` 时按
   自带服务器节点检查：管理员在网页上用开通码创建，所以要求 ``SETUP_CODE_HASH``，不要求 ``OWNER_*`` 与
-  ``DASHBOARD_PASSWORD``。
+  ``DASHBOARD_PASSWORD``；但接手单用户版的库时，迁移会用它们建 owner 账号，所以照样要求。
 - ``backup <名字>``：用 SQLite 备份接口做一致快照并核对完整性，再清理旧备份。
 - ``restore <名字>``：用备份换掉当前 SQLite 库，被换下的库留作 ``data/backups/replaced.db``。
 - ``receive <名字>`` / ``finalize <名字>`` / ``send <名字>``：PostgreSQL 的转储经 stdin / stdout 传递。先收成
@@ -91,7 +91,7 @@ class GuardError(Exception):
 
 
 def owner_problems(settings: Settings) -> list[str]:
-    """owner 账号的启动配置是否可用；节点不检查这些，管理员在网页上创建。"""
+    """owner 账号的启动配置是否可用；全新的节点不检查这些，管理员在网页上创建。"""
     problems = []
     if not USERNAME_PATTERN.fullmatch(settings.owner_username.strip().lower()):
         problems.append("OWNER_USERNAME 须为 3-32 位小写字母、数字、下划线")
@@ -211,7 +211,11 @@ def check(*, is_node: bool = False) -> None:
     problems = config_problems(settings, is_node=is_node)
     url = make_url(settings.database_url)
     revision, is_multi_user, has_password = asyncio.run(read_database(url))
-    if not is_node and not has_password and not settings.dashboard_password.get_secret_value():
+    is_single_user = bool(revision) and not is_multi_user
+    if is_node and is_single_user:
+        problems.extend(owner_problems(settings))
+    has_owner_config = not is_node or is_single_user
+    if has_owner_config and not has_password and not settings.dashboard_password.get_secret_value():
         problems.append("DASHBOARD_PASSWORD 未设置，而库里没有 owner 的口令，上线后谁也登录不了")
     is_postgres = url.get_backend_name() == POSTGRESQL_BACKEND
     if is_postgres and not revision and DEFAULT_SQLITE_PATH.exists():
