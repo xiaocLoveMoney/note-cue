@@ -1,0 +1,34 @@
+# 由 deploy/mirror/setup.sh 装到 /etc/systemd/system/：把上游的正式版本同步到本机。由同名的 timer 触发。
+# 代码与验签公钥取自当前已部署的管理后台，随它自动更新。
+[Unit]
+Description=note-cue release mirror sync
+Documentation=https://github.com/xiaocLoveMoney/note-cue/blob/main/docs/mirror.md
+Wants=network-online.target
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+User=note-cue-mirror
+Group=note-cue-mirror
+EnvironmentFile=/etc/note-cue-mirror/mirror.env
+Environment=PATH=/usr/sbin:/usr/bin:/sbin:/bin
+Environment=PYTHONPATH=/opt/note-cue-hub/current/src PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3 -s -P -m note_cue_mirror sync
+# 75 表示另一次同步或垃圾回收正在进行，下次再来，不算失败
+SuccessExitStatus=75
+# oneshot 默认没有时限，卡住之后定时器不会再触发。第一次同步要复制几十个镜像，留足时间；没做完的下次接着做
+TimeoutStartSec=6h
+MemoryMax=512M
+
+# 只能写静态目录与自己的状态目录；PrivateTmp 另外提供可写的 /tmp 与 /var/tmp，验签与 skopeo 要用
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/opt/note-cue-mirror/releases /var/lib/note-cue-mirror
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=

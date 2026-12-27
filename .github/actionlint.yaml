@@ -1,0 +1,4 @@
+# actionlint 不认识自托管 runner 的自定义标签，在这里登记
+self-hosted-runner:
+  labels:
+    - note-cue-hub

@@ -1,7 +1,7 @@
 """OneBot 11 消息段解析：纯文本、@ 标记、回复引用、合并转发。"""
 
 import logging
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from typing import Any
 
 from note_cue.consts.message_consts import (
@@ -74,7 +74,7 @@ def render_forward(nodes: Any) -> str:
         inner = node.get("data") if isinstance(node.get("data"), dict) else node
         content = inner.get("message") or inner.get("content")
         if isinstance(content, list):
-            parsed = parse_segments(segment_list(content), None)
+            parsed = parse_segments(segment_list(content), ())
             text = (AT_ALL_TEXT + " " if parsed.is_at_all else "") + parsed.plain_text
         else:
             text = str(content or "")
@@ -88,18 +88,19 @@ def render_forward(nodes: Any) -> str:
 
 
 def parse_segments(
-    segments: list[dict[str, Any]], self_id: int | None, forward_texts: Mapping[str, str] | None = None
+    segments: list[dict[str, Any]], self_ids: Collection[int], forward_texts: Mapping[str, str] | None = None
 ) -> ParsedMessage:
     """解析消息段。
 
     Args:
         segments: array 格式消息段。
-        self_id: 当前登录账号；为 None 时不识别 @我。
+        self_ids: 该账号的全部 QQ 号，@ 其中任何一个都算 @我；为空时不识别 @我。
         forward_texts: 合并转发 id 到其展开文本的映射；有的话接在占位符后面。
 
     Returns:
         解析结果；纯文本已截断到 ``MAX_STORED_TEXT_LENGTH``。
     """
+    own_targets = {str(self_id) for self_id in self_ids}
     parts: list[str] = []
     reply_to: str | None = None
     is_at_me = False
@@ -112,7 +113,7 @@ def parse_segments(
         elif segment_type == SegmentType.AT:
             target = str(data.get("qq", ""))
             is_at_all = is_at_all or target == AT_ALL_QQ
-            is_at_me = is_at_me or (self_id is not None and target == str(self_id))
+            is_at_me = is_at_me or target in own_targets
         elif segment_type == SegmentType.REPLY:
             reply_to = str(data.get("id", "")) or None
         elif segment_type in SEGMENT_PLACEHOLDERS:

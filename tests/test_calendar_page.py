@@ -20,12 +20,13 @@ from note_cue.consts.item_consts import ItemCategory, ItemStatus, Urgency
 from note_cue.consts.time_consts import DEFAULT_TIMEZONE
 from note_cue.consts.web_consts import CalendarView
 from note_cue.dao import item_dao
-from note_cue.model.orm import Base, GroupInfo, NoticeItem
+from note_cue.model.orm import GroupInfo, NoticeItem
 from note_cue.service import calendar_view_service, dashboard_service
 from note_cue.service.calendar_view_service import CalendarViewService, SlotRange, assign_lanes, slot_range
 from note_cue.service.dashboard_service import DashboardService
-from note_cue.service.settings_service import UiPreferences
+from note_cue.service.user_settings_service import UiPreferences
 from tests.fakes import ScriptedCompleter
+from tests.test_web import _login, ensure_owner
 
 TZ = ZoneInfo(DEFAULT_TIMEZONE)
 GROUP_ID = 900000001
@@ -59,11 +60,24 @@ def _item(title: str, **fields) -> NoticeItem:
     return NoticeItem(**{**values, **fields})
 
 
-async def _add(session_factory, *items: NoticeItem) -> None:
+async def _add(session_factory, *items: NoticeItem, with_group: bool = True) -> None:
+    """把事务记到 owner 名下（没有 owner 时现建）；``with_group`` 时一并建好虚构群。"""
+    owner_id = await ensure_owner(session_factory)
     async with session_factory() as session:
-        session.add(
-            GroupInfo(group_id=GROUP_ID, name="虚构群", note="班级群", tier="full", gmt_create=NOW, gmt_modified=NOW)
-        )
+        if with_group:
+            session.add(
+                GroupInfo(
+                    user_id=owner_id,
+                    group_id=GROUP_ID,
+                    name="虚构群",
+                    note="班级群",
+                    tier="full",
+                    gmt_create=NOW,
+                    gmt_modified=NOW,
+                )
+            )
+        for item in items:
+            item.user_id = owner_id
         session.add_all(items)
         await session.commit()
 
@@ -76,9 +90,12 @@ def fixed_now(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 async def _page(session_factory, anchor: date | None = None, *, is_showing_ignored: bool = False):
-    snapshot = await DashboardService(session_factory, TZ).snapshot()
+    owner_id = await ensure_owner(session_factory)
+    snapshot = await DashboardService(session_factory, TZ).snapshot(owner_id)
     service = CalendarViewService(session_factory, TZ)
-    return await service.page(CalendarView.WEEK, anchor, is_showing_ignored=is_showing_ignored, snapshot=snapshot)
+    return await service.page(
+        owner_id, CalendarView.WEEK, anchor, is_showing_ignored=is_showing_ignored, snapshot=snapshot
+    )
 
 
 def _blocks(page):
@@ -249,19 +266,19 @@ async def test_pending_panel_heatmap_and_next(session_factory) -> None:
 
 
 @pytest.fixture
-async def web(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+async def web(tmp_path: Path, database_url: str, session_factory, monkeypatch: pytest.MonkeyPatch):
     login_value = secrets.token_urlsafe(16)
     overrides = {
-        "database_url": f"sqlite+aiosqlite:///{tmp_path / 'web.db'}",
+        "database_url": database_url,
         "profile_path": tmp_path / "missing-profile.yaml",
         "groups_path": tmp_path / "missing-groups.yaml",
         "dashboard_password": login_value,
         "session_secret": secrets.token_urlsafe(32),
         "calendar_token": secrets.token_urlsafe(16),
     }
-    context = build_context(Settings(_env_file=None, **overrides), completer=ScriptedCompleter(["{}"]), notifiers=[])
-    async with context.engine.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
+    settings = Settings(_env_file=None, **overrides)
+    owner_id = await ensure_owner(session_factory, settings)
+    context = build_context(settings, completer=ScriptedCompleter(["{}"]), notifiers=[], operator_id=owner_id)
     await _add(
         context.session_factory,
         _item(XSS_TITLE, start_at=_at(18, 14), location="A301", previous_start_at=_at(16, 14), reschedule_count=1),
@@ -269,12 +286,12 @@ async def web(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         _item("被忽略的讲座", start_at=_at(15, 19), status=ItemStatus.IGNORED),
     )
     transport = httpx.ASGITransport(app=create_app(context))
-    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
-        token = CSRF_PATTERN.search((await client.get("/login")).text).group(1)
-        response = await client.post("/login", data={"csrf_token": token, "password": login_value})
-        assert response.status_code == 303
-        yield client, context
-    await context.close()
+    try:
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            await _login(client)
+            yield client, context
+    finally:
+        await context.close()
 
 
 async def test_week_page_renders_blocks_without_inline_styles(web) -> None:
@@ -317,7 +334,9 @@ async def test_bad_dates_return_400(web, value: str) -> None:
 
 async def test_ignored_toggle_shows_struck_items(web) -> None:
     client, context = web
-    await context.app_settings.update_ui_preferences(UiPreferences(is_calendar_showing_ignored=True))
+    await context.user_settings.update_ui_preferences(
+        context.operator_id, UiPreferences(is_calendar_showing_ignored=True)
+    )
     html = (await client.get("/calendar?date=2026-12-16")).text
     assert "被忽略的讲座" in html and "data-ignored" in html
 
@@ -332,9 +351,7 @@ HIDDEN_PATTERN = re.compile(r'<input type="hidden" name="([a-z_]+)" value="([^"]
 )
 async def test_feedback_returns_to_same_view_and_week(web, view: str, anchor: str, expected_date: str) -> None:
     client, context = web
-    async with context.session_factory() as session:
-        session.add(_item("下周的讲座", start_at=_at(22, 15)))
-        await session.commit()
+    await _add(context.session_factory, _item("下周的讲座", start_at=_at(22, 15)), with_group=False)
     html = (await client.get(f"/calendar?view={view}&date={anchor}")).text
     forms = FORM_PATTERN.findall(html)
     assert forms
@@ -351,6 +368,35 @@ async def test_feedback_returns_to_same_view_and_week(web, view: str, anchor: st
     location = response.headers["location"]
     assert location.startswith("/calendar?")
     assert f"view={view}" in location and f"date={expected_date}" in location
+
+
+async def test_toolbar_marks_current_view_and_today(web) -> None:
+    client, _ = web
+    html = (await client.get("/calendar?view=agenda&date=2026-12-16")).text
+    assert re.findall(r'<a class="cal-view"[^>]*aria-current="page"[^>]*>([^<]+)</a>', html) == ["日程"]
+    assert re.search(r'<a class="pk-btn cal-today"[^>]*href="/calendar\?view=agenda"', html)
+    assert "（今天）" in html
+    assert 'aria-label="上一周"' in html and 'aria-label="下一周"' in html
+
+
+async def test_week_arrow_at_year_limit_is_not_a_link(web) -> None:
+    client, _ = web
+    html = (await client.get("/calendar?date=2000-01-05")).text
+    assert 'aria-label="上一周"' not in html and 'aria-label="下一周"' in html
+    assert '<span class="icon-btn" aria-disabled="true">' in html
+
+
+async def test_side_panel_opener_is_plain_link_without_js(web) -> None:
+    """没有脚本时，图标条与手机抽屉里的「日程概览」都是到 /panel 整页的链接；面板默认收着。"""
+    client, _ = web
+    html = (await client.get("/calendar")).text
+    openers = re.findall(r'<a [^>]*data-panel-open="agenda"[^>]*>', html)
+    assert len(openers) == 2
+    assert all('href="/panel"' in opener for opener in openers)
+    assert re.search(r"<aside [^>]*data-side-panel[^>]*\shidden>", html)
+    assert "/static/js/side-panel.js" in html and "/static/css/panel.css" in html
+    panel_page = (await client.get("/panel")).text
+    assert "data-panel-body" in panel_page and "data-side-panel" not in panel_page
 
 
 # ---------------- 审查修复：C-8 / C-12 / P-4 / P-9 / R-2 ----------------
@@ -412,6 +458,49 @@ def test_motion_respects_reduced_motion() -> None:
     assert [selector for selector in animated if selector not in reduced] == []
 
 
+def test_motion_uses_tokens_and_known_keyframes() -> None:
+    """时长只用 token；用到的关键帧都有定义；带 data-item 的行不写动画，免得与 motion.js 的补位打架。"""
+    css = re.sub(r"/\*.*?\*/", "", CSS_PATH.read_text(encoding="utf-8"), flags=re.S)
+    icons = CSS_PATH.with_name("icons-motion.css").read_text(encoding="utf-8")
+    rules = re.findall(r"([^{}@]+)\{([^{}]*)\}", css)
+    motions = [
+        (selector.strip(), motion)
+        for selector, body in rules
+        for motion in re.findall(r"\b(?:transition|animation)\s*:\s*([^;]+)", body)
+        if motion.strip() != "none"
+    ]
+    assert [motion for _, motion in motions if re.search(r"\d+m?s\b|cubic-bezier", motion)] == []
+    names = re.findall(r"\banimation\s*:\s*(?!none)([\w-]+)", css)
+    assert {"view-in", "view-refresh", "today-in", "card-in", "icon-flag-f", "icon-calendar-h"} == set(names)
+    assert [name for name in names if f"@keyframes {name} " not in css + icons] == []
+    # 写在 [open] 上才会每次展开都播；收起的卡片在浏览器里也算有样式，写在 .event-card 上只播得到一次
+    assert [selector for selector, motion in motions if "card-in" in motion] == [".cal-pop[open] > .event-card"]
+    assert [
+        selector
+        for selector, body in rules
+        if re.search(r"\.(?:agenda-entry|pending-card)$", selector.strip()) and "animation:" in body
+    ] == []
+
+
+async def test_calendar_fills_what_is_left_below_the_bars(web) -> None:
+    """宽屏下日历占满公告条、提示条之外的高度，网格自己滚动；规则不依赖上面有几行，手机上不生效。"""
+    css = re.sub(r"/\*.*?\*/", "", CSS_PATH.read_text(encoding="utf-8"), flags=re.S)
+    wide = "".join(re.findall(r"@media \(min-width: 769px\) \{(.*?)\n\}", css, re.S))
+    page_rule = re.search(r"\.content\.content-fill:has\(> \.cal-frame\) \{([^}]*)\}", wide).group(1)
+    frame_rule = re.search(r"\.content-fill > \.cal-frame \{([^}]*)\}", wide).group(1)
+    assert (
+        "display: flex" in page_rule and "flex-direction: column" in page_rule and "grid-template-rows" not in page_rule
+    )
+    assert "flex: 1" in frame_rule and "min-height: 0" in frame_rule
+    assert css.count(":has(> .cal-frame)") == 1
+    client = web[0]
+    for params in ({}, {"view": "agenda"}, {"bulk_notice": "starred"}):
+        main = (await client.get("/calendar", params=params)).text.split('<main class="content content-fill"', 1)[1]
+        # 选择器要求 .cal-frame 是 main 的直接子级：它前面的容器都已经闭合
+        before = main.split('<div class="cal-frame">', 1)[0]
+        assert before.count("<div") == before.count("</div>"), params
+
+
 def test_public_functions_have_docstrings() -> None:
     """R-2：日历服务里所有不以下划线开头的函数（含内部函数）都有 docstring。"""
     tree = ast.parse(SERVICE_PATH.read_text(encoding="utf-8"))
@@ -428,9 +517,8 @@ def test_public_functions_have_docstrings() -> None:
 async def test_overflow_entry_renders_without_js(web) -> None:
     """C-12：「+N」用 <details> 展开，被收起的事务都能看到。"""
     client, context = web
-    async with context.session_factory() as session:
-        session.add_all([_item(f"并发讲座{index}", start_at=_at(16, 9)) for index in range(MAX_LANES + 1)])
-        await session.commit()
+    items = [_item(f"并发讲座{index}", start_at=_at(16, 9)) for index in range(MAX_LANES + 1)]
+    await _add(context.session_factory, *items, with_group=False)
     html = (await client.get("/calendar?date=2026-12-16")).text
     assert re.search(r'<details class="cal-pop cal-event cal-more[^"]*"', html)
     assert "+2" in html
@@ -441,21 +529,19 @@ async def test_overflow_entry_renders_without_js(web) -> None:
 async def test_reschedule_compare_line_only_when_something_moved(web) -> None:
     """改期对比行：开始没变只改了截止时只比截止；两边都没变时不留空行。"""
     client, context = web
-    async with context.session_factory() as session:
-        session.add_all(
-            [
-                _item(
-                    "只改截止",
-                    start_at=_at(16, 9),
-                    previous_start_at=_at(16, 9),
-                    deadline_at=_at(19, 18),
-                    previous_deadline_at=_at(18, 18),
-                    reschedule_count=1,
-                ),
-                _item("没有变化", start_at=_at(17, 9), previous_start_at=_at(17, 9), reschedule_count=1),
-            ]
-        )
-        await session.commit()
+    await _add(
+        context.session_factory,
+        _item(
+            "只改截止",
+            start_at=_at(16, 9),
+            previous_start_at=_at(16, 9),
+            deadline_at=_at(19, 18),
+            previous_deadline_at=_at(18, 18),
+            reschedule_count=1,
+        ),
+        _item("没有变化", start_at=_at(17, 9), previous_start_at=_at(17, 9), reschedule_count=1),
+        with_group=False,
+    )
     html = (await client.get("/calendar?date=2026-12-16")).text
     assert not re.search(r'<p class="event-card-line">\s*</p>', html)
     compares = re.findall(r'<span class="reschedule-compare[^"]*">(.*?)</span>\s*</p>', html, re.S)

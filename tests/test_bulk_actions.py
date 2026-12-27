@@ -2,6 +2,7 @@
 
 import re
 import secrets
+from collections.abc import Callable
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -9,32 +10,33 @@ import httpx
 import pytest
 from sqlalchemy import select
 
+from note_cue.api import item_routes
 from note_cue.api.app import create_app
-from note_cue.api.render import MAX_ITEM_ID
+from note_cue.api.render import HTTP_TOO_MANY_REQUESTS, MAX_ITEM_ID
+from note_cue.api.security import WindowRateLimiter
 from note_cue.app_context import build_context
 from note_cue.clock import now_millis
 from note_cue.consts.bulk_consts import BULK_UNDO_WINDOW_SECONDS, MAX_BULK_ITEMS, FeedbackSource
 from note_cue.consts.item_consts import ItemStatus, Urgency
 from note_cue.consts.time_consts import MILLIS_PER_DAY, MILLIS_PER_SECOND
-from note_cue.consts.web_consts import HomePage, UiLayout
+from note_cue.consts.web_consts import HomePage, ListScope, ReadingPane
 from note_cue.dao import feedback_dao
-from note_cue.model.orm import Base, Feedback, NoticeItem
+from note_cue.model.orm import BulkBatch, Feedback, NoticeItem
 from note_cue.service import bulk_service
-from note_cue.service.settings_service import UiPreferences
+from note_cue.service.user_settings_service import UiPreferences
+from tests.fakes import create_user, login_as
 from tests.test_web import EXTERNAL_RESOURCE_PATTERN, INLINE_SCRIPT_PATTERN, INLINE_STYLE_PATTERN, _login, _settings
 
 GROUP_ID = 900000051
 FINGERPRINT_BYTES = 8
 FUTURE_DAYS = 3
 CSRF_PATTERN = re.compile(r'name="csrf_token" value="([^"]+)"')
-CHECKED_PATTERN = re.compile(r'<input type="checkbox" class="bulk-check" name="item_ids" value="(\d+)"[^>]*\bchecked>')
-CHECK_PATTERN = re.compile(
-    r'<input type="checkbox" class="bulk-check" name="item_ids" value="(\d+)"[^>]*form="bulk-form"'
-)
+CHECKED_PATTERN = re.compile(r'<input type="checkbox" class="bulk-check[^>]*value="(\d+)"[^>]*\bchecked>')
+CHECK_PATTERN = re.compile(r'<input type="checkbox" class="bulk-check[^>]*value="(\d+)"[^>]*form="bulk-form"')
 SEE_OTHER = 303
+NOT_FOUND = 404
 FORBIDDEN = 403
 UNPROCESSABLE = 422
-BAD_REQUEST = 400
 FEW_SHOT_WINDOW = 50
 SMALL_LIMIT = 2
 
@@ -55,10 +57,8 @@ def _item(title: str, now: int, **fields) -> NoticeItem:
 
 
 @pytest.fixture
-async def web(tmp_path: Path):
-    context = build_context(_settings(tmp_path), completer=None, notifiers=[])
-    async with context.engine.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
+async def web(tmp_path: Path, database_url: str, session_factory):
+    context = build_context(_settings(tmp_path, database_url=database_url), completer=None, notifiers=[])
     transport = httpx.ASGITransport(app=create_app(context))
     async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
         await _login(client)
@@ -66,8 +66,11 @@ async def web(tmp_path: Path):
     await context.close()
 
 
-async def _add(context, *items: NoticeItem) -> list[int]:
+async def _add(context, *items: NoticeItem, user_id: int | None = None) -> list[int]:
+    """插入事务；不指定用户时归已登录的 owner。"""
     async with context.session_factory() as session:
+        for item in items:
+            item.user_id = user_id if user_id is not None else context.operator_id
         session.add_all(items)
         await session.commit()
         return [item.id for item in items]
@@ -88,8 +91,8 @@ async def _csrf(client: httpx.AsyncClient, path: str = "/today") -> str:
     return CSRF_PATTERN.search((await client.get(path)).text).group(1)
 
 
-async def _bulk(client: httpx.AsyncClient, verdict: str, scope: str, ids: list[int], **extra) -> httpx.Response:
-    data = {"csrf_token": await _csrf(client), "verdict": verdict, "scope": scope, "item_ids": [str(i) for i in ids]}
+async def _bulk(client: httpx.AsyncClient, action: str, scope: str, ids: list[int], **extra) -> httpx.Response:
+    data = {"csrf_token": await _csrf(client), "action": action, "scope": scope, "item_ids": [str(i) for i in ids]}
     return await client.post("/items/bulk", data={**data, **extra})
 
 
@@ -108,13 +111,44 @@ async def _seed_mixed(context) -> dict[str, int]:
     return dict(zip(("pending_a", "pending_b", "confirmed"), ids, strict=True))
 
 
+# ---- 频控 ----
+
+
+async def test_rate_limit_is_per_user_and_shared_with_undo(
+    web, make_user: Callable, login_as: Callable, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, context = web
+    monkeypatch.setattr(item_routes, "bulk_limiter", WindowRateLimiter(1))
+    ids = await _seed_mixed(context)
+    # 校验没通过的提交不占次数
+    assert (
+        await _bulk(client, "snooze", "today", [ids["pending_a"]], preset="custom", until="bogus")
+    ).status_code == 422
+    done = await _bulk(client, "irrelevant", "today", [ids["pending_a"]])
+    batch_id = _query(done)["bulk"][0]
+    limited = await _bulk(client, "irrelevant", "today", [ids["pending_b"]])
+    undo = {"csrf_token": await _csrf(client), "batch_id": batch_id, "scope": "today"}
+    limited_undo = await client.post("/items/bulk/undo", data=undo)
+    for response in (limited, limited_undo):
+        assert response.status_code == HTTP_TOO_MANY_REQUESTS
+        # js/live.js 从 .error-message 取说明
+        assert re.search(r'error-message">批量操作太频繁了[^<]*没有执行', response.text)
+    states = await _states(context, list(ids.values()))
+    assert (states[ids["pending_a"]], states[ids["pending_b"]]) == (ItemStatus.IGNORED, ItemStatus.PENDING)
+    other = await make_user()
+    [others_item] = await _add(context, _item("别人的", now_millis()), user_id=other.id)
+    csrf = await login_as(client, other)
+    form = {"csrf_token": csrf, "action": "read", "scope": "today", "item_ids": str(others_item)}
+    assert (await client.post("/items/bulk", data=form)).status_code == 303
+
+
 # ---- 服务端勾选渲染（?select=） ----
 
 
-@pytest.mark.parametrize("layout", list(UiLayout))
-async def test_select_param_renders_checked_boxes(web, layout) -> None:
+@pytest.mark.parametrize("pane", list(ReadingPane))
+async def test_select_param_renders_checked_boxes(web, pane) -> None:
     client, context = web
-    await context.app_settings.update_ui_preferences(UiPreferences(layout, HomePage.TODAY, False))
+    await context.user_settings.update_ui_preferences(context.operator_id, UiPreferences(pane, HomePage.TODAY, False))
     ids = await _seed_mixed(context)
     page = (await client.get("/today")).text
     assert set(CHECK_PATTERN.findall(page)) == {str(i) for i in ids.values()}
@@ -171,7 +205,7 @@ async def test_archive_restore_reuses_confirm(web) -> None:
     client, context = web
     (ignored,) = await _add(context, _item("已忽略", now_millis(), status=ItemStatus.IGNORED, is_relevant=False))
     page = (await client.get("/archive")).text
-    assert "恢复（确认相关）" in page
+    assert re.search(r'data-bulk-action="relevant"[^>]*aria-label="恢复"', page)
     response = await _bulk(client, "relevant", "archive", [ignored])
     assert response.headers["location"].startswith("/archive?bulk=")
     assert (await _states(context, [ignored]))[ignored] == ItemStatus.CONFIRMED
@@ -184,10 +218,9 @@ async def test_empty_selection_and_missing_ids_change_nothing(web) -> None:
     assert response.status_code == SEE_OTHER and _query(response) == {"bulk_notice": ["empty"]}
     page = (await client.get(response.headers["location"])).text
     assert "没有勾选任何事务" in page
-    # 不存在的 id 跳过，结果为 0 条、没有撤销按钮
-    response = await _bulk(client, "irrelevant", "inbox", [MAX_ITEM_ID])
-    page = (await client.get(response.headers["location"])).text
-    assert '<span class="numeric">0</span> 条' in page and 'action="/items/bulk/undo"' not in page
+    # 含不存在的 id 时整批不执行，返回 404
+    response = await _bulk(client, "irrelevant", "inbox", [ids["pending_a"], MAX_ITEM_ID])
+    assert response.status_code == NOT_FOUND
     assert set((await _states(context, list(ids.values()))).values()) == {ItemStatus.PENDING, ItemStatus.CONFIRMED}
 
 
@@ -204,19 +237,19 @@ async def test_too_many_ids_rejected_with_notice(web) -> None:
 async def test_invalid_ids_rejected(web, bad_id) -> None:
     client, context = web
     ids = await _seed_mixed(context)
-    data = {"csrf_token": await _csrf(client), "verdict": "irrelevant", "scope": "today"}
+    data = {"csrf_token": await _csrf(client), "action": "irrelevant", "scope": "today"}
     response = await client.post("/items/bulk", data={**data, "item_ids": [str(ids["pending_a"]), bad_id]})
     assert response.status_code == UNPROCESSABLE
     assert (await _states(context, [ids["pending_a"]]))[ids["pending_a"]] == ItemStatus.PENDING
 
 
-async def test_invalid_verdict_scope_and_csrf_rejected(web) -> None:
+async def test_invalid_action_scope_and_csrf_rejected(web) -> None:
     client, context = web
     ids = await _seed_mixed(context)
     target = [ids["pending_a"]]
-    assert (await _bulk(client, "corrected", "today", target)).status_code == BAD_REQUEST
+    assert (await _bulk(client, "corrected", "today", target)).status_code == UNPROCESSABLE
     assert (await _bulk(client, "irrelevant", "calendar", target)).status_code == UNPROCESSABLE
-    data = {"csrf_token": "forged", "verdict": "irrelevant", "scope": "today", "item_ids": [str(target[0])]}
+    data = {"csrf_token": "forged", "action": "irrelevant", "scope": "today", "item_ids": [str(target[0])]}
     assert (await client.post("/items/bulk", data=data)).status_code == FORBIDDEN
     undo = {"csrf_token": "forged", "batch_id": "1", "scope": "today"}
     assert (await client.post("/items/bulk/undo", data=undo)).status_code == FORBIDDEN
@@ -310,7 +343,7 @@ async def test_undo_expires(web, monkeypatch) -> None:
     assert _query(response) == {"bulk_notice": ["undo_expired"]}
     assert "无法撤销" in (await client.get(response.headers["location"])).text
     assert (await _states(context, [ids["pending_a"]]))[ids["pending_a"]] == ItemStatus.IGNORED
-    assert _query(await _undo(client, str(MAX_ITEM_ID))) == {"bulk_notice": ["undo_expired"]}
+    assert (await _undo(client, str(MAX_ITEM_ID))).status_code == NOT_FOUND
 
 
 # ---- few-shot 只取单条人工反馈 ----
@@ -326,8 +359,11 @@ async def test_bulk_feedback_excluded_from_few_shots(web) -> None:
     await _bulk(client, "irrelevant", "today", bulk_ids)
     assert len(await _feedbacks(context)) == FEW_SHOT_WINDOW + 1
     async with context.session_factory() as session:
-        recent = await feedback_dao.list_recent(session, FEW_SHOT_WINDOW)
+        recent = await feedback_dao.list_recent(session, context.operator_id, FEW_SHOT_WINDOW)
+        exported = await feedback_dao.list_for_export(session, context.operator_id, FEW_SHOT_WINDOW + 1)
     assert [(f.item_id, f.source) for f in recent] == [(single, FeedbackSource.SINGLE)]
+    # 数据导出不受 few-shot 的筛选影响
+    assert len(exported) == FEW_SHOT_WINDOW + 1
 
 
 # ---- 跳转保留参数（白名单） ----
@@ -370,13 +406,13 @@ async def test_page_overflow_redirect_keeps_bulk_notice(web) -> None:
     assert response.status_code == SEE_OTHER and _query(response)["bulk"] == [batch_id]
 
 
-# ---- 两种板式、CSP ----
+# ---- 两种阅读窗格、CSP ----
 
 
-@pytest.mark.parametrize("layout", list(UiLayout))
-async def test_bulk_widgets_follow_strict_csp(web, layout) -> None:
+@pytest.mark.parametrize("pane", list(ReadingPane))
+async def test_bulk_widgets_follow_strict_csp(web, pane) -> None:
     client, context = web
-    await context.app_settings.update_ui_preferences(UiPreferences(layout, HomePage.TODAY, False))
+    await context.user_settings.update_ui_preferences(context.operator_id, UiPreferences(pane, HomePage.TODAY, False))
     ids = await _seed_mixed(context)
     response = await _bulk(client, "irrelevant", "inbox", [ids["pending_a"]])
     paths = [
@@ -388,11 +424,108 @@ async def test_bulk_widgets_follow_strict_csp(web, layout) -> None:
     ]
     for path in paths:
         page = (await client.get(path)).text
-        assert 'id="bulk-form"' in page and "/static/js/bulk.js" in page and "/static/css/bulk.css" in page, path
+        assert 'id="bulk-form"' in page and "/static/js/bulk.js" in page and "/static/css/list.css" in page, path
         assert INLINE_SCRIPT_PATTERN.search(page) is None, path
         assert INLINE_STYLE_PATTERN.search(page) is None, path
         assert EXTERNAL_RESOURCE_PATTERN.search(page) is None, path
-    for asset in ("js/bulk.js", "css/bulk.css"):
+    for asset in ("js/bulk.js", "css/list.css"):
         assert (await client.get(f"/static/{asset}")).status_code == 200
-    # 搜索页复用聚焦行，但不带批量勾选
+    # 搜索页复用列表的行，但不带批量勾选
     assert "bulk-check" not in (await client.get("/search?q=待确认")).text
+
+
+# ---- 多用户隔离 ----
+
+
+@pytest.fixture
+async def other_items(web) -> tuple[int, list[int]]:
+    """另一个用户的两条待确认事务：(用户 id, 事务 id)。"""
+    _, context = web
+    other = await create_user(context.session_factory)
+    now = now_millis()
+    return other.id, await _add(context, _item("别人的一", now), _item("别人的二", now), user_id=other.id)
+
+
+async def _batch_count(context) -> int:
+    async with context.session_factory() as session:
+        return len(list(await session.scalars(select(BulkBatch.id))))
+
+
+async def test_bulk_with_foreign_item_is_404_and_writes_nothing(web, other_items) -> None:
+    client, context = web
+    _, foreign = other_items
+    ids = await _seed_mixed(context)
+    response = await _bulk(client, "irrelevant", "today", [ids["pending_a"], foreign[0]])
+    missing = await _bulk(client, "irrelevant", "today", [ids["pending_a"], MAX_ITEM_ID])
+    # 别人的与不存在的一样
+    assert response.status_code == missing.status_code == NOT_FOUND
+    assert "事务不存在" in response.text and "事务不存在" in missing.text
+    states = await _states(context, [ids["pending_a"], *foreign])
+    assert set(states.values()) == {ItemStatus.PENDING}
+    assert await _feedbacks(context) == [] and await _batch_count(context) == 0
+
+
+@pytest.mark.parametrize("scope", [scope.value for scope in ListScope])
+async def test_select_all_only_touches_own_items(web, other_items, scope) -> None:
+    client, context = web
+    other_id, foreign = other_items
+    now = now_millis()
+    foreign += await _add(
+        context,
+        _item("别人的已过期", now, status=ItemStatus.EXPIRED, start_at=now - MILLIS_PER_DAY),
+        _item("别人的已忽略", now, status=ItemStatus.IGNORED, is_relevant=False),
+        user_id=other_id,
+    )
+    before = await _states(context, foreign)
+    await _seed_mixed(context)
+    for verdict in ("irrelevant", "relevant"):
+        response = await _bulk(client, verdict, scope, [], select_all="true")
+        assert response.status_code == SEE_OTHER
+    assert await _states(context, foreign) == before
+    assert {f.user_id for f in await _feedbacks(context)} <= {context.operator_id}
+
+
+async def test_undo_and_summary_of_foreign_batch(web, other_items) -> None:
+    client, context = web
+    other_id, foreign = other_items
+    summary = await context.bulk.apply_to_ids(other_id, bulk_service.FeedbackVerdict.IRRELEVANT, foreign)
+    response = await _undo(client, str(summary.batch_id))
+    assert response.status_code == NOT_FOUND
+    assert set((await _states(context, foreign)).values()) == {ItemStatus.IGNORED}
+    assert len(await _feedbacks(context)) == len(foreign)
+    # 地址里带别人的批次 id：不显示结果提示，也不给撤销按钮
+    page = (await client.get(f"/today?bulk={summary.batch_id}")).text
+    assert "data-bulk-notice" not in page and 'action="/items/bulk/undo"' not in page
+    # 本人的批量操作只清理自己的过期批次
+    ids = await _seed_mixed(context)
+    await _bulk(client, "irrelevant", "today", [ids["pending_a"]])
+    assert await context.bulk.batch_summary(other_id, summary.batch_id) is not None
+    # 批次的主人仍然能撤销
+    undone = await context.bulk.undo(other_id, summary.batch_id)
+    assert undone.restored_count == len(foreign)
+
+
+async def test_expired_batch_cleanup_is_per_user(web, other_items, monkeypatch) -> None:
+    client, context = web
+    other_id, foreign = other_items
+    summary = await context.bulk.apply_to_ids(other_id, bulk_service.FeedbackVerdict.IRRELEVANT, foreign)
+    ids = await _seed_mixed(context)
+    later = now_millis() + BULK_UNDO_WINDOW_SECONDS * MILLIS_PER_SECOND + MILLIS_PER_SECOND
+    monkeypatch.setattr(bulk_service, "now_millis", lambda: later)
+    await _bulk(client, "irrelevant", "today", [ids["pending_a"]])
+    assert await context.bulk.batch_summary(other_id, summary.batch_id) is not None
+
+
+async def test_other_user_uses_bulk_on_own_items(web, other_items) -> None:
+    client, context = web
+    own = await _seed_mixed(context)
+    other = await create_user(context.session_factory)
+    (mine,) = await _add(context, _item("普通用户自己的", now_millis()), user_id=other.id)
+    await login_as(client, other)
+    response = await _bulk(client, "relevant", "today", [], select_all="true")
+    assert response.status_code == SEE_OTHER
+    assert (await _states(context, [mine]))[mine] == ItemStatus.CONFIRMED
+    assert (await _states(context, list(own.values())))[own["pending_a"]] == ItemStatus.PENDING
+    undone = await _undo(client, _query(response)["bulk"][0])
+    assert undone.status_code == SEE_OTHER
+    assert (await _states(context, [mine]))[mine] == ItemStatus.PENDING

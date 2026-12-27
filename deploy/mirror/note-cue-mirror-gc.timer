@@ -1,0 +1,11 @@
+# 每天一次，安排在下载少的时候。没有删除过镜像时脚本立即退出，不停仓库。
+[Unit]
+Description=Run note-cue release mirror garbage collection daily
+
+[Timer]
+OnCalendar=*-*-* 04:30:00
+RandomizedDelaySec=30min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

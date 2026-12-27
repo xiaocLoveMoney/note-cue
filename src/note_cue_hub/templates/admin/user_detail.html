@@ -1,0 +1,125 @@
+{# 用户详情。变量：detail (UserDetail)、actions (UserActionView)、history (list[AuditLog])、notice、reset_link、
+   is_reset_link_relative、reset_mode（mail / show / unavailable）、reset_valid_hours。
+   按钮按权限与等级显示只是为了好用，服务端另有校验。 #}
+{% extends "base.html" %}
+{% from "_icons.html" import icon, badge %}
+{% from "_macros.html" import csrf_field, empty_state with context %}
+{% import "admin/_admin.html" as admin with context %}
+{% import "_ui.html" as hub with context %}
+{# confirm：先确认再执行时给（标题, 后果）。 #}
+{% macro action_button(action, text, icon_name='', variant='outline', confirm=none) -%}
+<form method="post" action="/admin/users/{{ detail.id }}/{{ action }}" {% if confirm %}{{ hub.confirm(confirm[0], confirm[1], text) }}{% endif %}>{{ csrf_field() }}<button type="submit" class="pk-btn" {% if variant %}data-variant="{{ variant }}"{% endif %}>{% if icon_name %}{{ icon(icon_name) }}{% endif %}{{ text }}</button></form>
+{%- endmacro %}
+{% block title %}{{ detail.username }} · 用户 · {{ site_title }}{% endblock %}
+{% block styles %}<link rel="stylesheet" href="/static/css/admin.css">{% endblock %}
+{% block content %}
+{{ admin.header(detail.username, detail.nickname, ('/admin/users', '用户'), badge(detail.role) ~ ' ' ~ badge(detail.status)) }}
+{{ admin.notice_bar(notice) }}
+
+{% if reset_link %}
+<div class="pk-alert admin-secret" data-variant="warning" role="status">
+  {{ icon('alert') }}
+  <div class="pk-alert-title">重置链接已生成，只显示这一次</div>
+  <div class="pk-alert-description">
+    <p>把下面的链接私下发给 {{ detail.username }}，{{ reset_valid_hours }} 小时内有效、只能用一次；对方用它设置新口令后，旧的登录全部失效。</p>
+    <div class="hub-secret" data-page-url="/admin/users/{{ detail.id }}"><p class="admin-secret-value mono" id="reset-link" data-testid="reset-link">{{ reset_link }}</p>{{ hub.copy_button('reset-link', '重置链接') }}</div>
+    {% if is_reset_link_relative %}<p>站点对外地址（PUBLIC_BASE_URL）还没配置，这是相对地址，请在前面补上站点的域名再发出。</p>{% endif %}
+  </div>
+</div>
+{% endif %}
+
+<div{% if actions.can_operate or actions.can_transfer %} class="split"{% endif %}>
+<section class="admin-card">
+  <header class="admin-card-head"><h2 class="admin-card-title">账号资料</h2></header>
+  <dl class="admin-meta">
+    <dt>编号</dt><dd class="mono">#{{ detail.id }}</dd>
+    <dt>邮箱</dt><dd><span class="mono">{{ detail.email }}</span> {{ admin.pair_badge(('已验证', 'success') if detail.is_email_verified else ('未验证', 'outline')) }}</dd>
+    <dt>二步验证</dt><dd>{{ '已开启' if detail.is_totp_enabled else '未开启' }}</dd>
+    <dt>邀请人</dt><dd>{{ detail.inviter_name or '—' }}</dd>
+    <dt>邀请码备注</dt><dd>{{ detail.invite_note or '—' }}</dd>
+    <dt>审批人</dt><dd>{{ detail.approver_name or '—' }}{% if detail.approved_at %} <span class="muted">{{ hub.when(detail.approved_at) }}</span>{% endif %}</dd>
+    <dt>注册时间</dt><dd>{{ hub.when_full(detail.gmt_create) }}</dd>
+    <dt>最近登录</dt><dd>{{ hub.when_full(detail.last_login_at) }}</dd>
+  </dl>
+</section>
+
+{% if actions.can_operate or actions.can_transfer %}
+<div class="stack">
+{% if actions.can_operate %}
+<section class="admin-card">
+  <header class="admin-card-head"><h2 class="admin-card-title">操作</h2></header>
+  <div class="admin-actions">
+    {% if detail.status == 'pending' and current_user.can('user.approve') %}
+    {{ action_button('approve', '审批通过', 'check', '') }}
+    {{ action_button('reject', '拒绝', 'x', 'outline', ('拒绝 ' ~ detail.username ~ ' 的注册？', '拒绝后不能再改成通过。以后想让对方加入，要先删除这个账号，再请对方重新注册。')) }}
+    {% endif %}
+    {% if detail.status == 'active' and current_user.can('user.disable') %}{{ action_button('disable', '禁用', '', 'outline', ('禁用 ' ~ detail.username ~ '？', '对方会立即下线、不能登录，名下的服务器同时断开。以后可以重新启用，但服务器要对方自己重新接入。')) }}{% endif %}
+    {% if detail.status == 'disabled' and current_user.can('user.disable') %}{{ action_button('enable', '启用') }}{% endif %}
+    {% if detail.status in ('active', 'disabled') and current_user.can('user.reset_password') and reset_mode != 'unavailable' %}
+    {{ action_button('reset-link', '发送重置链接到对方邮箱' if reset_mode == 'mail' else '生成重置链接') }}
+    {% endif %}
+    {% if current_user.can('user.force_logout') %}{{ action_button('force-logout', '强制下线', 'log-out', 'outline', ('让 ' ~ detail.username ~ ' 在所有设备上下线？', '对方要重新登录才能继续用，账号和服务器不受影响。')) }}{% endif %}
+  </div>
+  {% if detail.status == 'active' and current_user.can('user.disable') %}
+  <p class="form-hint">禁用后对方立即下线，名下的服务器同时断开；重新启用后要对方重新接入。</p>
+  {% endif %}
+  {% if detail.status in ('active', 'disabled') and reset_mode == 'unavailable' %}
+  <p class="form-hint">没有配置系统发件服务器，不能发送重置链接，请联系所有者。</p>
+  {% endif %}
+
+  {% if actions.assignable_roles %}
+  {% call admin.sensitive('role', '/admin/users/%d/role' % detail.id, '修改角色', '修改角色', 'outline') %}
+    <p class="form-hint">改角色后对方需要重新登录。协管及以上必须开启二步验证才能使用管理后台。</p>
+    <div class="admin-stack">
+      <label class="pk-label" for="role-select">新角色</label>
+      <select class="pk-select" id="role-select" name="role" data-keep-value>
+        {% for value in actions.assignable_roles %}<option value="{{ value }}">{{ value | label }}</option>{% endfor %}
+      </select>
+    </div>
+  {% endcall %}
+  {% endif %}
+
+  {% if current_user.can('user.delete') %}
+  {% call admin.sensitive('delete', '/admin/users/%d/delete' % detail.id, '删除账号', '永久删除账号') %}
+    <p class="form-hint">{{ detail.username }} 的账号资料与名下服务器的登记全部删除，不能恢复；服务器本身继续运行，审计记录保留。</p>
+  {% endcall %}
+  {% endif %}
+</section>
+{% endif %}
+
+{% if actions.can_transfer %}
+<section class="admin-card">
+  {% call admin.sensitive('transfer', '/admin/owner/transfer', '转让所有者', '转让所有者') %}
+    <input type="hidden" name="target_user_id" value="{{ detail.id }}">
+    <p class="form-hint">{{ detail.username }} 将成为唯一的所有者，你会降为管理员；对方需要重新登录。</p>
+  {% endcall %}
+</section>
+{% endif %}
+
+</div>
+{% endif %}
+</div>
+
+{% if current_user.can('audit.view') %}
+<section class="admin-card admin-list">
+  <header class="admin-card-head"><h2 class="admin-card-title">最近的相关记录</h2><a class="link" href="/admin/audit?target={{ detail.username }}">全部</a></header>
+  <div class="table-wrap">
+    <table class="pk-table admin-table">
+      <thead><tr><th>时间</th><th>动作</th><th>操作者</th><th>来源</th></tr></thead>
+      <tbody>
+      {% for log in history %}
+        <tr>
+          <td class="muted">{{ hub.when(log.gmt_create) }}</td>
+          <td class="admin-name">{{ admin.ACTION_LABELS.get(log.action, log.action) }}</td>
+          <td class="mono" data-label="操作者">{{ log.actor_name or '—' }}</td>
+          <td class="mono muted" data-label="来源">{{ log.client_ip or '—' }}</td>
+        </tr>
+      {% else %}
+        <tr><td class="admin-empty" colspan="4">{{ empty_state('还没有记录') }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endif %}
+{% endblock %}

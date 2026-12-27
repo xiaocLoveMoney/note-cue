@@ -1,0 +1,11 @@
+# 间隔与随机延迟对应 src/note_cue_mirror/consts.py 的 SYNC_INTERVAL_MINUTES 与 SYNC_JITTER_MINUTES，由测试核对。
+[Unit]
+Description=Run note-cue release mirror sync periodically
+
+[Timer]
+OnBootSec=5min
+OnUnitInactiveSec=30min
+RandomizedDelaySec=5min
+
+[Install]
+WantedBy=timers.target

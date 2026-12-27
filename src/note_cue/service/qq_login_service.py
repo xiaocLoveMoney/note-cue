@@ -1,6 +1,6 @@
 """QQ 接入：经 LLBot 完成 Auth Token 录入、扫码登录、快速登录与退出，并汇总成看板可展示的状态。
 
-QQ 号与 Auth Token 都不写进配置文件：Auth Token 由 LLBot 自己保存，登录会话也由 LLBot 持久化。
+QQ 号与 Auth Token 都不写进配置文件：Auth Token 由 ``QqTokenService`` 按账号加密保存并下发，登录会话由 LLBot 持久化。
 """
 
 import logging
@@ -38,6 +38,7 @@ from note_cue.manager.llbot_client import (
 )
 from note_cue.service.errors import InvalidInputError
 from note_cue.service.qq_device_service import QqDeviceView
+from note_cue.service.sanitizer import mask_text
 
 logger = logging.getLogger(__name__)
 
@@ -48,8 +49,9 @@ MAX_LLBOT_MESSAGE_LENGTH = 200
 """LLBot 返回的提示在页面上最多显示这么多字符。"""
 
 
-class ReplaceConfirmationRequiredError(InvalidInputError):
-    """已登录时更换 Auth Token 需要先勾选确认。"""
+def _clean_message(message: str) -> str:
+    """LLBot 的提示会显示在页面上：登录错误里可能带着 QQ 号，先打码再截断，免得截断后的号码漏过去。"""
+    return mask_text(message)[:MAX_LLBOT_MESSAGE_LENGTH]
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,7 +70,7 @@ class QqLoginView:
         stage: 当前阶段。
         uin: 在线账号的 QQ 号（页面上打码展示）。
         nick: 在线账号的昵称。
-        message: LLBot 给出的提示（Token 校验失败原因、登录错误等），已限长。
+        message: LLBot 给出的提示（Token 校验失败原因、登录错误等），已限长、号码已打码。
         locked_minutes: 管理接口被 LLBot 锁定时的剩余分钟数；没锁定为 0。
         password: 管理口令的来源与状态（「LLBot 管理口令」卡片）。
         has_auth_token: LLBot 里已有 Auth Token（连得上 LLBot 时才有意义）。
@@ -79,6 +81,7 @@ class QqLoginView:
         qrcode_error: 最近一次取码失败时 LLBot 给出的原因。
         is_sign_rejected_suspected: Auth Token 校验通过却连续取不到码，可能是签名服务拒绝。
         is_password_device: 当前设备类型走账号密码登录，不取二维码。
+        is_llbot_responding: 阶段是「连不上」时，LLBot 是否其实有回应（只是接口报错，例如实例正在启动）。
     """
 
     stage: QqLoginStage
@@ -95,6 +98,7 @@ class QqLoginView:
     qrcode_error: str = ""
     is_sign_rejected_suspected: bool = False
     is_password_device: bool = False
+    is_llbot_responding: bool = False
 
 
 class QqLoginService:
@@ -139,8 +143,8 @@ class QqLoginService:
             return QqLoginView(QqLoginStage.WEBUI_PASSWORD_REJECTED)
         except LlbotRequestError as e:
             logger.warning("llbot auth token status failed, status=%d", e.status_code)
-            return QqLoginView(QqLoginStage.UNREACHABLE, message=e.message)
-        message = str(status.get("loginError") or status.get("message") or "")[:MAX_LLBOT_MESSAGE_LENGTH]
+            return QqLoginView(QqLoginStage.UNREACHABLE, message=_clean_message(e.message), is_llbot_responding=True)
+        message = _clean_message(str(status.get("loginError") or status.get("message") or ""))
         validation = str(status.get("validation") or "")
         token = {"has_auth_token": bool(status.get("hasToken")), "token_validation": validation}
         if status.get("online"):
@@ -170,27 +174,6 @@ class QqLoginService:
             is_sign_rejected_suspected=not qrcode and self._qrcode_failures >= SIGN_REJECTED_HINT_FAILURES,
             **token,
         )
-
-    async def submit_auth_token(self, token: str, is_replace_confirmed: bool = False) -> None:
-        """提交（或更换）Auth Token。
-
-        LLBot 收到后保存并重新校验；已登录时不会断开当前登录，新 Token 在下次登录或断线重连时才用上。
-        为防误操作，已登录时必须勾选确认。
-
-        Args:
-            token: Auth Token（只交给 LLBot，note-cue 不保存、不记日志）。
-            is_replace_confirmed: 用户已勾选「确认更换」。
-
-        Raises:
-            ReplaceConfirmationRequiredError: 已登录而没有勾选确认。
-            LlbotError: LLBot 不可达或拒绝。
-        """
-        if not is_replace_confirmed:
-            status = await self._client.get_auth_token_status()
-            if status.get("online"):
-                raise ReplaceConfirmationRequiredError("auth token replacement while online needs confirmation")
-        await self._client.set_auth_token(token)
-        logger.info("llbot auth token submitted")
 
     async def refresh_qrcode(self) -> None:
         """要求 LLBot 换一张新的登录二维码（用户手动触发，不受失败退避限制）。
@@ -268,7 +251,7 @@ class QqLoginService:
             self._qrcode_error = QRCODE_STALE_MESSAGE
         else:
             message = error.message if isinstance(error, LlbotRequestError) else ""
-            self._qrcode_error = message[:MAX_LLBOT_MESSAGE_LENGTH]
+            self._qrcode_error = _clean_message(message)
         logger.warning(
             "llbot login qrcode unavailable: %s, failures=%d",
             type(error).__name__ if error else "stale",

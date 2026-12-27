@@ -1,16 +1,20 @@
-{# 设置页。变量：tab (SettingsTab)、tabs、ui (UiPreferences)、layouts、homes、overview、mail_logs、
-   mail_template、is_custom_template、template_error、secret_error、smtp_securities、notice、limits、
-   min_password_length；「安全」标签另有 is_password_stored、calendar_source (SecretSource)、calendar_url。 #}
+{# 设置页（当前用户）。变量：tab (SettingsTab)、tabs、ui (UiPreferences)、overview、notice、error (FormError | None)、limits；
+   外观标签另有 reading_panes、homes；邮件标签另有 mail_logs、mail_template、is_custom_template、template_error、smtp_securities；
+   保存失败时 error.fields 是「输入框名 → 说明」，drafts 是要留在输入框里的内容；
+   画像标签另有 profile（字段名 → 每行一项的文本）；日历标签另有 calendar_url（只在重置那次响应里非空）；
+   网络标签另有 slot_egresses（各槽位的 SlotEgressView，按位置升序）、qq_accounts（位置 → QqAccountView）、is_http_proxy。 #}
 {% extends "base.html" %}
 {% from "_icons.html" import icon, badge %}
-{% block title %}设置 · note-cue{% endblock %}
+{% from "_macros.html" import csrf_field with context %}
+{% block title %}设置 · notice·cue{% endblock %}
+{% block side_strip %}{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/css/settings.css">{% endblock %}
 {% set NOTICES = {
   'saved': ('success', '已保存', '新的设置立即生效，不需要重启。'),
-  'invalid': ('destructive', '内容不合法，没有保存', '请检查地址、端口和账号的格式。'),
   'cooldown': ('warning', '操作太频繁', '同一项测试两次之间需要间隔一分钟。'),
   'mail_test_sent': ('success', '测试邮件已发出', '请到收件箱确认；没收到的话看看垃圾邮件。'),
-  'mail_test_skipped': ('warning', '没有发送', '需要先填好发件服务器、收件邮箱，并打开发送开关。'),
+  'mail_test_skipped': ('warning', '没有发送', '需要打开发送开关，并且：用自己的发件服务器时填好收件邮箱；用系统发件服务器时先验证注册邮箱。'),
+  'mail_test_rate_limited': ('warning', '操作太频繁', '发信测试每小时有次数上限，请稍后再试。'),
   'mail_test_failed': ('destructive', '测试邮件发送失败', '错误类型见下方的发送记录。'),
   'bark_test_sent': ('success', '测试推送已发出', '请在手机上确认。'),
   'bark_test_skipped': ('warning', '没有发送', '需要先填写 Bark 设备 key。'),
@@ -19,17 +23,21 @@
   'llm_test_skipped': ('warning', '没有测试', '需要先填写 API Key。'),
   'llm_test_failed': ('destructive', '模型连接失败', '请检查 API Key、接口地址和模型名。'),
   'template_invalid': ('destructive', '邮件模板有错误，没有保存', '修改后再保存；你的草稿还在下面的编辑框里。'),
+  'template_rate_limited': ('warning', '操作太频繁', '邮件模板的保存和预览每小时有次数上限，这次没有保存；你的草稿还在下面的编辑框里，请过一会儿再试。'),
   'template_reset': ('success', '已恢复默认邮件模板', '之后的邮件使用内置模板。'),
-  'password_changed': ('success', '看板口令已修改', '其他设备上的登录已全部失效，这个浏览器保持登录。'),
-  'password_wrong': ('destructive', '当前口令不对，没有修改', '连续输错会和登录页一样被暂时锁定。'),
-  'password_mismatch': ('destructive', '两次输入的新口令不一致，没有修改', '请重新输入。'),
-  'password_too_short': ('destructive', '新口令太短，没有修改', '新口令至少 ' ~ min_password_length ~ ' 个字符。'),
-  'password_locked': ('warning', '失败次数过多，请稍后再试', '当前口令连续输错，已与登录页一起暂时锁定。'),
-  'calendar_regenerated': ('success', '已生成新的订阅链接', '旧链接已失效，请在日历应用里换成下面的新链接。'),
-  'calendar_disabled': ('success', '日历订阅已关闭', '原来的链接已失效；需要时可以重新生成。'),
+  'egress_denied': ('destructive', '地址不被允许，没有保存', '服务地址不能指向内网、本机或保留地址。'),
+  'proxy_cleared': ('success', '已清除出口代理', '之后替你调用模型接口和 Bark 的请求直接连接。'),
+  'proxy_test_ok': ('success', '出口连接正常', '已用当前的出站设置成功访问探测地址。'),
+  'proxy_test_failed': ('destructive', '出口连接失败', '请检查代理地址、端口和账号口令；配了代理时请求不会改为直连。'),
+  'calendar_reset': ('success', '已生成新的订阅地址', '旧地址已经失效。新地址只显示这一次，请现在复制到日历应用里。'),
 } %}
-{% macro csrf_field() -%}
-<input type="hidden" name="csrf_token" value="{{ csrf_token(request) }}">
+{% set field_errors = error.fields if error else {} %}
+{# 出错的栏：输入框标成无效并指向说明；说明写在输入框下面 #}
+{% macro invalid_attrs(name) -%}
+{% if name in field_errors %}aria-invalid="true" aria-describedby="{{ name }}-error"{% endif %}
+{%- endmacro %}
+{% macro field_error(name) -%}
+{% if name in field_errors %}<p class="field-error" id="{{ name }}-error">{{ field_errors[name] }}</p>{% endif %}
 {%- endmacro %}
 {# 一行一个设置项：左边标签（和可选说明），右边控件。 #}
 {% macro secret_input(name, label_text, source, clear_name, clear_label) -%}
@@ -39,19 +47,35 @@
     <span>{{ badge(source) }}</span>
   </div>
   <div class="setting-control">
-    <input class="pk-input" id="{{ name }}" type="password" name="{{ name }}" maxlength="{{ limits.secret }}" autocomplete="new-password" placeholder="{{ '留空则保持不变' if source in ('dashboard', 'env') else '尚未设置' }}">
+    <input class="pk-input" id="{{ name }}" type="password" name="{{ name }}" maxlength="{{ limits.secret }}" autocomplete="new-password" placeholder="{{ '留空则保持不变' if source in ('dashboard', 'env') else '尚未设置' }}" {{ invalid_attrs(name) }}>
+    {{ field_error(name) }}
     {% if source in ('dashboard', 'env') %}
     <label class="setting-check"><input class="pk-checkbox" type="checkbox" name="{{ clear_name }}"> {{ clear_label }}</label>
     {% endif %}
   </div>
 </div>
 {%- endmacro %}
-{% set LAYOUT_HINTS = {
-  'focus': '按时间分组的日程列表，留白多，适合每天看一眼。',
-  'triage': '三栏高密度，右侧直接看来源消息，键盘操作，适合批量处理。',
+{% set PANE_HINTS = {
+  'none': '列表占满宽度，点开一条进入它的详情页。',
+  'right': '列表收窄，详情在右侧打开，适合连续处理。',
 } %}
-{% set ACCENT_NAMES = {'neutral': '中性', 'blue': '蓝', 'violet': '紫', 'cyan': '青', 'green': '绿', 'amber': '琥珀', 'orange': '橙', 'rose': '玫红'} %}
-{% set TAB_LABELS = {'appearance': '外观', 'llm': '模型', 'mail': '邮件', 'bark': 'Bark', 'security': '安全'} %}
+{% set TAB_LABELS = {'appearance': '外观', 'llm': '模型', 'mail': '邮件', 'bark': 'Bark', 'profile': '画像', 'calendar': '日历', 'network': '网络'} %}
+{% set ENV_CLEAR_HINT = '（.env 里的值也不再使用）' if overview.is_trusted else '' %}
+{% set PROFILE_SECTIONS = [
+  ('identity', '身份', '学校、年级、专业、班级等，帮助判断哪些通知与你有关。', '计算机学院 2023 级'),
+  ('roles', '职务与组织', '担任的职务、加入的社团或项目组。', '班级学习委员'),
+  ('interests', '关注', '你关心的主题，相关消息更容易被整理出来。', '竞赛'),
+  ('ignore_topics', '不关心', '明确不关心的主题，这类消息会被跳过。', '二手交易'),
+  ('alert_keywords', '提醒关键词', '消息里出现就直接整理出来，如自己的姓名。只在本机匹配，不发给模型。', '自己的姓名'),
+] %}
+{# 网络标签：代理覆盖不到的部分（依据 docs/design/multi-user/proxy-slot.md §5.3、§5.6、§6） #}
+{% set PROXY_DNS_NOTICE = '域名解析（DNS）不经代理，由服务器所在网络完成：QQ 看到的来源仍是代理 IP，但服务器使用的 DNS 服务商能看到解析了哪些域名。' %}
+{% set PROXY_UDP_NOTICE = '配了代理后，以及出口异常断网时，UDP 与 IPv6 连接一律被拦截；目前 QQ 协议只用 TCP，不受影响。' %}
+{% set PROXY_MULTI_ADDRESS_NOTICE = '代理域名对应多个 IP 时，QQ 连接只用其中第一个；DNS 轮换会让 QQ 断开重连，建议填固定 IP，或只有一条解析记录的域名。' %}
+{% set HTTP_PROXY_NOTICE = 'HTTP 代理通常只允许连 443 端口，QQ 连接可能连不上，建议使用 SOCKS5。' %}
+{% set PROXY_SWITCH_NOTICE = '切换代理时 QQ 会断开重连。代理连不上时 QQ 保持断网，不会改为直连。' %}
+{% set LEGACY_SLOT_NOTICE = 'QQ 连接不走代理，只有模型、Bark 与 LLBot 插件请求经代理。' %}
+{% set NO_SLOT_NOTICE = '你还没有 QQ 槽位；开通后，QQ 的连接也会经这个代理。' %}
 {% block content %}
 <header class="page-header settings-header">
   <div class="page-heading">
@@ -61,16 +85,17 @@
 <nav class="settings-tabs" aria-label="设置分类">
   {% for value in tabs %}<a class="settings-tab" href="/settings?tab={{ value }}" {% if tab == value %}aria-current="page"{% endif %}>{{ TAB_LABELS[value] }}</a>{% endfor %}
 </nav>
-{% if secret_error %}
+{% if error %}
 <div class="pk-alert" data-variant="destructive" role="alert">
   {{ icon('alert') }}
-  <div class="pk-alert-title">{{ secret_error }}</div>
-  <div class="pk-alert-description">服务地址换了，已保存的密钥不会发往新地址。请在密钥栏重新填写后再保存；这次没有保存任何改动。</div>
+  <div class="pk-alert-title">{{ error.title }}</div>
+  <div class="pk-alert-description">{{ error.detail }}</div>
 </div>
 {% endif %}
 {% if notice %}
 <div class="pk-alert" data-variant="{{ NOTICES[notice][0] }}" role="status">
-  {{ icon('alert') }}
+  {# is-playing：对勾随页面载入播一次；动画只播一遍，类留在节点上不会重播 #}
+  {{ icon('check', 'is-playing') if NOTICES[notice][0] == 'success' else icon('alert') }}
   <div class="pk-alert-title">{{ NOTICES[notice][1] }}</div>
   <div class="pk-alert-description">{{ NOTICES[notice][2] }}</div>
 </div>
@@ -79,57 +104,49 @@
 {% if tab == 'appearance' %}
 <form method="post" action="/settings/appearance" class="settings-form" id="appearance-form">
   {{ csrf_field() }}
-  <fieldset class="settings-group layout-group">
-    <legend class="settings-group-title">板式</legend>
-    <p class="settings-group-hint">决定「今天」「收件箱」「全部事务」「已归档」的呈现方式，随时可以切换。</p>
-    <div class="layout-choices">
-      {% for value in layouts %}
-      <label class="layout-card">
-        <input class="layout-radio" type="radio" name="layout" value="{{ value }}" {{ 'checked' if ui.layout == value }}>
-        <span class="layout-thumb" data-layout-thumb="{{ value }}" aria-hidden="true">
-          <i class="thumb-side"><b></b><b></b><b></b><b></b></i>
-          <i class="thumb-list"><b></b><b></b><b></b><b></b><b></b></i>
-          <i class="thumb-rail"><b></b><b></b><b></b></i>
-        </span>
-        <span class="layout-text">
-          <span class="layout-name">{{ value | layout_label }}</span>
-          <span class="layout-hint">{{ LAYOUT_HINTS.get(value, '') }}</span>
-        </span>
-        <span class="layout-check" aria-hidden="true">{{ icon('check') }}</span>
-      </label>
-      {% endfor %}
-    </div>
-  </fieldset>
   <div class="settings-group">
     <div class="setting-row">
+      <div class="setting-label"><span id="reading-pane-label">阅读窗格</span></div>
+      <div class="setting-control">
+        <div class="layout-choices" role="radiogroup" aria-labelledby="reading-pane-label">
+          {% for value in reading_panes %}
+          <label class="layout-card">
+            <input class="layout-radio" type="radio" name="reading_pane" value="{{ value }}" {{ 'checked' if ui.reading_pane == value }}>
+            <span class="layout-thumb" data-layout-thumb="{{ value }}" aria-hidden="true">
+              <i class="thumb-side"><b></b><b></b><b></b></i>
+              <i class="thumb-list"><b></b><b></b><b></b><b></b></i>
+              {% if value == 'right' %}<i class="thumb-detail"><b></b><b></b><b></b></i>{% endif %}
+            </span>
+            <span class="layout-text">
+              <span class="layout-name">{{ value | reading_pane_label }}</span>
+              <span class="layout-hint">{{ PANE_HINTS.get(value, '') }}</span>
+            </span>
+          </label>
+          {% endfor %}
+        </div>
+        <p class="form-hint">决定在列表里点开一条事务时怎么显示，随时可以切换。</p>
+      </div>
+    </div>
+    <div class="setting-row js-only">
       <div class="setting-label"><span id="theme-label">主题</span></div>
       <div class="setting-control">
-        <div class="segmented" role="radiogroup" aria-labelledby="theme-label">
+        <div class="segmented" role="group" aria-labelledby="theme-label">
           {% for value, text in [('light', '浅色'), ('dark', '深色'), ('system', '跟随系统')] %}
-          <button type="button" class="segmented-item" role="radio" aria-checked="false" data-state="inactive" data-theme-choice="{{ value }}">{{ text }}</button>
+          <button type="button" class="segmented-item" aria-pressed="false" data-theme-choice="{{ value }}">{{ text }}</button>
           {% endfor %}
         </div>
       </div>
     </div>
     <div class="setting-row">
-      <div class="setting-label"><span id="density-label">排列密度</span></div>
+      <div class="setting-label"><span id="density-label">显示密度</span></div>
       <div class="setting-control">
-        <div class="segmented" role="group" aria-labelledby="density-label">
-          {% for value, text in [('compact', '紧凑'), ('comfortable', '适中'), ('spacious', '宽敞')] %}
+        <div class="segmented js-only" role="group" aria-labelledby="density-label">
+          {% for value, text in [('default', '默认'), ('comfortable', '适中'), ('compact', '紧凑')] %}
           <button type="button" class="segmented-item" aria-pressed="false" data-density-choice="{{ value }}">{{ text }}</button>
           {% endfor %}
         </div>
-      </div>
-    </div>
-    <div class="setting-row">
-      <div class="setting-label"><span id="accent-label">强调色</span></div>
-      <div class="setting-control">
-        <div class="accent-picker" role="radiogroup" aria-labelledby="accent-label">
-          {% for accent in ['neutral', 'blue', 'violet', 'cyan', 'green', 'amber', 'orange', 'rose'] %}
-          <button type="button" class="accent-swatch" role="radio" aria-checked="false" data-accent-value="{{ accent }}" title="{{ ACCENT_NAMES[accent] }}" aria-label="{{ ACCENT_NAMES[accent] }}"></button>
-          {% endfor %}
-        </div>
-        <p class="form-hint">主题和强调色只影响这个浏览器，点选即生效，不需要保存。</p>
+        <p class="form-hint js-only">主题和显示密度只影响这个浏览器，点选即生效，不需要保存。</p>
+        <noscript><p class="form-hint">浏览器停用了脚本，主题和显示密度暂时不能切换。</p></noscript>
       </div>
     </div>
     <div class="setting-row">
@@ -149,7 +166,7 @@
     </div>
   </div>
   <div class="settings-actions">
-    <button type="submit" class="pk-btn">保存</button>
+    <button type="submit" class="pk-btn">保存更改</button>
     <span class="form-hint">保存后立即生效，无需重启。</span>
   </div>
 </form>
@@ -159,30 +176,30 @@
 <section class="settings-group">
   <header class="settings-group-head">
     <h2 class="settings-group-title">模型</h2>
-    <p class="settings-group-hint">用于判断消息是否与你相关并抽取时间、地点。兼容 OpenAI 接口的 DeepSeek。保存在本机数据库，优先于 .env 里的初始值；密钥加密保存，页面上只显示来源，不显示内容。</p>
+    <p class="settings-group-hint">用于判断消息是否与你相关并抽取时间、地点。兼容 OpenAI 接口的 DeepSeek。{% if overview.is_trusted %}保存在本机数据库，优先于 .env 里的初始值；{% else %}没填 API Key 时不做智能判断，消息照常入库；{% endif %}密钥按账号加密保存，页面上只显示来源，不显示内容。{% if overview.proxy_masked %}配了出口代理时，模型请求只经代理发出。{% endif %}</p>
   </header>
   <form method="post" action="/settings/llm" class="settings-form" id="llm-form">
     {{ csrf_field() }}
-    {{ secret_input('api_key', 'API Key', overview.llm_api_key_source, 'clear_api_key', '清除 Key（.env 里的值也不再使用）') }}
+    {{ secret_input('api_key', 'API Key', overview.llm_api_key_source, 'clear_api_key', '清除 Key' ~ ENV_CLEAR_HINT) }}
     <div class="setting-row">
       <div class="setting-label"><label for="base_url">接口地址</label></div>
-      <div class="setting-control"><input class="pk-input mono" id="base_url" name="base_url" value="{{ overview.llm_base_url }}" required maxlength="{{ limits.url }}"></div>
+      <div class="setting-control"><input class="pk-input mono" id="base_url" name="base_url" value="{{ drafts.get('base_url', overview.llm_base_url) }}" required maxlength="{{ limits.url }}" {{ invalid_attrs('base_url') }}>{{ field_error('base_url') }}</div>
     </div>
     <div class="setting-row">
       <div class="setting-label"><label for="model">模型名</label></div>
-      <div class="setting-control"><input class="pk-input mono" id="model" name="model" value="{{ overview.llm_model }}" required maxlength="{{ limits.model }}"></div>
+      <div class="setting-control"><input class="pk-input mono" id="model" name="model" value="{{ drafts.get('model', overview.llm_model) }}" required maxlength="{{ limits.model }}" {{ invalid_attrs('model') }}>{{ field_error('model') }}</div>
     </div>
     <div class="setting-row">
       <div class="setting-label"><label for="daily_budget_usd">每日费用上限</label><span class="form-hint">美元</span></div>
       <div class="setting-control">
-        <input class="pk-input numeric setting-narrow" id="daily_budget_usd" name="daily_budget_usd" type="number" min="0" max="1000" step="0.01" value="{{ overview.llm_daily_budget_usd }}" required>
+        <input class="pk-input numeric setting-narrow" id="daily_budget_usd" name="daily_budget_usd" type="number" min="0" max="1000" step="0.01" value="{{ drafts.get('daily_budget_usd', overview.llm_daily_budget_usd) }}" required {{ invalid_attrs('daily_budget_usd') }}>{{ field_error('daily_budget_usd') }}
         <p class="form-hint">当天估算费用达到上限后不再调用模型，消息仍会入库，标为待确认。</p>
       </div>
     </div>
   </form>
   <div class="settings-actions">
-    <button type="submit" class="pk-btn" form="llm-form">保存</button>
-    <form method="post" action="/settings/llm/test">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">{{ icon('zap') }} 测试连接</button></form>
+    <button type="submit" class="pk-btn" form="llm-form">保存更改</button>
+    <form method="post" action="/settings/llm/test" data-busy-text="正在连接…">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">{{ icon('zap') }} 测试连接</button></form>
   </div>
 </section>
 {% endif %}
@@ -198,54 +215,59 @@
     <div class="setting-row">
       <div class="setting-label"><label for="mail_to">收件邮箱</label></div>
       <div class="setting-control">
-        <input class="pk-input" id="mail_to" type="email" name="mail_to" value="{{ overview.mail.mail_to }}" maxlength="{{ limits.email }}" placeholder="you@example.com" autocomplete="email">
+        <input class="pk-input" id="mail_to" type="email" name="mail_to" value="{{ drafts.get('mail_to', overview.mail.mail_to) }}" maxlength="{{ limits.email }}" placeholder="you@example.com" autocomplete="email" {{ invalid_attrs('mail_to') }}>{{ field_error('mail_to') }}
+        {% if current_user.is_owner %}
         <p class="form-hint">留空则不发送邮件。</p>
+        {% else %}
+        <p class="form-hint">只在你配好了自己的发件服务器（下方「发件服务器」填全）时生效；留空则不发送。用系统发件服务器时，邮件只发到你已验证的注册邮箱，这里填的地址不起作用。</p>
+        {% endif %}
       </div>
     </div>
     <div class="setting-row">
       <div class="setting-label"><span>发送</span></div>
-      <div class="setting-control"><label class="setting-switch"><span>发送邮件</span><input class="pk-switch" type="checkbox" name="enabled" {{ 'checked' if overview.mail.is_enabled }}></label></div>
+      <div class="setting-control"><label class="setting-switch"><span>发送邮件</span><input class="pk-switch" type="checkbox" name="enabled" {{ 'checked' if (drafts.enabled if 'enabled' in drafts else overview.mail.is_enabled) }}></label></div>
     </div>
   </form>
   <div class="settings-actions">
-    <button type="submit" class="pk-btn" form="mail-form">保存</button>
-    <form method="post" action="/settings/mail/test">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">{{ icon('send') }} 发送测试邮件</button></form>
+    <button type="submit" class="pk-btn" form="mail-form">保存更改</button>
+    <form method="post" action="/settings/mail/test" data-busy-text="正在发送…">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">{{ icon('send') }} 发送测试邮件</button></form>
   </div>
 </section>
 
 <section class="settings-group">
   <header class="settings-group-head">
-    <h2 class="settings-group-title">发件服务器
-      {% if overview.is_smtp_ready %}<span class="pk-badge" data-variant="success">可用</span>{% else %}<span class="pk-badge" data-variant="warning">未配置</span>{% endif %}
+    <h2 class="settings-group-title">我的发件服务器
+      {% if overview.is_smtp_ready %}<span class="pk-badge" data-variant="success">使用中</span>{% elif overview.is_system_smtp_ready %}<span class="pk-badge" data-variant="secondary">未配置，使用系统发件服务器</span>{% else %}<span class="pk-badge" data-variant="warning">未配置，系统发件服务器也不可用</span>{% endif %}
     </h2>
-    <p class="settings-group-hint">邮箱服务商提供的 SMTP 信息。授权码一般在邮箱设置里单独生成，不是登录密码。</p>
+    <p class="settings-group-hint">可选。默认由系统发件服务器统一发信；填完整（服务器、发件账号、授权码）后改用你自己的邮箱发信，服务器留空则恢复用系统的。授权码一般在邮箱设置里单独生成，不是登录密码。发信不经过出口代理。</p>
   </header>
   <form method="post" action="/settings/smtp" class="settings-form" id="smtp-form">
     {{ csrf_field() }}
     <div class="setting-row">
       <div class="setting-label"><label for="smtp_host">服务器</label></div>
-      <div class="setting-control"><input class="pk-input mono" id="smtp_host" name="smtp_host" value="{{ overview.smtp_host }}" maxlength="{{ limits.hostname }}" placeholder="smtp.example.com"></div>
+      <div class="setting-control"><input class="pk-input mono" id="smtp_host" name="smtp_host" value="{{ drafts.get('smtp_host', overview.smtp_host) }}" maxlength="{{ limits.hostname }}" placeholder="smtp.example.com" {{ invalid_attrs('smtp_host') }}>{{ field_error('smtp_host') }}</div>
     </div>
     <div class="setting-row">
       <div class="setting-label"><label for="smtp_port">端口</label></div>
-      <div class="setting-control"><input class="pk-input numeric setting-narrow" id="smtp_port" name="smtp_port" type="number" min="1" max="65535" value="{{ overview.smtp_port }}" required></div>
+      <div class="setting-control"><input class="pk-input numeric setting-narrow" id="smtp_port" name="smtp_port" type="number" min="1" max="65535" value="{{ drafts.get('smtp_port', overview.smtp_port) }}" required {{ invalid_attrs('smtp_port') }}>{{ field_error('smtp_port') }}</div>
     </div>
     <div class="setting-row">
       <div class="setting-label"><label for="smtp_security">加密方式</label></div>
       <div class="setting-control">
-        <select class="pk-select setting-narrow" id="smtp_security" name="smtp_security">
-          {% for security in smtp_securities %}<option value="{{ security }}" {{ 'selected' if overview.smtp_security == security }}>{{ security | label }}</option>{% endfor %}
+        <select class="pk-select setting-narrow" id="smtp_security" name="smtp_security" {{ invalid_attrs('smtp_security') }}>
+          {% for security in smtp_securities %}<option value="{{ security }}" {{ 'selected' if drafts.get('smtp_security', overview.smtp_security) == security }}>{{ security | label }}</option>{% endfor %}
         </select>
+        {{ field_error('smtp_security') }}
       </div>
     </div>
     <div class="setting-row">
       <div class="setting-label"><label for="smtp_user">发件账号</label></div>
-      <div class="setting-control"><input class="pk-input mono" id="smtp_user" name="smtp_user" value="{{ overview.smtp_user }}" maxlength="{{ limits.email }}" placeholder="you@example.com" autocomplete="off"></div>
+      <div class="setting-control"><input class="pk-input mono" id="smtp_user" name="smtp_user" value="{{ drafts.get('smtp_user', overview.smtp_user) }}" maxlength="{{ limits.email }}" placeholder="you@example.com" autocomplete="off" {{ invalid_attrs('smtp_user') }}>{{ field_error('smtp_user') }}</div>
     </div>
-    {{ secret_input('smtp_password', '授权码', overview.smtp_auth_code_origin, 'clear_smtp_password', '清除授权码（.env 里的值也不再使用）') }}
+    {{ secret_input('smtp_password', '授权码', overview.smtp_auth_code_origin, 'clear_smtp_password', '清除授权码') }}
   </form>
   <div class="settings-actions">
-    <button type="submit" class="pk-btn" form="smtp-form">保存</button>
+    <button type="submit" class="pk-btn" form="smtp-form">保存更改</button>
   </div>
 </section>
 
@@ -279,11 +301,11 @@
     <h2 class="settings-group-title">邮件格式</h2>
     <p class="settings-group-hint">主题与正文字段固定，方便在收件端用规则或助手自动处理。</p>
   </header>
-  <pre class="code-block">【DEV】[note-cue][新通知] 标题
-【DEV】[note-cue][改期] 标题
-【DEV】[note-cue][即将开始] 标题
-【DEV】[note-cue][每日摘要] N 条
-【DEV】[note-cue][测试] 测试邮件</pre>
+  <pre class="code-block">【DEV】[notice·cue][新通知] 标题
+【DEV】[notice·cue][改期] 标题
+【DEV】[notice·cue][即将开始] 标题
+【DEV】[notice·cue][每日摘要] N 条
+【DEV】[notice·cue][测试] 测试邮件</pre>
   <p class="settings-prose">最前面的【DEV】/【PROD】是运行环境，由启动时的 APP_ENV 决定（开发环境 DEV，生产环境 PROD）。HTML 正文顶部有一条通栏色条（DEV 琥珀色、PROD 深色），纯文本首行单独写【DEV · 开发环境】或【PROD · 生产环境】。每封邮件同时带 HTML 和纯文本两个版本：邮箱里看到的是 HTML，纯文本版在首行之后每行一个字段（环境、类型、标题、类别、开始、截止、地点、需要做、紧急度、状态、置信度、事务编号、改期次数、摘要），之后是来源消息与群内讨论，供程序或助手解析。邮件头 X-Note-Cue-Kind 与 X-Note-Cue-Item-Id 可用于过滤。</p>
 </section>
 
@@ -296,12 +318,12 @@
   <div class="pk-alert" data-variant="destructive" role="alert">
     {{ icon('alert') }}
     <div class="pk-alert-title">模板错误</div>
-    <div class="pk-alert-description">{{ template_error }}</div>
+    <div class="pk-alert-description" id="template-error">{{ template_error }}</div>
   </div>
   {% endif %}
   <form method="post" action="/settings/mail/template" id="template-form" class="form-grid">
     {{ csrf_field() }}
-    <textarea class="pk-textarea template-editor" name="template" maxlength="{{ limits.template }}" spellcheck="false" aria-label="邮件模板">{{ mail_template }}</textarea>
+    <textarea class="pk-textarea template-editor" name="template" maxlength="{{ limits.template }}" spellcheck="false" aria-label="邮件模板" {% if template_error %}aria-invalid="true" aria-describedby="template-error"{% endif %}>{{ mail_template }}</textarea>
   </form>
   <details class="disclosure">
     <summary>可用变量</summary>
@@ -311,16 +333,16 @@ env_banner         顶部环境色条（HTML，原样输出）。模板里没写
 items              事务列表（即时邮件 1 条，每日摘要多条），每条有：
   title kind kind_color category summary
   start deadline location action          （没有时为「—」）
-  fields             [(标签, 值), …] 开始、截止、地点、需要做
+  fields             [(标签, 值), …] 开始、截止、地点、需要做；手动新建的事务末尾多一项「来源」，值为「手动新建」
   urgency status confidence id reschedule_count
-  sources            来源消息与讨论（每日摘要里为空），每条有：
+  sources            来源消息与讨论（每日摘要和手动新建的事务里为空），每条有：
     time group speaker text is_announcement is_initiator</pre>
     <p class="form-hint">变量会自动转义；模板在沙箱里渲染，只能使用这些数据。邮箱大多不支持 &lt;style&gt; 和脚本，样式请写在 style 属性里。</p>
   </details>
   <div class="settings-actions">
-    <button type="submit" class="pk-btn" form="template-form">保存</button>
+    <button type="submit" class="pk-btn" form="template-form">保存更改</button>
     <button type="submit" class="pk-btn" data-variant="outline" form="template-form" formaction="/settings/mail/template/preview" formtarget="_blank">{{ icon('eye') }} 在新标签页预览</button>
-    <form method="post" action="/settings/mail/template/reset">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="ghost">恢复默认</button></form>
+    <form method="post" action="/settings/mail/template/reset" data-confirm-title="恢复默认模板？" data-confirm-text="你自己写的模板会被删掉，找不回来。需要的话先把编辑框里的内容复制一份。" data-confirm-action="恢复默认">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="ghost">恢复默认</button></form>
   </div>
 </section>
 {% endif %}
@@ -329,81 +351,163 @@ items              事务列表（即时邮件 1 条，每日摘要多条），�
 <section class="settings-group">
   <header class="settings-group-head">
     <h2 class="settings-group-title">Bark 推送</h2>
-    <p class="settings-group-hint">iOS 推送，只发紧急事务、改期和开始前提醒。</p>
+    <p class="settings-group-hint">iOS 推送，只发紧急事务、改期和开始前提醒。{% if overview.proxy_masked %}配了出口代理时，推送只经代理发出。{% endif %}{% if not overview.is_trusted %}服务地址不能指向内网或本机。{% endif %}</p>
   </header>
   <form method="post" action="/settings/bark" class="settings-form" id="bark-form">
     {{ csrf_field() }}
-    {{ secret_input('bark_key', '设备 key', overview.bark_key_source, 'clear_bark_key', '清除 key，停用 Bark（.env 里的值也不再使用）') }}
+    {{ secret_input('bark_key', '设备 key', overview.bark_key_source, 'clear_bark_key', '清除 key，停用 Bark' ~ ENV_CLEAR_HINT) }}
     <div class="setting-row">
       <div class="setting-label"><label for="bark_server">服务地址</label></div>
-      <div class="setting-control"><input class="pk-input mono" id="bark_server" name="bark_server" value="{{ overview.bark_server }}" required maxlength="{{ limits.url }}"></div>
+      <div class="setting-control"><input class="pk-input mono" id="bark_server" name="bark_server" value="{{ drafts.get('bark_server', overview.bark_server) }}" required maxlength="{{ limits.url }}" {{ invalid_attrs('bark_server') }}>{{ field_error('bark_server') }}</div>
     </div>
   </form>
   <div class="settings-actions">
-    <button type="submit" class="pk-btn" form="bark-form">保存</button>
-    <form method="post" action="/settings/bark/test">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">{{ icon('bell') }} 发送测试推送</button></form>
+    <button type="submit" class="pk-btn" form="bark-form">保存更改</button>
+    <form method="post" action="/settings/bark/test" data-busy-text="正在发送…">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">{{ icon('bell') }} 发送测试推送</button></form>
   </div>
 </section>
 {% endif %}
 
-{% if tab == 'security' %}
+{% if tab == 'profile' %}
 <section class="settings-group">
   <header class="settings-group-head">
-    <h2 class="settings-group-title">看板口令
-      {% if is_password_stored %}<span class="pk-badge" data-variant="success">已保存在数据库</span>{% else %}<span class="pk-badge" data-variant="secondary">来自 .env</span>{% endif %}
-    </h2>
-    <p class="settings-group-hint">数据库里只存口令的 scrypt 哈希，不存原文。.env 里的 DASHBOARD_PASSWORD 只用于首次登录，登录后以数据库为准；改过之后可以把它从 .env 删掉。修改成功后，其他设备上的登录全部失效。</p>
+    <h2 class="settings-group-title">个人画像</h2>
+    <p class="settings-group-hint">判断一条消息是否与你相关时，会把画像（提醒关键词除外）写进给模型的说明里。每行一项，每栏最多 {{ limits.profile_entries }} 行、每行最多 {{ limits.profile_entry }} 个字；空行和重复的行会被去掉。保存后下一条消息就按新画像判断。</p>
   </header>
-  <form method="post" action="/settings/security/password" class="settings-form" id="password-form">
+  <form method="post" action="/settings/profile" class="settings-form" id="profile-form">
     {{ csrf_field() }}
+    {% for name, title, hint, example in PROFILE_SECTIONS %}
     <div class="setting-row">
-      <div class="setting-label"><label for="current_password">当前口令</label></div>
-      <div class="setting-control"><input class="pk-input" id="current_password" type="password" name="current_password" required maxlength="{{ form_limits.password }}" autocomplete="current-password"></div>
-    </div>
-    <div class="setting-row">
-      <div class="setting-label"><label for="new_password">新口令</label></div>
+      <div class="setting-label"><label for="profile-{{ name }}">{{ title }}</label></div>
       <div class="setting-control">
-        <input class="pk-input" id="new_password" type="password" name="new_password" required minlength="{{ min_password_length }}" maxlength="{{ form_limits.password }}" autocomplete="new-password">
-        <p class="form-hint">至少 {{ min_password_length }} 个字符，建议用密码管理器生成。</p>
+        <textarea class="pk-textarea profile-editor" id="profile-{{ name }}" name="{{ name }}" maxlength="{{ limits.profile_field }}" rows="4" spellcheck="false" placeholder="例如：{{ example }}">{{ profile[name] }}</textarea>
+        <p class="form-hint">{{ hint }}</p>
       </div>
     </div>
-    <div class="setting-row">
-      <div class="setting-label"><label for="confirm_password">确认新口令</label></div>
-      <div class="setting-control"><input class="pk-input" id="confirm_password" type="password" name="confirm_password" required minlength="{{ min_password_length }}" maxlength="{{ form_limits.password }}" autocomplete="new-password"></div>
-    </div>
+    {% endfor %}
   </form>
   <div class="settings-actions">
-    <button type="submit" class="pk-btn" form="password-form">修改口令</button>
+    <button type="submit" class="pk-btn" form="profile-form">保存更改</button>
   </div>
 </section>
+{% endif %}
 
+{% if tab == 'calendar' %}
 <section class="settings-group">
   <header class="settings-group-head">
     <h2 class="settings-group-title">日历订阅
-      {% if calendar_url %}<span class="pk-badge" data-variant="success">已开启</span>{% else %}<span class="pk-badge" data-variant="secondary">已关闭</span>{% endif %}
-      {{ badge(calendar_source) }}
+      {% if overview.has_calendar_token %}<span class="pk-badge" data-variant="success">已启用</span>{% else %}<span class="pk-badge" data-variant="secondary">未启用</span>{% endif %}
     </h2>
-    <p class="settings-group-hint">在系统日历或其他日历应用里订阅这个链接，确认过的事务会自动出现。链接里的 token 就是访问凭据，不要公开分享；泄露后点「重新生成」，旧链接立即失效。.env 里的 CALENDAR_TOKEN 只在这里没有生成过时使用。</p>
+    <p class="settings-group-hint">把你的事务订阅到手机或电脑的日历应用里。订阅地址本身就是凭据，拿到它的人都能看到你的日程，不要分享；看板只保存它的摘要，生成后无法再次查看。地址泄露或忘记时，重新生成即可，旧地址会立即失效。</p>
   </header>
   {% if calendar_url %}
   <div class="setting-row">
-    <div class="setting-label"><label for="calendar_url">订阅链接</label></div>
+    <div class="setting-label"><label for="calendar-url">订阅地址</label></div>
     <div class="setting-control">
-      <input class="pk-input mono calendar-url" id="calendar_url" type="text" value="{{ calendar_url }}" readonly spellcheck="false">
-      <p class="form-hint">全选后复制到日历应用的「添加订阅」。</p>
+      <div class="copy-row">
+        <input class="pk-input mono calendar-url" id="calendar-url" value="{{ calendar_url }}" readonly autocomplete="off" spellcheck="false">
+        <button type="button" class="pk-btn" data-variant="outline" data-copy="calendar-url" hidden>复制</button>
+      </div>
+      <p class="form-hint">只显示这一次。离开或刷新本页后就看不到了，请现在复制到日历应用的「添加订阅」里。</p>
     </div>
   </div>
-  {% elif calendar_source == 'unreadable' %}
-  <p class="settings-prose">保存的订阅 token 无法解密（SESSION_SECRET 换过），订阅已停用。重新生成一个即可恢复。</p>
-  {% else %}
-  <p class="settings-prose">订阅已关闭，任何链接都访问不到日历。需要时点「重新生成」开启。</p>
   {% endif %}
   <div class="settings-actions">
-    <form method="post" action="/settings/security/calendar/regenerate">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">{{ icon('refresh') }} 重新生成</button></form>
-    {% if calendar_url %}
-    <form method="post" action="/settings/security/calendar/disable">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="ghost">关闭订阅</button></form>
+    <form method="post" action="/settings/calendar/reset" {% if overview.has_calendar_token %}data-confirm-title="重新生成订阅地址？" data-confirm-text="旧地址马上失效，已经添加过的日历都会停止更新，要用新地址重新添加。" data-confirm-action="重新生成"{% endif %}>{{ csrf_field() }}<button type="submit" class="pk-btn" {% if overview.has_calendar_token %}data-variant="outline"{% endif %}>{{ icon('calendar') }} {{ '重新生成订阅地址' if overview.has_calendar_token else '生成订阅地址' }}</button></form>
+    {% if overview.has_calendar_token %}<span class="form-hint">重新生成后，之前添加过的订阅会停止更新。</span>{% endif %}
+  </div>
+</section>
+{% endif %}
+
+{% if tab == 'network' %}
+{# 只有一个槽位时用 slot_egress 分支，页面与接一个 QQ 时一致；有几个时逐个列出 #}
+{% set slot_egress = slot_egresses[0] if slot_egresses | length == 1 else none %}
+{% set has_many_slots = slot_egresses | length > 1 %}
+<section class="settings-group">
+  <header class="settings-group-head">
+    <h2 class="settings-group-title">出口代理
+      {% if overview.proxy_masked %}<span class="pk-badge" data-variant="success">已配置</span>{% else %}<span class="pk-badge" data-variant="secondary">未配置，直接连接</span>{% endif %}
+    </h2>
+    <p class="settings-group-hint">配置后，notice·cue 替你调用模型接口和发送 Bark 推送时只经这个代理；代理连不上时请求直接失败，不会改为直连。邮件（含你自己的发件服务器）不经过代理。QQ 连接的情况见下方「QQ 连接」。</p>
+  </header>
+  {% if is_http_proxy %}
+  <div class="pk-alert" data-variant="warning" role="status">
+    {{ icon('alert') }}
+    <div class="pk-alert-title">建议使用 SOCKS5</div>
+    <div class="pk-alert-description">{{ HTTP_PROXY_NOTICE }}</div>
+  </div>
+  {% endif %}
+  {% if slot_egress and slot_egress.is_sync_pending %}
+  <div class="pk-alert" data-variant="warning" role="status">
+    {{ icon('alert') }}
+    <div class="pk-alert-title">代理设置未同步到 QQ 槽位</div>
+    <div class="pk-alert-description">{% if slot_egress.is_suspended %}槽位暂停中，恢复时会按新的设置启动。{% elif slot_egress.has_egress and overview.proxy_masked %}为避免经服务器 IP 直连，QQ 已停止；系统会自动重试，成功后恢复。{% else %}系统会自动重试；在那之前槽位沿用原来的出口。{% endif %}</div>
+  </div>
+  {% endif %}
+  {% if has_many_slots and slot_egresses | selectattr('is_sync_pending') | list %}
+  <div class="pk-alert" data-variant="warning" role="status">
+    {{ icon('alert') }}
+    <div class="pk-alert-title">代理设置未同步到全部 QQ</div>
+    <div class="pk-alert-description">没同步成功的见下方「QQ 连接」。{% if overview.proxy_masked %}为避免经服务器 IP 直连，走代理的 QQ 会保持停止；{% endif %}系统会自动重试，暂停中的在恢复时按新的设置启动，其余 QQ 不受影响。</div>
+  </div>
+  {% endif %}
+  {% if overview.proxy_masked %}
+  <div class="setting-row">
+    <div class="setting-label"><span>当前代理</span></div>
+    <div class="setting-control"><code class="mono proxy-current">{{ overview.proxy_masked }}</code></div>
+  </div>
+  {% endif %}
+  <form method="post" action="/settings/proxy" class="settings-form" id="proxy-form">
+    {{ csrf_field() }}
+    <div class="setting-row">
+      <div class="setting-label"><label for="proxy_url">{{ '更换代理' if overview.proxy_masked else '代理地址' }}</label></div>
+      <div class="setting-control">
+        <input class="pk-input mono" id="proxy_url" type="password" name="proxy_url" maxlength="{{ limits.proxy }}" autocomplete="off" spellcheck="false" placeholder="socks5://主机:端口" required {{ invalid_attrs('proxy_url') }}>{{ field_error('proxy_url') }}
+        <p class="form-hint">支持 http://、socks5://、socks5h://（由代理解析域名），端口必须写明；需要认证时写成 socks5://账号:口令@主机:端口。整条地址加密保存，页面上只显示协议、主机和端口。{% if not overview.is_trusted %}代理不能指向内网或本机地址。{% endif %}</p>
+      </div>
+    </div>
+  </form>
+  <div class="settings-actions">
+    <button type="submit" class="pk-btn" form="proxy-form">保存更改</button>
+    <form method="post" action="/settings/proxy/test" data-busy-text="正在连接…">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">{{ icon('zap') }} 测试出口连接</button></form>
+    {% if overview.proxy_masked %}
+    <form method="post" action="/settings/proxy/clear" data-confirm-title="清除代理？" data-confirm-text="之后会用服务器自己的网络直接连接，QQ 会断开重连一次。代理地址删掉后要重新填写。" data-confirm-action="清除代理">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="ghost">清除代理</button></form>
     {% endif %}
   </div>
+  <p class="form-hint">测试会用当前的出站设置访问一个固定的探测地址：配了代理就经代理，没配就直接连接。</p>
+</section>
+<section class="settings-group">
+  <header class="settings-group-head">
+    <h2 class="settings-group-title">QQ 连接
+      {% if slot_egress and slot_egress.has_egress %}<span class="pk-badge" data-variant="{{ 'success' if slot_egress.is_healthy else 'warning' }}">{{ slot_egress.hint }}</span>{% endif %}
+    </h2>
+    {% if not slot_egresses %}
+    <p class="settings-group-hint">{{ NO_SLOT_NOTICE }}</p>
+    {% elif has_many_slots %}
+    <p class="settings-group-hint">你的几个 QQ 共用上面的代理设置，逐个切换。{{ PROXY_SWITCH_NOTICE }}</p>
+    {% elif slot_egress.has_egress %}
+    <p class="settings-group-hint">你的 QQ 槽位的全部 TCP 连接（登录、收发消息、图片，以及 LLBot 插件的请求）都按上面的代理设置出网。{{ PROXY_SWITCH_NOTICE }}</p>
+    {% else %}
+    <p class="settings-group-hint">{{ LEGACY_SLOT_NOTICE }}</p>
+    {% endif %}
+  </header>
+  {% if has_many_slots %}
+  {% for item in slot_egresses %}
+  {% set account = qq_accounts.get(item.ordinal) %}
+  <div class="setting-row" data-slot-egress>
+    <div class="setting-label"><span>{{ account.name if account else '第 %d 个位置' | format(item.ordinal) }}</span>{% if account and account.masked_id %} <span class="mono">{{ account.masked_id }}</span>{% endif %}</div>
+    <div class="setting-control setting-inline">
+      {% if item.has_egress %}<span class="pk-badge" data-variant="{{ 'success' if item.is_healthy else 'warning' }}">{{ item.hint }}</span>{% else %}<span class="pk-badge" data-variant="secondary">连接不走代理</span>{% endif %}
+      {% if item.is_suspended %}<span class="pk-badge" data-variant="secondary">已暂停</span>{% endif %}
+    </div>
+  </div>
+  {% endfor %}
+  {% endif %}
+  {% if not slot_egresses or slot_egresses | selectattr('has_egress') | list %}
+  <p class="form-hint">{{ PROXY_DNS_NOTICE }}</p>
+  <p class="form-hint">{{ PROXY_UDP_NOTICE }}</p>
+  <p class="form-hint">{{ PROXY_MULTI_ADDRESS_NOTICE }}</p>
+  {% endif %}
 </section>
 {% endif %}
 {% endblock %}

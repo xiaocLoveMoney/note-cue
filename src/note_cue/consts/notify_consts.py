@@ -2,6 +2,8 @@
 
 from enum import StrEnum
 
+from note_cue import PRODUCT_NAME
+
 
 class NotifyChannel(StrEnum):
     """推送渠道。"""
@@ -62,7 +64,7 @@ MAIL_KIND_LABEL = {
 """邮件主题与正文里的推送类型名称。"""
 MAIL_EMPTY_VALUE = "—"
 """邮件里空字段的占位。"""
-MAIL_SUBJECT_TAG = "[note-cue]"
+MAIL_SUBJECT_TAG = f"[{PRODUCT_NAME}]"
 MAIL_HEADER_KIND = "X-Note-Cue-Kind"
 MAIL_HEADER_ITEM_ID = "X-Note-Cue-Item-Id"
 MAX_MAIL_SUBJECT_LENGTH = 150
@@ -71,7 +73,7 @@ MAIL_LOG_LIMIT = 10
 
 DEFAULT_BARK_SERVER = "https://api.day.app"
 BARK_PUSH_PATH = "/push"
-BARK_GROUP = "note-cue"
+BARK_GROUP = PRODUCT_NAME
 BARK_LEVEL_TIME_SENSITIVE = "timeSensitive"
 BARK_LEVEL_ACTIVE = "active"
 HTTP_TIMEOUT_SECONDS = 10.0

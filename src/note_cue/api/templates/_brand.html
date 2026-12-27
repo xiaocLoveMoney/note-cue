@@ -1,0 +1,10 @@
+{# 标志加字标，与管理后台共用。notice 用文字色，cue 用主色，u 右上断开的圆点与标志里的那个点对应；颜色在 css/shell.css。
+   suffix 是跟在后面的小字，如「管理后台」。 #}
+{% macro brand(suffix='') -%}
+<span class="brand-mark" aria-hidden="true"></span>
+<svg class="brand-word" role="img" aria-label="notice·cue" viewBox="1 1 278 43">
+  <g><path transform="translate(5 16)" d="M0 24V12a12 12 0 0 1 24 0V24"/><path transform="translate(41 16)" d="M12 0a12 12 0 1 0 .01 0Z"/><path transform="translate(77 16)" d="M5-9V16a8 8 0 0 0 8 8h1M-1 0h14"/><path transform="translate(103 16)" d="M0 1V24"/><path transform="translate(115 16)" d="M20.5 3.5A12 12 0 1 0 20.5 20.5"/><path transform="translate(147 16)" d="M1 12H24A12 12 0 1 0 20.5 20.5"/></g><circle cx="103" cy="5.5" r="4.2"/>
+  <g class="brand-word-cue"><path transform="translate(183 16)" d="M20.5 3.5A12 12 0 1 0 20.5 20.5"/><path transform="translate(215 16)" d="M0 0V12a12 12 0 0 0 24 0"/><path transform="translate(251 16)" d="M1 12H24A12 12 0 1 0 20.5 20.5"/></g><circle class="brand-word-dot" cx="239" cy="16" r="5"/>
+</svg>
+{%- if suffix %}<span class="brand-name">{{ suffix }}</span>{% endif %}
+{%- endmacro %}

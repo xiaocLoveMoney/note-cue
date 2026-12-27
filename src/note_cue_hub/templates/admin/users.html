@@ -1,0 +1,73 @@
+{# 用户列表。变量：listing (AdminPage[UserListRow])、status_counts、statuses、roles、filter_status、filter_role、keyword、
+   sort、default_sort、invites_path、notice。只有账号元数据，邮箱已脱敏。 #}
+{% extends "base.html" %}
+{% from "_macros.html" import csrf_field with context %}
+{% import "admin/_admin.html" as admin with context %}
+{% import "_ui.html" as hub with context %}
+{% block title %}用户 · {{ site_title }}{% endblock %}
+{% set STATUS_TONES = {'pending': 'waiting', 'active': 'ok', 'disabled': 'stopped', 'rejected': 'ended'} %}
+{% set COLUMN_COUNT = 8 %}
+{% set can_approve = 'user.approve' in granted %}
+{% set active_filters = [keyword, filter_role] | select | list | length %}
+{# 清除搜索与角色，留下状态视图与排序 #}
+{% set reset_href = page_url(request, q=none, role=none, page=none) %}
+
+{% macro empty_state() -%}
+{% if listing.total %}{{ hub.empty_row(COLUMN_COUNT, '这一页没有账号了。', page_url(request, page=none), '回到第 1 页') }}
+{% elif active_filters %}{{ hub.empty_row(COLUMN_COUNT, '没有符合条件的账号。', reset_href, '清除筛选') }}
+{% elif filter_status == 'pending' %}{{ hub.empty_row(COLUMN_COUNT, '没有等待审核的账号了。', page_url(request, status=none, page=none), '查看全部账号') }}
+{% else %}{{ hub.empty_row(COLUMN_COUNT, '没有' ~ (filter_status | label) ~ '的账号。', page_url(request, status=none, page=none), '查看全部账号') }}{% endif %}
+{%- endmacro %}
+
+{% block content %}
+{% call admin.header('用户', '审批注册申请，管理账号的状态与角色。') %}
+{% if 'invite.manage' in granted %}<a class="pk-btn" href="{{ invites_path }}">生成邀请码</a>{% endif %}
+{% endcall %}
+{{ admin.notice_bar(notice) }}
+
+{% set views = [('全部', page_url(request, status=none, page=none), not filter_status, status_counts.values() | sum)] %}
+{% for value in statuses %}{% set _ = views.append((value | label, page_url(request, status=value.value, page=none), filter_status == value, status_counts.get(value, 0))) %}{% endfor %}
+{{ hub.view_tabs('按状态查看', views, '全部账号中的数量') }}
+
+{% call hub.filter_bar('/admin/users', active_filters, reset_href, {'status': filter_status, 'sort': sort if sort != default_sort else ''}) %}
+<input class="pk-input" type="search" name="q" value="{{ keyword }}" maxlength="{{ form_limits.admin_search }}" placeholder="用户名、昵称或邮箱" aria-label="用户名、昵称或邮箱">
+<select class="pk-select" name="role" aria-label="角色" data-autosubmit>
+  <option value="">全部角色</option>
+  {% for value in roles %}<option value="{{ value.value }}"{% if filter_role == value %} selected{% endif %}>{{ value | label }}</option>
+  {% endfor %}
+</select>
+{% endcall %}
+
+{% call hub.data_table('用户列表') %}
+<thead><tr>
+  {{ hub.sort_header('用户', 'username', sort) }}
+  <th scope="col" class="hub-col-wide">角色</th>
+  <th scope="col">状态</th>
+  <th scope="col" class="hub-col-wide">邮箱</th>
+  <th scope="col" class="hub-col-wide">二步验证</th>
+  {{ hub.sort_header('注册时间', 'created', sort, '-', 'hub-col-wide') }}
+  {{ hub.sort_header('最近登录', 'last_login', sort, '-', 'hub-col-wide') }}
+  <th scope="col" class="hub-cell-actions">操作</th>
+</tr></thead>
+<tbody>
+{% for row in listing.rows %}
+  <tr data-row>
+    <th scope="row"><a class="link mono" href="/admin/users/{{ row.id }}" data-row-link>{{ row.username }}</a>{% if row.nickname %} <span class="muted">{{ row.nickname }}</span>{% endif %}</th>
+    <td class="hub-col-wide">{{ row.role | label }}</td>
+    <td>{{ hub.status(STATUS_TONES[row.status], row.status | label) }}</td>
+    <td class="hub-col-wide"><span class="mono">{{ row.masked_email }}</span>{% if not row.is_email_verified %} <span class="muted">未验证</span>{% endif %}</td>
+    <td class="hub-col-wide">{{ '已开启' if row.is_totp_enabled else '未开启' }}</td>
+    <td class="hub-col-wide">{{ hub.when(row.gmt_create) }}</td>
+    <td class="hub-col-wide">{{ hub.when(row.last_login_at) }}</td>
+    <td class="hub-cell-actions">
+      {% if can_approve and row.status == 'pending' %}<form method="post" action="/admin/users/{{ row.id }}/approve">{{ csrf_field() }}<input type="hidden" name="return_to" value="{{ 'pending' if filter_status == 'pending' else 'all' }}"><button type="submit" class="pk-btn" data-size="sm" aria-label="通过 {{ row.username }} 的注册">通过</button></form>{% endif %}
+      <a class="link" href="/admin/users/{{ row.id }}" aria-label="{{ row.username }} 的详情">详情</a>
+    </td>
+  </tr>
+{% else %}
+  {{ empty_state() }}
+{% endfor %}
+</tbody>
+{% endcall %}
+{% if listing.rows %}{{ hub.pagination(listing) }}{% endif %}
+{% endblock %}

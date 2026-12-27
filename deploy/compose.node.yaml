@@ -1,0 +1,42 @@
+# 自带服务器节点用的 compose 覆盖文件：由 deploy/deploy.sh --node 与 compose.yaml、deploy/compose.public.yaml、
+# 槽位文件一起使用，代替 deploy/compose.deploy.yaml。说明见 docs/node.md。
+#
+# 镜像都不在本机构建：deploy.sh 按已验签的清单拉取后打上这里的标签，所以 pull_policy 一律 never，
+# 本机没有就报错，不会去 Docker Hub 找同名的镜像。
+# !override 与 !reset 要求 Docker Compose 2.24.4 及以上。
+services:
+  # 0 号槽位在全新的数据目录上起不来，节点不用它；没有服务启用这个 profile
+  llbot:
+    profiles: !override ["legacy-slot"]
+
+  app:
+    image: note-cue:${NOTE_CUE_TAG:?NOTE_CUE_TAG 未设置}
+    build: !reset null
+    pull_policy: never
+    depends_on:
+      llbot:
+        condition: service_started
+        required: false
+    environment:
+      NODE_MODE: "true"
+    volumes:
+      # 与更新程序交换文件：状态目录只读，请求目录可写。目录由安装脚本建好；不存在时报错，不让 Docker 以 root 代建
+      - type: bind
+        source: ${NOTE_CUE_NODE_STATE_DIR:-/var/lib/note-cue-node}/public
+        target: /app/node/public
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${NOTE_CUE_NODE_STATE_DIR:-/var/lib/note-cue-node}/requests
+        target: /app/node/requests
+        bind:
+          create_host_path: false
+
+  caddy:
+    image: note-cue/caddy:node
+    pull_policy: never
+
+  postgres:
+    image: note-cue/postgres:node
+    pull_policy: never

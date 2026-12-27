@@ -3,6 +3,9 @@
 import re
 from enum import StrEnum
 
+# 口令长度上限的定义在 auth_consts，这里转出，保持原有的导入路径可用
+from note_cue.consts.auth_consts import MAX_PASSWORD_LENGTH as MAX_PASSWORD_LENGTH
+
 
 class ItemSortField(StrEnum):
     """事务列表允许的排序字段（白名单）。"""
@@ -28,21 +31,38 @@ class NavKey(StrEnum):
 
     TODAY = "today"
     INBOX = "inbox"
+    STARRED = "starred"
+    SNOOZED = "snoozed"
     CALENDAR = "calendar"
     ITEMS = "items"
     ARCHIVE = "archive"
     GROUPS = "groups"
     SETTINGS = "settings"
     QQ = "qq"
+    ACCOUNT = "account"
+    ADMIN = "admin"
 
 
-class UiLayout(StrEnum):
-    """列表页板式，在「设置 › 外观」切换。"""
+class AdminSection(StrEnum):
+    """管理后台的分区，用于管理页内的二级导航高亮。"""
 
-    FOCUS = "focus"
-    """聚焦：按时间分组的单列日程，右侧是倒计时与月历。"""
-    TRIAGE = "triage"
-    """分诊：三栏高密度，右栏直接展开详情，支持键盘操作。"""
+    USERS = "users"
+    INVITES = "invites"
+    AUDIT = "audit"
+    SYSTEM = "system"
+    ANNOUNCEMENTS = "announcements"
+    SLOTS = "slots"
+    UPDATE = "update"
+    """系统更新，只在节点模式出现。"""
+
+
+class ReadingPane(StrEnum):
+    """列表页的阅读窗格，在快速设置或「设置 › 外观」切换。"""
+
+    NONE = "none"
+    """不分屏：点开一条进入它的详情页。"""
+    RIGHT = "right"
+    """右侧分屏：列表收窄，详情在右侧打开。"""
 
 
 class HomePage(StrEnum):
@@ -54,12 +74,16 @@ class HomePage(StrEnum):
 
 
 class ListScope(StrEnum):
-    """四个事务列表页。两种板式共用同一份数据。"""
+    """事务列表页。"""
 
     TODAY = "today"
-    """全部活跃事务，按时间分组。"""
+    """全部活跃事务（不含延后中的），按时间分组。"""
     INBOX = "inbox"
-    """只看待确认，按时间分组。"""
+    """只看待确认（不含延后中的），按时间分组。"""
+    STARRED = "starred"
+    """已加星标，不论状态，分页。"""
+    SNOOZED = "snoozed"
+    """延后中，按到点时间升序，分页。"""
     ITEMS = "items"
     """全部事务，可按状态筛选、排序、分页。"""
     ARCHIVE = "archive"
@@ -69,6 +93,8 @@ class ListScope(StrEnum):
 class AgendaBucket(StrEnum):
     """按时间分组的桶，顺序即页面上的展示顺序。"""
 
+    RESURFACED = "resurfaced"
+    """延后到点：排在所有分组之前，不论事务自己的时间。"""
     OVERDUE = "overdue"
     TODAY = "today"
     TOMORROW = "tomorrow"
@@ -103,11 +129,13 @@ class ReturnTo(StrEnum):
     DETAIL = "detail"
     TODAY = "today"
     INBOX = "inbox"
+    STARRED = "starred"
+    SNOOZED = "snoozed"
     ITEMS = "items"
     ARCHIVE = "archive"
     CALENDAR = "calendar"
     SEARCH = "search"
-    """只用作详情页的来源（返回链接回到搜索页）；列表行的反馈仍回到全部事务。"""
+    """搜索结果页；带回搜索词（``q``）与页码。"""
 
 
 class SettingsTab(StrEnum):
@@ -117,15 +145,17 @@ class SettingsTab(StrEnum):
     LLM = "llm"
     MAIL = "mail"
     BARK = "bark"
-    SECURITY = "security"
+    PROFILE = "profile"
+    CALENDAR = "calendar"
+    NETWORK = "network"
 
 
 class SettingsNotice(StrEnum):
     """设置页操作后的提示（经查询参数传递，取值走白名单）。"""
 
     SAVED = "saved"
-    INVALID = "invalid"
     COOLDOWN = "cooldown"
+    MAIL_TEST_RATE_LIMITED = "mail_test_rate_limited"
     MAIL_TEST_SENT = "mail_test_sent"
     MAIL_TEST_SKIPPED = "mail_test_skipped"
     MAIL_TEST_FAILED = "mail_test_failed"
@@ -136,14 +166,14 @@ class SettingsNotice(StrEnum):
     LLM_TEST_SKIPPED = "llm_test_skipped"
     LLM_TEST_FAILED = "llm_test_failed"
     TEMPLATE_INVALID = "template_invalid"
+    TEMPLATE_RATE_LIMITED = "template_rate_limited"
     TEMPLATE_RESET = "template_reset"
-    PASSWORD_CHANGED = "password_changed"
-    PASSWORD_WRONG = "password_wrong"
-    PASSWORD_MISMATCH = "password_mismatch"
-    PASSWORD_TOO_SHORT = "password_too_short"
-    PASSWORD_LOCKED = "password_locked"
-    CALENDAR_REGENERATED = "calendar_regenerated"
-    CALENDAR_DISABLED = "calendar_disabled"
+    EGRESS_DENIED = "egress_denied"
+    """服务地址或代理地址指向内网 / 不允许的协议与端口。"""
+    PROXY_CLEARED = "proxy_cleared"
+    PROXY_TEST_OK = "proxy_test_ok"
+    PROXY_TEST_FAILED = "proxy_test_failed"
+    CALENDAR_RESET = "calendar_reset"
 
 
 class QqNotice(StrEnum):
@@ -160,16 +190,15 @@ class QqNotice(StrEnum):
     LLBOT_FAILED = "llbot_failed"
 
 
-DEFAULT_PAGE_SIZE = 20
+DEFAULT_PAGE_SIZE = 50
 MAX_PAGE_SIZE = 100
 MAX_PAGE_NUMBER = 10_000
-MAX_PASSWORD_LENGTH = 256
 MAX_CSRF_FIELD_LENGTH = 256
 """CSRF 表单字段的长度上限；token 由 ``CSRF_TOKEN_BYTES`` 字节编码而来，远短于此，超长直接拒绝。"""
 MAX_FEEDBACK_FIELD_LENGTH = 256
 """反馈表单里纠正字段进入 ``CorrectionForm`` 细校验之前的粗上限（各字段的精确上限见 ``api/forms.py``）。"""
 
-DEFAULT_UI_LAYOUT = UiLayout.FOCUS
+DEFAULT_READING_PANE = ReadingPane.NONE
 DEFAULT_HOME_PAGE = HomePage.TODAY
 HOME_PATHS: dict[HomePage, str] = {
     HomePage.TODAY: "/today",
@@ -179,26 +208,29 @@ HOME_PATHS: dict[HomePage, str] = {
 LIST_PATHS: dict[ListScope, str] = {
     ListScope.TODAY: "/today",
     ListScope.INBOX: "/inbox",
+    ListScope.STARRED: "/starred",
+    ListScope.SNOOZED: "/snoozed",
     ListScope.ITEMS: "/items",
     ListScope.ARCHIVE: "/archive",
 }
 RETURN_PATHS: dict[ReturnTo, str] = {
-    ReturnTo.TODAY: "/today",
-    ReturnTo.INBOX: "/inbox",
-    ReturnTo.ITEMS: "/items",
-    ReturnTo.ARCHIVE: "/archive",
+    **{ReturnTo(scope.value): path for scope, path in LIST_PATHS.items()},
     ReturnTo.CALENDAR: "/calendar",
     ReturnTo.SEARCH: "/search",
 }
-"""``ReturnTo.DETAIL`` 不在表里：它回到该事务自己的详情页。"""
+"""全部列表页加上日历与搜索。``ReturnTo.DETAIL`` 不在表里：它回到该事务自己的详情页。"""
 RETURN_QUERY_KEYS: dict[ReturnTo, tuple[str, ...]] = {
     ReturnTo.ITEMS: ("status", "sort", "page"),
     ReturnTo.ARCHIVE: ("page",),
+    ReturnTo.STARRED: ("page",),
+    ReturnTo.SNOOZED: ("page",),
     ReturnTo.INBOX: ("urgency", "sort"),
+    ReturnTo.SEARCH: ("q", "page"),
 }
-"""反馈后回到列表页时可以带回去的查询参数（白名单）。表单字段名为 ``return_`` 加参数名，服务端校验后重新拼接。"""
-RETURN_ITEM_TARGETS: frozenset[ReturnTo] = frozenset({ReturnTo.TODAY, ReturnTo.INBOX, ReturnTo.ITEMS, ReturnTo.ARCHIVE})
-"""可以带回分诊板式选中项（``item`` 参数）的去向。"""
+"""提交后回到列表页时可以带回去的查询参数（白名单）。表单字段名为 ``return_`` 加参数名，服务端校验后重新拼接。
+详情页带的是来源列表的那几个（加上 ``DETAIL_ORIGIN_PARAM``），用来算上一条 / 下一条和返回链接。"""
+RETURN_ITEM_TARGETS: frozenset[ReturnTo] = frozenset(ReturnTo(scope.value) for scope in LIST_PATHS)
+"""可以带回右侧分屏选中项（``item`` 参数）的去向：全部列表页。"""
 RETURN_ITEM_KEY = "item"
 RETURN_SORT_FIELDS: dict[ReturnTo, type[StrEnum]] = {
     ReturnTo.ITEMS: ItemSortField,
@@ -209,13 +241,13 @@ MAX_SORT_FIELD_LENGTH = 16
 """``return_sort`` 表单字段进入白名单校验前的粗上限。"""
 DETAIL_ORIGIN_PARAM = "from"
 """详情页地址里标明来源列表的查询参数，取值为 ``ReturnTo``（``DETAIL`` 除外），决定返回链接去哪。"""
-MAX_DETAIL_ORIGIN_LENGTH = 16
-"""``from`` 参数的粗上限，超长按没有来源处理。"""
+DETAIL_PREVIOUS_PARAM = "prev"
+DETAIL_NEXT_PARAM = "next"
+"""详情页地址里记着的上一条 / 下一条 id：在详情页处理之后，这条事务可能已离开来源列表，算不出位置，就用处理前的。"""
 RAIL_MONTH_PARAM = "month"
-"""聚焦板式右栏月历显示哪个月的查询参数，写法 ``YYYY-MM``。"""
+"""侧边面板的月历显示哪个月的查询参数，写法 ``YYYY-MM``。"""
 RAIL_MONTH_PATTERN = re.compile(r"([0-9]{4})-([0-9]{2})")
 """``month`` 参数的写法；年份范围与日历页一致（``MIN_CALENDAR_YEAR``–``MAX_CALENDAR_YEAR``），月份 1–12。"""
-RAIL_MONTH_LENGTH = len("2026-12")
 
 MAX_AGENDA_ITEMS = 500
 """「今天」「收件箱」一次最多载入的活跃事务数；个人使用远到不了这个量，只是防止无界查询。"""
@@ -223,13 +255,16 @@ OVERDUE_LOOKBACK_DAYS = 7
 """「已逾期」分组只看最近这些天内过期、且没有任何反馈的事务。"""
 MAX_OVERDUE_ITEMS = 50
 UPCOMING_TIMELINE_DAYS = 14
-"""右栏「未来 N 天」时间轴的天数。"""
+"""侧边面板「未来 N 天」时间轴的天数。"""
 DAYS_PER_WEEK = 7
 CALENDAR_HEATMAP_WEEKS = 4
 """日历页底部热力条覆盖的周数。"""
 MAX_CALENDAR_ITEMS = 500
 MAX_SEARCH_LENGTH = 60
 """搜索词长度上限，与事务标题长度上限一致。"""
+NUL = "\x00"
+"""PostgreSQL 的文本列与文本参数不接受 NUL，浏览器正常提交也不会有；用户输入里出现就拒绝。"""
+NUL_FREE_PATTERN = r"^[^\x00]*$"
 GROUP_ACTIVITY_DAYS = 7
 """群分级页「近 N 天消息」柱状图的天数。"""
 ACTIVITY_BAR_LEVELS = 10
@@ -238,18 +273,40 @@ ISO_DATE_LENGTH = len("2026-12-31")
 
 SESSION_COOKIE_NAME = "note_cue_session"
 SESSION_MAX_AGE_SECONDS = 7 * 24 * 3600
-SESSION_USER_KEY = "logged_in"
+SESSION_USER_ID_KEY = "user_id"
+"""会话里记录的登录用户 id；升级前签发、只有 ``logged_in`` 标记的旧 Cookie 一律按未登录处理。"""
+SESSION_PENDING_TOTP_KEY = "pending_totp_user_id"
+"""口令已过、等待 TOTP 验证码的用户 id。"""
+SESSION_PENDING_TOTP_AT_KEY = "pending_totp_at"
+SESSION_PENDING_TOTP_ACCOUNT_KEY = "pending_totp_account_key"
+"""等待验证码的账号的 ``account_key``：数字 id 在前台与管理后台各自编号，不足以说明是哪一个账号。"""
+"""写入待验证标记的时刻（毫秒），超过 ``PENDING_TOTP_TTL_SECONDS`` 作废。"""
 SESSION_CSRF_KEY = "csrf_token"
 CSRF_FORM_FIELD = "csrf_token"
 CSRF_TOKEN_BYTES = 32
 
 LOGIN_MAX_FAILURES = 5
+"""同一来源 IP、或同一账号在同一来源 IP 上连续失败多少次后锁定。"""
+LOGIN_ACCOUNT_GLOBAL_MAX_FAILURES = 50
+"""同一账号不分来源连续失败多少次后锁定：远高于单来源阈值，别人从一个来源反复猜错锁不住你。"""
+LOGIN_ACCOUNT_KEY_USER = "user:{user_id}"
+LOGIN_ACCOUNT_KEY_UNKNOWN = "name:{identifier}"
+"""账号计数键：查得到账号时用用户 id（用户名与邮箱共用一份计数），查不到时用登录标识。"""
+LOGIN_ACCOUNT_IP_KEY = "{account}|{ip}"
 LOGIN_LOCK_SECONDS = 300
 LOGIN_TRACKED_CLIENTS_LIMIT = 1024
 """登录失败计数表的容量上限，防止伪造大量来源撑爆内存。"""
 
 TEST_ACTION_COOLDOWN_SECONDS = 60
 """测试邮件、测试推送、测试模型连接各自两次之间的最小间隔，防止被当作发信 / 计费接口滥用。"""
+EXPORT_COOLDOWN_SECONDS = 60
+"""账号数据导出两次之间的最小间隔（按用户）。"""
+MAIL_TEST_ACCOUNT_MAX_PER_HOUR = 5
+"""设置页发信测试每个账号每小时的上限（另有上面的冷却）：多个账号叠加也不能把站点邮箱刷进黑名单。"""
+MAIL_TEST_IP_MAX_PER_HOUR = 10
+"""设置页发信测试每个来源 IP 每小时的上限。"""
+MAIL_TEMPLATE_RENDER_MAX_PER_HOUR = 120
+"""邮件模板的保存与预览合计每个账号每小时的上限：两者都要在沙箱里渲染一遍，单次最长占一个渲染线程数秒。"""
 CHECKBOX_ON = "on"
 """浏览器提交已勾选复选框时的默认值。"""
 
@@ -291,7 +348,8 @@ PERMISSIONS_POLICY = (
 )
 """看板用不到这些浏览器能力，一律关闭。"""
 CACHE_CONTROL_HEADER = "Cache-Control"
-HTML_CACHE_CONTROL = "no-store"
+NO_STORE = "no-store"
+HTML_CACHE_CONTROL = NO_STORE
 """HTML 页面含登录后的数据，不让浏览器或中间缓存保存。"""
 HTML_MEDIA_TYPE = "text/html"
 HSTS_HEADER = "Strict-Transport-Security"
@@ -301,18 +359,32 @@ STATIC_CACHE_CONTROL = "public, max-age=600"
 """静态资源缓存 10 分钟，过期后靠 ETag 条件请求重验证；文件名不带哈希，所以不能设太长。"""
 GZIP_MINIMUM_BYTES = 500
 """小于这个大小的响应不压缩。"""
+SESSION_ACCOUNT_KEY = "account_key"
+"""会话里记录登录时的 ``app_user.account_key``；与库里不一致（id 被删号后的新账号复用）即视为失效。"""
 SESSION_VERSION_KEY = "session_version"
-"""会话里记录登录时的会话版本号；与库里的当前值不一致（登出过）即视为失效。"""
+"""会话里记录登录时的 ``app_user.session_version``；与库里的当前值不一致（登出、改口令、被禁用过）即视为失效。"""
 CALENDAR_MAX_FAILURES = 10
 """同一来源猜错日历 token 的次数上限，达到后锁定 ``LOGIN_LOCK_SECONDS``。"""
 
+# ---------- 多用户化第一期 ----------
+LOGIN_PATH = "/login"
+LOGOUT_PATH = "/logout"
+ACCOUNT_PASSWORD_PATH = "/account/password"
+ACCOUNT_TOTP_PATH = "/account/totp"
+STATIC_PATH_PREFIX = "/static/"
+MUST_CHANGE_PASSWORD_ALLOWED_PATHS = frozenset({ACCOUNT_PASSWORD_PATH, LOGOUT_PATH})
+"""``must_change_password`` 为真时还能访问的路径（静态资源不经过登录校验）。"""
+TOTP_REQUIRED_ALLOWED_PATHS = frozenset({ACCOUNT_TOTP_PATH, ACCOUNT_PASSWORD_PATH, LOGOUT_PATH})
+"""staff 及以上没开 TOTP 时还能访问的路径。"""
+ALLOWED_PATH_PREFIX_SEPARATOR = "/"
+"""放行路径的子路径（如 ``/account/totp/enable``）同样放行。"""
+UNKNOWN_CLIENT_IP = "unknown"
+
 # ---------- 反向代理后的客户端标识 ----------
-UNKNOWN_CLIENT = "unknown"
-"""拿不到 socket 对端地址时（测试客户端、Unix socket）频控使用的统一来源标识。"""
 MAX_CLIENT_IP_HEADER_LENGTH = 64
 """客户端 IP 请求头取值的长度上限。最长的合法文本 IPv6（带 IPv4 尾段）是 45 个字符，留出余量；超出直接视为非法。"""
 IPV6_CLIENT_PREFIX_LENGTH = 64
 """IPv6 客户端按 /64 归并计数：运营商通常给一个用户分配整段 /64（甚至更大），用户能在段内随意换地址，
-按单个地址计数等于没有频控。代价是同一 /64 下的设备共享计数，对单用户看板可以接受。"""
+按单个地址计数等于没有频控。代价是同一 /64 下的设备共享计数；登录另有按账号的计数，互不牵连。"""
 CLIENT_IP_HEADER_NAME_PATTERN = re.compile(r"^[A-Za-z0-9-]{0,64}$")
 """客户端 IP 请求头名的合法格式：HTTP 头名 token 的保守子集，留空表示不读取任何请求头。"""

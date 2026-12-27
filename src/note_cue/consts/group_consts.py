@@ -31,11 +31,13 @@ class GroupNotice(StrEnum):
     """群分级页操作后的提示（经查询参数传递，取值走白名单）。"""
 
     UPDATED = "updated"
-    """批量设置成功，配合 ``done``、``done_tier``、``pinned`` 三个参数显示结果。"""
+    """批量设置成功，配合 ``done``、``done_tier`` 两个参数显示结果。"""
     EMPTY_SELECTION = "empty_selection"
     EMPTY_FILTER = "empty_filter"
     NO_TIER = "no_tier"
     TOO_MANY = "too_many"
+    LIMIT_REACHED = "limit_reached"
+    """改动会让关注的群数超过配额，没有保存；提示由 ``_group_quota.html`` 显示。"""
 
 
 DEFAULT_GROUP_SORT = GroupSortField.ACTIVITY

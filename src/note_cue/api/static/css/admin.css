@@ -1,0 +1,186 @@
+/* 管理页样式，事务前台的 /admin 与管理后台共用：分区标签、页头、筛选片、数据表、卡片、表单、敏感操作、弹出表单。
+   只引用 css/tokens.css 与 css/app-tokens.css 的变量。
+   数据表在手机上变成一张张卡片：没有 data-label 的单元格排在第一行，有的各占一行并写出栏名。 */
+
+/* ---------------- 分区标签：当前分区下方一条蓝线 ---------------- */
+.admin-tabs {
+  display: flex; margin: calc(-1 * var(--content-padding)) calc(-1 * var(--content-padding)) 0; padding: 0 var(--space-2);
+  min-height: calc(3rem + 1px); overflow-x: auto; border-bottom: 1px solid var(--border); scrollbar-width: none;
+}
+.admin-tab {
+  display: inline-flex; flex-shrink: 0; align-items: center; min-height: 3rem; padding: 0 var(--space-4);
+  color: var(--muted-foreground); font-weight: var(--font-weight-medium); white-space: nowrap; outline: none;
+  transition: background-color var(--duration-fast) var(--ease-power2-out), color var(--duration-fast) var(--ease-power2-out);
+}
+.admin-tab:hover { background: var(--state-hover); color: var(--foreground); }
+.admin-tab[aria-current="page"] { color: var(--primary); box-shadow: inset 0 -3px 0 var(--primary); }
+.admin-tab:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+
+/* ---------------- 页头 ---------------- */
+.admin-header { align-items: center; }
+.admin-heading { display: flex; flex: 1 1 20rem; align-items: center; gap: var(--space-2); min-width: 0; }
+.admin-heading > .icon-btn { margin-left: calc(-1 * var(--space-2)); }
+.admin-heading .page-title { overflow-wrap: anywhere; }
+
+/* ---------------- 搜索框与筛选片 ---------------- */
+.admin-toolbar { display: grid; gap: var(--space-gap); min-width: 0; }
+.admin-search {
+  display: flex; align-items: center; gap: var(--space-1); width: min(32rem, 100%); height: 2.75rem; padding: 0 var(--space-3) 0 var(--space-1);
+  border-radius: var(--radius-full); background: var(--search-bg); color: var(--muted-foreground);
+  transition: background-color var(--duration-fast) var(--ease-power2-out), box-shadow var(--duration-fast) var(--ease-power2-out);
+}
+.admin-search:focus-within { background: var(--card); box-shadow: var(--shadow-menu); }
+.content .admin-search .pk-input { flex: 1; min-width: 0; min-height: 0; height: 100%; padding: 0; border: 0; box-shadow: none; }
+.admin-chips { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.admin-chips-label { flex-shrink: 0; color: var(--muted-foreground); font-size: var(--text-xs); }
+.admin-chip {
+  display: inline-flex; align-items: center; gap: var(--space-1-5); min-height: 2rem; padding: 0 var(--space-3);
+  border: 1px solid var(--outline); border-radius: var(--radius-md); color: var(--muted-foreground);
+  font-weight: var(--font-weight-medium); white-space: nowrap; outline: none;
+  transition: background-color var(--duration-fast) var(--ease-power2-out), border-color var(--duration-fast) var(--ease-power2-out), color var(--duration-fast) var(--ease-power2-out);
+}
+.admin-chip:hover { background: var(--state-hover); color: var(--foreground); }
+.admin-chip[aria-current] { border-color: transparent; background: var(--nav-active-bg); color: var(--nav-active-fg); }
+.admin-chip:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.admin-chip .icon { --icon-stroke: 2; width: 1rem; height: 1rem; }
+.admin-filters { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.admin-filters > .pk-input, .admin-filters > .pk-select { flex: 0 1 12rem; min-width: 9rem; }
+.admin-hint {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-lg); background: var(--warning-soft); color: var(--warning-soft-foreground);
+}
+.admin-hint a { font-weight: var(--font-weight-medium); text-decoration: underline; text-underline-offset: 3px; }
+
+/* ---------------- 卡片 ---------------- */
+.admin-card {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-gap); align-content: start; min-width: 0; padding: var(--space-card);
+  border: 1px solid var(--border); border-radius: var(--radius-xl); background: var(--card);
+}
+.admin-card-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.admin-card-title { font-size: var(--text-base); line-height: var(--leading-base); font-weight: var(--font-weight-medium); }
+.admin-card-title + .muted { flex-basis: 100%; }
+.admin-subtitle { padding-top: var(--space-gap); font-weight: var(--font-weight-medium); }
+.admin-subtitle:not(:first-child) { margin-top: var(--space-gap); padding-top: var(--space-card); border-top: 1px solid var(--border); }
+.admin-badges { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+/* 状态有变时是整页刷新：徽标比卡片晚一点淡入（pk-fade-in 在 ui.css） */
+.admin-card-head > .pk-badge, .admin-meta .pk-badge { animation: pk-fade-in var(--duration-base) var(--ease-power2-out) var(--duration-fast) backwards; }
+
+.admin-meta { display: grid; grid-template-columns: 8.5rem minmax(0, 1fr); }
+.admin-meta > dt, .admin-meta > dd { padding: var(--space-row) 0; border-top: 1px solid var(--border); }
+.admin-meta > :is(dt, dd):nth-of-type(1) { border-top: 0; }
+.admin-meta > dt { color: var(--muted-foreground); }
+.admin-meta > dd { overflow-wrap: anywhere; }
+.admin-notes { white-space: pre-line; }
+
+.admin-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr)); gap: var(--space-gap); }
+.admin-stat { display: grid; gap: var(--space-1); padding: var(--space-3) var(--space-4); border-radius: var(--radius-lg); background: var(--muted); }
+.admin-stat-value { font-size: var(--text-xl); line-height: var(--leading-xl); }
+.admin-stat .muted { font-size: var(--text-xs); }
+
+/* 进度：<progress>，宽度由浏览器按 value / max 画 */
+.admin-progress {
+  display: block; width: 100%; height: 0.5rem; overflow: hidden; appearance: none; border: 0; border-radius: var(--radius-full); background: var(--nav-active-bg);
+}
+.admin-progress::-webkit-progress-bar { background: var(--nav-active-bg); }
+.admin-progress::-webkit-progress-value { border-radius: var(--radius-full); background: var(--primary); }
+.admin-progress::-moz-progress-bar { border-radius: var(--radius-full); background: var(--primary); }
+.admin-progress-text { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--space-1) var(--space-4); }
+
+/* ---------------- 数据表 ---------------- */
+/* 用 clip 不用 hidden：hidden 会让网格行可以被压扁，长表格就被裁掉了 */
+.admin-list { gap: 0; padding: 0; overflow: clip; }
+.admin-list > .admin-card-head { padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--border); }
+.admin-list > .pager { padding: var(--space-1) var(--space-4); border-top: 1px solid var(--border); }
+.admin-table th:first-child, .admin-table td:first-child { padding-left: var(--space-4); }
+.admin-table th:last-child, .admin-table td:last-child { padding-right: var(--space-4); }
+.admin-table th { padding-inline: var(--space-3); }
+.admin-table td { height: var(--row-height); padding: var(--space-1) var(--space-3); white-space: nowrap; }
+.admin-table .admin-wrap { min-width: 12rem; white-space: normal; overflow-wrap: anywhere; }
+.admin-table .admin-name { font-weight: var(--font-weight-medium); }
+.admin-table .admin-actions-cell { position: sticky; right: 0; width: 1%; background: var(--card); text-align: right; }
+.admin-table tbody tr:hover .admin-actions-cell { background: linear-gradient(var(--state-hover), var(--state-hover)), var(--card); }
+.admin-row-actions { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-1); }
+.admin-row-actions .pk-btn { min-height: 0; }
+.admin-row-actions form, .admin-actions-cell form { display: contents; }
+.admin-row-actions .icon-btn[data-tone="danger"]:hover { color: var(--destructive); }
+
+/* ---------------- 表单 ---------------- */
+.admin-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-gap); padding-top: var(--space-2); }
+.admin-stack, .admin-field { display: grid; gap: var(--space-2); min-width: 0; }
+.admin-form-grid { display: grid; grid-template-columns: 11rem minmax(0, 28rem); gap: var(--space-4) var(--space-card); align-items: start; }
+.admin-form-grid > .pk-label { flex-wrap: wrap; min-height: 2.5rem; }
+.admin-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4); }
+.admin-check { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--muted-foreground); }
+.admin-switch { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); max-width: 40.25rem; min-height: var(--row-min-height); cursor: pointer; }
+
+/* ---------------- 敏感操作：一行一个，展开后要求重新输入口令 ---------------- */
+.admin-sensitive { border-top: 1px solid var(--border); }
+.admin-sensitive > summary {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); min-height: 3rem;
+  border-radius: var(--radius-sm); font-weight: var(--font-weight-medium); cursor: pointer; list-style: none; outline: none;
+}
+.admin-sensitive > summary::-webkit-details-marker { display: none; }
+.admin-sensitive > summary:hover { background: var(--state-hover); }
+.admin-sensitive > summary:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.admin-sensitive > summary .icon { color: var(--muted-foreground); transition: transform var(--duration-fast) var(--ease-power2-out); }
+.admin-sensitive[open] > summary .icon { transform: rotate(180deg); }
+.admin-danger > summary { color: var(--destructive); }
+.admin-card > form.admin-stack { max-width: 28rem; }
+.admin-sensitive > form { gap: var(--space-gap); max-width: 28rem; padding: var(--space-1) 0 var(--space-card); }
+.admin-sensitive[open] > form { animation: rise-in var(--duration-base) var(--ease-power3-out); }
+.admin-sensitive-submit { justify-self: start; }
+.admin-card > .admin-sensitive:first-child { border-top: 0; }
+
+/* ---------------- 弹出表单：浏览器自带的 popover，没有脚本也能开合 ---------------- */
+.admin-dialog {
+  width: min(28rem, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); margin: auto; padding: var(--space-6); overflow-y: auto;
+  border: 0; border-radius: var(--radius-2xl); background: var(--popover); color: var(--popover-foreground);
+  box-shadow: var(--shadow-xl); text-align: left; white-space: normal;
+}
+.admin-dialog::backdrop { background: var(--scrim); }
+.admin-dialog form { display: grid; gap: var(--space-4); }
+
+/* ---------------- 一次性明文（邀请码、重置链接）与日志 ---------------- */
+.admin-secret .pk-alert-description { display: grid; gap: var(--space-2); }
+.admin-secret-value {
+  padding: var(--space-2) var(--space-3); border-radius: var(--radius-md);
+  background: var(--card); color: var(--foreground); font-size: var(--text-base); overflow-wrap: anywhere; user-select: all;
+}
+.admin-log {
+  max-height: 70vh; padding: var(--space-3) var(--space-4); overflow: auto; border-radius: var(--radius-lg);
+  background: var(--muted); color: var(--foreground); line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.admin-log:focus-visible { outline: 2px solid var(--ring); }
+
+@media (max-width: 720px) {
+  .admin-tabs { margin-inline: calc(-1 * var(--space-4)); margin-top: calc(-1 * var(--space-4)); padding: 0; }
+  .admin-meta { grid-template-columns: 6.5rem minmax(0, 1fr); column-gap: var(--space-3); }
+  .admin-form-grid, .admin-pair { grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
+  .admin-form-grid > .pk-label { min-height: 0; padding-top: var(--space-2); }
+  .admin-search { width: 100%; }
+  .admin-filters > .pk-input, .admin-filters > .pk-select { flex: 1 1 9rem; }
+  .admin-chips { flex-wrap: nowrap; margin-inline: calc(-1 * var(--space-4)); padding-inline: var(--space-4); overflow-x: auto; scrollbar-width: none; }
+  .admin-chip { flex-shrink: 0; }
+
+  .admin-table, .admin-table tbody { display: block; }
+  .admin-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .admin-table tr { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); padding: var(--space-3) var(--space-4); }
+  .admin-table td, .admin-table td:first-child, .admin-table td:last-child { display: block; height: auto; padding: 0; white-space: normal; }
+  .admin-table .admin-wrap { min-width: 0; }
+  .admin-table .admin-name { font-size: var(--text-base); }
+  .admin-table .admin-grow { flex: 1 1 0; min-width: 40%; overflow-wrap: anywhere; }
+  .admin-table .admin-actions-cell, .admin-table tbody tr:hover .admin-actions-cell { position: static; width: auto; margin-left: auto; background: none; }
+  .admin-table td.admin-col-optional { display: none; }
+  .admin-table td[data-label] { display: grid; grid-template-columns: 6rem minmax(0, 1fr); flex-basis: 100%; overflow-wrap: anywhere; }
+  .admin-table td[data-label]::before { content: attr(data-label); color: var(--muted-foreground); font-family: var(--font-sans); }
+  .admin-table td[data-label] > * { grid-column: 2; justify-self: start; }
+  .admin-table .admin-empty { flex-basis: 100%; }
+}
+@media (pointer: coarse) {
+  .admin-chip { min-height: 2.5rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .admin-tab, .admin-search, .admin-chip, .admin-sensitive > summary .icon { transition: none; }
+  .admin-card-head > .pk-badge, .admin-meta .pk-badge, .admin-sensitive[open] > form { animation: none; }
+}

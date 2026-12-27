@@ -10,7 +10,8 @@ COPY requirements.lock ./
 RUN pip install --no-cache-dir ${PIP_MIRROR:+--index-url "$PIP_MIRROR"} -r requirements.lock
 COPY pyproject.toml alembic.ini ./
 COPY migrations ./migrations
-COPY src ./src
+# 只带事务前台：管理后台（note_cue_hub）与发布工具（note_cue_release）不进这个镜像
+COPY src/note_cue ./src/note_cue
 COPY tests/fixtures ./tests/fixtures
 RUN pip install --no-cache-dir ${PIP_MIRROR:+--index-url "$PIP_MIRROR"} --no-deps .
 

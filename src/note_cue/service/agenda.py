@@ -1,6 +1,6 @@
 """事务的时间分组与展示用视图：时间锚点、分组、相对时间文案、周条、月历、未来若干天时间轴。
 
-全部是纯函数，不访问数据库；「现在」由调用方传入，便于测试。
+全部是纯函数，不访问数据库（未读、延后的判定取自 ``item_dao``）；「现在」由调用方传入，便于测试。
 """
 
 from calendar import Calendar
@@ -35,6 +35,7 @@ from note_cue.consts.agenda_consts import (
     PASSED_DAYS_TEXT,
     PASSED_TODAY_TEXT,
     REMAINING_DAYS_TEXT,
+    SECTION_DATE_FORMAT,
     SUNDAY_WEEKDAY,
     TIME_FORMAT,
     TODAY_TEXT,
@@ -44,17 +45,19 @@ from note_cue.consts.agenda_consts import (
     WEEKDAY_TEXTS,
     YEAR_OMIT_DAYS,
 )
-from note_cue.consts.calendar_view_consts import MAX_CALENDAR_YEAR, MIN_CALENDAR_YEAR
+from note_cue.consts.calendar_view_consts import MAX_CALENDAR_YEAR, MIN_CALENDAR_YEAR, WEEKDAY_HEADER_FORMAT
+from note_cue.consts.compose_consts import MANUAL_SOURCE_LABEL
 from note_cue.consts.item_consts import ItemStatus
 from note_cue.consts.time_consts import MILLIS_PER_MINUTE
 from note_cue.consts.web_consts import DAYS_PER_WEEK, AgendaBucket, TimeTone
+from note_cue.dao import item_dao
 from note_cue.model.orm import NoticeItem
 from note_cue.service.sanitizer import mask_id
 
 
 @dataclass(frozen=True, slots=True)
 class ItemView:
-    """一条事务在列表、右栏、日历里的展示数据。"""
+    """一条事务在列表、侧边面板、日历里的展示数据。"""
 
     item: NoticeItem
     anchor_at: int | None
@@ -68,11 +71,39 @@ class ItemView:
     """相对时间，如「逾期 6 天」「3 小时 12 分后」「还有 21 天」「未定」。"""
     tone: TimeTone
     group_label: str
-    """来源群的显示名：自己写的备注优先，其次群名，都没有则是群号尾号。"""
+    """来源群的显示名：自己写的备注优先，其次群名，都没有则是群号尾号；手动新建的写「手动新建」。"""
     is_overdue: bool
     """已自动过期且从未处理过，在看板上显示为已逾期。"""
     is_confirmed_expired: bool = False
     """已过期、且人工确认过相关（确认已过期事务时状态保持已过期，只记相关反馈）。"""
+    qq_seqs: tuple[int, ...] = ()
+    """来自哪些 QQ（账号内编号，升序）。"""
+    source_group_id: int | None = None
+    """``group_label`` 对应的群；按 QQ 筛选时可能不是事务的首个来源群，手动新建的为 None。"""
+    is_unread: bool = False
+    is_snoozed: bool = False
+    """延后中，还没到点。"""
+    is_resurfaced: bool = False
+    """延后到点，排在所有分组之前。"""
+    is_manual: bool = False
+    """手动新建，没有来源群与来源消息。"""
+    snooze_text: str = ""
+    """延后到什么时候，如「明天 08:00」；没有在延后时为空串。"""
+    snippet: str = ""
+    """单行摘要，列表里接在标题后面。"""
+
+
+@dataclass(frozen=True, slots=True)
+class ItemOrigins:
+    """一批事务的来源：各自来自哪些 QQ，以及按 QQ 筛选时该显示哪个群。"""
+
+    qq_seqs: Mapping[int, tuple[int, ...]]
+    """事务 id → QQ 编号（账号内，升序）。"""
+    group_ids: Mapping[int, int]
+    """事务 id → 所选 QQ 收到的那条来源所在的群；不筛选时为空。"""
+
+
+NO_ORIGINS = ItemOrigins({}, {})
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,6 +112,39 @@ class AgendaSection:
 
     bucket: AgendaBucket | None
     views: list[ItemView]
+    date_text: str = ""
+    """标题里的日期，如「12月24日 周四」；只有「今天」「明天」对应确切的一天，其余为空串。"""
+
+
+@dataclass(frozen=True, slots=True)
+class DayEntry:
+    """日概要条里的一件事。"""
+
+    view: ItemView
+    clock_text: str
+    """当天的几点，如「09:00」；取自时间锚点。"""
+
+
+@dataclass(frozen=True, slots=True)
+class DayStrip:
+    """「今天」页列表上方的日概要条：今天的几个数与下一件事，明天的逐条安排。
+
+    几个数与列表里的分组同口径；``upcoming`` 与 ``tomorrow`` 按时间落在哪天算，延后到点的也在内，
+    否则它们排在「延后到点」分组里时，这里会误报那天没有安排。
+    """
+
+    today_text: str
+    """今天的日期，如「12月24日 周四」。"""
+    tomorrow_text: str
+    resurfaced_count: int
+    overdue_count: int
+    today_count: int
+    confirmed_count: int
+    """「今天」分组里已确认的，是 ``today_count`` 的一部分。"""
+    upcoming: list[DayEntry]
+    """今天还没到点的事，按时间先后；第一件就是「下一件」。"""
+    tomorrow: list[DayEntry]
+    """明天的事，按时间先后。"""
 
 
 @dataclass(frozen=True, slots=True)
@@ -126,7 +190,7 @@ class MonthView:
 
 @dataclass(frozen=True, slots=True)
 class RailView:
-    """聚焦板式右栏的数据。"""
+    """侧边面板的数据。"""
 
     next_view: ItemView | None
     """最近一件还没到时间的事务。"""
@@ -240,8 +304,10 @@ def relative_time(anchor_at: int | None, now: int, tz: ZoneInfo, *, is_deadline:
     return REMAINING_DAYS_TEXT.format(days=days), TimeTone.INFO
 
 
-def group_label(group_id: int, labels: Mapping[int, str]) -> str:
-    """来源群的显示名；没有备注和群名时只给群号尾号。"""
+def group_label(group_id: int | None, labels: Mapping[int, str]) -> str:
+    """来源群的显示名；没有备注和群名时只给群号尾号。``group_id`` 为 None 是手动新建的事务。"""
+    if group_id is None:
+        return MANUAL_SOURCE_LABEL
     return labels.get(group_id) or GROUP_LABEL_FALLBACK.format(masked=mask_id(group_id))
 
 
@@ -253,6 +319,7 @@ def build_view(
     *,
     is_overdue: bool = False,
     has_feedback: bool = False,
+    origins: ItemOrigins = NO_ORIGINS,
 ) -> ItemView:
     """把事务转成展示数据。
 
@@ -260,24 +327,40 @@ def build_view(
         labels: 群号 → 显示名。
         is_overdue: 该事务已自动过期且从未处理过；强制归入「已逾期」分组。
         has_feedback: 该事务有过人工反馈；已过期且相关时据此标出「已确认相关」。
+        origins: 来源 QQ 与按 QQ 筛选时的群；不在其中的事务用首个来源群。
     """
+    is_snoozed = item_dao.is_snoozed(item, now)
+    is_resurfaced = item_dao.is_resurfaced(item, now)
+    source_group_id = origins.group_ids.get(item.id, item.group_id)
     anchor_at, is_deadline = anchor_time(item, now)
     if anchor_at is None:
         time_text = UNDATED_TIME_TEXT
     else:
         time_text = (DEADLINE_PREFIX if is_deadline else "") + format_moment(anchor_at, now, tz)
     relative_text, tone = relative_time(anchor_at, now, tz, is_deadline=is_deadline)
+    if is_resurfaced:
+        bucket = AgendaBucket.RESURFACED
+    else:
+        bucket = AgendaBucket.OVERDUE if is_overdue else bucket_of(anchor_at, now, tz)
     return ItemView(
         item=item,
         anchor_at=anchor_at,
         is_deadline_anchor=is_deadline,
-        bucket=AgendaBucket.OVERDUE if is_overdue else bucket_of(anchor_at, now, tz),
+        bucket=bucket,
         time_text=time_text,
         relative_text=relative_text,
         tone=TimeTone.DANGER if is_overdue else tone,
-        group_label=group_label(item.group_id, labels),
+        group_label=group_label(source_group_id, labels),
         is_overdue=is_overdue,
         is_confirmed_expired=has_feedback and item.is_relevant and item.status == ItemStatus.EXPIRED,
+        qq_seqs=origins.qq_seqs.get(item.id, ()),
+        source_group_id=source_group_id,
+        is_unread=item_dao.is_unread(item, now),
+        is_snoozed=is_snoozed,
+        is_resurfaced=is_resurfaced,
+        is_manual=item.group_id is None,
+        snooze_text=format_moment(item.snoozed_until, now, tz) if is_snoozed else "",
+        snippet=" ".join(item.summary.split()),
     )
 
 
@@ -285,12 +368,62 @@ def _sort_key(view: ItemView) -> tuple[bool, int, int]:
     return view.anchor_at is None, view.anchor_at or 0, view.item.id
 
 
-def group_into_sections(views: Sequence[ItemView]) -> list[AgendaSection]:
-    """按时间分组，组内按时间先后排。六个分组都会返回，没有事务的分组 ``views`` 为空。"""
+def _section_date(day: date) -> str:
+    return SECTION_DATE_FORMAT.format(
+        date=DATE_FORMAT.format(month=day.month, day=day.day),
+        weekday=WEEKDAY_HEADER_FORMAT.format(weekday=WEEKDAY_TEXTS[day.weekday()]),
+    )
+
+
+def group_into_sections(views: Sequence[ItemView], now: int, tz: ZoneInfo) -> list[AgendaSection]:
+    """按时间分组，组内按时间先后排。所有分组（``BUCKET_ORDER``）都会返回，没有事务的分组 ``views`` 为空。
+
+    Args:
+        now: 当前毫秒时间戳，与算 ``views`` 时用的是同一个。
+        tz: 用户时区，「今天」「明天」标题里的日期按它算。
+    """
+    today = to_local(now, tz).date()
+    dates = {
+        AgendaBucket.TODAY: _section_date(today),
+        AgendaBucket.TOMORROW: _section_date(today + timedelta(days=1)),
+    }
     grouped: dict[AgendaBucket, list[ItemView]] = {bucket: [] for bucket in BUCKET_ORDER}
     for view in views:
         grouped[view.bucket].append(view)
-    return [AgendaSection(bucket, sorted(grouped[bucket], key=_sort_key)) for bucket in BUCKET_ORDER]
+    return [
+        AgendaSection(bucket, sorted(grouped[bucket], key=_sort_key), dates.get(bucket, "")) for bucket in BUCKET_ORDER
+    ]
+
+
+def build_day_strip(sections: Sequence[AgendaSection], now: int, tz: ZoneInfo) -> DayStrip:
+    """从「今天」页的分组算出日概要条。
+
+    Args:
+        sections: ``group_into_sections`` 的结果。
+        now: 当前毫秒时间戳，与分组时用的是同一个。
+        tz: 用户时区，「今天」「明天」按它算。
+    """
+    today = to_local(now, tz).date()
+    tomorrow = today + timedelta(days=1)
+    grouped = {section.bucket: section.views for section in sections}
+    todays = grouped.get(AgendaBucket.TODAY, [])
+    by_day: dict[date, list[DayEntry]] = {today: [], tomorrow: []}
+    dated = [view for section in sections for view in section.views if view.anchor_at is not None]
+    for view in sorted(dated, key=_sort_key):
+        moment = to_local(view.anchor_at, tz)
+        if moment.date() in by_day and view.anchor_at >= now and not view.is_overdue:
+            clock = TIME_FORMAT.format(hour=moment.hour, minute=moment.minute)
+            by_day[moment.date()].append(DayEntry(view, clock))
+    return DayStrip(
+        today_text=_section_date(today),
+        tomorrow_text=_section_date(tomorrow),
+        resurfaced_count=len(grouped.get(AgendaBucket.RESURFACED, [])),
+        overdue_count=len(grouped.get(AgendaBucket.OVERDUE, [])),
+        today_count=len(todays),
+        confirmed_count=sum(view.item.status == ItemStatus.CONFIRMED for view in todays),
+        upcoming=by_day[today],
+        tomorrow=by_day[tomorrow],
+    )
 
 
 def _categories_by_day(views: Sequence[ItemView], tz: ZoneInfo) -> dict[date, list[str]]:
@@ -407,7 +540,7 @@ def next_upcoming(views: Sequence[ItemView], now: int) -> ItemView | None:
 def build_rail(
     views: Sequence[ItemView], now: int, tz: ZoneInfo, timeline_days: int, month: date | None = None
 ) -> RailView:
-    """聚焦板式右栏：下一件事倒计时、本周周条、未来若干天时间轴、月历（缺省本月，``month`` 指定别的月）。"""
+    """侧边面板：下一件事倒计时、本周周条、未来若干天时间轴、月历（缺省本月，``month`` 指定别的月）。"""
     next_view = next_upcoming(views, now)
     has_next = next_view is not None and next_view.anchor_at is not None
     return RailView(

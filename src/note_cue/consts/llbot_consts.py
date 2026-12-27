@@ -38,6 +38,19 @@ MAX_LOCK_MINUTES = 60
 WEBUI_PASSWORD_FINGERPRINT_CONTEXT = b"note-cue/llbot-rejected-webui-password/v1"
 """被拒口令指纹（HMAC）的域分隔前缀。"""
 DEFAULT_LLBOT_INSTANCE = "default"
+WEBUI_PASSWORD_FILE_NAME = "webui_token.txt"
+"""LLBot 数据目录里的口令文件名。"""
+LLBOT_INSTANCE_NAME_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
+"""实例名必须整串匹配，用 ``fullmatch``；与 LLBot 9.0.13 ``common/instanceName.ts`` 的规则相同。"""
+MANAGER_INSTANCES_PATH = "/api/manager/instances"
+MANAGER_INSTANCE_PATH = "/api/manager/instances/{name}"
+MANAGER_START_PATH = "/api/manager/instances/{name}/start"
+MANAGER_STOP_PATH = "/api/manager/instances/{name}/stop"
+MANAGER_RESTART_PATH = "/api/manager/instances/{name}/restart"
+MANAGER_LOGS_PATH = "/api/manager/instances/{name}/logs"
+PLUGIN_NOT_READY_MESSAGE = "接口不存在，或者提供它的插件未启用 / 尚未就绪"
+"""插件还没加载完时网关回 404 的提示；LLBot 没有给错误码，只能按这段文本识别。"""
+INSTANCE_READY_POLL_SECONDS = 0.5
 LLBOT_HTTP_TIMEOUT_SECONDS = 10.0
 WEBUI_PASSWORD_BYTES = 24
 MAX_AUTH_TOKEN_LENGTH = 512
@@ -47,6 +60,16 @@ QRCODE_DATA_URL_PATTERN = re.compile(r"data:image/png;base64,[A-Za-z0-9+/]+={0,2
 """二维码图片：只接受 PNG base64 数据，字符类单一、无嵌套量词，不会回溯爆炸。"""
 QQ_UIN_PATTERN = re.compile(r"[1-9][0-9]{4,11}")
 QQ_STATUS_POLL_SECONDS = 3
+
+
+class LlbotInstancePhase(StrEnum):
+    """LLBot 实例的运行阶段；``running`` 只表示实例的 WebUI 就绪，不代表插件已加载或 QQ 在线。"""
+
+    STOPPED = "stopped"
+    STARTING = "starting"
+    RUNNING = "running"
+    STOPPING = "stopping"
+    FAILED = "failed"
 
 
 class WebuiAuthReason(StrEnum):

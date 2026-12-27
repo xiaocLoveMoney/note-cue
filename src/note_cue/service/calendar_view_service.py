@@ -12,6 +12,8 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from note_cue.clock import from_local, to_local
 from note_cue.consts.agenda_consts import (
     DATE_FORMAT,
@@ -50,9 +52,10 @@ from note_cue.consts.web_consts import (
 )
 from note_cue.dao import group_dao, item_dao
 from note_cue.dao.database import SessionFactory
+from note_cue.dao.item_dao import ALL_QQ, QqFilter
 from note_cue.model.orm import NoticeItem
 from note_cue.service.agenda import ItemView, build_view, local_midnight, next_upcoming, week_of
-from note_cue.service.dashboard_service import BoardSnapshot
+from note_cue.service.dashboard_service import BoardSnapshot, load_item_origins
 
 FIRST_CALENDAR_DAY = date(MIN_CALENDAR_YEAR, 1, 1)
 LAST_CALENDAR_DAY = date(MAX_CALENDAR_YEAR, 12, 31)
@@ -556,6 +559,12 @@ def _neighbor_week(monday: date, weeks: int) -> date | None:
     return target if is_day_in_range(target) else None
 
 
+def _is_timed_between(item: NoticeItem, range_start: int, range_end: int) -> bool:
+    """与 ``item_dao.list_timed_between`` 同口径：开始、截止或改期前的原定时间落在 [range_start, range_end) 内。"""
+    times = (item.start_at, item.deadline_at, item.previous_start_at, item.previous_deadline_at)
+    return any(value is not None and range_start <= value < range_end for value in times)
+
+
 class CalendarViewService:
     """日历页服务。"""
 
@@ -568,17 +577,50 @@ class CalendarViewService:
         self._session_factory = session_factory
         self._tz = tz
 
+    @staticmethod
+    async def _load_week_and_heat(
+        session: AsyncSession,
+        user_id: int,
+        week: tuple[int, int],
+        heat: tuple[int, int],
+        statuses: Sequence[str],
+        qq: QqFilter,
+    ) -> tuple[list[NoticeItem], list[NoticeItem]]:
+        """这一周的事务（按 ``statuses``）与热力条四周的活跃事务。
+
+        这一周在热力条范围内时只查一次再切分；取满上限说明可能有没取到的，切分就不准了，退回各查一次。
+        """
+        if heat[0] <= week[0] and week[1] <= heat[1]:
+            rows = await item_dao.list_timed_between(session, user_id, *heat, statuses, MAX_CALENDAR_ITEMS, qq=qq)
+            if len(rows) < MAX_CALENDAR_ITEMS:
+                items = [item for item in rows if _is_timed_between(item, *week)]
+                return items, [item for item in rows if item.status in ACTIVE_STATUSES]
+        items = await item_dao.list_timed_between(session, user_id, *week, statuses, MAX_CALENDAR_ITEMS, qq=qq)
+        heat_items = await item_dao.list_timed_between(
+            session, user_id, *heat, ACTIVE_STATUSES, MAX_CALENDAR_ITEMS, qq=qq
+        )
+        return items, heat_items
+
     async def page(
-        self, view: CalendarView, anchor: date | None, *, is_showing_ignored: bool, snapshot: BoardSnapshot
+        self,
+        user_id: int,
+        view: CalendarView,
+        anchor: date | None,
+        *,
+        is_showing_ignored: bool,
+        snapshot: BoardSnapshot,
+        qq: QqFilter = ALL_QQ,
     ) -> CalendarPage:
-        """载入 ``anchor`` 所在那一周的事务、待确认面板与未来四周热力条。
+        """载入该用户 ``anchor`` 所在那一周的事务、待确认面板与未来四周热力条。
 
         Args:
+            user_id: 当前用户；``snapshot`` 必须是同一用户的快照。
             view: 周视图或日程视图。
             anchor: 这一周里的任意一天；None 表示今天。调用方保证在 ``is_day_in_range`` 范围内。
             is_showing_ignored: 是否也显示已忽略的事务。
             snapshot: 本次请求已经载入的看板快照。「现在」取它的 ``now``，待确认面板和「下一件事」用它的
                 活跃事务，导航计数也用同一份，一次请求只查一次活跃事务。
+            qq: 只看来自这些 QQ 的事务；``snapshot`` 必须按同样的条件载入。
 
         Raises:
             DAOError: 查询失败。
@@ -595,17 +637,17 @@ class CalendarViewService:
         heat_end = from_local(local_midnight(heat_end_day, tz), tz)
         statuses = (*ACTIVE_STATUSES, ItemStatus.IGNORED) if is_showing_ignored else ACTIVE_STATUSES
         async with self._session_factory() as session:
-            items = await item_dao.list_timed_between(session, range_start, range_end, statuses, MAX_CALENDAR_ITEMS)
-            heat_items = await item_dao.list_timed_between(
-                session, heat_start, heat_end, ACTIVE_STATUSES, MAX_CALENDAR_ITEMS
+            items, heat_items = await self._load_week_and_heat(
+                session, user_id, (range_start, range_end), (heat_start, heat_end), statuses, qq
             )
-            labels = await group_dao.get_group_labels(session)
-            pending_total = await item_dao.count_active(session, statuses=(ItemStatus.PENDING,))
-        week_views = [build_view(item, now, tz, labels) for item in items]
+            labels = await group_dao.get_group_labels(session, user_id)
+            pending_total = await item_dao.count_active(session, user_id, statuses=(ItemStatus.PENDING,), qq=qq)
+            origins = await load_item_origins(session, user_id, [*items, *heat_items], qq)
+        week_views = [build_view(item, now, tz, labels, origins=origins) for item in items]
         active = [entry for entry in snapshot.views if not entry.is_overdue]
         # 快照截断时按时间早的在前保留，最远的未来事务可能被截掉；热力条覆盖的四周事务单独查过，
         # 一并纳入「下一件事」的候选，保证近期的下一件事不会因为截断而丢失
-        heat_views = [build_view(item, now, tz, labels) for item in heat_items]
+        heat_views = [build_view(item, now, tz, labels, origins=origins) for item in heat_items]
         candidates = list({entry.item.id: entry for entry in (*active, *heat_views)}.values())
         return CalendarPage(
             view=view,

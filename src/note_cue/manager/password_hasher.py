@@ -1,121 +1,95 @@
-"""看板口令哈希：标准库 ``hashlib.scrypt``，随机 salt，常量时间比较。
+"""口令哈希：argon2id（argon2-cffi 的 ``PasswordHasher``，参数取库的默认值，即 RFC 9106 推荐的低内存档）。
 
-只存哈希、不存可逆密文：数据库连同 ``SESSION_SECRET`` 一起泄露也拿不到口令原文。
-存储格式自带算法与参数（见 ``consts/auth_consts.py``），以后调大参数时旧哈希仍按自己的参数校验。
+哈希与校验是 CPU / 内存密集的阻塞调用，异步代码里用 ``*_async`` 版本放进线程池执行，不阻塞事件循环。
+
+令牌（邀请码、邮箱验证与重置令牌、日历 token、恢复码）不用 argon2：它们本身是高熵随机串，
+只存 SHA-256 摘要即可，见 ``token_digest``。
+
+从单用户版升级来的 owner 带着 scrypt 哈希：照样能校验，``needs_rehash`` 为真，登录成功后改存 argon2id。
 """
 
-import base64
-import binascii
+import asyncio
 import hashlib
-import hmac
 import secrets
 
-from note_cue.consts.auth_consts import (
-    HASH_ALGORITHM_NAME,
-    HASH_FIELD_COUNT,
-    HASH_FIELD_SEPARATOR,
-    MAX_SCRYPT_BLOCK_SIZE,
-    MAX_SCRYPT_COST,
-    MAX_SCRYPT_PARALLELISM,
-    SCRYPT_BLOCK_SIZE,
-    SCRYPT_COST,
-    SCRYPT_KEY_BYTES,
-    SCRYPT_MAX_MEMORY_BYTES,
-    SCRYPT_PARALLELISM,
-    SCRYPT_SALT_BYTES,
-)
+from argon2 import PasswordHasher as Argon2Hasher
+from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 
-BASE64_BLOCK = 4
-BASE64_PAD = "="
+from note_cue.manager.legacy_scrypt import is_scrypt_hash, verify_scrypt
+
+DUMMY_PLAINTEXT_BYTES = 16
+"""陪跑校验用的随机文本字节数：账号不存在时对它的哈希做一次校验，让耗时与「口令错误」一致。"""
 
 
-def _encode(raw: bytes) -> str:
-    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip(BASE64_PAD)
+def token_digest(plain: str) -> str:
+    """令牌的 SHA-256 十六进制摘要（长度 ``TOKEN_HASH_LENGTH``），入库与按摘要查找都用它。"""
+    return hashlib.sha256(plain.encode("utf-8")).hexdigest()
 
 
-def _decode(text: str) -> bytes:
-    """解码无填充的 URL 安全 base64。
-
-    Raises:
-        ValueError: 不是合法的 base64。
-    """
-    padding = BASE64_PAD * (-len(text) % BASE64_BLOCK)
-    try:
-        return base64.urlsafe_b64decode(text + padding)
-    except binascii.Error as e:
-        raise ValueError("invalid base64 in password hash") from e
+def new_token(byte_count: int) -> str:
+    """生成一个 URL 安全的随机令牌明文（``secrets.token_urlsafe``）。明文只在生成时展示一次。"""
+    return secrets.token_urlsafe(byte_count)
 
 
-def _derive(plain: str, salt: bytes, cost: int, block_size: int, parallelism: int, key_bytes: int) -> bytes:
-    return hashlib.scrypt(
-        plain.encode("utf-8"),
-        salt=salt,
-        n=cost,
-        r=block_size,
-        p=parallelism,
-        maxmem=SCRYPT_MAX_MEMORY_BYTES,
-        dklen=key_bytes,
-    )
+class PasswordHasher:
+    """argon2id 口令哈希器。空串哈希表示「不能用口令登录」，校验一律失败。"""
 
+    def __init__(self, hasher: Argon2Hasher | None = None) -> None:
+        """
+        Args:
+            hasher: 可注入的 argon2 哈希器（测试可用更低的代价参数）；缺省用库的默认参数。
+        """
+        self._hasher = hasher or Argon2Hasher()
+        self._dummy_hash: str | None = None
+        """陪跑用的哈希，第一次需要时才计算，构造时不做重活。"""
 
-def hash_password(plain: str) -> str:
-    """生成口令哈希（每次随机 salt，同一口令两次结果不同）。CPU 密集，异步代码里应放到线程池执行。
+    def hash(self, password: str) -> str:
+        """计算口令的 argon2id 哈希（每次随机盐）。"""
+        return self._hasher.hash(password)
 
-    Args:
-        plain: 口令原文。
-
-    Returns:
-        ``scrypt$n$r$p$salt$key`` 格式的字符串，可直接入库。
-    """
-    salt = secrets.token_bytes(SCRYPT_SALT_BYTES)
-    key = _derive(plain, salt, SCRYPT_COST, SCRYPT_BLOCK_SIZE, SCRYPT_PARALLELISM, SCRYPT_KEY_BYTES)
-    parts = (
-        HASH_ALGORITHM_NAME,
-        str(SCRYPT_COST),
-        str(SCRYPT_BLOCK_SIZE),
-        str(SCRYPT_PARALLELISM),
-        _encode(salt),
-        _encode(key),
-    )
-    return HASH_FIELD_SEPARATOR.join(parts)
-
-
-def _parse_parameter(text: str, upper_bound: int) -> int:
-    """解析一个正整数参数。
-
-    Raises:
-        ValueError: 不是十进制正整数或超过上限。
-    """
-    if not text.isdigit():
-        raise ValueError("invalid scrypt parameter")
-    value = int(text)
-    if not 0 < value <= upper_bound:
-        raise ValueError("scrypt parameter out of range")
-    return value
-
-
-def verify_password(plain: str, encoded: str) -> bool:
-    """校验口令与哈希是否匹配。CPU 密集，异步代码里应放到线程池执行。
-
-    哈希格式非法（被改坏、算法不认识、参数离谱）一律按不匹配处理，不抛异常，也不在异常信息里带出任何内容。
-
-    Args:
-        plain: 用户输入的口令。
-        encoded: ``hash_password`` 生成的字符串。
-    """
-    parts = encoded.split(HASH_FIELD_SEPARATOR)
-    if len(parts) != HASH_FIELD_COUNT or parts[0] != HASH_ALGORITHM_NAME:
-        return False
-    try:
-        cost = _parse_parameter(parts[1], MAX_SCRYPT_COST)
-        block_size = _parse_parameter(parts[2], MAX_SCRYPT_BLOCK_SIZE)
-        parallelism = _parse_parameter(parts[3], MAX_SCRYPT_PARALLELISM)
-        salt = _decode(parts[4])
-        expected = _decode(parts[5])
-        if not salt or not expected:
+    def verify(self, password_hash: str, password: str) -> bool:
+        """常量时间校验口令。哈希为空或格式无效时返回 False，不抛异常。"""
+        if not password_hash:
+            self.burn(password)
             return False
-        actual = _derive(plain, salt, cost, block_size, parallelism, len(expected))
-    except ValueError:
-        # 参数非法、n 不是 2 的幂、超出内存上限时 hashlib 都抛 ValueError：哈希本身坏了，按不匹配处理
-        return False
-    return hmac.compare_digest(actual, expected)
+        if is_scrypt_hash(password_hash):
+            return verify_scrypt(password, password_hash)
+        try:
+            return self._hasher.verify(password_hash, password)
+        except (VerifyMismatchError, VerificationError, InvalidHashError):
+            return False
+
+    def needs_rehash(self, password_hash: str) -> bool:
+        """哈希参数是否已过时（库或本地参数升级后），登录成功时应重新哈希。
+
+        单用户版的 scrypt 哈希一律算过时；空串或无效哈希返回 False。
+        """
+        if not password_hash:
+            return False
+        if is_scrypt_hash(password_hash):
+            return True
+        try:
+            return self._hasher.check_needs_rehash(password_hash)
+        except InvalidHashError:
+            return False
+
+    def burn(self, password: str) -> None:
+        """对固定哈希做一次校验并丢弃结果：账号不存在时调用，让耗时与「口令错误」一致，不泄露账号是否存在。"""
+        if self._dummy_hash is None:
+            self._dummy_hash = self._hasher.hash(secrets.token_urlsafe(DUMMY_PLAINTEXT_BYTES))
+        try:
+            self._hasher.verify(self._dummy_hash, password)
+        except (VerifyMismatchError, VerificationError, InvalidHashError):
+            return
+
+    async def hash_async(self, password: str) -> str:
+        """``hash`` 的线程池版本。"""
+        return await asyncio.to_thread(self.hash, password)
+
+    async def verify_async(self, password_hash: str, password: str) -> bool:
+        """``verify`` 的线程池版本。"""
+        return await asyncio.to_thread(self.verify, password_hash, password)
+
+    async def burn_async(self, password: str) -> None:
+        """``burn`` 的线程池版本。"""
+        await asyncio.to_thread(self.burn, password)

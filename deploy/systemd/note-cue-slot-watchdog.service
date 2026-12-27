@@ -1,0 +1,9 @@
+# 示例：把 <用户> 换成部署用户（要能执行 docker），复制到 /etc/systemd/system/。部署脚本不会自动安装，步骤见 docs/deploy.md 7.3。
+[Unit]
+Description=note-cue slot watchdog
+After=docker.service
+
+[Service]
+Type=oneshot
+User=<用户>
+ExecStart=/usr/bin/python3 /home/<用户>/note-cue/deploy/slot_watchdog.py --project-dir /home/<用户>/note-cue

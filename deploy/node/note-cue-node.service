@@ -1,0 +1,20 @@
+# 由安装脚本装到 /etc/systemd/system/：向管理后台上报、处理本机页面的请求、按需更新。由同名的 timer 与 path 触发。
+[Unit]
+Description=note-cue node updater
+Documentation=https://github.com/xiaocLoveMoney/note-cue/blob/main/docs/node.md
+Wants=network-online.target
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+# 以 root 运行，只在系统目录里找命令
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ExecStart=/usr/local/sbin/note-cue-node run
+# 75 表示另一个操作正在进行，下次再来，不算失败
+SuccessExitStatus=75
+# 前台容器能写请求文件，每写一次就触发一次。结束后停几秒再允许下一次，不会触发得太频繁而被 systemd 停用
+ExecStopPost=/bin/sleep 5
+# 比一次恢复加一次更新的最长时间更长：各 2 小时，超时后再给 15 分钟恢复。到时间还没结束就停掉，等下一次触发
+TimeoutStartSec=6h
+# 被要求停下时，部署脚本要用这段时间恢复旧版本
+TimeoutStopSec=15min

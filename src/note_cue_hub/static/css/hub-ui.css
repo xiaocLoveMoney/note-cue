@@ -1,0 +1,129 @@
+/* 管理后台登录后各页共用的部件（_ui.html）：页头、面包屑、状态、面板、状态视图、筛选栏、数据表、分页、确认页，
+   以及对共用控件圆角与高度的覆盖。类名一律 hub- 开头，最后加载。只引用 token，不写死颜色。 */
+
+/* ---------------- 控件：小圆角，同一行等高 ---------------- */
+.pk-btn, .pk-input, .pk-select, .pk-textarea, .pk-alert { border-radius: var(--radius-md); }
+.pk-btn { padding-inline: var(--space-4); }
+.pk-btn[data-size="sm"] { padding-inline: var(--space-3); }
+.pk-btn[data-variant="link"] { padding-inline: 0; border-radius: var(--radius-sm); }
+.pk-input, .pk-select { height: 2.25rem; }
+.pk-input, .pk-select, .pk-textarea { background-color: var(--card); }
+
+/* ---------------- 页头与面包屑 ---------------- */
+.hub-page-header { align-items: flex-end; min-width: 0; }
+.page-title { font-weight: var(--font-weight-medium); overflow-wrap: anywhere; }
+.hub-title-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); min-width: 0; }
+.hub-title-status { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.hub-crumbs ol { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-2); color: var(--muted-foreground); font-size: var(--text-sm); }
+.hub-crumbs li { min-width: 0; overflow-wrap: anywhere; }
+.hub-crumbs li + li::before { content: "/" / ""; margin-right: var(--space-2); }
+.hub-crumbs a { color: var(--primary); text-underline-offset: 4px; }
+.hub-crumbs a:hover { text-decoration: underline; }
+
+/* 表单与确认页：一栏，不铺满 */
+.hub-narrow { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-section); width: 100%; max-width: var(--page-narrow); }
+
+/* ---------------- 面板 ---------------- */
+.hub-panel { min-width: 0; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--card); }
+.hub-panel-head {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2);
+  padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--border);
+}
+.hub-panel-title { font-size: var(--text-base); line-height: var(--leading-base); font-weight: var(--font-weight-medium); }
+/* 跟在标题后面，把右上角的链接推到最右 */
+.hub-panel-count { margin-right: auto; color: var(--muted-foreground); font-size: var(--text-sm); }
+.hub-panel-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-gap); padding: var(--space-4); }
+.hub-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(24rem, 100%), 1fr)); gap: var(--space-section); align-items: start; }
+.hub-column { display: grid; gap: var(--space-section); min-width: 0; }
+
+/* 一排数字：一个面板分成几格 */
+.hub-stats {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); gap: 1px; overflow: hidden;
+  border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--border);
+}
+.hub-stat { display: grid; gap: var(--space-1); align-content: start; padding: var(--space-3) var(--space-4); background: var(--card); }
+.hub-stat dt { color: var(--muted-foreground); font-size: var(--text-sm); }
+.hub-stat dt a:hover { color: var(--primary); text-decoration: underline; text-underline-offset: 4px; }
+.hub-stat dd { font-size: var(--text-xl); line-height: var(--leading-xl); font-weight: var(--font-weight-medium); }
+
+/* ---------------- 状态视图与筛选栏 ---------------- */
+.hub-views { display: flex; gap: var(--space-1); overflow-x: auto; border-bottom: 1px solid var(--border); scrollbar-width: none; }
+.hub-view {
+  display: inline-flex; flex-shrink: 0; align-items: center; gap: var(--space-1-5); min-height: 2.25rem; padding: 0 var(--space-3);
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0; color: var(--muted-foreground); white-space: nowrap;
+  transition: background-color var(--duration-fast) var(--ease-power2-out), color var(--duration-fast) var(--ease-power2-out);
+}
+.hub-view:hover { background: var(--state-hover); color: var(--foreground); }
+.hub-view[aria-current] { color: var(--primary); font-weight: var(--font-weight-medium); box-shadow: inset 0 -2px 0 var(--primary); }
+.hub-view-count { font-size: var(--text-xs); }
+.content .hub-view:focus-visible { outline-offset: -2px; }
+
+.hub-filter > summary { display: flex; align-items: center; gap: var(--space-2); width: fit-content; min-height: 2.25rem; color: var(--primary); font-weight: var(--font-weight-medium); cursor: pointer; list-style: none; }
+.hub-filter > summary::-webkit-details-marker { display: none; }
+.hub-filter > summary .icon { width: 1rem; height: 1rem; transition: transform var(--duration-fast) var(--ease-power2-out); }
+.hub-filter[open] > summary .icon { transform: rotate(180deg); }
+.hub-filter-form { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.hub-filter-form > .pk-input { flex: 0 1 20rem; min-width: 12rem; }
+.hub-filter-form > .pk-select { flex: 0 1 11rem; min-width: 8rem; }
+/* 宽屏一直展开，不需要标题；万一是合上的（窄屏合上后转成宽屏、又没有脚本），标题还在，能再打开 */
+@media (min-width: 769px) {
+  .hub-filter[open] > summary { display: none; }
+}
+
+/* ---------------- 数据表与分页 ---------------- */
+.hub-table-wrap { border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--card); }
+.hub-table-wrap:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.hub-table th, .hub-table td { height: var(--row-height); padding: var(--space-1) var(--space-3); white-space: nowrap; }
+.hub-table :is(th, td):first-child { padding-left: var(--space-4); }
+.hub-table :is(th, td):last-child { padding-right: var(--space-4); }
+.hub-table thead { background: var(--muted); }
+.hub-table tbody th, .hub-table .hub-cell-name { color: var(--foreground); font-size: inherit; font-weight: var(--font-weight-medium); }
+.hub-table .hub-cell-wrap { min-width: 12rem; white-space: normal; overflow-wrap: anywhere; }
+.hub-table .hub-cell-actions { width: 1%; text-align: right; }
+.hub-table .hub-cell-actions form { display: inline; margin-right: var(--space-2); }
+.hub-table .hub-empty { height: 6rem; color: var(--muted-foreground); text-align: center; white-space: normal; }
+.hub-sort { display: inline-flex; align-items: center; gap: var(--space-1); }
+.hub-sort:hover { color: var(--foreground); text-decoration: underline; text-underline-offset: 4px; }
+.hub-sort .icon { width: 0.875rem; height: 0.875rem; }
+.hub-table [aria-sort] .hub-sort { color: var(--foreground); }
+
+.hub-pagination {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-2) var(--space-4);
+  color: var(--muted-foreground); font-size: var(--text-xs);
+}
+.hub-pagination ul { display: flex; align-items: center; gap: var(--space-1); }
+.hub-pagination a, .hub-pagination li > span { display: grid; place-content: center; min-width: 2rem; height: 2rem; padding: 0 var(--space-1); border-radius: var(--radius-md); }
+.hub-pagination a:hover { background: var(--state-hover); color: var(--foreground); }
+.hub-pagination a[aria-current] { background: var(--nav-active-bg); color: var(--nav-active-fg); font-weight: var(--font-weight-medium); }
+.hub-pagination .icon { width: 1rem; height: 1rem; }
+
+/* ---------------- 确认页 ---------------- */
+.hub-facts { display: grid; grid-template-columns: 7rem minmax(0, 1fr); gap: var(--space-3) var(--space-4); line-height: 1.7; }
+.hub-facts dt { color: var(--muted-foreground); }
+.hub-facts dd { overflow-wrap: anywhere; }
+.hub-confirm-form { display: grid; gap: var(--space-4); max-width: 28rem; padding-top: var(--space-4); border-top: 1px solid var(--border); }
+
+/* ---------------- 过渡：还在用 admin.css、auth.css 旧样式的页面，形状先与新外壳一致；那一页改完就删对应的行 ---------------- */
+.admin-search, .account-nav a { border-radius: var(--radius-md); }
+.admin-search { height: 2.25rem; }
+.admin-search .pk-input { background-color: transparent; }
+
+@media (max-width: 768px) {
+  .hub-col-wide { display: none; }
+  .hub-page-header .page-actions { width: 100%; }
+  .hub-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .hub-filter-form { padding-top: var(--space-2); }
+  .hub-filter-form > .pk-input, .hub-filter-form > .pk-select { flex: 1 1 100%; }
+  .hub-facts { grid-template-columns: minmax(0, 1fr); gap: var(--space-1); }
+  .hub-facts dd + dt { margin-top: var(--space-2); }
+  /* 小于 16px 时 iPhone 点进输入框会自动放大整个页面；高度要够手指点 */
+  .pk-input, .pk-select { height: 2.75rem; }
+}
+@media (pointer: coarse) {
+  .hub-view, .hub-filter > summary { min-height: 2.75rem; }
+  .hub-pagination a { min-width: 2.75rem; height: 2.75rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hub-view, .hub-filter > summary .icon { transition: none; }
+}

@@ -1,0 +1,11 @@
+# 示例：与 note-cue-slot-watchdog.service 一起复制到 /etc/systemd/system/，步骤见 docs/deploy.md 7.3。
+[Unit]
+Description=Run note-cue slot watchdog every minute
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=1min
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

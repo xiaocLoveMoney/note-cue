@@ -14,28 +14,28 @@ from note_cue.app_context import build_context
 from note_cue.clock import now_millis
 from note_cue.consts.group_consts import MAX_BULK_FORM_IDS, MAX_GROUP_SEARCH_LENGTH, GroupTier
 from note_cue.consts.time_consts import MILLIS_PER_HOUR
-from note_cue.model.orm import Base, GroupInfo, RawMessage
+from note_cue.model.orm import GroupInfo, RawMessage
 from note_cue.model.schemas import MAX_GROUP_ID, MIN_GROUP_ID
 from note_cue.service import dashboard_service
-from tests.fakes import ScriptedCompleter
+from tests.fakes import ScriptedCompleter, create_user, login_as
 from tests.test_web import (
-    CSRF_PATTERN,
     EXTERNAL_RESOURCE_PATTERN,
     INLINE_SCRIPT_PATTERN,
     INLINE_STYLE_PATTERN,
-    _csrf,
     _settings,
+    make_owner,
 )
 
 FIRST_ID = 900000101
-PINNED_ID = FIRST_ID
-"""列在临时 groups.yaml 里的群。"""
+FOREIGN_ID = 900000198
+"""只属于另一个用户的群号。"""
 MISSING_ID = 900000199
 """范围合法但库里没有的群号。"""
 ROW_PATTERN = re.compile(r'name="group_ids" value="(\d+)"')
 HTTP_SEE_OTHER = 303
 HTTP_BAD_REQUEST = 400
 HTTP_FORBIDDEN = 403
+HTTP_NOT_FOUND = 404
 HTTP_UNPROCESSABLE_ENTITY = 422
 
 
@@ -62,28 +62,30 @@ def _query(response: httpx.Response) -> dict[str, list[str]]:
     return parse_qs(urlsplit(location).query)
 
 
-async def _tiers(context) -> dict[int, str]:
+async def _tiers(context, user_id: int | None = None) -> dict[int, str]:
+    owner_id = user_id if user_id is not None else context.operator_id
     async with context.session_factory() as session:
-        return {group_id: (await session.get(GroupInfo, group_id)).tier for group_id, *_ in Seed.ROWS}
+        return {group_id: (await session.get(GroupInfo, (owner_id, group_id))).tier for group_id, *_ in Seed.ROWS}
 
 
-@pytest.fixture
-async def groups_web(tmp_path: Path):
-    groups_file = tmp_path / "groups.yaml"
-    groups_file.write_text(
-        f"groups:\n  - group_id: {PINNED_ID}\n    tier: full\n    note: 班级通知\n", encoding="utf-8"
-    )
-    login_word = secrets.token_urlsafe(16)
-    overrides = {"dashboard_password": login_word, "groups_path": groups_file}
-    context = build_context(_settings(tmp_path, **overrides), completer=ScriptedCompleter(["{}"]), notifiers=[])
-    async with context.engine.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
+async def _seed(context, user_id: int) -> None:
     now = now_millis()
     async with context.session_factory() as session:
         for group_id, name, note, tier, messages in Seed.ROWS:
-            session.add(GroupInfo(group_id=group_id, name=name, note=note, tier=tier, gmt_create=now, gmt_modified=now))
+            session.add(
+                GroupInfo(
+                    user_id=user_id,
+                    group_id=group_id,
+                    name=name,
+                    note=note,
+                    tier=tier,
+                    gmt_create=now,
+                    gmt_modified=now,
+                )
+            )
             session.add_all(
                 RawMessage(
+                    user_id=user_id,
                     group_id=group_id,
                     message_id=f"{group_id}-{index}",
                     sender_id=800000001,
@@ -99,11 +101,17 @@ async def groups_web(tmp_path: Path):
                 for index in range(messages)
             )
         await session.commit()
+
+
+@pytest.fixture
+async def groups_web(tmp_path: Path, database_url: str, session_factory):
+    settings = _settings(tmp_path, database_url=database_url)
+    owner = await make_owner(session_factory, settings)
+    context = build_context(settings, completer=ScriptedCompleter(["{}"]), notifiers=[], operator_id=owner.id)
+    await _seed(context, owner.id)
     transport = httpx.ASGITransport(app=create_app(context))
     async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
-        token = await _csrf(client, "/login")
-        assert (await client.post("/login", data={"csrf_token": token, "password": login_word})).status_code == 303
-        yield client, context, CSRF_PATTERN.search((await client.get("/groups")).text).group(1)
+        yield client, context, await login_as(client, owner)
     await context.close()
 
 
@@ -128,15 +136,15 @@ async def test_filter_and_sort_follow_whitelist(groups_web) -> None:
     too_long = "群" * (MAX_GROUP_SEARCH_LENGTH + 1)
     assert (await client.get("/groups", params={"q": too_long})).status_code == HTTP_UNPROCESSABLE_ENTITY
     assert (await client.get("/groups", params={"done": "-1"})).status_code == HTTP_UNPROCESSABLE_ENTITY
-    # 列在配置文件里的群有标记
-    assert html.count('class="group-pinned"') == 1
+    # 多用户版只在首次启动导入 groups.yaml，不再有「配置文件」标记
+    assert "config/groups.yaml" not in html and "配置文件" not in html
 
 
 async def test_bulk_selected_updates_in_one_go(groups_web) -> None:
     client, context, csrf = groups_web
     data = {
         "csrf_token": csrf,
-        "group_ids": [str(PINNED_ID), str(FIRST_ID + 1), str(MISSING_ID)],
+        "group_ids": [str(FIRST_ID), str(FIRST_ID + 1)],
         "target_tier": GroupTier.IGNORE.value,
         "q": "虚构",
         "filter_tier": "",
@@ -145,14 +153,14 @@ async def test_bulk_selected_updates_in_one_go(groups_web) -> None:
     response = await client.post("/groups/bulk", data=data)
     assert response.status_code == HTTP_SEE_OTHER
     query = _query(response)
-    # 库里没有的群号不计；配置文件里的群单独计数；筛选参数原样带回
-    assert query["done"] == ["2"] and query["pinned"] == ["1"] and query["done_tier"] == ["ignore"]
+    # 筛选参数原样带回
+    assert query["done"] == ["2"] and query["done_tier"] == ["ignore"]
     assert query["q"] == ["虚构"] and query["sort"] == ["name"] and "tier" not in query
     tiers = await _tiers(context)
-    assert tiers[PINNED_ID] == tiers[FIRST_ID + 1] == GroupTier.IGNORE
+    assert tiers[FIRST_ID] == tiers[FIRST_ID + 1] == GroupTier.IGNORE
     assert tiers[FIRST_ID + 2] == GroupTier.NOTICE_ONLY
     html = (await client.get(response.headers["location"])).text
-    assert "已将 2 个群设为「忽略」" in html and "其中 1 个群列在 config/groups.yaml 中" in html
+    assert "已将 2 个群设为「忽略」" in html
 
 
 async def test_bulk_selected_rejects_bad_input(groups_web, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -202,12 +210,12 @@ async def test_bulk_by_filter_confirms_then_recomputes(groups_web) -> None:
     assert (await _tiers(context))[FIRST_ID + 1] == GroupTier.NOTICE_ONLY
     # 确认前页面已经过期：一个群改名不再匹配、另一个群改成匹配，执行时按条件重新算
     async with context.session_factory() as session:
-        (await session.get(GroupInfo, FIRST_ID + 2)).name = "虚构兴趣群"
-        (await session.get(GroupInfo, FIRST_ID + 5)).note = "社团联络"
+        (await session.get(GroupInfo, (context.operator_id, FIRST_ID + 2))).name = "虚构兴趣群"
+        (await session.get(GroupInfo, (context.operator_id, FIRST_ID + 5))).note = "社团联络"
         await session.commit()
     response = await client.post("/groups/bulk/filtered", data={**data, "sort": "name"})
     query = _query(response)
-    assert query["done"] == ["2"] and query["pinned"] == ["0"]
+    assert query["done"] == ["2"]
     assert query["q"] == ["社团"] and query["tier"] == ["notice_only"] and query["sort"] == ["name"]
     tiers = await _tiers(context)
     assert tiers[FIRST_ID + 1] == tiers[FIRST_ID + 5] == GroupTier.FULL
@@ -260,3 +268,73 @@ async def test_groups_page_follows_strict_csp(groups_web) -> None:
     assert re.search(r"<input[^>]*data-bulk-select-all[^>]*hidden>", page)
     script = await client.get("/static/js/groups.js")
     assert script.status_code == 200 and "data-bulk-select-all" in script.text
+
+
+async def test_tier_switch_has_what_the_transition_needs(groups_web) -> None:
+    """分级切换的过渡：脚本靠行上的 data-tier 与按钮的 value 认出从哪一档换到哪一档，加的类样式里都要有。"""
+    client, _, _ = groups_web
+    page = (await client.get("/groups")).text
+    rows = page.split('<div class="group-row" ')[1:]
+    assert len(rows) == len(Seed.ROWS)
+    for row in rows:
+        tier = re.search(r'data-tier="(\w+)"', row).group(1)
+        options = dict(re.findall(r'value="(\w+)" class="tier-option" aria-pressed="(\w+)"', row))
+        assert options == {str(option): str(option == tier).lower() for option in GroupTier}
+    script = (await client.get("/static/js/groups.js")).text
+    css = (await client.get("/static/css/groups.css")).text
+    for name in ("is-arriving", "is-leaving"):
+        assert f'"{name}"' in script and f".{name}" in css, name
+    # 工具栏换按钮时的淡入与列表页共用
+    shared = (await client.get("/static/css/list.css")).text
+    assert '"data-bulk-switched"' in script and "[data-bulk-switched]" in css and "[data-bulk-switched]" in shared
+    assert "animation: bar-in" in css and "@keyframes bar-in " in shared
+
+
+# ---- 多用户隔离 ----
+
+
+async def test_bulk_never_touches_other_users_groups(groups_web) -> None:
+    """两个用户在同样的群里：owner 的批量设置只改自己的分级。"""
+    client, context, csrf = groups_web
+    other = await create_user(context.session_factory)
+    await _seed(context, other.id)
+    before = await _tiers(context, other.id)
+    base = {"csrf_token": csrf, "target_tier": GroupTier.FULL.value}
+    selected = await client.post("/groups/bulk", data={**base, "group_ids": [str(FIRST_ID + 1), str(FIRST_ID + 3)]})
+    assert _query(selected)["done"] == ["2"]
+    assert await _tiers(context, other.id) == before
+    everything = await client.post("/groups/bulk/filtered", data=base)
+    assert _query(everything)["done"] == [str(len(Seed.ROWS))]
+    assert set((await _tiers(context)).values()) == {GroupTier.FULL}
+    assert await _tiers(context, other.id) == before
+
+
+async def test_bulk_with_foreign_group_is_404_and_writes_nothing(groups_web) -> None:
+    client, context, csrf = groups_web
+    other = await create_user(context.session_factory)
+    now = now_millis()
+    async with context.session_factory() as session:
+        session.add(
+            GroupInfo(
+                user_id=other.id,
+                group_id=FOREIGN_ID,
+                name="别人的群",
+                note="",
+                tier=GroupTier.IGNORE,
+                gmt_create=now,
+                gmt_modified=now,
+            )
+        )
+        await session.commit()
+    before = await _tiers(context)
+    base = {"csrf_token": csrf, "target_tier": GroupTier.FULL.value}
+    for group_id in (FOREIGN_ID, MISSING_ID):
+        response = await client.post("/groups/bulk", data={**base, "group_ids": [str(FIRST_ID + 1), str(group_id)]})
+        assert response.status_code == HTTP_NOT_FOUND and "群不存在" in response.text
+    assert await _tiers(context) == before
+    async with context.session_factory() as session:
+        assert (await session.get(GroupInfo, (other.id, FOREIGN_ID))).tier == GroupTier.IGNORE
+    # 搜索与确认页也看不到别人的群
+    assert "别人的群" not in (await client.get("/groups", params={"q": "别人"})).text
+    preview = await client.post("/groups/bulk/preview", data={**base, "q": "别人"})
+    assert _query(preview)["notice"] == ["empty_filter"]

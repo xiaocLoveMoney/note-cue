@@ -9,5 +9,7 @@ router = APIRouter()
 
 @router.get("/healthz")
 async def healthz(request: Request) -> dict[str, object]:
-    """进程存活与 OneBot 连接状态。"""
-    return {"status": "ok", "onebot_connected": get_context(request).sync.is_connected}
+    """进程存活与初始 owner 的 OneBot 连接状态；不输出其他用户的任何信息。"""
+    context = get_context(request)
+    is_connected = context.operator_id is not None and context.tenants.is_online(context.operator_id)
+    return {"status": "ok", "onebot_connected": is_connected}

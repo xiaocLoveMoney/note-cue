@@ -1,0 +1,37 @@
+/* 管理后台各页共用，登录前后都加载：焦点、行内错误、确认弹层、整行可点、一次性内容、手机上的输入框。
+   登录后的外壳在 hub-shell.css、部件在 hub-ui.css；未登录的页面用共用的 css/shell.css。只引用 css/tokens.css 与 css/app-tokens.css 的变量。 */
+
+.content a:not(.pk-btn):focus-visible, .content summary:focus-visible, .auth-card a:not(.pk-btn):focus-visible {
+  outline: 2px solid var(--ring); outline-offset: 2px; border-radius: var(--radius-sm);
+}
+
+/* ---------------- 提示条与行内错误 ---------------- */
+.hub-alert-action { grid-column: 2; margin-top: var(--space-2); }
+.field-error { color: var(--destructive); font-size: var(--text-sm); }
+
+/* ---------------- 确认弹层 ---------------- */
+.hub-dialog {
+  width: calc(100% - 2rem); max-width: 28rem; margin: auto; padding: var(--space-6);
+  border: 0; border-radius: var(--radius-lg);
+  background: var(--popover); color: var(--popover-foreground); box-shadow: var(--shadow-xl);
+}
+.hub-dialog[open] { display: grid; gap: var(--space-4); }
+.hub-dialog::backdrop { background: var(--scrim); }
+.hub-dialog .pk-dialog-title { line-height: 1.4; }
+.hub-dialog .pk-dialog-description { line-height: 1.7; }
+
+/* ---------------- 整行可点 ---------------- */
+[data-row] { cursor: pointer; }
+[data-row]:hover [data-row-link] { text-decoration: underline; }
+
+/* ---------------- 一次性内容 ---------------- */
+.hub-secret { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-block: var(--space-2); }
+.hub-secret > :first-child { flex: 1 1 14rem; min-width: 0; }
+
+/* ---------------- 手机 ---------------- */
+@media (max-width: 768px) {
+  /* 小于 16px 时 iPhone 点进输入框会自动放大整个页面 */
+  .pk-input, .pk-select, .pk-textarea { height: 2.75rem; font-size: 1rem; }
+  .content .pk-btn:not([data-size]), .hub-dialog .pk-btn { min-height: 2.75rem; }
+  .content .pk-btn[data-size="sm"] { min-height: 2.5rem; }
+}

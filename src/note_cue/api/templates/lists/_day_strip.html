@@ -1,0 +1,81 @@
+{# 「今天」页列表上方的日概要条：今天的几个数与下一件事，右边露出明天的概要，横向滚动看明天逐条的安排。
+   {% from "lists/_day_strip.html" import day_strip with context %}
+   标记（js/day-strip.js 按它们找）：
+     data-day-scroller  横向滚动的容器，在 data-live="days" 外面，换了内容滚动位置还在
+     data-day-prev / data-day-next  两端的箭头；没有脚本时是指向卡片的页内链接
+     data-day-item="事务 id"  今天还没到点的、明天的每一件；列表里的同一条收起来时跟着藏起来
+     data-day-count="分组名"  某个分组的条数，元素里只能有数字；confirmed 是「今天」分组里已确认的 #}
+{% from "_macros.html" import category_pill, reschedule_pill with context %}
+{% from "_icons.html" import icon %}
+{% from "lists/_row.html" import item_href with context %}
+
+{# 一个数；keeps_zero 为假时，数到 0 就不显示 #}
+{% macro _count(name, text, count, keeps_zero=true) -%}
+<li class="day-count"{% if name == 'overdue' %} data-tone="danger"{% endif %}{% if not count %} data-zero{% endif %}{% if not keeps_zero %} data-hides-zero{% endif %}>{{ text }} <span class="numeric" data-day-count="{{ name }}">{{ count }}</span></li>
+{%- endmacro %}
+
+{% macro _clock(entry) -%}
+<span class="day-clock numeric">{% if entry.view.is_deadline_anchor %}截止 {% endif %}<span data-day-clock>{{ entry.clock_text }}</span></span>
+{%- endmacro %}
+
+{# 参数：strip (DayStrip)；scope（ListScope 的值）；is_split 右侧分屏：点一件事在右边打开。 #}
+{% macro day_strip(strip, scope, is_split) -%}
+<div class="day-strip" data-day-strip>
+  <div class="day-scroller" data-day-scroller role="region" aria-label="今天与明天的概要，可左右滚动" tabindex="0">
+    <div class="day-track" data-live="days">
+      <section class="day-card day-today" id="day-today" aria-labelledby="day-today-title">
+        <h2 class="day-title" id="day-today-title">今天 <span class="day-date numeric">{{ strip.today_text }}</span></h2>
+        <ul class="day-counts">
+          {{ _count('resurfaced', 'resurfaced' | bucket_label, strip.resurfaced_count, false) }}
+          {{ _count('overdue', 'overdue' | bucket_label, strip.overdue_count) }}
+          {{ _count('today', 'today' | bucket_label, strip.today_count) }}
+          {{ _count('confirmed', '其中已确认', strip.confirmed_count) }}
+        </ul>
+        {# 今天还没到点的都在这里，样式只显示第一件没藏起来的：处理掉它，后一件就接上 #}
+        <div class="day-next">
+          {% for entry in strip.upcoming %}
+          <a class="day-next-item" href="{{ item_href(entry.view.item.id, scope, is_split) }}" data-day-item="{{ entry.view.item.id }}">
+            <span class="day-next-label">下一件</span>
+            {{ _clock(entry) }}
+            <span class="day-next-title">{{ entry.view.item.title }}{% if entry.view.item.location %} <span class="day-place">· {{ entry.view.item.location }}</span>{% endif %}</span>
+          </a>
+          {% endfor %}
+          <p class="day-next-none">今天接下来没有安排</p>
+        </div>
+      </section>
+
+      <section class="day-card day-tomorrow" id="day-tomorrow" aria-labelledby="day-tomorrow-title">
+        <div class="day-summary">
+          <h2 class="day-title" id="day-tomorrow-title">明天 <span class="day-date numeric">{{ strip.tomorrow_text }}</span></h2>
+          <p class="day-brief numeric" data-day-some{% if not strip.tomorrow %} hidden{% endif %}><span data-day-total>{{ strip.tomorrow | length }}</span> 件 · 最早 <span data-day-first>{{ strip.tomorrow[0].clock_text if strip.tomorrow }}</span></p>
+          <p class="day-brief" data-day-none{% if strip.tomorrow %} hidden{% endif %}>暂无安排</p>
+        </div>
+        {% if strip.tomorrow %}
+        <ul class="day-items">
+          {% for entry in strip.tomorrow %}
+          {% set item = entry.view.item %}
+          <li class="day-item" data-day-item="{{ item.id }}">
+            <a class="day-item-link" href="{{ item_href(item.id, scope, is_split) }}">
+              <span class="day-item-head">
+                {{ _clock(entry) }}
+                {% if entry.view.is_resurfaced %}<span class="chip" data-tone="info">{{ 'resurfaced' | bucket_label }}</span>{% endif %}
+                {% if item.urgency == 'immediate' %}<span class="chip" data-tone="danger">{{ item.urgency | label }}</span>{% endif %}
+                {{ category_pill(item.category) }}
+                {{ reschedule_pill(item) }}
+              </span>
+              <span class="day-item-title">{{ item.title }}</span>
+              <span class="day-item-place">{{ [item.location, entry.view.snippet] | select | join(' · ') }}</span>
+            </a>
+          </li>
+          {% endfor %}
+        </ul>
+        {% endif %}
+      </section>
+    </div>
+  </div>
+  <div class="day-arrows">
+    <a class="icon-btn day-arrow day-prev" href="#day-today" data-day-prev aria-label="回到今天的概要" title="回到今天的概要">{{ icon('chevron-left') }}</a>
+    <a class="icon-btn day-arrow day-next-arrow" href="#day-tomorrow" data-day-next aria-label="查看明天的安排" title="查看明天的安排">{{ icon('chevron-right') }}</a>
+  </div>
+</div>
+{%- endmacro %}

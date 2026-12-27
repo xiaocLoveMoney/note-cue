@@ -1,0 +1,31 @@
+{# 危险操作的确认页。变量：page (ConfirmPage，见 api/confirm_page.py)。
+   POST 到同一个动作的地址；没有脚本时也要经过这一页。要更多输入框时，另写模板继承它、填 confirm_fields 块。 #}
+{% extends "base.html" %}
+{% from "_macros.html" import csrf_field with context %}
+{% import "admin/_admin.html" as admin with context %}
+{% import "_ui.html" as hub with context %}
+{% block title %}{{ page.current }} · {{ site_title }}{% endblock %}
+{% block content %}
+<div class="hub-narrow">
+  {% set crumbs = [] %}
+  {% for crumb in page.crumbs %}{% set _ = crumbs.append((crumb.text, crumb.href)) %}{% endfor %}
+  {{ hub.breadcrumb(crumbs, page.current) }}
+  <h1 class="page-title">{{ page.title }}</h1>
+  {% if page.error %}{{ hub.banner('destructive', '没有执行', page.error) }}{% endif %}
+  <section class="hub-panel">
+    <div class="hub-panel-body">
+      <dl class="hub-facts">
+        {% for fact in page.facts %}<dt>{{ fact.label }}</dt><dd>{{ fact.text }}</dd>
+        {% endfor %}
+      </dl>
+      <form class="hub-confirm-form" method="post" action="{{ page.action }}">
+        {{ csrf_field() }}
+        {% for name, value in page.hidden_fields.items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+        {% block confirm_fields %}{% endblock %}
+        {% if page.needs_reauth %}{{ admin.reauth_fields('confirm') }}{% endif %}
+        <div class="form-actions"><button type="submit" class="pk-btn"{% if page.is_destructive %} data-variant="destructive"{% endif %}>{{ page.submit_text }}</button><a class="pk-btn" data-variant="ghost" href="{{ page.cancel_href }}">取消</a></div>
+      </form>
+    </div>
+  </section>
+</div>
+{% endblock %}

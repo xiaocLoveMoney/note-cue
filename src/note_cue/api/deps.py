@@ -2,21 +2,22 @@
 
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
-from urllib.parse import urlencode
 
 from fastapi import Request
 from fastapi.templating import Jinja2Templates
 
+from note_cue.api.web_common import ACCOUNT_FORM_LIMITS
+from note_cue.api.web_common import page_url as page_url
 from note_cue.app_context import AppContext
 from note_cue.clock import format_local, is_displayable, now_millis
+from note_cue.consts.auth_consts import MAX_ANNOUNCEMENT_LENGTH
 from note_cue.consts.item_consts import MAX_ACTION_LENGTH, MAX_LOCATION_LENGTH, MAX_TITLE_LENGTH, ItemStatus, Urgency
 from note_cue.consts.llm_consts import MICRO_USD_PER_USD
 from note_cue.consts.notify_consts import NotifyResult
-from note_cue.consts.setting_consts import SecretSource
+from note_cue.consts.setting_consts import MAX_PROXY_URL_LENGTH, SecretSource
 from note_cue.consts.web_consts import (
     DATETIME_DISPLAY_FORMAT,
     DATETIME_INPUT_FORMAT,
-    MAX_PASSWORD_LENGTH,
     MAX_SEARCH_LENGTH,
 )
 from note_cue.labels import (
@@ -25,12 +26,13 @@ from note_cue.labels import (
     inbox_sort_label,
     kind_label,
     label,
-    layout_label,
+    reading_pane_label,
     scope_label,
     sort_label,
     sync_label,
 )
 from note_cue.service.agenda import format_moment
+from note_cue.service.item_state_service import ItemStateService
 from note_cue.service.sanitizer import mask_id
 
 TEMPLATE_DIR = Path(__file__).parent / "templates"
@@ -57,9 +59,11 @@ BADGE_VARIANTS: dict[str, str] = {
     SecretSource.UNSET: "warning",
     SecretSource.UNREADABLE: "destructive",
 }
-"""枚举值对应的 ProtoKit 徽章样式；未列出的用描边样式。"""
+"""枚举值对应的徽章样式；未列出的用描边样式。"""
 FORM_LIMITS: dict[str, int] = {
-    "password": MAX_PASSWORD_LENGTH,
+    **ACCOUNT_FORM_LIMITS,
+    "announcement": MAX_ANNOUNCEMENT_LENGTH,
+    "proxy_url": MAX_PROXY_URL_LENGTH,
     "search": MAX_SEARCH_LENGTH,
     "title": MAX_TITLE_LENGTH,
     "location": MAX_LOCATION_LENGTH,
@@ -85,24 +89,14 @@ def badge_variant(value: str | None) -> str:
     return BADGE_VARIANTS.get(value or "", DEFAULT_BADGE_VARIANT)
 
 
-def page_url(request: Request, **changes: object) -> str:
-    """当前页面的地址，替换或去掉部分查询参数（值为 None 表示去掉）。
-
-    只拼当前路径与查询串，结果一定是站内相对地址；参数值经过 URL 编码。
-    """
-    params = dict(request.query_params)
-    for key, value in changes.items():
-        if value is None:
-            params.pop(key, None)
-        else:
-            params[key] = str(value)
-    query = urlencode(params)
-    return f"{request.url.path}?{query}" if query else request.url.path
-
-
 def get_context(request: Request) -> AppContext:
     """取出挂在 app.state 上的应用容器。"""
     return request.app.state.context
+
+
+def get_item_state(request: Request) -> ItemStateService:
+    """已读、星标、延后的服务。它没有自己的状态，按请求创建，不进应用容器。"""
+    return ItemStateService(get_context(request).session_factory)
 
 
 def build_templates(context: AppContext) -> Jinja2Templates:
@@ -142,7 +136,7 @@ def build_templates(context: AppContext) -> Jinja2Templates:
     templates.env.filters["short_time"] = short_time
     templates.env.filters["bucket_label"] = bucket_label
     templates.env.filters["scope_label"] = scope_label
-    templates.env.filters["layout_label"] = layout_label
+    templates.env.filters["reading_pane_label"] = reading_pane_label
     templates.env.filters["home_label"] = home_label
     templates.env.filters["input_time"] = input_time
     templates.env.filters["mask_id"] = mask_id

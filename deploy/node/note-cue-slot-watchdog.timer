@@ -1,0 +1,11 @@
+# 每分钟一次，与 deploy/slot-watchdog.cron 相同，由测试核对。上一轮没结束时不会再起一轮。
+# 用 OnCalendar 而不是 OnUnitActiveSec：服务因条件不满足被跳过时，后者没有新的起算时间。
+[Unit]
+Description=Run note-cue slot watchdog every minute
+
+[Timer]
+OnCalendar=*-*-* *:*:00
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

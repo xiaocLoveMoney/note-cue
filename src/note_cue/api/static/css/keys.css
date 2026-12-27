@@ -1,0 +1,16 @@
+/* 快捷键表对话框：由 js/keys.js 第一次打开时加载。 */
+
+.keys-dialog {
+  width: min(56rem, calc(100vw - 2rem)); max-height: calc(100dvh - 4rem); margin: auto; padding: 0; overflow: hidden;
+  border: 0; border-radius: var(--radius-2xl); background: var(--popover); color: var(--popover-foreground); box-shadow: var(--shadow-xl);
+}
+.keys-dialog[open] { display: flex; flex-direction: column; }
+.keys-dialog::backdrop { background: var(--scrim); }
+.keys-head { display: flex; align-items: center; justify-content: space-between; padding: var(--space-4) var(--space-4) var(--space-2) var(--space-6); }
+.keys-title { font-size: var(--text-xl); line-height: var(--leading-xl); }
+.keys-body { columns: 2 20rem; column-gap: var(--space-8); padding: 0 var(--space-6) var(--space-6); overflow-y: auto; outline: none; }
+.keys-group { padding-top: var(--space-3); break-inside: avoid; }
+.keys-group-title { padding-bottom: var(--space-1); color: var(--primary); font-size: var(--text-sm); font-weight: var(--font-weight-medium); }
+.keys-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); min-height: 2rem; border-bottom: 1px solid var(--border); }
+.keys-combo { display: inline-flex; flex-shrink: 0; align-items: center; gap: var(--space-1); color: var(--muted-foreground); font-size: var(--text-xs); }
+.keys-note { padding-top: var(--space-4); color: var(--muted-foreground); font-size: var(--text-xs); break-inside: avoid; }

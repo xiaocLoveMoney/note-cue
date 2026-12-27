@@ -1,0 +1,169 @@
+{# 管理后台共用：枚举的中文名、徽章样式、页头与二级导航、提示条。导入时带上下文：
+   {% import "admin/_admin.html" as admin with context %} #}
+{% from "_icons.html" import icon %}
+{% from "_macros.html" import csrf_field with context %}
+{% set ROLE_LABELS = {'user': '用户', 'staff': '协管', 'admin': '管理员', 'owner': '所有者'} %}
+{% set ROLE_VARIANTS = {'user': 'outline', 'staff': 'secondary', 'admin': 'default', 'owner': 'default'} %}
+{% set STATUS_LABELS = {'pending': '待审核', 'active': '已启用', 'disabled': '已禁用', 'rejected': '已拒绝'} %}
+{% set STATUS_VARIANTS = {'pending': 'warning', 'active': 'success', 'disabled': 'destructive', 'rejected': 'outline'} %}
+{% set SECTION_LABELS = {'users': '用户', 'invites': '邀请码', 'audit': '审计日志', 'system': '系统设置', 'announcements': '公告'} %}
+{% set SECTION_PATHS = {'users': '/admin/users', 'invites': '/admin/invites', 'audit': '/admin/audit', 'system': '/admin/system', 'announcements': '/admin/announcements'} %}
+{% set INVITE_STATE_LABELS = {'active': '可用', 'used_up': '已用完', 'expired': '已过期', 'revoked': '已吊销'} %}
+{% set INVITE_STATE_VARIANTS = {'active': 'success', 'used_up': 'secondary', 'expired': 'outline', 'revoked': 'destructive'} %}
+{% set ACTION_LABELS = {
+  'login.success': '登录成功', 'login.failure': '登录失败', 'login.totp_failure': '验证码错误', 'logout': '退出登录',
+  'register': '注册', 'email.verify': '验证邮箱', 'password.change': '修改口令', 'password.reset_request': '申请找回口令',
+  'password.reset': '重置口令', 'totp.enable': '开启二步验证', 'totp.disable': '关闭二步验证', 'account.export': '导出数据',
+  'account.delete': '注销账号', 'user.approve': '审批通过', 'user.reject': '拒绝注册', 'user.disable': '禁用账号',
+  'user.enable': '启用账号', 'user.reset_link': '生成重置链接', 'user.force_logout': '强制下线', 'user.role_change': '修改角色',
+  'user.delete': '删除账号', 'user.quota_update': '修改配额', 'owner.transfer': '转让所有者', 'invite.create': '生成邀请码', 'invite.revoke': '吊销邀请码',
+  'system.settings_update': '修改系统设置', 'announcement.create': '发布公告', 'announcement.update': '修改公告',
+  'announcement.delete': '删除公告',
+} %}
+{% set NOTICES = {
+  'approved': ('success', '已审批通过', '已给对方发出审批结果邮件。'),
+  'approved_mail_skipped': ('warning', '已审批通过', '审批结果邮件没有发出（系统发件服务器或站点地址未配置，或发送失败），请另行通知对方。'),
+  'rejected': ('success', '已拒绝注册', '已给对方发出审批结果邮件。'),
+  'rejected_mail_skipped': ('warning', '已拒绝注册', '审批结果邮件没有发出（系统发件服务器或站点地址未配置，或发送失败）。'),
+  'disabled': ('success', '已禁用', '对方的所有登录已立即失效。'),
+  'enabled': ('success', '已启用', '对方可以重新登录。'),
+  'logged_out': ('success', '已强制下线', '对方所有设备上的登录都已失效。'),
+  'role_changed': ('success', '角色已修改', '对方需要重新登录，新角色才会生效。'),
+  'deleted': ('success', '账号已删除', '该账号及其全部数据已删除，审计记录保留。'),
+  'owner_transferred': ('success', '所有者已转让', '你现在是管理员。'),
+  'state_conflict': ('warning', '没有执行', '账号当前的状态或角色不允许这个操作，可能已被别人处理过。'),
+  'reauth_failed': ('destructive', '验证没通过', '当前口令或验证码不正确，没有执行任何操作。'),
+  'reauth_locked': ('destructive', '验证失败次数过多', '请稍后再试。'),
+  'invalid': ('destructive', '填的内容不对，没有保存', '请检查有没有漏填、超出范围或带了空格。'),
+  'invite_revoked': ('success', '邀请码已吊销', '之后不能再用它注册。'),
+  'saved': ('success', '已保存', '新的设置立即生效。'),
+  'smtp_test_sent': ('success', '测试邮件已发出', '已发到你自己的邮箱，请确认是否收到。'),
+  'smtp_test_skipped': ('warning', '没有发送', '需要先填好系统发件服务器与发件账号。'),
+  'smtp_test_failed': ('destructive', '测试邮件发送失败', '请检查服务器、端口、加密方式与授权码。'),
+  'rate_limited': ('warning', '操作太频繁', '发信测试每小时有次数上限，请稍后再试。'),
+  'announcement_created': ('success', '公告已发布', '所有人的页面顶部都会显示它。'),
+  'announcement_toggled': ('success', '公告状态已切换', ''),
+  'announcement_deleted': ('success', '公告已删除', ''),
+  'invite_limit': ('warning', '可用的邀请码太多', '你手里还能用的邀请码已达上限，请先吊销不用的，或等它们用完、过期。'),
+  'reset_link_mailed': ('success', '重置链接已发送', '链接已发到对方的注册邮箱，24 小时内有效、只能用一次；你看不到链接内容。'),
+  'reset_mail_failed': ('destructive', '重置邮件没有发出', '这次生成的链接已作废，请检查系统发件服务器后重试。'),
+  'reset_mail_unavailable': ('warning', '未配置发信', '系统发件服务器或站点地址没有配置，不能发送重置链接，请联系站长。'),
+} %}
+
+{# 以下为 QQ 槽位（/admin/slots）的分区、审计动作、状态、异常与提示语 #}
+{% set _ = SECTION_LABELS.update({'slots': 'QQ 槽位'}) %}
+{% set _ = SECTION_PATHS.update({'slots': '/admin/slots'}) %}
+{% set _ = ACTION_LABELS.update({
+  'slot.assign': '分配 QQ 槽位', 'slot.reclaim': '回收 QQ 槽位', 'slot.suspend': '暂停 QQ 槽位', 'slot.resume': '恢复 QQ 槽位',
+  'slot.disable': '停用 QQ 槽位', 'slot.enable': '启用 QQ 槽位', 'slot.fault': 'QQ 槽位异常', 'slot.fault_clear': '清除 QQ 槽位异常',
+  'slot.logs_view': '查看 QQ 槽位日志',
+}) %}
+{% set SLOT_STATE_LABELS = {'free': '空闲', 'provisioning': '准备中', 'assigned': '使用中', 'suspended': '已暂停', 'reclaiming': '回收中', 'disabled': '已停用'} %}
+{% set SLOT_STATE_VARIANTS = {'free': 'outline', 'provisioning': 'secondary', 'assigned': 'success', 'suspended': 'warning', 'reclaiming': 'secondary', 'disabled': 'outline'} %}
+{% set SLOT_FAULT_LABELS = {'manifest_missing': '不在槽位清单里', 'provision_failed': '准备失败', 'reclaim_failed': '回收失败', 'egress_removed': '缺少出口边车'} %}
+{% set SLOT_STEP_LABELS = {
+  'logout': '退出 QQ', 'delete_instance': '删除实例', 'wipe_files': '清除文件', 'create_instance': '重建实例', 'wait_ready': '等待就绪',
+  'verify_fresh': '校验已清空', 'write_egress': '写出口配置', 'egress_apply': '等待出口生效', 'configure_onebot': '配置 OneBot',
+  'set_proxy': '设置插件代理', 'start_instance': '启动实例', 'stop_instance': '停止实例',
+} %}
+{% set _ = NOTICES.update({
+  'slot_assigned': ('success', '已开始分配', '槽位正在后台准备，稍后刷新页面查看结果。'),
+  'slot_reclaimed': ('success', '已开始回收', '正在后台清除登录会话与数据，稍后刷新页面查看结果。'),
+  'slot_disabled': ('success', '槽位已停用', '它不会再分配给任何人。'),
+  'slot_enabled': ('success', '槽位已启用', '它可以重新分配了。'),
+  'slot_fault_cleared': ('success', '异常已清除', ''),
+  'slot_retried': ('success', '已开始重试', '正在后台执行，稍后刷新页面查看结果。'),
+  'slot_conflict': ('warning', '没有执行', '槽位当前的状态不允许这个操作，可能已被别人处理过。'),
+  'slot_target_invalid': ('warning', '没有分配', '请检查用户名：账号必须存在、已启用，且还没有用满可用的 QQ 数量。'),
+  'slot_egress_required': ('warning', '没有执行', '对方配了出口代理，而这个槽位没有出口边车，继续会让 QQ 经服务器 IP 直连。请先让对方清除代理，或换到带边车的槽位。'),
+  'slot_occupant_changed': ('warning', '没有回收：槽位已经换了占用者', '你打开页面之后槽位状态变了。请按本页现在显示的占用者重新确认。'),
+  'slot_manifest_missing': ('warning', '不能手动清除', '这个槽位不在槽位清单里。把它加回清单并重启 notice·cue，异常会自动清除。'),
+}) %}
+
+{# 以下为节点的「系统更新」（/admin/update）的分区、审计动作与提示语 #}
+{% set _ = SECTION_LABELS.update({'update': '系统更新'}) %}
+{% set _ = SECTION_PATHS.update({'update': '/admin/update'}) %}
+{% set _ = ACTION_LABELS.update({
+  'owner.setup': '首次创建所有者', 'system.update_approve': '同意系统更新', 'system.update_policy': '修改更新方式',
+}) %}
+{% set _ = NOTICES.update({
+  'update_checking': ('success', '已请求检查', '更新程序会很快开始检查，完成后本页会自动刷新。'),
+  'update_approved': ('success', '已同意更新', '更新很快开始，期间页面会短暂打不开，有进展时本页会自动刷新。'),
+  'update_policy_changed': ('success', '已提交更新方式', '更新程序处理之后生效，到时本页会自动刷新。'),
+  'update_not_offered': ('warning', '没有执行', '你同意的版本和现在提供的不是同一个。请按本页现在显示的版本重新确认。'),
+  'update_running': ('warning', '没有执行', '正在更新，请等它结束。'),
+  'update_pending': ('warning', '没有执行', '上一个请求还没有处理完，请稍等片刻再试。'),
+  'update_write_failed': ('destructive', '请求没有送达', '写不进请求目录，请在服务器上运行 sudo note-cue-node doctor 检查。'),
+  'update_limited': ('warning', '操作太频繁', '每小时有次数上限，请稍后再试。'),
+}) %}
+
+{% macro slot_state_badge(state) -%}
+<span class="pk-badge" data-variant="{{ SLOT_STATE_VARIANTS.get(state, 'outline') }}">{{ SLOT_STATE_LABELS.get(state, state) }}</span>
+{%- endmacro %}
+
+{% macro role_badge(role) -%}
+<span class="pk-badge" data-variant="{{ ROLE_VARIANTS.get(role, 'outline') }}">{{ ROLE_LABELS.get(role, role) }}</span>
+{%- endmacro %}
+
+{% macro status_badge(status) -%}
+<span class="pk-badge" data-variant="{{ STATUS_VARIANTS.get(status, 'outline') }}">{{ STATUS_LABELS.get(status, status) }}</span>
+{%- endmacro %}
+
+{# 页头：分区标签、标题、说明。标题缺省用分区名；back 是（地址, 读屏文字），详情页用；
+   主操作按钮放在 call 块里：{% call admin.header('说明') %}…{% endcall %}。 #}
+{% macro header(hint='', title='', back=none) -%}
+<nav class="admin-tabs" aria-label="管理分区">
+  {% for value in sections %}<a class="admin-tab" href="{{ SECTION_PATHS[value] }}" {% if section == value %}aria-current="page"{% endif %}>{{ SECTION_LABELS[value] }}</a>{% endfor %}
+</nav>
+<header class="page-header admin-header">
+  <div class="admin-heading">
+    {% if back %}<a class="icon-btn" href="{{ back[0] }}" aria-label="{{ back[1] }}" title="{{ back[1] }}">{{ icon('arrow-left') }}</a>{% endif %}
+    <div class="page-heading">
+      <h1 class="page-title">{{ title or SECTION_LABELS[section] }}</h1>
+      {% if hint %}<p class="page-subtitle">{{ hint }}</p>{% endif %}
+    </div>
+  </div>
+  {% if caller %}<div class="page-actions">{{ caller() }}</div>{% endif %}
+</header>
+{%- endmacro %}
+
+{# 折叠起来的敏感操作：点标题才展开。调用处用 call 块给出说明与额外的输入框。 #}
+{% macro sensitive(prefix, action, title, button, variant='destructive') -%}
+<details class="admin-sensitive{% if variant == 'destructive' %} admin-danger{% endif %}" name="sensitive">
+  <summary>{{ title }}{{ icon('chevron-down') }}</summary>
+  <form class="admin-stack" method="post" action="{{ action }}">
+    {{ csrf_field() }}
+    {{ caller() }}
+    {{ reauth_fields(prefix) }}
+    <button type="submit" class="pk-btn admin-sensitive-submit" {% if variant %}data-variant="{{ variant }}"{% endif %}>{{ button }}</button>
+  </form>
+</details>
+{%- endmacro %}
+
+{% macro notice_bar(notice) -%}
+{% if notice and notice in NOTICES %}
+{% set variant, title, text = NOTICES[notice] %}
+<div class="pk-alert" data-variant="{{ variant }}" role="status" data-notice>
+  {{ icon('check' if variant == 'success' else 'alert') }}
+  <div class="pk-alert-title">{{ title }}</div>
+  {% if text %}<div class="pk-alert-description">{{ text }}</div>{% endif %}
+</div>
+{% endif %}
+{%- endmacro %}
+
+{# 用户的 QQ 槽位状态：admin_stats_service.UserSlotStatus #}
+{% macro user_slot_badge(slot) -%}
+{% if slot.has_slot %}{{ slot_state_badge(slot.state) }}{% if slot.has_fault %} <span class="pk-badge" data-variant="destructive">异常</span>{% endif %}{% else %}未开通{% endif %}
+{%- endmacro %}
+
+{# 敏感动作的二次验证字段：当前口令；操作者开了 TOTP 时再要验证码或恢复码。 #}
+{% macro reauth_fields(prefix) -%}
+<div class="admin-stack">
+  <label class="pk-label" for="{{ prefix }}-current">当前口令</label>
+  <input class="pk-input" id="{{ prefix }}-current" type="password" name="current_password" maxlength="{{ form_limits.password }}" autocomplete="current-password" required>
+  {% if current_user.is_totp_enabled %}
+  <label class="pk-label" for="{{ prefix }}-totp">验证码或恢复码</label>
+  <input class="pk-input mono" id="{{ prefix }}-totp" name="totp_code" maxlength="{{ form_limits.totp_code }}" autocomplete="one-time-code" inputmode="text" required>
+  {% endif %}
+</div>
+{%- endmacro %}

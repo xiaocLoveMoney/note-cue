@@ -1,0 +1,136 @@
+# 入口网关，由 compose.gateway.yaml 的 gateway 服务使用。前面是 CDN（EdgeOne），用 HTTPS 回源到这里。
+#
+# - 只有带着回源密钥的请求才放行；来源地址取 CDN 写的 EO-Connecting-IP，覆写成 X-Real-IP 传给 hub。
+# - /v2/ 只按摘要、只读地提供本项目的镜像；先问常驻仓库，没有或连不上再问缓存仓库。
+# - 不开访问日志：找回口令、邮箱验证的链接里带一次性令牌，访问日志会把它写进磁盘。
+# - deploy.sh 发现本文件有变化时会重启 gateway；手工改了要自己重启。
+{
+	admin off
+	auto_https disable_redirects
+	# 用 IP 直连时没有 SNI，也要能完成握手，再由下面的规则回 403
+	default_sni {$GATEWAY_DOMAIN}
+	skip_install_trust
+	servers {
+		# 没有发布 UDP 端口，不要对外宣告 HTTP/3
+		protocols h1 h2
+	}
+}
+
+(to_upstream) {
+	header_up -X-Origin-Auth
+}
+
+# 按摘要取的内容不会变，其余响应不缓存。仓库自己也写 Cache-Control，所以要等响应回来再覆写；
+# 写在后面的先执行，因此 200 的那条在前
+(image_cache_headers) {
+	header Cache-Control "public, max-age=31536000, immutable" {
+		match status 200
+	}
+	header Cache-Control no-store {
+		defer
+	}
+	# 两个仓库都连不上时没有响应可以覆写，要提前写好
+	header Cache-Control no-store
+}
+
+(image_from_cache) {
+	reverse_proxy registry-cache:5000 {
+		import to_upstream
+	}
+}
+
+# 第二个地址不带主机名：Host 不符的请求也要走同一套规则，而不是得到 Caddy 默认的空 200
+{$GATEWAY_DOMAIN}:8443, :8443 {
+	tls internal
+
+	# 五个名字与 note_cue_release.consts.IMAGE_NAMES 一致，由测试核对
+	@image {
+		method GET HEAD
+		path_regexp ^/v2/xiaoclovemoney/(note-cue|llbot-slot|proxy-slot|caddy|postgres)/(manifests|blobs)/sha256:[0-9a-f]{64}$
+	}
+
+	route {
+		@not_from_cdn not {
+			header X-Origin-Auth {$GATEWAY_ORIGIN_SECRET}
+			header EO-Connecting-IP *
+		}
+		handle @not_from_cdn {
+			header Cache-Control no-store
+			respond 403
+		}
+
+		@registry_root {
+			method GET HEAD
+			path /v2/
+		}
+		handle @registry_root {
+			header Docker-Distribution-Api-Version registry/2.0
+			header Content-Type application/json
+			header Cache-Control no-store
+			respond "{}" 200
+		}
+
+		handle @image {
+			import image_cache_headers
+			reverse_proxy registry-pinned:5000 {
+				import to_upstream
+				@missing status 404
+				handle_response @missing {
+					import image_from_cache
+				}
+			}
+		}
+
+		# 标签、目录、上传与删除
+		handle /v2/* {
+			header Cache-Control no-store
+			respond 404
+		}
+
+		@release_file {
+			method GET HEAD
+			path_regexp ^/releases/(latest/download|download/v[0-9]+\.[0-9]+\.[0-9]+)/(manifest\.json|manifest\.json\.sig|bundle\.tar\.gz|install\.sh)$
+		}
+		handle @release_file {
+			route {
+				# latest 不能缓存，否则清单与签名可能来自两个版本
+				header Cache-Control no-store
+				@versioned path /releases/download/*
+				header @versioned Cache-Control "public, max-age=31536000, immutable"
+				uri strip_prefix /releases
+				root /srv/releases
+				file_server
+			}
+		}
+
+		handle /releases/* {
+			header Cache-Control no-store
+			respond 404
+		}
+
+		handle {
+			encode zstd gzip
+			reverse_proxy hub:8000 {
+				import to_upstream
+				header_up X-Real-IP {http.request.header.EO-Connecting-IP}
+				header_up Host {$GATEWAY_DOMAIN}
+			}
+		}
+	}
+
+	# 常驻仓库连不上（例如正在垃圾回收）时走不到上面的 handle_response，要在这里改投
+	handle_errors 502 {
+		handle @image {
+			import image_cache_headers
+			import image_from_cache
+		}
+		handle {
+			header Cache-Control no-store
+			respond 502
+		}
+	}
+	handle_errors {
+		header Cache-Control no-store
+		respond "" {err.status_code}
+	}
+}

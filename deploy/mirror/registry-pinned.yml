@@ -1,0 +1,15 @@
+# 常驻仓库的配置，服务与垃圾回收（collect-garbage.sh）用同一份。
+version: 0.1
+log:
+  level: info
+storage:
+  filesystem:
+    rootdirectory: /var/lib/registry
+  # 同步程序要能删除不再常驻的镜像
+  delete:
+    enabled: true
+  # 不配 cache：内存里的记录会与垃圾回收之后的磁盘不一致
+http:
+  addr: :5000
+  headers:
+    X-Content-Type-Options: [nosniff]

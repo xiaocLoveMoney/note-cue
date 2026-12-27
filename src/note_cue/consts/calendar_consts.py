@@ -2,9 +2,11 @@
 
 from enum import StrEnum
 
+from note_cue import PRODUCT_NAME
+
 CALENDAR_PRODUCT_ID = "-//note-cue//QQ group notices//ZH"
 CALENDAR_VERSION = "2.0"
-CALENDAR_NAME = "note-cue 群通知"
+CALENDAR_NAME = f"{PRODUCT_NAME} 群通知"
 CALENDAR_UID_TEMPLATE = "note-cue-item-{item_id}@note-cue"
 EVENT_DURATION_MINUTES = 60
 DEADLINE_DURATION_MINUTES = 30

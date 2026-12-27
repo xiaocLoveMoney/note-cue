@@ -1,0 +1,47 @@
+# 接管之前的演练：note-cue-node adopt --rehearse 用生产数据的副本启动新版本。说明见 docs/adopt.md。
+#
+# 独立使用，不叠加别的 compose 文件；相对路径以演练目录 /var/lib/note-cue-node/adopt-rehearsal 为准。
+# - 网络没有外网出口：副本不会发邮件、推送或调用模型。
+# - 没有 LLBot 与槽位：同一个 QQ 两处在线会把生产踢下线。
+# - 不发布端口；要看页面就用 ssh -L 18000:172.29.253.2:8000 <服务器>。
+name: note-cue-rehearsal
+
+x-app: &app
+  image: ${REHEARSAL_IMAGE:?REHEARSAL_IMAGE 未设置}
+  pull_policy: never
+  restart: "no"
+  mem_limit: 512m
+  memswap_limit: 512m
+  env_file:
+    - path: .env
+      required: true
+  environment:
+    APP_ENV: prod
+    NODE_MODE: "true"
+    WEB_HOST: 0.0.0.0
+  volumes:
+    - ./data:/app/data
+    - ./config:/app/config:ro
+    - ./node/public:/app/node/public:ro
+    - ./node/requests:/app/node/requests
+
+services:
+  app:
+    <<: *app
+    networks:
+      default:
+        ipv4_address: 172.29.253.2
+
+  # 一次性：升级数据副本
+  migrate:
+    <<: *app
+    profiles: ["migrate"]
+    network_mode: none
+    command: ["python", "-m", "alembic", "upgrade", "head"]
+
+networks:
+  default:
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.29.253.0/24

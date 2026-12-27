@@ -1,0 +1,82 @@
+{# 一个版本。变量：detail (ReleaseDetail)、release (Release)、plan (RolloutPlan)、limits、notice。更新说明按纯文本转义。 #}
+{% extends "base.html" %}
+{% from "_macros.html" import csrf_field with context %}
+{% import "admin/_admin.html" as admin with context %}
+{% import "_ui.html" as hub with context %}
+{% import "admin/releases_labels.html" as labels %}
+{% macro sensitive_form(action, title, hint, variant) -%}
+{% call admin.sensitive(action, '/admin/releases/%d/%s' % (release.sequence, action), title, title ~ ' ' ~ release.version, variant) %}
+  <p class="form-hint">{{ hint }}</p>
+{% endcall %}
+{%- endmacro %}
+{% block title %}{{ release.version }} · 版本 · {{ site_title }}{% endblock %}
+{% block styles %}<link rel="stylesheet" href="/static/css/admin.css"><link rel="stylesheet" href="/static/css/auth.css">{% endblock %}
+{% block content %}
+{{ admin.header(release.version, '', ('/admin/releases', '版本'), labels.state_badge(release, detail.results)) }}
+{{ admin.notice_bar(notice) }}
+{# 暂停的版本停在它暂停时的那一步；撤回、被取代的不再往下走，不显示。 #}
+{% set stage = labels.STAGES.index(release.state) + 1 if release.state in labels.STAGES else ((3 if release.rollout_started_at else 2) if release.state == 'paused' else 0) %}
+{% if stage %}
+<ol class="auth-steps" data-row aria-label="发布进度：第 {{ stage }} 步，共 {{ labels.STAGES | length }} 步">
+  {% for key in labels.STAGES %}<li {% if loop.index < stage or release.state == 'completed' %}data-done{% elif loop.index == stage %}aria-current="step"{% endif %}>{{ labels.STAGE_LABELS[key] }}</li>{% endfor %}
+</ol>
+{% endif %}
+<section class="admin-card">
+  <header class="admin-card-head"><h2 class="admin-card-title">版本信息</h2></header>
+  <dl class="admin-meta">
+    <dt>序号</dt><dd class="numeric">{{ release.sequence }}</dd>
+    {% if release.pause_reason %}<dt>暂停原因</dt><dd>{{ labels.PAUSE_REASONS[release.pause_reason] }}</dd>{% endif %}
+    <dt>最低可升级序号</dt><dd class="numeric">{{ release.min_sequence or '不限' }}</dd>
+    <dt>最近安全更新</dt><dd class="numeric">{{ '序号 %d' % release.security_sequence if release.security_sequence else '无' }}</dd>
+    <dt>发布时间</dt><dd>{{ hub.when_full(release.created_at) }}</dd>
+    <dt>开始灰度</dt><dd>{{ hub.when_full(release.canary_started_at) }}</dd>
+    <dt>开始分批推荐</dt><dd>{{ hub.when_full(release.rollout_started_at) }}</dd>
+    <dt>更新说明</dt><dd class="admin-notes">{{ release.notes or '—' }}</dd>
+  </dl>
+</section>
+
+{% if release.state in ('canary', 'rolling') %}
+<section class="admin-card">
+  <header class="admin-card-head"><h2 class="admin-card-title">进度</h2></header>
+  {% if plan.hold %}<p data-testid="canary-hold">{{ labels.HOLDS[plan.hold] }}{% if plan.observe_until and plan.hold == 'observing' %} 到 {{ plan.observe_until | display_time }} 为止。{% endif %}</p>{% endif %}
+  <p class="admin-progress-text"><span>已更新成功 <span class="numeric">{{ plan.updated }}</span> 台</span><span class="muted">共 <span class="numeric">{{ plan.total }}</span> 台</span></p>
+  <progress class="admin-progress" value="{{ plan.updated }}" max="{{ [plan.total, 1] | max }}" aria-label="已更新成功的服务器"></progress>
+  <dl class="admin-meta">
+    <dt>{{ '灰度服务器' if release.state == 'canary' else '自动更新的服务器' }}</dt><dd class="numeric">{{ plan.total }} 台</dd>
+    <dt>已更新成功</dt><dd class="numeric">{{ plan.updated }} 台</dd>
+    <dt>已有结果</dt><dd class="numeric">{{ plan.settled }} 台</dd>
+    <dt>正在更新</dt><dd class="numeric">{{ plan.in_flight }} 台</dd>
+    <dt>失败的用户</dt><dd class="numeric">{{ plan.failed_users }} 人</dd>
+  </dl>
+  {% if release.state == 'rolling' %}
+  <p class="form-hint">同时最多推荐给 {{ limits.concurrency }} 台，{{ limits.offer_timeout_minutes }} 分钟没有结果就轮到下一台；失败涉及 {{ plan.failed_users_limit }} 个用户时自动暂停（一般是 {{ limits.failed_users }} 个，参与的人不足时按实际人数）。超过 {{ limits.absent_hours }} 小时没有消息的不计入。手动更新的服务器不计入进度，但它们的失败会计入。</p>
+  {% endif %}
+</section>
+{% endif %}
+
+{% if release.state == 'completed' %}
+<section class="admin-card">
+  <header class="admin-card-head"><h2 class="admin-card-title">更新结果</h2></header>
+  <dl class="admin-meta">
+    <dt>成功</dt><dd class="numeric">{{ detail.results.succeeded }} 台</dd>
+    <dt>失败</dt><dd class="numeric">{{ detail.results.failed }} 台</dd>
+  </dl>
+  <p class="form-hint">按服务器最近一次上报统计，手动更新的也算。已经装上更新版本的算成功；失败后重试成功的不再算失败。</p>
+</section>
+{% endif %}
+
+{% if detail.can_approve or detail.can_pause or detail.can_resume or detail.can_withdraw %}
+<section class="admin-card">
+  <header class="admin-card-head"><h2 class="admin-card-title">操作</h2></header>
+  {% if detail.can_pause %}
+  <div class="admin-actions">
+    <form method="post" action="/admin/releases/{{ release.sequence }}/pause">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="outline">暂停推荐</button></form>
+    <span class="form-hint">立即生效，不用输入口令。只有所有者能恢复。</span>
+  </div>
+  {% endif %}
+  {% if detail.can_approve %}{{ sensitive_form('approve', '放行', '不再等灰度，直接分批推荐给自动更新的服务器。', 'outline') }}{% endif %}
+  {% if detail.can_resume %}{{ sensitive_form('resume', '恢复推荐', '继续分批推荐。恢复后之前的失败不再计入，版本本身有问题请点撤回。', 'outline') }}{% endif %}
+  {% if detail.can_withdraw %}{{ sensitive_form('withdraw', '撤回', '以后不再推荐这个版本，也不能恢复。已经更新的服务器不会退回。', 'destructive') }}{% endif %}
+</section>
+{% endif %}
+{% endblock %}

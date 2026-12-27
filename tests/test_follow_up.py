@@ -1,7 +1,6 @@
 """跟进与群内讨论：@我 的通知之后，同一发送者的补充并入同一事务；其他人的讨论作为上下文一起交给模型。"""
 
 import json
-from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
@@ -10,13 +9,13 @@ from note_cue.clock import now_millis
 from note_cue.consts.message_consts import PrefilterResult
 from note_cue.consts.notify_consts import NotifyKind
 from note_cue.model.orm import ItemSource, NoticeItem, RawMessage
-from note_cue.service.classify_service import ClassifyService
-from note_cue.service.ingest_service import IngestService
 from note_cue.service.item_service import ItemService
 from note_cue.service.notify_service import NotifyService, format_item_mail
 from note_cue.service.pipeline import Pipeline
 from tests.conftest import NOTICE_GROUP
 from tests.fakes import DEFAULT_JUDGEMENT, ScriptedCompleter
+from tests.pipeline_support import make_classify, make_ingest
+from tests.test_item_service import _owner_id
 
 TZ = ZoneInfo("Asia/Shanghai")
 SELF_ID = 10001
@@ -68,13 +67,15 @@ async def _results(session_factory) -> dict[str, str]:
 
 
 def _pipeline(session_factory, profile, completer) -> Pipeline:
-    classify = ClassifyService(session_factory, completer, profile, Decimal("1"), TZ)
+    classify = make_classify(session_factory, completer)
     notify = NotifyService(session_factory, [], TZ)
     return Pipeline(session_factory, classify, ItemService(session_factory, TZ), notify, WINDOW_MILLIS)
 
 
-async def test_follow_ups_in_notice_only_group_join_the_item(session_factory, profile, groups_config) -> None:
-    ingest = IngestService(session_factory, profile, groups_config, WINDOW_MILLIS)
+async def test_follow_ups_in_notice_only_group_join_the_item(
+    session_factory, owner_user, profile, groups_config
+) -> None:
+    ingest = await make_ingest(session_factory, owner_user.id, profile, groups_config, WINDOW_MILLIS)
     ingest.self_id = SELF_ID
     start = now_millis() - 600 * SECOND
     events = [
@@ -96,7 +97,7 @@ async def test_follow_ups_in_notice_only_group_join_the_item(session_factory, pr
     assert results["今天天气不错"] == PrefilterResult.DROPPED_TIER
 
     completer = ScriptedCompleter([json.dumps({**DEFAULT_JUDGEMENT, "title": "图书馆短会"})])
-    stats = await _pipeline(session_factory, profile, completer).run_once()
+    stats = await _pipeline(session_factory, profile, completer).run_once(owner_user.id)
     assert stats.candidates == 1 and stats.created == 1 and stats.messages == 3
     _, user_prompt = completer.calls[0]
     assert "大概到五点半" in user_prompt and "晚上我们再一起吃个饭" in user_prompt and "收到" not in user_prompt
@@ -104,8 +105,10 @@ async def test_follow_ups_in_notice_only_group_join_the_item(session_factory, pr
         assert len(list(await session.scalars(select(NoticeItem)))) == 1
 
 
-async def test_content_sent_before_the_mention_joins_the_item(session_factory, profile, groups_config) -> None:
-    ingest = IngestService(session_factory, profile, groups_config, WINDOW_MILLIS)
+async def test_content_sent_before_the_mention_joins_the_item(
+    session_factory, owner_user, profile, groups_config
+) -> None:
+    ingest = await make_ingest(session_factory, owner_user.id, profile, groups_config, WINDOW_MILLIS)
     ingest.self_id = SELF_ID
     start = now_millis() - 600 * SECOND
     events = [
@@ -128,14 +131,14 @@ async def test_content_sent_before_the_mention_joins_the_item(session_factory, p
     assert results[""] == PrefilterResult.DIRECT
 
     completer = ScriptedCompleter([json.dumps(DEFAULT_JUDGEMENT)])
-    stats = await _pipeline(session_factory, profile, completer).run_once()
+    stats = await _pipeline(session_factory, profile, completer).run_once(owner_user.id)
     assert stats.candidates == 1 and stats.created == 1 and stats.messages == 3
     content = json.loads(completer.calls[0][1])["消息内容"]
     assert "明天下午三点在 A301 开班会" in content and "记得带学生证" in content and "今天天气不错" not in content
 
 
-async def test_chain_waits_until_sender_is_quiet(session_factory, profile, groups_config) -> None:
-    ingest = IngestService(session_factory, profile, groups_config, WINDOW_MILLIS)
+async def test_chain_waits_until_sender_is_quiet(session_factory, owner_user, profile, groups_config) -> None:
+    ingest = await make_ingest(session_factory, owner_user.id, profile, groups_config, WINDOW_MILLIS)
     ingest.self_id = SELF_ID
     now = now_millis()
     # 第一条已超过窗口，但同一发送者 30 秒前还在补充：整段要等最后一条也静置满窗口
@@ -143,12 +146,12 @@ async def test_chain_waits_until_sender_is_quiet(session_factory, profile, group
     await ingest.ingest_event(_event(2, SENDER, now - 30 * SECOND, "地点在 A301"))
 
     completer = ScriptedCompleter([json.dumps(DEFAULT_JUDGEMENT)])
-    stats = await _pipeline(session_factory, profile, completer).run_once()
+    stats = await _pipeline(session_factory, profile, completer).run_once(owner_user.id)
     assert stats.candidates == 0 and completer.calls == []
 
 
-async def test_follow_up_disabled_without_window(session_factory, profile, groups_config) -> None:
-    ingest = IngestService(session_factory, profile, groups_config)
+async def test_follow_up_disabled_without_window(session_factory, owner_user, profile, groups_config) -> None:
+    ingest = await make_ingest(session_factory, owner_user.id, profile, groups_config)
     ingest.self_id = SELF_ID
     start = now_millis() - 600 * SECOND
     await ingest.ingest_event(_event(1, SENDER, start, "明天下午三点半图书馆开个短会", is_at_me=True))
@@ -157,13 +160,13 @@ async def test_follow_up_disabled_without_window(session_factory, profile, group
 
 
 async def _ingest_all(session_factory, profile, groups_config, events: list[dict]) -> None:
-    ingest = IngestService(session_factory, profile, groups_config, WINDOW_MILLIS)
+    ingest = await make_ingest(session_factory, await _owner_id(session_factory), profile, groups_config, WINDOW_MILLIS)
     ingest.self_id = SELF_ID
     for event in events:
         await ingest.ingest_event(event)
 
 
-async def test_discussion_reaches_model_and_mail(session_factory, profile, groups_config) -> None:
+async def test_discussion_reaches_model_and_mail(session_factory, owner_user, profile, groups_config) -> None:
     start = now_millis() - 600 * SECOND
     events = [
         _event(1, SENDER, start, "后天中午记得搞访谈", is_at_me=True, name="小王"),
@@ -175,7 +178,7 @@ async def test_discussion_reaches_model_and_mail(session_factory, profile, group
     await _ingest_all(session_factory, profile, groups_config, events)
 
     completer = ScriptedCompleter([json.dumps({**DEFAULT_JUDGEMENT, "title": "访谈分组"})])
-    stats = await _pipeline(session_factory, profile, completer).run_once()
+    stats = await _pipeline(session_factory, profile, completer).run_once(owner_user.id)
     assert stats.created == 1
     payload = json.loads(completer.calls[0][1])
     assert "要不两两分吧" not in payload["消息内容"]
@@ -193,7 +196,9 @@ async def test_discussion_reaches_model_and_mail(session_factory, profile, group
     assert "群消息 · 小李\n> 要不两两分吧" in mail
 
 
-async def test_discussion_drops_acknowledgements_and_duplicates(session_factory, profile, groups_config) -> None:
+async def test_discussion_drops_acknowledgements_and_duplicates(
+    session_factory, owner_user, profile, groups_config
+) -> None:
     start = now_millis() - 600 * SECOND
     events = [_event(1, SENDER, start, "周五晚上七点在 A301 开班会", is_at_me=True)]
     replies = ["收到", "好的！", "1", "[图片]", "收到收到~", "嗯嗯", "👌"]
@@ -206,14 +211,14 @@ async def test_discussion_drops_acknowledgements_and_duplicates(session_factory,
     await _ingest_all(session_factory, profile, groups_config, events)
 
     completer = ScriptedCompleter([json.dumps(DEFAULT_JUDGEMENT)])
-    await _pipeline(session_factory, profile, completer).run_once()
+    await _pipeline(session_factory, profile, completer).run_once(owner_user.id)
     discussion = json.loads(completer.calls[0][1])["群内讨论"]
     assert discussion.count("\n") == 0
     assert "要带电脑吗？（另有 2 人发了相同内容）" in discussion
     assert "收到" not in discussion and "好的" not in discussion
 
 
-async def test_discussion_window_restarts_on_each_reply(session_factory, profile, groups_config) -> None:
+async def test_discussion_window_restarts_on_each_reply(session_factory, owner_user, profile, groups_config) -> None:
     now = now_millis()
     events = [
         _event(1, SENDER, now - 300 * SECOND, "周五晚上七点开班会", is_at_me=True),
@@ -224,34 +229,34 @@ async def test_discussion_window_restarts_on_each_reply(session_factory, profile
     ]
     await _ingest_all(session_factory, profile, groups_config, events)
     completer = ScriptedCompleter([json.dumps(DEFAULT_JUDGEMENT)])
-    stats = await _pipeline(session_factory, profile, completer).run_once()
+    stats = await _pipeline(session_factory, profile, completer).run_once(owner_user.id)
     assert stats.candidates == 0 and completer.calls == []
 
 
-async def test_unrelated_chatter_does_not_keep_window_open(session_factory, profile, groups_config) -> None:
+async def test_unrelated_chatter_does_not_keep_window_open(session_factory, owner_user, profile, groups_config) -> None:
     now = now_millis()
     events = [_event(1, SENDER, now - 300 * SECOND, "周五晚上七点开班会", is_at_me=True)]
     # 活跃大群：没人回复这条通知，闲聊一直持续到现在
     events += [_event(10 + i, MEMBER_BASE + i, now - (280 - i * 20) * SECOND, f"今晚吃什么 {i}") for i in range(14)]
     await _ingest_all(session_factory, profile, groups_config, events)
     completer = ScriptedCompleter([json.dumps(DEFAULT_JUDGEMENT)])
-    stats = await _pipeline(session_factory, profile, completer).run_once()
+    stats = await _pipeline(session_factory, profile, completer).run_once(owner_user.id)
     assert stats.created == 1
     assert "今晚吃什么 13" not in json.loads(completer.calls[0][1])["群内讨论"]
 
 
-async def test_acknowledgements_do_not_keep_window_open(session_factory, profile, groups_config) -> None:
+async def test_acknowledgements_do_not_keep_window_open(session_factory, owner_user, profile, groups_config) -> None:
     now = now_millis()
     events = [_event(1, SENDER, now - 300 * SECOND, "周五晚上七点开班会", is_at_me=True)]
     # 大群里「收到」一直刷到现在，但最后一条有效发言早已超过窗口
     events += [_event(10 + i, MEMBER_BASE + i, now - (280 - i * 20) * SECOND, "收到") for i in range(14)]
     await _ingest_all(session_factory, profile, groups_config, events)
     completer = ScriptedCompleter([json.dumps(DEFAULT_JUDGEMENT)])
-    stats = await _pipeline(session_factory, profile, completer).run_once()
+    stats = await _pipeline(session_factory, profile, completer).run_once(owner_user.id)
     assert stats.created == 1
 
 
-async def test_long_discussion_is_processed_after_max_wait(session_factory, profile, groups_config) -> None:
+async def test_long_discussion_is_processed_after_max_wait(session_factory, owner_user, profile, groups_config) -> None:
     now = now_millis()
     start = now - 16 * 60 * SECOND
     events = [_event(1, SENDER, start, "周五晚上七点开班会", is_at_me=True)]
@@ -261,7 +266,7 @@ async def test_long_discussion_is_processed_after_max_wait(session_factory, prof
     ]
     await _ingest_all(session_factory, profile, groups_config, events)
     completer = ScriptedCompleter([json.dumps(DEFAULT_JUDGEMENT)])
-    stats = await _pipeline(session_factory, profile, completer).run_once()
+    stats = await _pipeline(session_factory, profile, completer).run_once(owner_user.id)
     assert stats.created == 1
     assert "第14个问题" in json.loads(completer.calls[0][1])["群内讨论"]
 
@@ -269,7 +274,7 @@ async def test_long_discussion_is_processed_after_max_wait(session_factory, prof
 FORWARDED_NOTICE = "@全体成员 明天下午三点在 A301 开年级大会，务必参加"
 
 
-async def test_forwarded_at_all_text_is_not_dropped(session_factory, profile, groups_config) -> None:
+async def test_forwarded_at_all_text_is_not_dropped(session_factory, owner_user, profile, groups_config) -> None:
     start = now_millis() - 600 * SECOND
     events = [
         # 逐条转发：@全体 变成了字面文本，在本群不提醒任何人
@@ -285,8 +290,8 @@ async def test_forwarded_at_all_text_is_not_dropped(session_factory, profile, gr
     assert results["今天食堂的麻辣烫还不错"] == PrefilterResult.DROPPED_TIER
 
 
-async def test_merged_forward_is_expanded(session_factory, profile, groups_config) -> None:
-    ingest = IngestService(session_factory, profile, groups_config, WINDOW_MILLIS)
+async def test_merged_forward_is_expanded(session_factory, owner_user, profile, groups_config) -> None:
+    ingest = await make_ingest(session_factory, owner_user.id, profile, groups_config, WINDOW_MILLIS)
     ingest.self_id = SELF_ID
     calls: list[str] = []
 
@@ -318,12 +323,14 @@ async def test_merged_forward_is_expanded(session_factory, profile, groups_confi
     assert row.plain_text == "[合并转发]\n教务处: @全体成员 明天下午三点在 A301 开年级大会\n教务处: 务必参加"
 
     completer = ScriptedCompleter([json.dumps(DEFAULT_JUDGEMENT)])
-    stats = await _pipeline(session_factory, profile, completer).run_once()
+    stats = await _pipeline(session_factory, profile, completer).run_once(owner_user.id)
     assert stats.created == 1
     assert "年级大会" in json.loads(completer.calls[0][1])["消息内容"]
 
 
-async def test_merged_forward_without_resolver_keeps_placeholder(session_factory, profile, groups_config) -> None:
+async def test_merged_forward_without_resolver_keeps_placeholder(
+    session_factory, owner_user, profile, groups_config
+) -> None:
     event = _event(1, SENDER, now_millis(), "", segments=[{"type": "forward", "data": {"id": "res-1"}}])
     await _ingest_all(session_factory, profile, groups_config, [event])
     async with session_factory() as session:

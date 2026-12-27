@@ -1,17 +1,20 @@
 """演示数据工具：往一个空库里写入合成的群、消息、事务、反馈、推送记录与模型用量，方便看板截图与手动验证。
 
-运行：``python -m note_cue.tools.seed_demo``。读取 ``DATABASE_URL``，先迁移到最新版本再写入；
+运行：``python -m note_cue.tools.seed_demo``；加 ``--multi-qq`` 写成接了两个 QQ、另有一个已停用的，
+用来看切换器与来源标注（缺省只有一个 QQ）。读取 ``DATABASE_URL``，先迁移到最新版本再写入；
+数据全部写在 owner 名下（迁移会建好 owner 账号）。
 库里已经有事务时拒绝写入并以非 0 退出码结束，防止把演示数据混进真实数据库。
 
 全部内容虚构：群名、人名、正文都是编的，群号与 QQ 号用 9000000xx / 8000000xx 这类明显的假号。
 时间都相对「现在」计算，任何时候运行都能看到各个时间分组。
 """
 
+import argparse
 import asyncio
 import logging
 import random
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -21,12 +24,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from note_cue.clock import day_key, from_local, now_millis, to_local
 from note_cue.config import Settings
+from note_cue.consts.compose_consts import MANUAL_CONFIDENCE, MANUAL_FINGERPRINT
 from note_cue.consts.group_consts import GroupTier
 from note_cue.consts.item_consts import FeedbackVerdict, ItemCategory, ItemStatus, Urgency
 from note_cue.consts.message_consts import PrefilterResult
 from note_cue.consts.notify_consts import NotifyChannel, NotifyKind, NotifyResult
+from note_cue.consts.qq_consts import MIN_QQ_SEQ
+from note_cue.consts.snooze_consts import SNOOZE_MORNING_HOUR
 from note_cue.consts.time_consts import MILLIS_PER_DAY, MILLIS_PER_HOUR, MILLIS_PER_MINUTE
 from note_cue.consts.web_consts import DAYS_PER_WEEK
+from note_cue.dao import user_dao, user_qq_dao
 from note_cue.dao.database import create_engine, create_session_factory
 from note_cue.dao.migration import upgrade_to_head
 from note_cue.model.orm import (
@@ -37,6 +44,9 @@ from note_cue.model.orm import (
     NoticeItem,
     NotificationLog,
     RawMessage,
+    RawMessageQq,
+    UserQq,
+    UserQqGroup,
 )
 
 logger = logging.getLogger(__name__)
@@ -54,6 +64,8 @@ CREATED_AFTER_SOURCE_MINUTES = 2
 """事务在最后一条来源消息之后多久整理出来。"""
 DEFAULT_LEAD_DAYS = 2
 """事务默认在锚点时间之前多少天整理出来（不会晚于现在）。"""
+RESURFACED_MINUTES_AGO = 20
+"""「已到点」的那条事务是多久之前到点的；要比最近一条事务的整理时间晚，才会重新算未读。"""
 DEFAULT_CONFIDENCE = 0.9
 DEMO_MODEL = "deepseek-chat"
 SELF_SENDER_ID = 800000001
@@ -77,6 +89,26 @@ STUDY_GROUP = DemoGroup(900000013, "期末复习互助", "", GroupTier.FULL, 6, 
 CHAT_GROUP = DemoGroup(900000014, "七号楼夜聊", "宿舍闲聊", GroupTier.IGNORE, 70, 140)
 MARKET_GROUP = DemoGroup(900000015, "校园跳蚤市场", "", GroupTier.IGNORE, 1, 4)
 DEMO_GROUPS = (CLASS_GROUP, NOTICE_GROUP, STUDY_GROUP, CHAT_GROUP, MARKET_GROUP)
+
+
+@dataclass(frozen=True, slots=True)
+class DemoQq:
+    """一个演示 QQ 及它所在的群。"""
+
+    self_id: int | None
+    """None 表示还不知道号码，第一次真正登录时由程序填上。"""
+    label: str | None
+    groups: tuple[DemoGroup, ...]
+    is_retired: bool = False
+
+
+SINGLE_QQ = (DemoQq(None, None, DEMO_GROUPS),)
+MULTI_QQS = (
+    DemoQq(SELF_SENDER_ID, None, (CLASS_GROUP, NOTICE_GROUP, CHAT_GROUP)),
+    DemoQq(800000002, "社团号", (NOTICE_GROUP, STUDY_GROUP)),
+    DemoQq(800000003, "旧号", (MARKET_GROUP,), is_retired=True),
+)
+"""年级通知群两个 QQ 都在：里面的事务应当标出两个来源，而不是出现两遍。"""
 
 SENDERS = (
     (800000021, "林小舟"),
@@ -154,14 +186,14 @@ TimeRule = Callable[[Clock], tuple[int | None, int | None]]
 
 @dataclass(frozen=True, slots=True)
 class DemoItem:
-    """一条演示事务。"""
+    """一条演示事务。``group`` 为 None 是手动新建的：没有来源消息。"""
 
     title: str
     summary: str
     category: ItemCategory
     urgency: Urgency
     status: ItemStatus
-    group: DemoGroup
+    group: DemoGroup | None
     times: TimeRule
     sources: tuple[str, ...]
     location: str | None = None
@@ -170,6 +202,10 @@ class DemoItem:
     reschedule: Callable[[Clock, int], int] | None = None
     """改期：给出原定开始时间（参数是新的开始时间）。"""
     notifications: tuple[tuple[NotifyChannel, NotifyKind, NotifyResult], ...] = field(default=())
+    is_unread: bool = False
+    is_starred: bool = False
+    snooze: Callable[[Clock], int] | None = None
+    """延后到什么时候；算出来早于现在就是已经到点的。"""
 
 
 def _start(rule: Callable[[Clock], int]) -> TimeRule:
@@ -210,6 +246,7 @@ DEMO_ITEMS = (
         _deadline(lambda c: c.at(-2, 18)),
         ("@全体成员 数据结构实验三报告后天晚上六点前交到课程平台", "命名格式：学号-姓名-实验三，别交错班"),
         action_required="上传 PDF 到课程平台",
+        is_unread=True,
     ),
     DemoItem(
         "动漫社招新面试",
@@ -239,6 +276,7 @@ DEMO_ITEMS = (
         location="博学楼 B305",
         reschedule=_same_week_previous,
         notifications=(SENT_EMAIL, SENT_RESCHEDULE),
+        is_unread=True,
     ),
     DemoItem(
         "图书馆借书到期",
@@ -261,6 +299,7 @@ DEMO_ITEMS = (
         _deadline(lambda c: c.later_today(-60)),
         ("数据库第六章作业今天交，3 5 7 三道", "拍照上传就行，字写清楚"),
         notifications=(FAILED_BARK,),
+        is_unread=True,
     ),
     # 明天
     DemoItem(
@@ -275,6 +314,7 @@ DEMO_ITEMS = (
         location="综合楼 A101",
         feedback=FeedbackVerdict.RELEVANT,
         notifications=(SENT_REMINDER,),
+        is_starred=True,
     ),
     DemoItem(
         "英语课教室调整",
@@ -286,6 +326,7 @@ DEMO_ITEMS = (
         _start(lambda c: c.at(1, 14)),
         ("明天下午英语课教室换到 A203 了",),
         location="综合楼 A203",
+        is_unread=True,
     ),
     # 本周
     DemoItem(
@@ -325,6 +366,7 @@ DEMO_ITEMS = (
         ("四级准考证可以打印了，考前一周截止打印",),
         location="见准考证",
         action_required="打印准考证",
+        is_unread=True,
     ),
     DemoItem(
         "奖学金申请材料提交",
@@ -336,6 +378,7 @@ DEMO_ITEMS = (
         _deadline(lambda c: c.at(c.later_offset(), 17)),
         ("奖学金申请材料下周交，成绩单去教务处打", "获奖证明交复印件", "有问题问学委"),
         location="学院 302",
+        is_starred=True,
     ),
     DemoItem(
         "寒假离校登记",
@@ -358,6 +401,7 @@ DEMO_ITEMS = (
         lambda c: (c.at(c.later_offset() + 10, 13, 30), c.at(c.later_offset() + 3, 22)),
         ("校内编程竞赛选拔开始报名了，三人一队", "报名截止前组好队"),
         location="实验楼 机房 4",
+        is_unread=True,
     ),
     DemoItem(
         "元旦晚会彩排",
@@ -390,6 +434,7 @@ DEMO_ITEMS = (
         CLASS_GROUP,
         _undated,
         ("B305 有个蓝色保温杯，谁的", "放讲台上了"),
+        is_unread=True,
     ),
     DemoItem(
         "实验室安全培训视频",
@@ -401,6 +446,56 @@ DEMO_ITEMS = (
         _undated,
         ("实验室安全培训视频链接在群文件", "看完要答题，80 分过"),
         feedback=FeedbackVerdict.RELEVANT,
+    ),
+    # 延后：到点了的回到最上面重新算未读，没到点的只在「已延后」里
+    DemoItem(
+        "班费收取",
+        "每人 50 元班费，转给生活委员并备注姓名。",
+        ItemCategory.DEADLINE,
+        Urgency.DIGEST,
+        ItemStatus.PENDING,
+        CLASS_GROUP,
+        _deadline(lambda c: c.at(c.later_offset() + 1, 20)),
+        ("这学期班费每人 50，转给生活委员备注姓名",),
+        action_required="转账并备注姓名",
+        snooze=lambda c: c.now - RESURFACED_MINUTES_AGO * MILLIS_PER_MINUTE,
+    ),
+    DemoItem(
+        "教学评价问卷",
+        "学期末网上评教，不评教暂时看不到成绩。",
+        ItemCategory.NOTICE,
+        Urgency.DIGEST,
+        ItemStatus.PENDING,
+        NOTICE_GROUP,
+        _deadline(lambda c: c.at(c.later_offset() + 8, 23, 59)),
+        ("网上评教开始了，没评教的暂时查不了成绩",),
+        action_required="在教务系统完成评教",
+        snooze=lambda c: c.at(1, SNOOZE_MORNING_HOUR),
+    ),
+    DemoItem(
+        "社团招募宣讲",
+        "几个社团联合宣讲，现场可以报名。",
+        ItemCategory.ACTIVITY,
+        Urgency.BOARD_ONLY,
+        ItemStatus.CONFIRMED,
+        STUDY_GROUP,
+        _start(lambda c: c.at(c.later_offset() + 6, 16)),
+        ("下周社团联合宣讲，感兴趣的去听听",),
+        location="学生活动中心 一楼",
+        is_starred=True,
+        snooze=lambda c: c.at(DEFAULT_LEAD_DAYS, SNOOZE_MORNING_HOUR),
+    ),
+    # 手动新建
+    DemoItem(
+        "给家里寄东西",
+        "",
+        ItemCategory.OTHER,
+        Urgency.BOARD_ONLY,
+        ItemStatus.CONFIRMED,
+        None,
+        _start(lambda c: c.at(c.later_offset() + 2, 12, 30)),
+        (),
+        location="菜鸟驿站",
     ),
     # 已归档
     DemoItem(
@@ -457,20 +552,25 @@ def _local_hour(millis: int, tz: ZoneInfo) -> int:
 class Seeder:
     """把演示数据写进一个会话。"""
 
-    def __init__(self, session: AsyncSession, clock: Clock) -> None:
+    def __init__(self, session: AsyncSession, clock: Clock, user_id: int) -> None:
         """
         Args:
             session: 数据库会话，由调用方提交。
             clock: 演示时钟。
+            user_id: 演示数据所属用户。
         """
         self._session = session
+        self._user_id = user_id
         self._clock = clock
         self._random = random.Random(RANDOM_SEED)  # noqa: S311 只用于造演示数据
         self._next_message_id = 1
+        self._messages: list[RawMessage] = []
+        self._qq_ids_by_group: dict[int, list[int]] = {}
 
     def _message(self, group: DemoGroup, sent_at: int, text: str, result: PrefilterResult) -> RawMessage:
         sender_id, sender_name = self._random.choice(SENDERS)
         message = RawMessage(
+            user_id=self._user_id,
             group_id=group.group_id,
             message_id=str(self._next_message_id),
             message_seq=self._next_message_id,
@@ -486,7 +586,39 @@ class Seeder:
         )
         self._next_message_id += 1
         self._session.add(message)
+        self._messages.append(message)
         return message
+
+    async def add_qqs(self, qqs: tuple[DemoQq, ...]) -> None:
+        """写入 QQ 档案与各自所在的群；已停用的不再算在群里，但它收到过的消息仍归它。"""
+        now = self._clock.now
+        for seq, qq in enumerate(qqs, start=MIN_QQ_SEQ):
+            # 迁移可能已给 owner 建好第一条无号码的档案，直接用它
+            account = await user_qq_dao.get_by_seq(self._session, self._user_id, seq)
+            if account is None:
+                account = UserQq(user_id=self._user_id, seq=seq, gmt_create=now)
+                self._session.add(account)
+            account.self_id, account.label, account.gmt_modified = qq.self_id, qq.label, now
+            await self._session.flush()
+            for group in qq.groups:
+                self._qq_ids_by_group.setdefault(group.group_id, []).append(account.id)
+                self._session.add(
+                    UserQqGroup(
+                        user_qq_id=account.id,
+                        group_id=group.group_id,
+                        is_joined=not qq.is_retired,
+                        gmt_modified=now,
+                    )
+                )
+
+    async def add_message_sources(self) -> None:
+        """给写入的每条消息记下来源 QQ；没有来源的消息，按 QQ 筛选时看不到。"""
+        await self._session.flush()
+        self._session.add_all(
+            RawMessageQq(raw_message_id=message.id, user_qq_id=user_qq_id)
+            for message in self._messages
+            for user_qq_id in self._qq_ids_by_group.get(message.group_id, ())
+        )
 
     def add_groups(self) -> None:
         """写入群。"""
@@ -494,6 +626,7 @@ class Seeder:
         for group in DEMO_GROUPS:
             self._session.add(
                 GroupInfo(
+                    user_id=self._user_id,
                     group_id=group.group_id,
                     name=group.name,
                     note=group.note,
@@ -531,15 +664,24 @@ class Seeder:
         first_source_at = created_at - (len(spec.sources) * SOURCE_GAP_MINUTES + CREATED_AFTER_SOURCE_MINUTES) * (
             MILLIS_PER_MINUTE
         )
-        messages = [
-            self._message(spec.group, first_source_at + offset * SOURCE_GAP_MINUTES * MILLIS_PER_MINUTE, text, result)
-            for offset, (text, result) in enumerate(
-                (text, PrefilterResult.DIRECT if offset == 0 else PrefilterResult.FOLLOW_UP)
+        is_manual = spec.group is None
+        messages = (
+            []
+            if spec.group is None
+            else [
+                self._message(
+                    spec.group,
+                    first_source_at + offset * SOURCE_GAP_MINUTES * MILLIS_PER_MINUTE,
+                    text,
+                    PrefilterResult.DIRECT if offset == 0 else PrefilterResult.FOLLOW_UP,
+                )
                 for offset, text in enumerate(spec.sources)
-            )
-        ]
+            ]
+        )
+        read_at = created_at + CREATED_AFTER_SOURCE_MINUTES * MILLIS_PER_MINUTE
         previous_start_at = spec.reschedule(clock, start_at) if spec.reschedule and start_at else None
         item = NoticeItem(
+            user_id=self._user_id,
             title=spec.title,
             summary=spec.summary,
             category=spec.category,
@@ -547,17 +689,20 @@ class Seeder:
             deadline_at=deadline_at,
             location=spec.location,
             action_required=spec.action_required,
-            reason="演示数据",
+            reason="" if is_manual else "演示数据",
             is_relevant=spec.status != ItemStatus.IGNORED,
-            is_direct=True,
-            confidence=DEFAULT_CONFIDENCE,
+            is_direct=not is_manual,
+            confidence=MANUAL_CONFIDENCE if is_manual else DEFAULT_CONFIDENCE,
             urgency=spec.urgency,
             status=spec.status,
-            fingerprint=f"demo{index:04d}",
-            source_text=spec.sources[0],
-            group_id=spec.group.group_id,
+            fingerprint=MANUAL_FINGERPRINT if is_manual else f"demo{index:04d}",
+            source_text="" if is_manual else spec.sources[0],
+            group_id=spec.group.group_id if spec.group is not None else None,
             reschedule_count=1 if previous_start_at else 0,
             previous_start_at=previous_start_at,
+            read_at=None if spec.is_unread else read_at,
+            snoozed_until=spec.snooze(clock) if spec.snooze is not None else None,
+            is_starred=spec.is_starred,
             gmt_create=created_at,
             gmt_modified=created_at,
         )
@@ -568,6 +713,7 @@ class Seeder:
         if spec.feedback is not None:
             self._session.add(
                 Feedback(
+                    user_id=self._user_id,
                     item_id=item.id,
                     verdict=spec.feedback,
                     source_text=spec.sources[0],
@@ -578,6 +724,7 @@ class Seeder:
         for channel, kind, result in spec.notifications:
             self._session.add(
                 NotificationLog(
+                    user_id=self._user_id,
                     dedup_key=f"demo:{item.id}:{kind}:{channel}:{result}",
                     item_id=item.id,
                     channel=channel,
@@ -596,6 +743,7 @@ class Seeder:
         for result, error, hours_ago in attempts:
             self._session.add(
                 NotificationLog(
+                    user_id=self._user_id,
                     dedup_key=f"demo:digest:{result}",
                     item_id=None,
                     channel=NotifyChannel.EMAIL,
@@ -615,6 +763,7 @@ class Seeder:
         for offset, (hit, miss, completion, cost, is_success) in enumerate(calls):
             self._session.add(
                 LlmUsage(
+                    user_id=self._user_id,
                     day=today,
                     model=DEMO_MODEL,
                     cache_hit_tokens=hit,
@@ -631,19 +780,25 @@ class DemoDatabaseNotEmptyError(Exception):
     """目标库里已经有事务，拒绝写入演示数据。"""
 
 
-async def seed(database_url: str, tz: ZoneInfo, now: int | None = None) -> int:
+class DemoOwnerMissingError(Exception):
+    """目标库里没有 owner 账号（迁移后应当总有），无处挂演示数据。"""
+
+
+async def seed(database_url: str, tz: ZoneInfo, now: int | None = None, *, is_multi_qq: bool = False) -> int:
     """迁移数据库并写入演示数据。
 
     Args:
         database_url: 目标数据库地址。
         tz: 本地时区。
         now: 「现在」的毫秒时间戳，缺省取当前时间。
+        is_multi_qq: 写成接了多个 QQ 的样子；缺省只有一个。
 
     Returns:
         写入的事务数。
 
     Raises:
         DemoDatabaseNotEmptyError: 库里已经有事务。
+        DemoOwnerMissingError: 库里没有 owner 账号。
     """
     await upgrade_to_head(database_url)
     engine = create_engine(database_url)
@@ -651,11 +806,16 @@ async def seed(database_url: str, tz: ZoneInfo, now: int | None = None) -> int:
         async with create_session_factory(engine)() as session:
             if await session.scalar(select(func.count(NoticeItem.id))):
                 raise DemoDatabaseNotEmptyError("notice_item is not empty, refusing to seed demo data")
-            seeder = Seeder(session, Clock(now or now_millis(), tz))
+            owner = await user_dao.get_owner(session)
+            if owner is None:
+                raise DemoOwnerMissingError("no owner account to attach demo data to")
+            seeder = Seeder(session, Clock(now or now_millis(), tz), owner.id)
             seeder.add_groups()
+            await seeder.add_qqs(MULTI_QQS if is_multi_qq else SINGLE_QQ)
             message_count = seeder.add_chatter()
             for index, spec in enumerate(DEMO_ITEMS):
                 await seeder.add_item(spec, index)
+            await seeder.add_message_sources()
             seeder.add_digest_logs()
             seeder.add_usage()
             await session.commit()
@@ -665,17 +825,27 @@ async def seed(database_url: str, tz: ZoneInfo, now: int | None = None) -> int:
     return len(DEMO_ITEMS)
 
 
-def main() -> int:
-    """命令行入口；返回进程退出码。"""
+def main(argv: Sequence[str] = ()) -> int:
+    """命令行入口；返回进程退出码。
+
+    Args:
+        argv: 命令行参数，不含程序名。
+    """
+    parser = argparse.ArgumentParser(description="往空库里写入演示数据")
+    parser.add_argument("--multi-qq", action="store_true", help="写成接了两个 QQ、另有一个已停用的")
+    arguments = parser.parse_args(argv)
     settings = Settings()
     try:
-        asyncio.run(seed(settings.database_url, settings.tz))
+        asyncio.run(seed(settings.database_url, settings.tz, is_multi_qq=arguments.multi_qq))
     except DemoDatabaseNotEmptyError:
         logger.error("refusing to seed: the database already has items; point DATABASE_URL at an empty database")
+        return EXIT_NOT_EMPTY
+    except DemoOwnerMissingError:
+        logger.error("refusing to seed: no owner account found after migration")
         return EXIT_NOT_EMPTY
     return 0
 
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))

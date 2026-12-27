@@ -1,7 +1,7 @@
 # M0 本地运行手册
 
 接入层为 LuckyLilliaBot（LLBot）9.0.13 纯协议模式：单个 `llbot` 容器，加载 NTQQ 协议与 OneBot 11 两个插件。
-QQ 号与 Auth Token 都不写进配置文件，在 note-cue 看板「QQ 接入」页完成录入、扫码与换号。
+QQ 号与 Auth Token 都不写进配置文件，在 notice·cue 看板「QQ 接入」页完成录入、扫码与换号。
 
 ## 1. 准备
 
@@ -20,8 +20,8 @@ docker compose --profile llbot up -d            # LLBot + note-cue 一起起
 
 打开看板 <http://127.0.0.1:8000/qq>：
 
-1. LLBot 管理口令（note-cue 访问 LLBot WebUI 用）：看板「LLBot 管理口令」卡片里填写的优先；没填写时自动读取 `data/llbot/webui_token.txt`；两者都没有、且 LLBot 还没设置口令时，才由 note-cue 生成并设置（加密存在 note-cue 数据库）。LLBot 已有口令而 note-cue 拿不到时，页面会提示填写，不会去猜
-2. 在 <https://auth.luckylillia.com> 获取 Auth Token，填进「Auth Token」卡片；Token 交给 LLBot 保存和校验，note-cue 不保存。之后可以在同一张卡片里随时更换
+1. LLBot 管理口令（notice·cue 访问 LLBot WebUI 用）：看板「LLBot 管理口令」卡片里填写的优先；没填写时自动读取 `data/llbot/webui_token.txt`；两者都没有、且 LLBot 还没设置口令时，才由 notice·cue 生成并设置（加密存在 notice·cue 数据库）。LLBot 已有口令而 notice·cue 拿不到时，页面会提示填写，不会去猜
+2. 在 <https://auth.luckylillia.com> 获取 Auth Token，填进「Auth Token」卡片；Token 交给 LLBot 保存和校验，notice·cue 不保存。之后可以在同一张卡片里随时更换
 3. 校验通过后页面出现二维码，用要接入的 QQ 号（可以先用小号）在手机 QQ 扫码
 4. 换号：点「退出并换号」，再扫码；登录过的账号可以在「登录过的账号」里免扫码登录
 5. 可以在「登录设备类型」里选择设备类型：电脑（和 Android 手表）类型扫码登录，iPad、iPhone、鸿蒙类型用 QQ 账号密码登录，细节见 README 的「登录设备类型」小节

@@ -1,19 +1,21 @@
 """枚举值的中文显示名，看板与邮件正文共用。"""
 
+from note_cue import PRODUCT_NAME
 from note_cue.consts.calendar_consts import CalendarSyncState
 from note_cue.consts.group_consts import GroupTier
 from note_cue.consts.item_consts import FeedbackVerdict, ItemCategory, ItemStatus, Urgency
 from note_cue.consts.llbot_consts import AuthTokenValidation, WebuiPasswordSource
 from note_cue.consts.notify_consts import NotifyKind, NotifyResult, SmtpSecurity
 from note_cue.consts.setting_consts import SecretSource
+from note_cue.consts.snooze_consts import SnoozePreset
 from note_cue.consts.web_consts import (
     AgendaBucket,
     HomePage,
     InboxSortField,
     ItemSortField,
     ListScope,
+    ReadingPane,
     ReturnTo,
-    UiLayout,
 )
 
 LABELS: dict[str, str] = {
@@ -51,7 +53,7 @@ LABELS: dict[str, str] = {
 WEBUI_PASSWORD_SOURCE_LABELS: dict[str, str] = {
     WebuiPasswordSource.DASHBOARD: "看板填写",
     WebuiPasswordSource.FILE: "自动读取文件",
-    WebuiPasswordSource.GENERATED: "note-cue 生成",
+    WebuiPasswordSource.GENERATED: f"{PRODUCT_NAME} 生成",
     WebuiPasswordSource.UNSET: "未配置",
 }
 """LLBot 管理口令当前使用的来源。"""
@@ -86,6 +88,8 @@ INBOX_SORT_LABELS: dict[str, str] = {
 ORIGIN_LABELS: dict[str, str] = {
     ReturnTo.TODAY: "今天",
     ReturnTo.INBOX: "收件箱",
+    ReturnTo.STARRED: "已加星标",
+    ReturnTo.SNOOZED: "已延后",
     ReturnTo.ITEMS: "全部事务",
     ReturnTo.ARCHIVE: "已归档",
     ReturnTo.CALENDAR: "日历",
@@ -102,6 +106,7 @@ SYNC_LABELS: dict[str, str] = {
 }
 """详情页「日历」卡片的文字；取值与事务状态重名，单独成表。"""
 BUCKET_LABELS: dict[str, str] = {
+    AgendaBucket.RESURFACED: "延后到点",
     AgendaBucket.OVERDUE: "已逾期",
     AgendaBucket.TODAY: "今天",
     AgendaBucket.TOMORROW: "明天",
@@ -112,19 +117,29 @@ BUCKET_LABELS: dict[str, str] = {
 SCOPE_LABELS: dict[str, str] = {
     ListScope.TODAY: "今天",
     ListScope.INBOX: "收件箱",
+    ListScope.STARRED: "已加星标",
+    ListScope.SNOOZED: "已延后",
     ListScope.ITEMS: "全部事务",
     ListScope.ARCHIVE: "已归档",
 }
-LAYOUT_LABELS: dict[str, str] = {
-    UiLayout.FOCUS: "聚焦",
-    UiLayout.TRIAGE: "分诊",
+READING_PANE_LABELS: dict[str, str] = {
+    ReadingPane.NONE: "不分屏",
+    ReadingPane.RIGHT: "右侧分屏",
+}
+SNOOZE_LABELS: dict[str, str] = {
+    SnoozePreset.LATER_TODAY: "今天晚些",
+    SnoozePreset.TOMORROW: "明天",
+    SnoozePreset.NEXT_WEEK: "下周一",
+    SnoozePreset.CUSTOM: "选择日期和时间",
+    SnoozePreset.NONE: "取消延后",
+    SnoozePreset.DISMISS: "移出「延后到点」",
 }
 HOME_LABELS: dict[str, str] = {
     HomePage.TODAY: "今天",
     HomePage.INBOX: "收件箱",
     HomePage.CALENDAR: "日历",
 }
-"""分组、列表页、板式、首页各自成表：它们的取值（today、inbox）互相重名。"""
+"""分组、列表页、阅读窗格、延后预设、首页各自成表：它们的取值（today、inbox）互相重名。"""
 
 
 def label(value: str | None) -> str:
@@ -176,11 +191,11 @@ def scope_label(value: str | None) -> str:
     return SCOPE_LABELS.get(value, value)
 
 
-def layout_label(value: str | None) -> str:
-    """板式的中文名；未知值原样返回。"""
+def reading_pane_label(value: str | None) -> str:
+    """阅读窗格选项的中文名；未知值原样返回。"""
     if value is None:
         return ""
-    return LAYOUT_LABELS.get(value, value)
+    return READING_PANE_LABELS.get(value, value)
 
 
 def home_label(value: str | None) -> str:

@@ -21,6 +21,7 @@ def is_future_or_untimed(item: NoticeItem, now: int) -> bool:
 
 async def find_correction_target(
     session: AsyncSession,
+    user_id: int,
     *,
     group_id: int,
     sender_id: int,
@@ -34,6 +35,7 @@ async def find_correction_target(
     两种线索：回复了某个事务的来源消息；或者发消息的人就是当初发通知的人，且措辞像在改安排。
 
     Args:
+        user_id: 只在该用户的事务里找。
         group_id: 消息所在群。
         sender_id: 发送者。
         reply_to_message_id: 被回复的消息 id。
@@ -46,11 +48,11 @@ async def find_correction_target(
         可能被修改的事务；没有线索返回 None。
     """
     if reply_to_message_id:
-        replied = await item_dao.find_active_by_source_message(session, group_id, reply_to_message_id)
+        replied = await item_dao.find_active_by_source_message(session, user_id, group_id, reply_to_message_id)
         if replied is not None and is_future_or_untimed(replied, now):
             return replied
     if not is_wording_trusted or not CORRECTION_PATTERN.search(text):
         return None
     created_after = now - MERGE_LOOKBACK_DAYS * MILLIS_PER_DAY
-    own = await item_dao.find_active_by_notice_sender(session, group_id, sender_id, created_after)
+    own = await item_dao.find_active_by_notice_sender(session, user_id, group_id, sender_id, created_after)
     return own if own is not None and is_future_or_untimed(own, now) else None

@@ -1,0 +1,57 @@
+# 发布镜像站的两个仓库，独立的 compose 项目。由 setup.sh 装到 /opt/note-cue-mirror/deploy/ 并启动，不要在仓库目录里运行。
+#
+# 在服务器上手工维护：
+#   cd /opt/note-cue-mirror/deploy
+#   docker compose --env-file /etc/note-cue-mirror/mirror.env -f compose.mirror.yaml ps
+#
+# 对外只经入口网关（deploy/hub/gateway.Caddyfile），网关先问 registry-pinned，没有再问 registry-cache。
+name: note-cue-mirror
+
+x-registry: &registry
+  image: registry:3.1.5@sha256:b16f50434f3fc0f545c4b340b166b0d80f229c027859729bff1407396d006586
+  restart: unless-stopped
+  mem_limit: 256m
+  security_opt:
+    - no-new-privileges:true
+  healthcheck:
+    test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:5000/v2/"]
+    interval: 30s
+    timeout: 10s
+    retries: 3
+    start_period: 10s
+  logging:
+    driver: json-file
+    options:
+      max-size: 10m
+      max-file: "3"
+
+services:
+  # 常驻版本的镜像，由 note-cue-mirror-sync 经本机端口写入与删除
+  registry-pinned:
+    <<: *registry
+    ports:
+      - "127.0.0.1:5010:5000"
+    volumes:
+      - ./registry-pinned.yml:/etc/distribution/config.yml:ro
+      - ../data/pinned:/var/lib/registry
+    networks:
+      mirror:
+        aliases: [registry-pinned]
+
+  # 更早的版本：按需从 ghcr.io 取回，到期自动删除
+  registry-cache:
+    <<: *registry
+    environment:
+      REGISTRY_PROXY_TTL: ${MIRROR_CACHE_TTL:-24h}
+    volumes:
+      - ./registry-cache.yml:/etc/distribution/config.yml:ro
+      - ../data/cache:/var/lib/registry
+    networks:
+      mirror:
+        aliases: [registry-cache]
+
+networks:
+  # 与入口网关共用，由 deploy/hub/setup-server.sh 创建
+  mirror:
+    name: note-cue-mirror
+    external: true
