@@ -252,7 +252,7 @@ details[data-menu]:not(.snooze)[open] > summary + * { animation: pk-zoom-in var(
 /* ---------------- 快速设置 ---------------- */
 .quick-settings {
   position: fixed; z-index: 35; top: var(--topbar-height); right: var(--space-4); bottom: var(--space-4);
-  display: flex; flex-direction: column; gap: var(--space-4); width: 19rem; padding-bottom: var(--space-5); overflow-y: auto;
+  display: flex; flex-direction: column; gap: var(--space-4); width: var(--quick-settings-width); padding-bottom: var(--space-5); overflow-y: auto;
   border-radius: var(--radius-xl); background: var(--popover); color: var(--popover-foreground); box-shadow: var(--shadow-menu);
   scrollbar-width: thin; transform-origin: top right; animation: pk-zoom-in var(--duration-base) var(--ease-power3-out);
 }
@@ -307,6 +307,11 @@ details[data-menu]:not(.snooze)[open] > summary + * { animation: pk-zoom-in var(
 }
 
 .shell-scrim { display: none; }
+
+/* ---------------- 宽屏：打开快速设置时内容让出位置，行尾不被盖住；窄了就浮在上面 ---------------- */
+@media (min-width: 1280px) {
+  .shell:has(> .quick-settings:not([hidden])) .shell-body { padding-right: calc(var(--quick-settings-width) + var(--space-4)); }
+}
 
 /* ---------------- 平板：面板浮在内容上面 ---------------- */
 @media (max-width: 1024px) {

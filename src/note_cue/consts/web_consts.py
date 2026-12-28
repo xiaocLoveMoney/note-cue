@@ -370,6 +370,9 @@ CALENDAR_MAX_FAILURES = 10
 
 # ---------- 多用户化第一期 ----------
 LOGIN_PATH = "/login"
+REGISTER_PATH = "/register"
+INVITE_FRAGMENT_KEY = "invite"
+"""注册链接片段（``#invite=…``）里邀请码的键名；``static/js/auth.js`` 里有同名常量，两边要一致。"""
 LOGOUT_PATH = "/logout"
 ACCOUNT_PASSWORD_PATH = "/account/password"
 ACCOUNT_TOTP_PATH = "/account/totp"

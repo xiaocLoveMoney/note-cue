@@ -46,15 +46,19 @@
 | `--search-bg` | `#eaf1fb` | `#2d2f31` | 搜索框 |
 | `--row-unread-bg` / `--row-read-bg` | `#ffffff` / `#f2f6fc` | `#131314` / `#1c1d1f` | 列表行 |
 | `--row-selected-bg` | `#c2dbff` | `#1f3b61` | 勾选行 |
+| `--row-control` | `#8a8d91` | `#787c80` | 行内勾选框与空心星标的描边 |
+| `--row-snippet` | `#5f6368` | `#9aa0a6` | 行内摘要与分类文字 |
+| `--row-divider` | `rgb(100 121 143 / 0.14)` | `rgb(227 227 227 / 0.09)` | 行分隔线 |
 | `--row-current-bar` | `#0b57d0` | `#a8c7fa` | 键盘焦点行左侧竖条 |
 | `--star` | `#f4b400` | `#fdd663` | 星标 |
 | `--snackbar-bg` / `--snackbar-fg` / `--snackbar-action` | `#303030` / `#f2f2f2` / `#a8c7fa` | `#e3e3e3` / `#303030` / `#0b57d0` | 提示条 |
 
+- `--row-control`、`--row-snippet` 只配已读、未读行底（对比度分别 ≥ 3:1、≥ 4.5:1）；勾选行与右侧打开的行底色较深，换回 `--input`、`--muted-foreground`。
 - 圆角：大卡片 16px，按钮与导航胶囊全圆角，菜单 8px。阴影用 Material 两档：`--shadow-row`（行悬停）、`--shadow-menu`（菜单、弹窗）。
 - `data-category`、`data-tone` 的用法不变，配色按 Gmail 标签的浅底深字调。
 - 字体：`--font-sans` 为自托管 `Google Sans Flex` 的拉丁子集，后接系统中文字体；字重 400 / 500 / 700。正文 14px。
 - 密度 `<html data-density>`：`default`（行高 40px）、`comfortable`（36px）、`compact`（28px），变量 `--row-height`；原有 `--space-row` `--space-gap` `--space-section` `--space-card` `--row-min-height` `--content-padding` 保留。`localStorage` 键不变，旧值 `spacious` 读作 `default`；缺省 `default`。触屏（`pointer: coarse`）行高至少 44px。
-- 外壳尺寸：`--topbar-height: 64px` `--sidebar-width: 256px` `--sidebar-collapsed-width: 72px` `--side-strip-width: 56px` `--side-panel-width: 320px`。
+- 外壳尺寸：`--topbar-height: 64px` `--sidebar-width: 256px` `--sidebar-collapsed-width: 72px` `--side-strip-width: 56px` `--side-panel-width: 320px` `--quick-settings-width: 304px`。
 
 图标：`_icons.html` 的 `icon(name, class='')` 接口和现有图标名全部保留，形状用 Lucide（ISC，描边 `stroke="currentColor"`），由 `tools/icons/build_icons.py` 生成，不手改；名称映射、生成流程与动画见 `docs/design/motion/CONTRACT.md` 第 4 节。新增：`menu` `star` `star-filled` `snooze` `mark-read` `mark-unread` `edit`（新建）`more`（三点）`help` `chevron-down` `minimize` `expand` `block`（忽略）`calendar-month` `timer` `trash` `plus` `tune`。
 
@@ -70,7 +74,7 @@
     main.content#main  内容；默认包在白色圆角卡片里，content-fill 铺满卡片自己管滚动
     aside.side-strip   图标链接 [data-panel-open="agenda"] → /panel
     aside.side-panel[data-side-panel][hidden]
-  aside.quick-settings[hidden]   密度、主题、阅读窗格，底部「查看所有设置」
+  aside.quick-settings[hidden]   密度、主题、阅读窗格，底部「查看所有设置」；宽度 ≥ 1280px 时内容让出位置，更窄时浮在上面
   .snackbar[data-snackbar]       左下角
 ```
 
@@ -121,7 +125,7 @@
 
 - 工具栏：全选框带下拉（全部 / 无 / 已读 / 未读 / 已加星标 / 待确认 / 已确认）、刷新、更多；有勾选时换成 确认、忽略、标为已读 / 未读、延后、更多（星标）。右侧 `1–50 / 共 57` 与翻页箭头。
 - 筛选做成 Gmail 分类标签样式：收件箱按紧急度，全部事务按状态；QQ 标签与排序也在这一带。
-- 单行：`勾选 ☆ 来源（160px 左右）[分类标签] 标题 - 摘要…  时间`；未读加粗白底，已读常规字重灰底；悬停时时间换成 确认 / 忽略 / 已读未读 / 延后 四个图标。分组标题是一条紧凑标题行：分组名、日期（仅今天、明天）、条数；没有事务的分组不列。
+- 单行：`勾选 ☆ 来源（160–192px，随列表宽度）● 分类 标题 - 摘要…  时间（至少 96px，与摘要之间留白）`；分类是色点加浅色文字，「即时」「改期 N」是有颜色的字，都不带底色；未读加粗白底，已读常规字重灰底；悬停时时间换成 确认 / 忽略 / 已读未读 / 延后 四个图标。分组标题是一条紧凑标题行：分组名、日期（仅今天、明天）、条数；没有事务的分组不列。分组之间用留白分开，标题行不画线。
 - 「今天」页在工具栏与列表之间有一条日概要条（`lists/_day_strip.html`、`css/day-strip.css`、`js/day-strip.js`，数据是 `ListPage.day_strip`），横向滚动，按 12 栅格算宽：今天占 9（几个数与「下一件」），明天露出 3（条数、最早时间），滚过去后明天占 9，逐条排出，事务多时更宽。窄于 44rem（手机、右侧分屏）改为 8 + 4，滚过去后明天占满。
   - 「已逾期」「今天」「延后到点」（为 0 时不显示）与列表分组同口径，「其中已确认」只数「今天」分组；「下一件」与明天的安排按时间落在哪天算，含延后到点的。
   - 滚动容器在 `data-live="days"` 外面，就地替换后滚动位置不变；行先收起、还没提交时，`day-strip.js` 听 `note-cue:swapped` 按列表现在的样子重数。

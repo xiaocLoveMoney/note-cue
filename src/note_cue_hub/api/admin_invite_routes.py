@@ -7,7 +7,14 @@ from fastapi import APIRouter, Depends, Form, Path, Query, Request
 from fastapi.responses import HTMLResponse, Response
 
 from note_cue.api.security import CurrentUser, PermissionDeniedError, require_permission, verify_csrf
-from note_cue.api.web_common import HTTP_BAD_REQUEST, HTTP_TOO_MANY_REQUESTS, CsrfField, redirect, render_page
+from note_cue.api.web_common import (
+    HTTP_BAD_REQUEST,
+    HTTP_TOO_MANY_REQUESTS,
+    CsrfField,
+    invite_register_link,
+    redirect,
+    render_page,
+)
 from note_cue.consts.auth_consts import (
     ADMIN_PAGE_SIZE,
     DEFAULT_INVITE_DAYS,
@@ -53,11 +60,15 @@ async def _render_invites(
     typed: dict[str, int | str] | None = None,
     status_code: int = HTTP_OK,
 ) -> HTMLResponse:
+    context = get_context(request)
+    base_url = context.settings.public_base_url
     values = {
         "nav": HubNavKey.ADMIN_INVITES.value,
-        "listing": await get_context(request).invites.list_page(user, page, ADMIN_PAGE_SIZE),
+        "listing": await context.invites.list_page(user, page, ADMIN_PAGE_SIZE),
         "notice": notice,
         "created": created,
+        "register_link": invite_register_link(base_url, created.code) if created else "",
+        "is_register_link_relative": not base_url,
         "typed": typed,
         "limits": {"max_uses": MAX_INVITE_USES, "max_days": MAX_INVITE_DAYS},
         "defaults": {"uses": DEFAULT_INVITE_USES, "days": DEFAULT_INVITE_DAYS},

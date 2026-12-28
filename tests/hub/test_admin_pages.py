@@ -300,6 +300,9 @@ async def test_invite_code_is_shown_once_and_works(hub_web: HubWebEnv) -> None:
     assert response.status_code == HTTP_OK and found is not None
     assert XSS_TEXT not in response.text
     code = found.group(1)
+    link = f"{HUB_PUBLIC_BASE_URL}/register#invite={code}"
+    assert f'data-testid="register-link">{link}<' in response.text and 'data-copy="register-link"' in response.text
+    assert "PUBLIC_BASE_URL" not in response.text
     assert code not in (await hub_web.client.get("/admin/invites")).text
     async with hub_web.context.session_factory() as session:
         invite = await session.scalar(select(InviteCode))
@@ -307,6 +310,23 @@ async def test_invite_code_is_shown_once_and_works(hub_web: HubWebEnv) -> None:
     revoked = await post(hub_web, f"/admin/invites/{invite.id}/revoke")
     assert revoked.headers["location"] == "/admin/invites?notice=invite_revoked"
     assert (await post(hub_web, f"/admin/invites/{invite.id}/revoke")).status_code == HTTP_NOT_FOUND
+
+
+async def test_register_link_is_relative_without_base_url(hub_web: HubWebEnv, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(hub_web.context.settings, "public_base_url", "")
+    response = await post(hub_web, "/admin/invites")
+    found = CODE_PATTERN.search(response.text)
+    assert found is not None and f'data-testid="register-link">/register#invite={found.group(1)}<' in response.text
+    assert "PUBLIC_BASE_URL" in response.text
+
+
+async def test_register_page_loads_the_script_that_fills_the_invite(hub_web: HubWebEnv) -> None:
+    visitor = hub_web.open_client()
+    page = (await visitor.get("/register")).text
+    assert 'id="invite_code"' in page
+    # 先由 hub.js 找回出错前填的内容，再由 auth.js 决定要不要填链接里的邀请码
+    assert -1 < page.find('src="/static/js/hub.js"') < page.find('src="/static/js/auth.js"')
+    assert "INVITE_FRAGMENT_KEY" in (await visitor.get("/static/js/auth.js")).text
 
 
 @pytest.mark.parametrize("fields", [{"max_uses": "0"}, {"valid_days": "31"}, {"max_uses": "x"}, {"note": "n" * 129}])

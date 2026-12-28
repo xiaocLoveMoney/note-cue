@@ -21,7 +21,8 @@ WORKFLOW: dict[str, Any] = yaml.load(TEXT, Loader=yaml.BaseLoader)  # noqa: S506
 JOBS: dict[str, dict[str, Any]] = WORKFLOW["jobs"]
 PINNED_LINE_PATTERN = re.compile(r"uses: (\S+@[0-9a-f]{40}) # v\d+\.\d+\.\d+$", re.MULTILINE)
 USES_PATTERN = re.compile(r"^\s*(?:- )?uses:.*$", re.MULTILINE)
-BRANCH = "feat/gmail-ui"
+BRANCH = "main"
+PREVIOUS_BRANCH = "feat/gmail-ui"
 SCRIPT_TIMEOUT_SECONDS = 30
 
 
@@ -106,7 +107,7 @@ def test_check_runs_lint_and_the_deployment_tests() -> None:
 
 def test_trigger_branch_is_allowed_on_the_server() -> None:
     assert BRANCH in _config()["ALLOWED_BRANCHES"].split()
-    assert "main" in _config()["ALLOWED_BRANCHES"].split()
+    assert PREVIOUS_BRANCH in _config()["ALLOWED_BRANCHES"].split()
 
 
 # ---------- 任务守卫 ----------
@@ -148,7 +149,9 @@ def _run_guard(script: Path, variables: dict[str, str]) -> subprocess.CompletedP
     )
 
 
-@pytest.mark.parametrize(("branch", "event"), [(BRANCH, "push"), (BRANCH, "workflow_dispatch"), ("main", "push")])
+@pytest.mark.parametrize(
+    ("branch", "event"), [(BRANCH, "push"), (BRANCH, "workflow_dispatch"), (PREVIOUS_BRANCH, "push")]
+)
 def test_guard_accepts_the_deployment(guard: Path, branch: str, event: str) -> None:
     completed = _run_guard(guard, _job(branch, event))
     assert completed.returncode == 0, completed.stderr
