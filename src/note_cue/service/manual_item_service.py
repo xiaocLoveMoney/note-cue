@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 from note_cue.clock import now_millis
 from note_cue.consts.compose_consts import MANUAL_CONFIDENCE, MANUAL_FINGERPRINT
-from note_cue.consts.item_consts import ItemCategory, ItemStatus, Urgency
+from note_cue.consts.item_consts import ItemCategory, ItemOrigin, ItemStatus, Urgency
 from note_cue.dao import item_dao
 from note_cue.dao.database import SessionFactory
 from note_cue.model.orm import NoticeItem
@@ -65,6 +65,7 @@ class ManualItemService:
             urgency=draft.urgency,
             status=ItemStatus.CONFIRMED,
             fingerprint=MANUAL_FINGERPRINT,
+            origin=ItemOrigin.MANUAL,
             group_id=None,
             read_at=now,
             gmt_create=now,

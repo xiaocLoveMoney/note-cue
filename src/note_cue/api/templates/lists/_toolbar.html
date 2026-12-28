@@ -48,7 +48,7 @@
 <div class="bulk-notice" role="alert" data-tone="warning" data-toast>
   {% if bulk.notice == 'empty' %}<p>没有勾选任何事务：先勾选要处理的事务，再点操作按钮。</p>
   {% elif bulk.notice == 'too_many' %}<p>一次最多处理 {{ bulk.max_items }} 条，请少勾选一些，或改用「选择全部符合条件的事务」分批处理。</p>
-  {% elif bulk.notice == 'not_snoozable' %}<p>没有延后：勾选的事务都已忽略或过期，只有待确认和已确认的能延后。</p>
+  {% elif bulk.notice == 'not_snoozable' %}<p>没有延后：勾选的事务都已完成、忽略或过期，只有待确认和已确认的能延后。</p>
   {% else %}<p>无法撤销：已过撤销时限，或已经撤销过了。</p>{% endif %}
   {{ _toast_close() }}
 </div>

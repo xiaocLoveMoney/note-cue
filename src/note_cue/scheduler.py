@@ -1,5 +1,5 @@
-"""定时任务：流水线、公告轮询、开始前提醒、推送重试、过期扫描、过期原始消息清理、每日摘要、数据库统计信息刷新，
-以及 QQ 槽位的维护。
+"""定时任务：流水线、公告轮询、开始前提醒、推送重试、过期扫描、过期原始消息清理、每日摘要、学习平台作业同步、
+数据库统计信息刷新，以及 QQ 槽位的维护。
 
 按用户的任务用 ``for_each_active_user`` 包一层，各 active 用户并发执行，有并发上限，每个用户有总时限；
 单个用户抛异常或超时只记日志，不影响其他用户。公告轮询与群列表刷新对每个运行中的 QQ 运行时各跑一次，约束相同。
@@ -35,6 +35,7 @@ from note_cue.consts.slot_consts import (
     TENANT_JOB_CONCURRENCY,
     TENANT_JOB_TIMEOUT_SECONDS,
 )
+from note_cue.consts.study_consts import SYNC_SCAN_MINUTES
 from note_cue.dao import user_dao
 from note_cue.dao.database import STATISTICS_REFRESH_HOURS, refresh_statistics
 from note_cue.service.tenant_runtime import run_tenant_job
@@ -142,6 +143,8 @@ def build_scheduler(context: AppContext) -> AsyncIOScheduler:
         "digest",
         misfire_grace_time=DIGEST_MISFIRE_GRACE_SECONDS,
     )
+    # 只是检查有没有到点的平台账号；每个账号多久同步一次由 next_sync_at 决定
+    add_user_job(context.study_sync.sync_due, IntervalTrigger(minutes=SYNC_SCAN_MINUTES), "study_sync")
     _add_slot_jobs(scheduler, context)
 
     async def refresh_database_statistics() -> None:

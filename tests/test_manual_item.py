@@ -16,7 +16,7 @@ from note_cue.api.app import create_app
 from note_cue.api.forms import MANUAL_ITEM_FIELD_MESSAGES
 from note_cue.api.security import WindowRateLimiter
 from note_cue.clock import from_local, now_millis, to_local
-from note_cue.consts.compose_consts import COMPOSE_MAX_PER_HOUR, MANUAL_SOURCE_LABEL
+from note_cue.consts.compose_consts import COMPOSE_MAX_PER_HOUR
 from note_cue.consts.item_consts import (
     MAX_ACTION_LENGTH,
     MAX_LOCATION_LENGTH,
@@ -24,6 +24,7 @@ from note_cue.consts.item_consts import (
     MAX_TITLE_LENGTH,
     FeedbackVerdict,
     ItemCategory,
+    ItemOrigin,
     ItemStatus,
     Urgency,
 )
@@ -31,6 +32,7 @@ from note_cue.consts.notify_consts import NotifyChannel, NotifyKind
 from note_cue.consts.time_consts import MILLIS_PER_DAY, MILLIS_PER_HOUR
 from note_cue.consts.web_consts import DATETIME_INPUT_FORMAT
 from note_cue.dao import feedback_dao, user_qq_dao
+from note_cue.labels import SOURCE_LABELS
 from note_cue.manager.notifier import NotifyMessage
 from note_cue.model.orm import Feedback, NoticeItem, NotificationLog
 from note_cue.service.feedback_service import ItemCorrection
@@ -46,6 +48,7 @@ GROUP_ID = 900000001
 SELF_ID = 800000011
 HTTP_FOUND = 303
 HTTP_NO_CONTENT = 204
+MANUAL_SOURCE_LABEL = SOURCE_LABELS[ItemOrigin.MANUAL]
 
 
 @pytest.fixture(autouse=True)
@@ -133,7 +136,8 @@ async def test_create_saves_every_field_and_opens_detail(web: WebEnv) -> None:
     assert item.deadline_at == from_local(datetime(2030, 5, 8, 18, 0), tz)
     assert (item.location, item.action_required, item.summary) == ("A301", "带纸质版", "第一行\n第二行")
     assert (item.status, item.is_relevant, item.confidence) == (ItemStatus.CONFIRMED, True, 1.0)
-    assert item.group_id is None and item.read_at is not None and item.read_at >= before
+    assert item.group_id is None and item.origin == ItemOrigin.MANUAL
+    assert item.read_at is not None and item.read_at >= before
     assert item.snoozed_until is None and not item.is_starred
     detail = await web.client.get(response.headers["location"])
     assert detail.status_code == 200 and TITLE in detail.text

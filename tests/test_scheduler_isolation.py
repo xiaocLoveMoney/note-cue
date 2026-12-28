@@ -125,6 +125,7 @@ USER_JOBS = {
     "expire": ("items", "expire_items"),
     "message_retention": ("quotas", "purge_expired_messages"),
     "digest": ("notify", "send_digest"),
+    "study_sync": ("study_sync", "sync_due"),
 }
 """全部按用户的任务：任务 id 到（``AppContext`` 的服务，方法）。新增按用户的任务时在这里补一行。"""
 
@@ -304,6 +305,7 @@ async def test_registered_jobs(web) -> None:
         "expire",
         "message_retention",
         "digest",
+        "study_sync",
         "slot_queue",
         "slot_converge",
         "slot_reconcile",

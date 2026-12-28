@@ -21,6 +21,11 @@ from note_cue.consts.web_consts import (
     MAX_SEARCH_LENGTH,
 )
 from note_cue.labels import (
+    STUDY_ACCOUNT_LABELS,
+    STUDY_FILTER_LABELS,
+    STUDY_PLATFORM_LABELS,
+    STUDY_TASK_LABELS,
+    STUDY_VIEW_LABELS,
     bucket_label,
     home_label,
     inbox_sort_label,
@@ -34,6 +39,7 @@ from note_cue.labels import (
 from note_cue.service.agenda import format_moment
 from note_cue.service.item_state_service import ItemStateService
 from note_cue.service.sanitizer import mask_id
+from note_cue.service.study_page_service import ago_text
 
 TEMPLATE_DIR = Path(__file__).parent / "templates"
 STATIC_DIR = Path(__file__).parent / "static"
@@ -51,6 +57,7 @@ BADGE_VARIANTS: dict[str, str] = {
     Urgency.DIGEST: "warning",
     ItemStatus.PENDING: "secondary",
     ItemStatus.CONFIRMED: "success",
+    ItemStatus.DONE: "success",
     NotifyResult.PENDING: "warning",
     NotifyResult.SENT: "success",
     NotifyResult.FAILED: "destructive",
@@ -127,6 +134,10 @@ def build_templates(context: AppContext) -> Jinja2Templates:
         """不带年份的短时间，如 ``12-18 14:00``；None 或时间异常显示占位符。"""
         return format_local(millis, tz, SHORT_TIME_FORMAT, EMPTY_DISPLAY)
 
+    def ago(millis: int) -> str:
+        """多久以前，如 ``3 分钟前``。"""
+        return ago_text(millis, now_millis(), tz)
+
     templates.env.globals["page_url"] = page_url
     templates.env.globals["form_limits"] = FORM_LIMITS
     templates.env.globals["MICRO_USD_PER_USD"] = MICRO_USD_PER_USD
@@ -134,6 +145,13 @@ def build_templates(context: AppContext) -> Jinja2Templates:
     templates.env.filters["moment"] = moment
     templates.env.filters["clock"] = clock
     templates.env.filters["short_time"] = short_time
+    templates.env.filters["ago"] = ago
+    # 取值太通用（ok、list…），各用各的表，不并进 label
+    templates.env.filters["study_platform_label"] = STUDY_PLATFORM_LABELS.__getitem__
+    templates.env.filters["study_account_label"] = STUDY_ACCOUNT_LABELS.__getitem__
+    templates.env.filters["study_task_label"] = STUDY_TASK_LABELS.__getitem__
+    templates.env.filters["study_filter_label"] = STUDY_FILTER_LABELS.__getitem__
+    templates.env.filters["study_view_label"] = STUDY_VIEW_LABELS.__getitem__
     templates.env.filters["bucket_label"] = bucket_label
     templates.env.filters["scope_label"] = scope_label
     templates.env.filters["reading_pane_label"] = reading_pane_label

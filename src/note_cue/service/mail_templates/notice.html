@@ -31,7 +31,7 @@
       </tr>
       {% endfor %}
     </table>
-    <p style="margin:14px 0 0;font-size:12px;color:#86909c;">紧急度 {{ item.urgency }} · 状态 {{ item.status }} · 把握 {{ item.confidence }} · 事务编号 {{ item.id }}</p>
+    {% if not item.is_notice %}<p style="margin:14px 0 0;font-size:12px;color:#86909c;">紧急度 {{ item.urgency }} · 状态 {{ item.status }} · 把握 {{ item.confidence }} · 事务编号 {{ item.id }}</p>{% endif %}
     {% if item.sources %}
     <div style="margin-top:22px;padding-top:18px;border-top:1px dashed #dfe1e6;">
       <div style="font-size:13px;font-weight:600;color:#4e5969;margin-bottom:10px;">来源消息与群内讨论（{{ item.sources | length }} 条，号码已隐去）</div>
@@ -47,7 +47,7 @@
   <tr><td style="height:16px;"></td></tr>
   {% endfor %}
   <tr><td style="padding:0 4px;font-size:12px;line-height:1.6;color:#86909c;">
-    由 notice·cue 根据 QQ 群消息自动整理，摘要由模型生成，可能有误，请以来源消息为准。
+    {% if footer %}{{ footer }}{% else %}由 notice·cue 根据 QQ 群消息自动整理，摘要由模型生成，可能有误，请以来源消息为准。{% endif %}
   </td></tr>
 </table>
 </td></tr>

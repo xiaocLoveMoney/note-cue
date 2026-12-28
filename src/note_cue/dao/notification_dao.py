@@ -164,6 +164,22 @@ async def list_queued_for_item(session: AsyncSession, user_id: int, item_id: int
 
 
 @wrap_dao_errors
+async def list_queued_by_kind(session: AsyncSession, user_id: int, kinds: Sequence[str]) -> list[NotificationLog]:
+    """该用户这几类推送里排队待发、尚未被占用的。"""
+    statement = (
+        select(NotificationLog)
+        .where(
+            NotificationLog.user_id == user_id,
+            NotificationLog.kind.in_(kinds),
+            NotificationLog.result == NotifyResult.PENDING,
+            NotificationLog.claimed_at.is_(None),
+        )
+        .order_by(NotificationLog.id)
+    )
+    return list(await session.scalars(statement))
+
+
+@wrap_dao_errors
 async def list_retryable(
     session: AsyncSession,
     user_id: int,
@@ -216,6 +232,21 @@ async def has_sent_since(
         NotificationLog.gmt_modified >= since,
     )
     return await session.scalar(statement.limit(1)) is not None
+
+
+@wrap_dao_errors
+async def get_latest_sent_at(
+    session: AsyncSession, user_id: int, key_prefix: str, channel: str, since: int
+) -> int | None:
+    """该用户在某渠道、某时刻之后，去重键以 ``key_prefix`` 开头的推送最近一次发出的时刻；没有则返回 None。"""
+    statement = select(func.max(NotificationLog.gmt_modified)).where(
+        NotificationLog.user_id == user_id,
+        NotificationLog.dedup_key.startswith(key_prefix, autoescape=True),
+        NotificationLog.channel == channel,
+        NotificationLog.result == NotifyResult.SENT,
+        NotificationLog.gmt_modified >= since,
+    )
+    return await session.scalar(statement)
 
 
 @wrap_dao_errors

@@ -21,6 +21,12 @@ class NotifyKind(StrEnum):
     REMINDER = "reminder"
     DIGEST = "digest"
     TEST = "test"
+    RETURNED = "returned"
+    """作业被退回，要重做。"""
+    STUDY_SUMMARY = "study_summary"
+    """绑定学习平台后，已有的未交作业合成一条。"""
+    STUDY_ACCOUNT = "study_account"
+    """平台账号要用户处理（密码错误、需要验证码、登录失效）。"""
 
 
 class NotifyResult(StrEnum):
@@ -60,6 +66,9 @@ MAIL_KIND_LABEL = {
     NotifyKind.REMINDER: "即将开始",
     NotifyKind.DIGEST: "每日摘要",
     NotifyKind.TEST: "测试",
+    NotifyKind.RETURNED: "退回重做",
+    NotifyKind.STUDY_SUMMARY: "作业汇总",
+    NotifyKind.STUDY_ACCOUNT: "平台账号",
 }
 """邮件主题与正文里的推送类型名称。"""
 MAIL_EMPTY_VALUE = "—"

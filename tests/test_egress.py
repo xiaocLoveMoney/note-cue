@@ -289,6 +289,35 @@ async def test_client_capacity_is_bounded(policy: EgressPolicy) -> None:
         await clients.aclose()
 
 
+async def test_standalone_clients_are_isolated_and_owned_by_caller(policy: EgressPolicy) -> None:
+    """独立客户端：同样走代理与地址校验，但每次新建、不跟随跳转、Cookie 不共用，也不随 ``aclose`` 关闭。"""
+    profiles = Profiles()
+    proxies: list[httpx.Proxy | None] = []
+
+    def redirecting(proxy: httpx.Proxy | None) -> httpx.AsyncBaseTransport:
+        proxies.append(proxy)
+        headers = {"location": f"https://{PUBLIC_HOST}/next", "set-cookie": "sid=1; Path=/"}
+        return httpx.MockTransport(lambda request: httpx.Response(302, headers=headers))
+
+    clients = UserHttpClients(profiles, policy, transport_factory=redirecting)
+    shared = await clients.for_user(FIRST_USER_ID)
+    first, second = await clients.standalone(FIRST_USER_ID), await clients.standalone(FIRST_USER_ID)
+    async with first, second:
+        assert len({id(client) for client in (shared, first, second)}) == 3
+        assert (await first.get(PROBE_URL)).status_code == 302
+        assert first.cookies and not second.cookies and not shared.cookies
+        assert await clients.for_user(FIRST_USER_ID) is shared
+        await clients.aclose()
+        assert shared.is_closed and not first.is_closed
+
+    profiles.by_user[FIRST_USER_ID] = EgressProfile(_proxy_url(), is_trusted=False)
+    async with await clients.standalone(FIRST_USER_ID):
+        assert proxies[-1] is not None and str(proxies[-1].url) == _proxy_url()
+    profiles.by_user[FIRST_USER_ID] = EgressProfile(_proxy_url("127.0.0.1"), is_trusted=False)
+    with pytest.raises(EgressDeniedError):
+        await clients.standalone(FIRST_USER_ID)
+
+
 async def test_bad_proxy_settings_raise(policy: EgressPolicy) -> None:
     profiles = Profiles()
     clients = UserHttpClients(profiles, policy, transport_factory=Recorder())

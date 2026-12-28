@@ -9,7 +9,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from note_cue.clock import day_key, from_local, now_millis, to_local
 from note_cue.consts.group_consts import DEFAULT_GROUP_SORT, MAX_BULK_GROUPS, GroupSortField, GroupTier
-from note_cue.consts.item_consts import ACTIVE_STATUSES, ItemStatus, Urgency
+from note_cue.consts.item_consts import ACTIVE_STATUSES, ItemOrigin, ItemStatus, Urgency
+from note_cue.consts.study_consts import StudyPlatform
 from note_cue.consts.time_consts import MILLIS_PER_DAY
 from note_cue.consts.web_consts import (
     ACTIVITY_BAR_LEVELS,
@@ -29,6 +30,7 @@ from note_cue.dao import (
     notification_dao,
     qq_stats_dao,
     raw_message_dao,
+    study_dao,
     user_qq_dao,
 )
 from note_cue.dao.database import SessionFactory
@@ -52,14 +54,14 @@ from note_cue.service.agenda import (
 from note_cue.service.errors import GroupNotFoundError, InvalidInputError, ItemNotFoundError, TooManyGroupsError
 from note_cue.service.quota_service import ensure_group_limit
 
-ARCHIVED_STATUSES = (ItemStatus.IGNORED, ItemStatus.EXPIRED)
+ARCHIVED_STATUSES = (ItemStatus.DONE, ItemStatus.IGNORED, ItemStatus.EXPIRED)
 """「已归档」页包含的状态。"""
 AGENDA_SCOPES = frozenset({ListScope.TODAY, ListScope.INBOX})
 """日程类列表页：一次载入、按时间分组，不分页。"""
 
 
 def scoped_query(scope: ListScope, query: ItemQuery, now: int) -> ItemQuery:
-    """给分页列表页的查询加上该页固有的条件：归档只看已忽略与已过期，加星标、已延后各看各的，全部事务不加。
+    """给分页列表页的查询加上该页固有的条件：归档只看已完成、已忽略与已过期，加星标、已延后各看各的，全部事务不加。
 
     列表、批量「选择全部符合条件的」、上一条 / 下一条都经过这里，口径不会分叉。
     """
@@ -114,6 +116,11 @@ class ItemDetail:
         """已忽略（这时不再显示「忽略」按钮）。"""
         return self.item.status == ItemStatus.IGNORED
 
+    @property
+    def is_done(self) -> bool:
+        """已完成：学习平台显示作业已交（这时「确认」按钮的意思是「恢复」）。"""
+        return self.item.status == ItemStatus.DONE
+
 
 @dataclass(frozen=True, slots=True)
 class NavCounts:
@@ -123,6 +130,10 @@ class NavCounts:
     """已逾期加上今天的事务数，不含延后中的。"""
     inbox: int
     """收件箱列表（待确认加上已逾期，不含延后中的）里未读的事务数。"""
+    chaoxing: int = 0
+    """学习通待交的作业数，不受 QQ 筛选影响。"""
+    unipus: int = 0
+    """U校园待交的作业（单元）数。"""
 
 
 @dataclass(frozen=True, slots=True)
@@ -326,7 +337,7 @@ def overdue_after(now: int) -> int:
 
 def _is_overdue(item: NoticeItem, *, has_feedback: bool, now: int) -> bool:
     """与 ``item_dao.list_recent_expired_unhandled`` 同口径：自动过期、从未反馈、时间在回看窗口内，且不是手动新建的。"""
-    if item.group_id is None or item.status != ItemStatus.EXPIRED or has_feedback:
+    if item.origin == ItemOrigin.MANUAL or item.status != ItemStatus.EXPIRED or has_feedback:
         return False
     time_after = overdue_after(now)
     return any(value is not None and value >= time_after for value in (item.start_at, item.deadline_at))
@@ -391,13 +402,15 @@ class DashboardService:
             unread_statuses=agenda_statuses(ListScope.INBOX),
             qq=qq,
         )
+        study = await study_dao.count_open(session, user_id, now)
+        study_counts = {platform.value: study.get(platform, 0) for platform in StudyPlatform}
         # 已逾期的一条都没有时，未读的也不会有，省一次查询
         if overdue == 0:
-            return NavCounts(today=due_today, inbox=unread)
+            return NavCounts(today=due_today, inbox=unread, **study_counts)
         overdue, overdue_unread = await item_dao.count_recent_expired_unhandled_and_unread(
             session, user_id, overdue_after(now), now, qq=qq
         )
-        return NavCounts(today=due_today + overdue, inbox=unread + overdue_unread)
+        return NavCounts(today=due_today + overdue, inbox=unread + overdue_unread, **study_counts)
 
     async def count_items_by_qq(self, user_id: int, retired_seqs: Collection[int] = ()) -> QqItemCounts:
         """该用户各 QQ 名下的待确认数（不含延后中的），以及已停用的 QQ 里哪些还有事务。

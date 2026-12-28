@@ -56,5 +56,13 @@
   "package": {"shape": "package", "motion": "archive"},
   "history": {"shape": "history", "motion": "qr-code"},
   "arrow-up": {"shape": "arrow-up", "motion": "users"},
-  "arrow-down": {"shape": "arrow-down", "motion": "users"}
+  "arrow-down": {"shape": "arrow-down", "motion": "users"},
+  "graduation-cap": {"shape": "graduation-cap", "motion": "layers"},
+  "book-open": {"shape": "book-open", "motion": "layers"},
+  "list": {"shape": "list", "motion": "menu"},
+  "layout-grid": {"shape": "layout-grid", "motion": "layers"},
+  "chart": {"shape": "chart-no-axes-column", "motion": "layers"},
+  "external-link": {"shape": "external-link", "motion": "layers"},
+  "circle-check": {"shape": "circle-check", "motion": "shield"},
+  "info": {"shape": "info", "motion": "shield"}
 }

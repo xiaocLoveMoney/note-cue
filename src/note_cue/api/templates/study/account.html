@@ -1,0 +1,105 @@
+{# 绑定页（没绑定）与账号页（已绑定：看绑的是谁、重新登录、解绑），两个平台共用。变量见 study_routes._render_account。
+   密码框任何时候都不回填。二维码要点按钮才去取：打开页面本身不访问平台。 #}
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% from "_macros.html" import csrf_field with context %}
+{% from "study/_parts.html" import study_state, study_notice, account_alert, sync_watch with context %}
+{% set name = platform | study_platform_label %}
+{% set is_bound = account.is_bound %}
+{% set action_text = '重新登录' if is_bound else '绑定' %}
+{% set account_label = '手机号' if platform == 'chaoxing' else '账号' %}
+{% macro error_attrs(field) -%}
+{% if field in errors %}aria-invalid="true" aria-describedby="study-{{ field }}-error"{% endif %}
+{%- endmacro %}
+{% macro error_text(field) -%}
+{% if field in errors %}<span class="field-error" id="study-{{ field }}-error">{{ errors[field] }}</span>{% endif %}
+{%- endmacro %}
+{% macro qr_button(text, variant) -%}
+<form method="post" action="/study/chaoxing/qr" data-busy-text="正在取二维码…">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="{{ variant }}">{{ text }}</button></form>
+{%- endmacro %}
+
+{% block title %}{{ name }}账号 · notice·cue{% endblock %}
+{% block styles %}
+<link rel="stylesheet" href="/static/css/qq-board.css">
+<link rel="stylesheet" href="/static/css/auth.css">
+<link rel="stylesheet" href="/static/css/study.css">
+{% endblock %}
+{% block scripts %}<script src="/static/js/auth.js" defer></script><script src="/static/js/poll.js" defer></script><script src="/static/js/study.js" defer></script>{% endblock %}
+{% block side_strip %}{% endblock %}
+{% block content %}
+{% if is_bound %}<a class="back-link" href="{{ study_path }}">{{ icon('arrow-left') }}返回{{ name }}</a>{% endif %}
+<header class="study-account-head">
+  <div class="study-heading"><h1 class="study-title">{{ name }}{{ '账号' if is_bound }}</h1>{{ study_state() }}</div>
+  {% if is_bound %}
+  <p class="page-subtitle">{% if account.masked_account %}已绑定 <span class="numeric">{{ account.masked_account }}</span>，登录失效时会用保存的密码自动登录。{% else %}用扫码绑定的，没有保存密码，登录失效后要重新扫一次。{% endif %}</p>
+  {% else %}
+  <p class="page-subtitle">绑定后每 {{ sync_interval_minutes }} 分钟读取一次作业，新作业和临近截止会发邮件提醒。只读取，不答题、不提交。</p>
+  {% endif %}
+</header>
+{{ study_notice() }}
+{% if qr and qr.state == 'confirmed' and is_bound %}
+<div class="pk-alert" data-variant="success" role="status">{{ icon('check') }}<div class="pk-alert-title">扫码登录成功，会继续读取作业。</div></div>
+{% endif %}
+{{ account_alert(true) }}
+{% if form_error %}<div class="pk-alert" data-variant="destructive" role="alert">{{ icon('info') }}<div class="pk-alert-title">{{ form_error }}</div></div>{% endif %}
+{% if is_bound %}{{ sync_watch(page_path) }}{% endif %}
+
+<div class="study-bind"{% if has_qr_login %} data-columns="2"{% endif %}>
+  {% if has_qr_login %}
+  <section class="study-method" aria-labelledby="study-qr-title">
+    <h2 class="study-method-title" id="study-qr-title">扫码{{ action_text }} <span class="pk-badge" data-variant="secondary">不保存密码</span></h2>
+    {% if is_qr_active %}
+    <div class="study-qr" data-study-qr="/study/chaoxing/qr/status" data-refresh-url="{{ page_path }}" data-state="{{ qr.state }}" data-poll-seconds="{{ qr_poll_seconds }}" data-seconds-left="{{ qr_seconds_left }}">
+      <div class="qq-qrcode"><img src="/study/chaoxing/qr/image" width="220" height="220" alt="{{ name }}登录二维码"></div>
+      <p role="status">{{ '扫到了，请在手机上点确认' if qr.state == 'scanned' else '用学习通 App 扫码并确认' }}</p>
+      <div class="study-qr-actions">
+        <span class="muted numeric" data-qr-left>二维码约 {{ qr_seconds_left }} 秒后过期</span>
+        {{ qr_button('换一张', 'link') }}
+      </div>
+      <p class="muted" data-js-hidden>确认后点 <a class="link" href="{{ page_path }}">刷新</a> 看结果。</p>
+    </div>
+    {% else %}
+    <div class="study-qr">
+      <div class="study-qr-blank">
+        {{ icon('qr') }}
+        {% if qr and qr.is_account_mismatch %}<p role="alert">扫码的不是之前绑定的那个账号。要换账号，请先解绑，再绑定新的。</p>
+        {% elif qr and qr.state == 'expired' %}<p role="status">二维码过期了</p>
+        {% elif qr and qr.state == 'cancelled' %}<p role="status">没有登录成功，请重新扫一次</p>{% endif %}
+        {{ qr_button('换一张' if qr and qr.state != 'confirmed' else '显示二维码', '') }}
+      </div>
+      <p class="muted">用学习通 App 扫码并确认。登录失效后要重新扫。</p>
+    </div>
+    {% endif %}
+  </section>
+  {% endif %}
+  <section class="study-method" aria-labelledby="study-password-title">
+    <h2 class="study-method-title" id="study-password-title">账号密码{{ action_text }}</h2>
+    <form method="post" action="{{ study_path }}/bind" class="study-form" data-busy-text="正在登录，可能要几十秒…">
+      {{ csrf_field() }}
+      <div class="auth-field">
+        <div class="auth-input"><input class="pk-input" id="study-account" type="text" name="account" value="{{ submitted_account }}" required maxlength="{{ max_account_length }}" autocomplete="off" autocapitalize="none" spellcheck="false" {{ error_attrs('account') }} placeholder=" "><label for="study-account">{{ account_label }}</label></div>
+        {{ error_text('account') }}
+      </div>
+      <div class="auth-field">
+        <div class="auth-input" data-secret><input class="pk-input" id="study-password" type="password" name="password" required maxlength="{{ max_password_length }}" autocomplete="off" {{ error_attrs('password') }} placeholder=" "><label for="study-password">密码</label><button type="button" class="icon-btn auth-reveal" data-reveal="study-password" data-reveal-name="密码" aria-label="显示密码" title="显示密码" hidden>{{ icon('eye') }}</button></div>
+        {{ error_text('password') }}
+      </div>
+      <div class="study-consent">
+        <label><input type="checkbox" class="pk-checkbox" name="consent" required {{ error_attrs('consent') }}><span>我知道密码会加密保存在这台服务器上，部署者技术上能够解开</span></label>
+        {{ error_text('consent') }}
+      </div>
+      <button type="submit" class="pk-btn" data-size="lg">{{ action_text }}</button>
+    </form>
+  </section>
+</div>
+
+<div class="pk-alert">{{ icon('info') }}<div class="pk-alert-description">这不是官方接口，平台改版后可能暂时读不到，也可能让{{ name }}要求你做一次安全验证。随时可以解绑，密码和登录状态会一起删除。</div></div>
+
+{% if is_bound %}
+<details class="disclosure study-unbind">
+  <summary>解绑{{ name }}</summary>
+  <p>解绑后会删除保存的账号、密码、登录状态和作业列表，还没处理的作业事务改为已忽略，不再提醒。{{ name }}里的作业不受影响。</p>
+  <form method="post" action="{{ study_path }}/unbind" data-busy-text="正在解绑…">{{ csrf_field() }}<button type="submit" class="pk-btn" data-variant="destructive">确认解绑</button></form>
+</details>
+{% endif %}
+{% endblock %}

@@ -1,4 +1,4 @@
-"""演示数据工具：往一个空库里写入合成的群、消息、事务、反馈、推送记录与模型用量，方便看板截图与手动验证。
+"""演示数据工具：往一个空库里写入合成的群、消息、事务、学习平台作业、反馈、推送记录与模型用量，方便看板截图与手动验证。
 
 运行：``python -m note_cue.tools.seed_demo``；加 ``--multi-qq`` 写成接了两个 QQ、另有一个已停用的，
 用来看切换器与来源标注（缺省只有一个 QQ）。读取 ``DATABASE_URL``，先迁移到最新版本再写入；
@@ -26,11 +26,12 @@ from note_cue.clock import day_key, from_local, now_millis, to_local
 from note_cue.config import Settings
 from note_cue.consts.compose_consts import MANUAL_CONFIDENCE, MANUAL_FINGERPRINT
 from note_cue.consts.group_consts import GroupTier
-from note_cue.consts.item_consts import FeedbackVerdict, ItemCategory, ItemStatus, Urgency
+from note_cue.consts.item_consts import FeedbackVerdict, ItemCategory, ItemOrigin, ItemStatus, Urgency
 from note_cue.consts.message_consts import PrefilterResult
 from note_cue.consts.notify_consts import NotifyChannel, NotifyKind, NotifyResult
 from note_cue.consts.qq_consts import MIN_QQ_SEQ
 from note_cue.consts.snooze_consts import SNOOZE_MORNING_HOUR
+from note_cue.consts.study_consts import StudyAccountState, StudyEdition, StudyPlatform, StudyTaskState
 from note_cue.consts.time_consts import MILLIS_PER_DAY, MILLIS_PER_HOUR, MILLIS_PER_MINUTE
 from note_cue.consts.web_consts import DAYS_PER_WEEK
 from note_cue.dao import user_dao, user_qq_dao
@@ -45,8 +46,17 @@ from note_cue.model.orm import (
     NotificationLog,
     RawMessage,
     RawMessageQq,
+    StudyAccount,
+    StudyTask,
     UserQq,
     UserQqGroup,
+)
+from note_cue.service.study_task_merger import (
+    STUDY_CONFIDENCE,
+    STUDY_FINGERPRINT,
+    item_action,
+    item_summary,
+    item_title,
 )
 
 logger = logging.getLogger(__name__)
@@ -545,6 +555,131 @@ DEMO_ITEMS = (
 )
 
 
+DEMO_BOUND_DAYS_AGO = 14
+"""两个平台是多少天前绑定的。"""
+DEMO_SYNCED_MINUTES_AGO = 12
+DEMO_SUBMITTED_HOURS_AGO = 5
+"""已交的作业是多久之前发现交了的。"""
+
+
+@dataclass(frozen=True, slots=True)
+class DemoTask:
+    """一份演示作业。``item_status`` 为 None 的只在监督页显示，没有对应的事务。"""
+
+    platform: StudyPlatform
+    course: str
+    title: str
+    state: StudyTaskState
+    deadline: Callable[[Clock], int | None]
+    item_status: ItemStatus | None
+    unit: str = ""
+    edition: StudyEdition = StudyEdition.NONE
+    progress: tuple[int, int] | None = None
+    """U校园新版的（已完成, 总数）必修任务。"""
+    urgency: Urgency = Urgency.DIGEST
+    return_count: int = 0
+    is_unread: bool = False
+
+
+DEMO_TASKS = (
+    DemoTask(
+        StudyPlatform.CHAOXING,
+        "高等数学（下）",
+        "第九章作业",
+        StudyTaskState.TODO,
+        lambda c: c.at(1, 22),
+        ItemStatus.PENDING,
+        urgency=Urgency.IMMEDIATE,
+        is_unread=True,
+    ),
+    DemoTask(
+        StudyPlatform.CHAOXING,
+        "数据库原理",
+        "实验二：多表查询",
+        StudyTaskState.RETURNED,
+        lambda c: c.at(DEFAULT_LEAD_DAYS, 23, 59),
+        ItemStatus.PENDING,
+        return_count=1,
+        is_unread=True,
+    ),
+    DemoTask(
+        StudyPlatform.CHAOXING,
+        "大学物理",
+        "第五次作业",
+        StudyTaskState.TODO,
+        lambda c: c.at(-1, 23, 59),
+        ItemStatus.EXPIRED,
+    ),
+    DemoTask(
+        StudyPlatform.CHAOXING,
+        "高等数学（下）",
+        "第八章作业",
+        StudyTaskState.SUBMITTED,
+        lambda c: c.at(1, 12),
+        ItemStatus.DONE,
+    ),
+    DemoTask(
+        StudyPlatform.CHAOXING,
+        "写作与沟通",
+        "读书报告",
+        StudyTaskState.TODO,
+        lambda _: None,
+        ItemStatus.CONFIRMED,
+    ),
+    DemoTask(
+        StudyPlatform.UNIPUS,
+        "大学英语（三）",
+        "听力练习 4",
+        StudyTaskState.TODO,
+        lambda c: c.at(3, 20),
+        ItemStatus.PENDING,
+        edition=StudyEdition.UNIPUS_OLD,
+    ),
+    DemoTask(
+        StudyPlatform.UNIPUS,
+        "大学英语（三）",
+        "作文 2",
+        StudyTaskState.SUBMITTED,
+        lambda c: c.at(DEFAULT_LEAD_DAYS, 20),
+        ItemStatus.DONE,
+        edition=StudyEdition.UNIPUS_OLD,
+    ),
+    DemoTask(
+        StudyPlatform.UNIPUS,
+        "综合英语教程 2",
+        "Unit 2",
+        StudyTaskState.SUBMITTED,
+        lambda c: c.at(-3, 23, 59),
+        None,
+        unit="Unit 2",
+        edition=StudyEdition.UNIPUS_NEW,
+        progress=(10, 10),
+    ),
+    DemoTask(
+        StudyPlatform.UNIPUS,
+        "综合英语教程 2",
+        "Unit 3",
+        StudyTaskState.TODO,
+        lambda c: c.at(4, 23, 59),
+        ItemStatus.PENDING,
+        unit="Unit 3",
+        edition=StudyEdition.UNIPUS_NEW,
+        progress=(5, 12),
+    ),
+    DemoTask(
+        StudyPlatform.UNIPUS,
+        "综合英语教程 2",
+        "Unit 4",
+        StudyTaskState.TODO,
+        lambda _: None,
+        None,
+        unit="Unit 4",
+        edition=StudyEdition.UNIPUS_NEW,
+        progress=(0, 11),
+    ),
+)
+
+
 def _local_hour(millis: int, tz: ZoneInfo) -> int:
     return to_local(millis, tz).hour
 
@@ -698,6 +833,7 @@ class Seeder:
             fingerprint=MANUAL_FINGERPRINT if is_manual else f"demo{index:04d}",
             source_text="" if is_manual else spec.sources[0],
             group_id=spec.group.group_id if spec.group is not None else None,
+            origin=ItemOrigin.MANUAL if is_manual else ItemOrigin.GROUP,
             reschedule_count=1 if previous_start_at else 0,
             previous_start_at=previous_start_at,
             read_at=None if spec.is_unread else read_at,
@@ -734,6 +870,85 @@ class Seeder:
                     gmt_create=created_at + CREATED_AFTER_SOURCE_MINUTES * MILLIS_PER_MINUTE,
                 )
             )
+        return item
+
+    def add_study_accounts(self) -> None:
+        """两个平台的账号：没有账号、密码与会话，也不排下次同步，程序跑起来不会真的去连平台。"""
+        now = self._clock.now
+        bound_at = now - DEMO_BOUND_DAYS_AGO * MILLIS_PER_DAY
+        synced_at = now - DEMO_SYNCED_MINUTES_AGO * MILLIS_PER_MINUTE
+        for platform in StudyPlatform:
+            self._session.add(
+                StudyAccount(
+                    user_id=self._user_id,
+                    platform=platform,
+                    state=StudyAccountState.OK,
+                    state_changed_at=bound_at,
+                    bound_at=bound_at,
+                    first_synced_at=bound_at,
+                    last_success_at=synced_at,
+                    last_complete_at=synced_at,
+                    next_sync_at=None,
+                    gmt_create=bound_at,
+                    gmt_modified=now,
+                )
+            )
+
+    async def add_task(self, spec: DemoTask, index: int) -> NoticeItem | None:
+        """写入一份作业及它对应的事务。
+
+        Returns:
+            写入的事务；只在监督页显示的作业返回 None。
+        """
+        now = self._clock.now
+        done_count, total_count = spec.progress or (None, None)
+        created_at = now - (index + 1) * MILLIS_PER_DAY
+        is_done = spec.item_status == ItemStatus.DONE
+        task = StudyTask(
+            user_id=self._user_id,
+            platform=spec.platform,
+            external_key=f"demo:{index}",
+            course_key=f"demo:{spec.course}",
+            course_name=spec.course,
+            unit_name=spec.unit,
+            title=spec.title,
+            edition=spec.edition,
+            state=spec.state,
+            deadline_at=spec.deadline(self._clock),
+            done_count=done_count,
+            total_count=total_count,
+            checked_at=now,
+            submitted_at=now - DEMO_SUBMITTED_HOURS_AGO * MILLIS_PER_HOUR if is_done else None,
+            return_count=spec.return_count,
+            gmt_create=created_at,
+            gmt_modified=now,
+        )
+        self._session.add(task)
+        if spec.item_status is None:
+            return None
+        item = NoticeItem(
+            user_id=self._user_id,
+            title=item_title(task.course_name, task.title),
+            summary=item_summary(task),
+            category=ItemCategory.DEADLINE,
+            deadline_at=task.deadline_at,
+            action_required=item_action(task),
+            is_relevant=True,
+            confidence=STUDY_CONFIDENCE,
+            urgency=spec.urgency,
+            status=spec.item_status,
+            fingerprint=STUDY_FINGERPRINT,
+            source_text="",
+            group_id=None,
+            origin=ItemOrigin(spec.platform.value),
+            reschedule_count=0,
+            read_at=None if spec.is_unread else created_at + MILLIS_PER_HOUR,
+            gmt_create=created_at,
+            gmt_modified=now,
+        )
+        self._session.add(item)
+        await self._session.flush()
+        task.item_id = item.id
         return item
 
     def add_digest_logs(self) -> None:
@@ -794,7 +1009,7 @@ async def seed(database_url: str, tz: ZoneInfo, now: int | None = None, *, is_mu
         is_multi_qq: 写成接了多个 QQ 的样子；缺省只有一个。
 
     Returns:
-        写入的事务数。
+        写入的事务数，含学习平台作业对应的事务。
 
     Raises:
         DemoDatabaseNotEmptyError: 库里已经有事务。
@@ -815,14 +1030,23 @@ async def seed(database_url: str, tz: ZoneInfo, now: int | None = None, *, is_mu
             message_count = seeder.add_chatter()
             for index, spec in enumerate(DEMO_ITEMS):
                 await seeder.add_item(spec, index)
+            seeder.add_study_accounts()
+            task_items = [await seeder.add_task(task, index) for index, task in enumerate(DEMO_TASKS)]
             await seeder.add_message_sources()
             seeder.add_digest_logs()
             seeder.add_usage()
             await session.commit()
     finally:
         await engine.dispose()
-    logger.info("seeded %d groups, %d chat messages, %d items", len(DEMO_GROUPS), message_count, len(DEMO_ITEMS))
-    return len(DEMO_ITEMS)
+    item_count = len(DEMO_ITEMS) + sum(1 for item in task_items if item is not None)
+    logger.info(
+        "seeded %d groups, %d chat messages, %d items, %d study tasks",
+        len(DEMO_GROUPS),
+        message_count,
+        item_count,
+        len(DEMO_TASKS),
+    )
+    return item_count
 
 
 def main(argv: Sequence[str] = ()) -> int:

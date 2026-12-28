@@ -139,6 +139,13 @@
           {{ nav_link('archive', board_url('/archive'), 'archive', '已归档') }}
         </nav>
         <hr class="pk-separator">
+        {# 数字是待交的作业数，与 QQ 筛选无关，地址也不带 #}
+        <nav class="nav" aria-labelledby="nav-study-title">
+          <h2 class="nav-title" id="nav-study-title">作业</h2>
+          {{ nav_link('chaoxing', '/study/chaoxing', 'graduation-cap', '学习通', counts.chaoxing if counts else none) }}
+          {{ nav_link('unipus', '/study/unipus', 'book-open', 'U校园', counts.unipus if counts else none) }}
+        </nav>
+        <hr class="pk-separator">
         {# 手机上没有右侧图标条，日程概览从这里进 #}
         <nav class="nav narrow-only" aria-label="日程"><a class="nav-item" href="{{ board_url('/panel') }}" data-panel-open="agenda">{{ icon('calendar-month') }}<span class="nav-text">日程概览</span></a></nav>
         <nav class="nav nav-secondary" aria-label="配置">

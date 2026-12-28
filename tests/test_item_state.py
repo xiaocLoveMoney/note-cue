@@ -10,7 +10,7 @@ from sqlalchemy import select
 
 from note_cue.clock import from_local, now_millis
 from note_cue.consts.bulk_consts import BulkAction
-from note_cue.consts.item_consts import FeedbackVerdict, ItemStatus, UpsertChange, Urgency
+from note_cue.consts.item_consts import FeedbackVerdict, ItemOrigin, ItemStatus, UpsertChange, Urgency
 from note_cue.consts.snooze_consts import MAX_SNOOZE_DAYS, SnoozePreset
 from note_cue.consts.time_consts import MILLIS_PER_DAY, MILLIS_PER_HOUR, MILLIS_PER_MINUTE
 from note_cue.consts.web_consts import DATETIME_INPUT_FORMAT, AgendaBucket, ItemSortField, ListScope
@@ -416,7 +416,7 @@ async def test_bulk_undo_restores_the_snooze(session_factory, owner_id: int) -> 
 async def test_manual_items_stay_out_of_message_rules(session_factory, owner_id: int) -> None:
     now = now_millis()
     past = now - MILLIS_PER_HOUR
-    manual = dict(group_id=None, fingerprint="", status=ItemStatus.CONFIRMED, read_at=now)
+    manual = dict(group_id=None, origin=ItemOrigin.MANUAL, fingerprint="", status=ItemStatus.CONFIRMED, read_at=now)
     upcoming, passed, from_group = await _add(
         session_factory,
         _item("手动新建", owner_id, now, **manual, start_at=now + MILLIS_PER_DAY),

@@ -1,0 +1,198 @@
+{# 作业监督页：学习通、U校园共用。变量见 study_routes._shared_values 与 study_page：
+   page (StudyPage)、account、filters、views、filter_url(status)、all_courses_url、page_path（不带提示的当前地址）。
+   三种布局：时间列表、课程卡片、单元进度（只有 U校园），由 page.view 决定。课程名、标题来自平台，一律自动转义。 #}
+{% extends "base.html" %}
+{% from "_icons.html" import icon %}
+{% from "_macros.html" import csrf_field with context %}
+{% from "study/_parts.html" import study_state, study_notice, account_alert, sync_button, sync_watch with context %}
+{% set name = platform | study_platform_label %}
+{% set VIEW_ICONS = {'list': 'list', 'courses': 'layout-grid', 'units': 'chart'} %}
+{% set EDITION_NAMES = {'new': '新版', 'old': '旧版'} %}
+{# 读到过一次才有数字可看；没读到过时写 0 会被当成没有作业 #}
+{% set has_data = account.last_success_at or page.course_options %}
+
+{% macro platform_link(task) -%}
+{% if task.url %}<a class="icon-btn study-open" href="{{ task.url }}" target="_blank" rel="noopener noreferrer" aria-label="去{{ name }}查看：{{ task.title }}" title="去{{ name }}查看">{{ icon('external-link') }}</a>{% endif %}
+{%- endmacro %}
+{# 有对应的事务时点标题看详情 #}
+{% macro task_title(task) -%}
+{% if task.item_id %}<a class="study-link" href="/items/{{ task.item_id }}">{{ task.title }}</a>{% else %}{{ task.title }}{% endif %}
+{% if task.state == 'returned' %} <span class="pk-badge" data-variant="warning">{{ task.state | study_task_label }}</span>{% endif %}
+{%- endmacro %}
+{# 右侧的一句：已交、状态未知，或离截止还有多久 #}
+{% macro task_status(task) -%}
+{% if task.state == 'submitted' %}<span class="study-done">{{ icon('circle-check') }}{{ task.state | study_task_label }}</span>
+{%- elif task.state == 'unknown' %}<span class="muted">{{ task.state | study_task_label }}</span>
+{%- else %}<span class="study-left numeric" data-tone="{{ task.tone }}"{% if task.is_due_soon %} data-soon{% endif %}>{{ task.relative_text }}</span>{% endif %}
+{%- endmacro %}
+{% macro progress(done, total, label, is_done=false) -%}
+<progress class="study-progress" max="{{ total or 1 }}" value="{{ done }}" aria-label="{{ label }}"{% if is_done %} data-done{% endif %}>{{ done }}/{{ total }}</progress>
+{%- endmacro %}
+{% macro course_count(course) -%}
+{{ '必修' if course.edition == 'new' else '已交' }} {{ course.done }}/{{ course.total }}
+{%- endmacro %}
+
+{# 当前筛选下一门课没有要列的作业时写什么 #}
+{% macro course_empty(course) -%}
+{% if course.total and course.done >= course.total %}<p class="study-done">{{ icon('circle-check') }}{{ '全部完成' if course.edition == 'new' else '全部已交' }}</p>
+{%- elif page.status == 'submitted' %}<p class="muted">还没有交过的</p>
+{%- else %}<p class="muted">没有待交的</p>{% endif %}
+{%- endmacro %}
+
+{% macro list_view() -%}
+{% for section in page.sections %}
+<section class="study-section"{% if section.bucket %} data-bucket="{{ section.bucket }}"{% endif %}>
+  <h2 class="study-section-title">{{ section.bucket | bucket_label if section.bucket else section.tasks[0].state | study_task_label }}</h2>
+  <ul class="study-rows">
+    {% for task in section.tasks %}
+    <li class="study-row">
+      <span class="study-row-course">{{ task.course_name }}</span>
+      <span class="study-row-title">{{ task_title(task) }}{% if task.total_count %} <span class="muted numeric">{{ task.done_count or 0 }}/{{ task.total_count }}</span>{% endif %}</span>
+      <span class="study-row-deadline numeric">{{ task.deadline_text }}</span>
+      <span class="study-row-status">{{ task_status(task) }}</span>
+      <span class="study-row-open">{{ platform_link(task) }}</span>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endfor %}
+{%- endmacro %}
+
+{% macro courses_view() -%}
+<div class="study-cards">
+  {% for course in page.courses %}
+  <section class="study-card">
+    <div class="study-card-head">
+      <h2 class="study-card-title">{{ course.name }}</h2>
+      <span class="study-card-count numeric">{{ course_count(course) }}</span>
+    </div>
+    {{ progress(course.done, course.total, course.name ~ '的进度') }}
+    {% if course.tasks %}
+    <ul class="study-card-tasks">
+      {% for task in course.tasks %}
+      <li><span class="study-card-task">{{ task_title(task) }}</span>
+        {%- if task.relative_text or task.state in ['submitted', 'unknown'] %}{{ task_status(task) }}{% else %}<span class="muted">{{ task.deadline_text }}</span>{% endif %}</li>
+      {% endfor %}
+    </ul>
+    {% else %}<div class="study-card-empty">{{ course_empty(course) }}</div>{% endif %}
+  </section>
+  {% endfor %}
+</div>
+{%- endmacro %}
+
+{% macro units_view() -%}
+{% for course in page.courses %}
+{% set is_new = course.edition == 'new' %}
+<section class="study-card study-units">
+  <div class="study-card-head">
+    <h2 class="study-card-title">{{ course.name }}{% if course.edition in EDITION_NAMES %} <span class="pk-badge" data-variant="outline">{{ EDITION_NAMES[course.edition] }}</span>{% endif %}</h2>
+    <div class="study-units-total"><span class="numeric">{{ '必修' if is_new else '作业' }} {{ course.done }}/{{ course.total }}</span>{{ progress(course.done, course.total, course.name ~ '的进度') }}</div>
+  </div>
+  {% if course.tasks %}
+  <table class="pk-table study-table">
+    <thead><tr>
+      <th scope="col">{{ '单元名' if is_new else '作业名' }}</th><th scope="col">{{ '必修完成数' if is_new else '状态' }}</th>
+      <th scope="col" class="study-wide"><span class="visually-hidden">进度</span></th>
+      <th scope="col">截止时间</th><th scope="col" class="study-wide">剩余时间</th><th scope="col"><span class="visually-hidden">去平台</span></th>
+    </tr></thead>
+    <tbody>
+      {% for task in course.tasks %}
+      {% set is_done = task.state == 'submitted' %}
+      <tr>
+        <th scope="row">{{ task_title(task) }}</th>
+        <td>
+          {%- if is_new %}<span class="numeric">{{ task.done_count or 0 }}/{{ task.total_count or 0 }}</span>{% if is_done %} <span class="study-done">{{ icon('circle-check') }}已完成</span>{% endif %}
+          {%- elif is_done %}<span class="study-done">{{ icon('circle-check') }}已提交</span>
+          {%- else %}{{ task.state | study_task_label }}{% endif -%}
+        </td>
+        <td class="study-wide">{% if is_new %}{{ progress(task.done_count or 0, task.total_count, task.title ~ '的进度', is_done) }}{% else %}{{ progress(1 if is_done else 0, 1, task.title ~ '的进度', is_done) }}{% endif %}</td>
+        <td class="numeric">{{ '—' if is_done and task.deadline_at is none else task.deadline_text }}{% if task.relative_text %}<span class="study-narrow">{{ task_status(task) }}</span>{% endif %}</td>
+        <td class="study-wide">{% if task.relative_text %}{{ task_status(task) }}{% else %}—{% endif %}</td>
+        <td class="study-table-open">{{ platform_link(task) }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<div class="study-card-empty">{{ course_empty(course) }}</div>{% endif %}
+</section>
+{% endfor %}
+{%- endmacro %}
+
+{# 一条都没有时：没读到过、读不到新的、真的没有，三种说法不能混 #}
+{% macro empty_text() -%}
+{% if not has_data %}
+  {%- if account.is_running %}正在第一次读取作业，通常不到一分钟，读完会自动显示在这里。
+  {%- elif account.state == 'first_sync' %}还没有读到作业。过几分钟会自动读取，也可以点上面的「立即同步」。
+  {%- else %}还没有读到过作业，不知道有没有要交的。按上面的提示处理后会自动读取。{% endif %}
+{%- elif page.course_key and not page.courses %}没有找到这门课，可能已经结课或退课。
+{%- elif account.state != 'ok' %}最近一次读到的内容里{% if page.course_options %}没有{{ {'open': '待交的', 'submitted': '已交的', 'all': ''}[page.status] }}作业{% else %}还没有作业{% endif %}，但现在读不到新的，请以{{ name }}上的为准。
+{%- elif account.is_partial %}没有读到{{ {'open': '待交的', 'submitted': '已交的', 'all': ''}[page.status] }}作业，但有课程一直没读到，请以{{ name }}上的为准。
+{%- elif not page.course_options %}{{ name }}里现在没有作业。老师布置后会自动出现在这里。
+{%- elif page.status == 'submitted' %}还没有已交的作业。
+{%- else %}没有待交的作业。{% endif %}
+{%- endmacro %}
+
+{% block title %}{{ name }} · notice·cue{% endblock %}
+{% block styles %}
+<link rel="stylesheet" href="/static/css/qq-board.css">
+<link rel="stylesheet" href="/static/css/settings.css">
+<link rel="stylesheet" href="/static/css/study.css">
+{% endblock %}
+{% block scripts %}<script src="/static/js/poll.js" defer></script><script src="/static/js/study.js" defer></script>{% endblock %}
+{% block side_strip %}{% endblock %}
+{% block content %}
+<header class="page-header study-header">
+  <div class="study-heading"><h1 class="study-title">{{ name }}</h1>{{ study_state() }}</div>
+  <div class="page-actions">
+    {% if not is_blocked %}{{ sync_button('立即同步') }}{% endif %}
+    <a class="pk-btn" data-variant="outline" href="{{ account_path }}">{{ icon('user') }}账号</a>
+  </div>
+</header>
+{{ study_notice() }}
+{{ account_alert() }}
+{{ sync_watch(page_path) }}
+
+{% if has_data %}
+<dl class="study-stats">
+  <div><dt>待交</dt><dd class="numeric">{{ page.stats.open }}</dd></div>
+  <div><dt>24 小时内</dt><dd class="numeric">{{ page.stats.due_soon }}</dd></div>
+  <div{% if page.stats.overdue %} data-tone="danger"{% endif %}><dt>已逾期</dt><dd class="numeric">{{ page.stats.overdue }}</dd></div>
+  <div><dt>本周已交</dt><dd class="numeric">{{ page.stats.submitted_this_week }}</dd></div>
+</dl>
+
+<div class="study-bar">
+  <nav class="settings-tabs study-tabs" aria-label="按状态筛选">
+    {% for value in filters %}<a class="settings-tab" href="{{ filter_url(value) }}"{% if value == page.status %} aria-current="page"{% endif %}>{{ value | study_filter_label }}</a>{% endfor %}
+  </nav>
+  <div class="study-tools">
+    {% if page.course_options | length > 1 and (page.view == 'list' or page.course_key) or page.course_key %}
+    <form method="get" action="{{ study_path }}" class="study-course">
+      <input type="hidden" name="status" value="{{ page.status }}">
+      <label class="visually-hidden" for="study-course">只看哪门课</label>
+      <select class="pk-select" id="study-course" name="course" data-autosubmit>
+        <option value="">全部课程</option>
+        {% for key, course_name in page.course_options %}<option value="{{ key }}"{% if key == page.course_key %} selected{% endif %}>{{ course_name }}</option>{% endfor %}
+      </select>
+      <button type="submit" class="pk-btn" data-variant="outline" data-size="sm" data-js-hidden>筛选</button>
+    </form>
+    {% endif %}
+    <form method="post" action="{{ study_path }}/view" class="segmented study-views" role="group" aria-label="布局">
+      {{ csrf_field() }}
+      <input type="hidden" name="status" value="{{ page.status }}">
+      <input type="hidden" name="course" value="{{ page.course_key or '' }}">
+      {% for value in views %}<button type="submit" class="segmented-item" name="view" value="{{ value }}" aria-pressed="{{ 'true' if value == page.view else 'false' }}">{{ icon(VIEW_ICONS[value]) }}<span>{{ value | study_view_label }}</span></button>{% endfor %}
+    </form>
+  </div>
+</div>
+{% endif %}
+
+{% if page.view == 'list' and page.sections %}<div class="study-list">{{ list_view() }}</div>
+{% elif page.view == 'courses' and page.courses %}{{ courses_view() }}
+{% elif page.view == 'units' and page.courses %}{{ units_view() }}
+{% else %}
+<div class="empty-state">{{ icon('book-open', 'is-playing') }}{{ empty_text() }}
+  {% if page.course_key %} <a class="link" href="{{ all_courses_url }}">看全部课程</a>{% endif %}
+  {% if account.is_running or account.state == 'first_sync' %} <a class="link" href="{{ page_path }}">刷新</a>{% endif %}
+</div>
+{% endif %}
+{% endblock %}

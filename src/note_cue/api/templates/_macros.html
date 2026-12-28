@@ -64,8 +64,8 @@ data-live-form="item" data-item-id="{{ item.id }}" data-verdict="{{ verdict }}" 
 {%- elif scope == 'today' %}{% if item.status == 'expired' %}relevant {% endif %}irrelevant snooze
 {%- elif scope == 'starred' %}unstar
 {%- elif scope == 'snoozed' %}relevant irrelevant unsnooze
-{%- elif scope == 'archive' %}{% if item.status == 'ignored' %}relevant{% endif %}
-{%- elif scope == 'items' and status == 'pending' %}relevant irrelevant
+{%- elif scope == 'archive' %}{% if item.status in ['ignored', 'done'] %}relevant{% endif %}
+{%- elif scope == 'items' and status in ['pending', 'done'] %}relevant irrelevant
 {%- elif scope == 'items' and status in ['confirmed', 'expired'] %}irrelevant
 {%- elif scope == 'items' and status == 'ignored' %}relevant
 {%- endif %}

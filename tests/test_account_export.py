@@ -1,14 +1,15 @@
-"""导出格式版本 2：QQ 档案、事务与群的来源编号；号码脱敏，不出别人的 QQ、内部 id 与 Auth Token。"""
+"""导出格式版本 3：QQ 档案、事务与群的来源编号、学习平台的作业；号码脱敏，不出别人的 QQ、内部 id 与 Auth Token。"""
 
 import json
 import secrets
 
 from note_cue.clock import now_millis
-from note_cue.consts.item_consts import ItemCategory, ItemStatus, Urgency
+from note_cue.consts.item_consts import ItemCategory, ItemOrigin, ItemStatus, Urgency
 from note_cue.consts.message_consts import PrefilterResult
 from note_cue.consts.setting_consts import UserSettingKey
+from note_cue.consts.study_consts import StudyAccountState, StudyPlatform, StudyTaskState
 from note_cue.dao import item_dao, raw_message_dao, user_qq_dao, user_setting_dao
-from note_cue.model.orm import GroupInfo, NoticeItem, RawMessage
+from note_cue.model.orm import GroupInfo, NoticeItem, RawMessage, StudyAccount, StudyTask
 from note_cue.service import account_data_service
 
 FIRST_GROUP = 900000001
@@ -16,7 +17,7 @@ SECOND_GROUP = 900000002
 ALICE_QQS = (800000011, 800000022)
 BOB_QQ = 800000033
 MARKER_BYTES = 12
-FORMAT_VERSION = 2
+FORMAT_VERSION = 3
 
 
 async def add_item(session, user_id: int, title: str, source_ids: list[int]) -> int:
@@ -106,3 +107,68 @@ async def test_export_without_known_number(web, make_user) -> None:
     assert payload["qqs"] == [{"seq": 1, "label": None, "masked_id": None}]
     payload = await web.context.account_data.export(newcomer)
     assert payload["qqs"] == [] and payload["items"] == []
+
+
+async def test_export_study_tasks_without_credentials(web, make_user) -> None:
+    """学习平台只导出状态与作业；账号、密码、会话的明文和密文都不出现，也没有别人的作业。"""
+    alice, bob = await make_user(), await make_user()
+    now = now_millis()
+    hidden: list[str] = []
+    async with web.context.session_factory() as session:
+        item_id = await add_item(session, alice.id, "群里来的", [])
+        item = NoticeItem(
+            user_id=alice.id,
+            title="作业事务",
+            category=ItemCategory.DEADLINE,
+            urgency=Urgency.DIGEST,
+            status=ItemStatus.DONE,
+            origin=ItemOrigin.CHAOXING,
+            fingerprint="",
+            gmt_create=now,
+            gmt_modified=now,
+        )
+        session.add(item)
+        await session.flush()
+        for user in (alice, bob):
+            secrets_plain = [secrets.token_urlsafe(MARKER_BYTES) for _ in range(3)]
+            ciphers = [web.context.secret_box.for_user(user.id).encrypt(text) for text in secrets_plain]
+            hidden += secrets_plain + ciphers
+            common = {"user_id": user.id, "platform": StudyPlatform.CHAOXING, "gmt_create": now, "gmt_modified": now}
+            session.add(
+                StudyAccount(
+                    account_cipher=ciphers[0],
+                    password_cipher=ciphers[1],
+                    session_cipher=ciphers[2],
+                    state=StudyAccountState.OK,
+                    state_changed_at=now,
+                    bound_at=now,
+                    last_success_at=now,
+                    **common,
+                )
+            )
+            session.add(
+                StudyTask(
+                    external_key=secrets.token_hex(MARKER_BYTES),
+                    course_key="c1",
+                    course_name="高等数学",
+                    title="第三章" if user is alice else "别人的作业",
+                    state=StudyTaskState.SUBMITTED,
+                    submitted_at=now,
+                    item_id=item.id if user is alice else None,
+                    **common,
+                )
+            )
+        await session.commit()
+        study_item_id = item.id
+
+    payload = await web.context.account_data.export(alice)
+    assert {row["id"]: row["origin"] for row in payload["items"]} == {item_id: "group", study_item_id: "chaoxing"}
+    (platform,) = payload["study"]
+    (task,) = platform.pop("tasks")
+    assert platform == {"platform": "chaoxing", "state": "ok", "bound_at": now, "last_success_at": now}
+    assert (task["title"], task["course_name"], task["state"]) == ("第三章", "高等数学", "submitted")
+    assert (task["submitted_at"], task["item_id"]) == (now, study_item_id)
+    text = json.dumps(payload, ensure_ascii=False)
+    for value in (*hidden, "别人的作业", "cipher", "external_key"):
+        assert value not in text
+    assert (await web.context.account_data.export(web.owner))["study"] == []

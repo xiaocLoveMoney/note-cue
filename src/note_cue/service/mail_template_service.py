@@ -18,13 +18,14 @@ from markupsafe import Markup, escape
 
 from note_cue.clock import now_millis, to_local
 from note_cue.consts.app_consts import APP_ENV_LABEL, APP_ENV_NAME, DEFAULT_APP_ENV, ENV_BANNER_COLORS, AppEnv
-from note_cue.consts.compose_consts import MANUAL_SOURCE_FIELD, MANUAL_SOURCE_LABEL
-from note_cue.consts.item_consts import ItemCategory, ItemStatus, Urgency
+from note_cue.consts.compose_consts import ITEM_SOURCE_FIELD
+from note_cue.consts.item_consts import STUDY_ORIGINS, ItemCategory, ItemOrigin, ItemStatus, Urgency
 from note_cue.consts.message_consts import SPEAKER_INITIATOR
 from note_cue.consts.notify_consts import MAIL_EMPTY_VALUE, MAIL_KIND_LABEL, NotifyKind
 from note_cue.consts.web_consts import DATETIME_DISPLAY_FORMAT
-from note_cue.labels import label
+from note_cue.labels import SOURCE_LABELS, label
 from note_cue.model.orm import NoticeItem, RawMessage
+from note_cue.model.schemas import to_single_line
 from note_cue.service.aggregate_service import speaker_labels
 from note_cue.service.sanitizer import mask_id, mask_text
 from note_cue.service.template_runner import TemplateRunner
@@ -42,7 +43,16 @@ KIND_COLORS = {
     NotifyKind.REMINDER: "#d83931",
     NotifyKind.DIGEST: "#4e5969",
     NotifyKind.TEST: "#4e5969",
+    NotifyKind.RETURNED: "#f77234",
+    NotifyKind.STUDY_SUMMARY: "#3370ff",
+    NotifyKind.STUDY_ACCOUNT: "#d83931",
 }
+NOTICE_CATEGORY = "作业"
+"""不对应单条事务的一项（作业汇总、账号提醒、近期作业）显示的类别。"""
+STUDY_FOOTER = "由 notice·cue 从学习平台读取，可能不是最新的，请以平台上显示的为准。"
+"""整封邮件都来自学习平台时的页脚；其余邮件用模板自带的那一句。"""
+MAIL_FIELD_FORMAT = "{name}: {value}"
+MAIL_ENV_FIELD = "环境"
 SAMPLE_START_OFFSET_MILLIS = 2 * 24 * 3600 * 1000
 SAMPLE_GROUP = "软件工程 3 班"
 CRLF = "\r\n"
@@ -147,6 +157,23 @@ def display_time(millis: int | None, tz: ZoneInfo) -> str:
     return to_local(millis, tz).strftime(DATETIME_DISPLAY_FORMAT) if millis is not None else MAIL_EMPTY_VALUE
 
 
+def mail_field(name: str, value: str) -> str:
+    """纯文本邮件里的一行字段。值里的换行压成空格：库里旧数据或看板手填的值也不能伪造出别的字段行。"""
+    return MAIL_FIELD_FORMAT.format(name=name, value=to_single_line(value))
+
+
+def masked_field(value: str | None) -> str:
+    """外部来的文字（模型输出、人工修改、平台的作业名）作为字段值：压成单行并脱敏，空值显示占位。"""
+    return mask_text(to_single_line(value)) if value else MAIL_EMPTY_VALUE
+
+
+def item_source(item: NoticeItem) -> str:
+    """推送与邮件里「来源」字段的值，如「手动新建」「学习通」；群消息来的没有这个字段，为空串。"""
+    if not item.origin or item.origin == ItemOrigin.GROUP:
+        return ""
+    return SOURCE_LABELS[item.origin]
+
+
 def _fields(start: str, deadline: str, location: str, action: str) -> dict[str, Any]:
     named = {"start": start, "deadline": deadline, "location": location, "action": action}
     return {**named, "fields": list(zip(FIELD_LABELS, named.values(), strict=True))}
@@ -162,7 +189,7 @@ def item_view(
 ) -> dict[str, Any]:
     """把事务整理成模板可用的纯数据。来源原文已脱敏，不含 QQ 号与群号。
 
-    手动新建的事务没有来源消息，``fields`` 末尾多一项「来源：手动新建」。
+    不是群消息来的事务没有来源消息，``fields`` 末尾多一项「来源」，见 ``item_source``。
 
     Args:
         sources: 来源消息，须已按 ``sort_sources`` 排序。
@@ -197,24 +224,58 @@ def item_view(
             for message in sources
         ],
     }
-    if item.group_id is None:
-        view["fields"].append((MANUAL_SOURCE_FIELD, MANUAL_SOURCE_LABEL))
+    source = item_source(item)
+    if source:
+        view["fields"].append((ITEM_SOURCE_FIELD, source))
     return view
 
 
-def mail_context(heading: str, items: Sequence[Mapping[str, Any]], env: AppEnv) -> dict[str, Any]:
+def notice_view(
+    kind_label: str, kind_color: str, title: str, *, summary: str = "", fields: Sequence[tuple[str, str]] = ()
+) -> dict[str, Any]:
+    """不对应单条事务的一项（作业汇总、账号提醒、近期作业），键与 ``item_view`` 相同，自定义模板不用改也能显示。
+
+    Args:
+        fields: （标签, 内容），模板逐行输出。
+    """
+    blanks = dict.fromkeys(
+        ("id", "start", "deadline", "location", "action", "urgency", "status", "confidence"), MAIL_EMPTY_VALUE
+    )
+    return {
+        **blanks,
+        "kind": kind_label,
+        "kind_color": kind_color,
+        "title": title,
+        "category": NOTICE_CATEGORY,
+        "summary": summary,
+        "fields": list(fields),
+        "qq_sources": "",
+        "reschedule_count": 0,
+        "sources": [],
+        "is_notice": True,
+    }
+
+
+def study_footer(items: Sequence[NoticeItem]) -> str:
+    """邮件里的事务全部来自学习平台（或没有事务，只有平台的内容）时用的页脚；否则为空串，用模板自带的。"""
+    return STUDY_FOOTER if all(item.origin in STUDY_ORIGINS for item in items) else ""
+
+
+def mail_context(heading: str, items: Sequence[Mapping[str, Any]], env: AppEnv, footer: str = "") -> dict[str, Any]:
     """HTML 邮件模板的顶层上下文。
 
     Args:
         heading: 邮件标题。
-        items: ``item_view`` 产出的事务视图。
+        items: ``item_view`` / ``notice_view`` 产出的视图。
         env: 运行环境，渲染为 ``env_label``（DEV / PROD）与 ``env_banner``（顶部色条 HTML）。
+        footer: 页脚；空串时默认模板用自带的那一句。
     """
     return {
         "heading": heading,
         "env_label": APP_ENV_LABEL[env],
         ENV_BANNER_VARIABLE: env_banner_html(env),
         "items": list(items),
+        "footer": footer,
     }
 
 

@@ -6,6 +6,7 @@
   const BACKOFF_FACTOR = 2;
   const MAX_INTERVAL_MILLIS = 30000;
   const IDLE_CHECK_MILLIS = 1000;
+  const HTTP_NOT_FOUND = 404;
   const FIELD_SELECTOR = "input:not([type='hidden']):not([type='checkbox']):not([type='radio']), textarea";
   const PENDING_TEXT = "页面有新进展。你填的内容还没提交，所以没有自动刷新。";
 
@@ -60,8 +61,9 @@
   /**
    * 定时查询一个地址，直到有变化。
    * @param {{url: string, intervalMillis: number, isChanged: function(*): boolean, onChange: function(): void,
-   *   read: (function(Response): Promise<*>|undefined)}} options
-   *   查询地址、正常间隔、怎样算有变化、变化后做什么（只调用一次）、怎样读响应（缺省按 JSON）。
+   *   read: (function(Response): Promise<*>|undefined), isGoneChange: (boolean|undefined)}} options
+   *   查询地址、正常间隔、怎样算有变化、变化后做什么（只调用一次）、怎样读响应（缺省按 JSON）、
+   *   404 算不算有变化（缺省算查询失败）。
    */
   function watch(options) {
     const read = options.read || function (response) {
@@ -88,6 +90,11 @@
         const response = await window.fetch(options.url, {
           credentials: "same-origin",
         });
+        if (options.isGoneChange && response.status === HTTP_NOT_FOUND) {
+          isDone = true;
+          options.onChange();
+          return;
+        }
         if (!response.ok || response.redirected) {
           throw new Error("status " + response.status);
         }

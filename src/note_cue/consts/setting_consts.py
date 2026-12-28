@@ -30,6 +30,9 @@ class UserSettingKey(StrEnum):
     """出口代理的完整地址（可能带账号口令），密文。"""
     LLBOT_AUTH_TOKEN = "llbot_auth_token"
     """LLBot Auth Token，密文；一个账号一份，名下全部槽位共用。"""
+    STUDY_VIEW_CHAOXING = "study_view_chaoxing"
+    """学习通监督页上次选的布局（``StudyView``）。"""
+    STUDY_VIEW_UNIPUS = "study_view_unipus"
 
 
 class SystemSettingKey(StrEnum):

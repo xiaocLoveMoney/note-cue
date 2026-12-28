@@ -6,6 +6,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from note_cue.consts.bulk_consts import FeedbackSource
+from note_cue.consts.item_consts import ItemOrigin
 from note_cue.dao.errors import wrap_dao_errors
 from note_cue.model.orm import Feedback, NoticeItem
 
@@ -21,7 +22,7 @@ async def list_recent(session: AsyncSession, user_id: int, limit: int) -> list[F
     """该用户最近的单条人工反馈（few-shot 用），按 id 升序返回，保证 prompt 前缀稳定以命中缓存。
 
     批量操作产生的反馈不取：批量是清理不是示范，几百条同样的忽略会把单条纠正全部挤出窗口。
-    手动新建的事务（``group_id`` 为空）上的反馈也不取：它没有群消息原文，做不成样例。
+    手动新建的与学习平台的事务上的反馈也不取：它们没有群消息原文，做不成样例。
     """
     newest = (
         select(Feedback.id)
@@ -29,7 +30,7 @@ async def list_recent(session: AsyncSession, user_id: int, limit: int) -> list[F
         .where(
             Feedback.user_id == user_id,
             Feedback.source == FeedbackSource.SINGLE,
-            NoticeItem.group_id.is_not(None),
+            NoticeItem.origin == ItemOrigin.GROUP,
         )
         .order_by(Feedback.id.desc())
         .limit(limit)

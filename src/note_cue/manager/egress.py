@@ -478,6 +478,19 @@ class UserHttpClients:
                 self._retire(evicted.client)
             return client
 
+    async def standalone(self, user_id: int) -> httpx.AsyncClient:
+        """按该用户当前的代理设置新建一个独立的客户端：不缓存、不跟随跳转，Cookie 不与其他请求共用。
+
+        代理与地址校验同 ``for_user``。调用方负责关闭，``aclose`` 不管它。
+
+        Raises:
+            InvalidProxyError: 保存的代理地址无法解析。
+            EgressDeniedError: 非 owner 的代理主机指向受限网段。
+        """
+        client = await self._build(await self._profile_provider(user_id))
+        client.follow_redirects = False
+        return client
+
     async def invalidate(self, user_id: int) -> None:
         """丢弃该用户的客户端（保存或清除代理后调用，下次取时重建）。"""
         async with self._lock:

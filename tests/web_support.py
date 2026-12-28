@@ -21,6 +21,7 @@ from note_cue.api import (
     item_routes,
     qq_routes,
     settings_routes,
+    study_routes,
 )
 from note_cue.api.security import CooldownLimiter, LoginRateLimiter, WindowRateLimiter
 
@@ -57,6 +58,7 @@ LIMITER_MODULES = (
     item_routes,
     qq_routes,
     settings_routes,
+    study_routes,
 )
 """持有模块级频控器的路由模块。"""
 LIMITER_TYPES = (CooldownLimiter, LoginRateLimiter, WindowRateLimiter)

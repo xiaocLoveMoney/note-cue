@@ -1,14 +1,15 @@
 // 登录、注册等账号入口页的增强，事务前台与管理后台共用。没有脚本时页面照常可用，只是没有「显示口令」与提交中的转圈，
 // 注册链接里的邀请码也要自己粘贴。
-//   button[data-reveal="输入框 id"]  显示 / 隐藏那一栏口令
+//   button[data-reveal="输入框 id"]  显示 / 隐藏那一栏口令；data-reveal-name 给出时换成那个叫法（如「密码」）
 //   details[data-focus-input]        展开后把光标放进里面的输入框，收起后放回前面表单的输入框
 //   提交按钮里的 .auth-busy          提交中的转圈图标，平时由 css/auth.css 藏着
 //   #invite_code                     注册链接（/register#invite=邀请码）打开时，把邀请码填进来
 (function () {
   "use strict";
 
-  const SHOW_LABEL = "显示口令";
-  const HIDE_LABEL = "隐藏口令";
+  const DEFAULT_SECRET_NAME = "口令";
+  const SHOW_VERB = "显示";
+  const HIDE_VERB = "隐藏";
   const SHAKE_ANIMATION = "auth-shake";
   const SHAKEN_ATTRIBUTE = "data-shaken";
   const INVITE_INPUT_ID = "invite_code";
@@ -18,7 +19,8 @@
   const INVITE_CODE_PATTERN = /^[A-Za-z0-9_-]+$/;
 
   function setShown(button, input, isShown) {
-    const text = isShown ? HIDE_LABEL : SHOW_LABEL;
+    const name = button.getAttribute("data-reveal-name") || DEFAULT_SECRET_NAME;
+    const text = (isShown ? HIDE_VERB : SHOW_VERB) + name;
     input.type = isShown ? "text" : "password";
     button.toggleAttribute("data-shown", isShown);
     button.setAttribute("aria-label", text);

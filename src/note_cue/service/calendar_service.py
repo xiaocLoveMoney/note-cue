@@ -95,6 +95,8 @@ class CalendarService:
             return CalendarSyncState.SYNCED
         if item.start_at is None and item.deadline_at is None:
             return CalendarSyncState.NO_TIME
+        if item.status == ItemStatus.DONE:
+            return CalendarSyncState.DONE
         if item.status == ItemStatus.IGNORED:
             return CalendarSyncState.IGNORED
         if item.status == ItemStatus.EXPIRED:
