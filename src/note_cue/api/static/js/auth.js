@@ -1,7 +1,9 @@
-// 登录、注册等账号入口页的增强，事务前台与管理后台共用。没有脚本时页面照常可用，只是没有「显示口令」与提交中的转圈。
+// 登录、注册等账号入口页的增强，事务前台与管理后台共用。没有脚本时页面照常可用，只是没有「显示口令」与提交中的转圈，
+// 注册链接里的邀请码也要自己粘贴。
 //   button[data-reveal="输入框 id"]  显示 / 隐藏那一栏口令
 //   details[data-focus-input]        展开后把光标放进里面的输入框，收起后放回前面表单的输入框
 //   提交按钮里的 .auth-busy          提交中的转圈图标，平时由 css/auth.css 藏着
+//   #invite_code                     注册链接（/register#invite=邀请码）打开时，把邀请码填进来
 (function () {
   "use strict";
 
@@ -9,6 +11,11 @@
   const HIDE_LABEL = "隐藏口令";
   const SHAKE_ANIMATION = "auth-shake";
   const SHAKEN_ATTRIBUTE = "data-shaken";
+  const INVITE_INPUT_ID = "invite_code";
+  // 与服务端 consts/web_consts.py 的 INVITE_FRAGMENT_KEY 一致
+  const INVITE_FRAGMENT_KEY = "invite";
+  // 邀请码只会有这些字符（secrets.token_urlsafe）
+  const INVITE_CODE_PATTERN = /^[A-Za-z0-9_-]+$/;
 
   function setShown(button, input, isShown) {
     const text = isShown ? HIDE_LABEL : SHOW_LABEL;
@@ -59,8 +66,34 @@
     });
   }
 
+  // 邀请码放在片段里，不会发给服务器；读完就从地址栏去掉，免得留在屏幕上或被连着地址转发出去
+  function fillInvite(input) {
+    const code = new URLSearchParams(window.location.hash.slice(1)).get(INVITE_FRAGMENT_KEY);
+    if (code === null) {
+      return;
+    }
+    // 已有内容（出错后回填的）以它为准。管理后台的 js/hub.js 先执行，它找回的内容这时已经在框里
+    if (!input.value && code.length <= input.maxLength && INVITE_CODE_PATTERN.test(code)) {
+      input.value = code;
+    }
+    window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
+  }
+
+  function initInvite() {
+    const input = document.getElementById(INVITE_INPUT_ID);
+    if (!input) {
+      return;
+    }
+    fillInvite(input);
+    // 注册页已经开着时再打开注册链接，浏览器只换片段、不重新加载
+    window.addEventListener("hashchange", function () {
+      fillInvite(input);
+    });
+  }
+
   document.querySelectorAll("[data-reveal]").forEach(initReveal);
   document.querySelectorAll(".auth-busy").forEach(initBusyIcon);
   initShake();
+  initInvite();
   document.querySelectorAll("details[data-focus-input]").forEach(initSwitch);
 })();

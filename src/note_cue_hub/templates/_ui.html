@@ -156,7 +156,7 @@
 data-confirm-title="{{ title }}" data-confirm-text="{{ text }}" data-confirm-action="{{ action }}"
 {%- endmacro %}
 
-{# 复制按钮：复制 id 对应的内容。要脚本才能用，没有脚本时不显示。 #}
-{% macro copy_button(id, title, text='复制') -%}
-<button type="button" class="pk-btn" data-variant="outline" data-size="sm" data-copy="{{ id }}" aria-label="{{ text }}{{ title }}" hidden>{{ text }}</button>
+{# 复制按钮：复制 id 对应的内容。要脚本才能用，没有脚本时不显示。is_primary：这一处的主操作，画成实心。 #}
+{% macro copy_button(id, title, text='复制', is_primary=false) -%}
+<button type="button" class="pk-btn" {% if not is_primary %}data-variant="outline"{% endif %} data-size="sm" data-copy="{{ id }}" aria-label="{{ text }}{{ title }}" hidden>{{ text }}</button>
 {%- endmacro %}

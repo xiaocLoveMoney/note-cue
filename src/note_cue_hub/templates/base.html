@@ -11,7 +11,7 @@
 {% set user = current_user if current_user is defined else none %}
 {% set is_logged_in = user is not none %}
 {% set shell_name = '管理后台' if is_console else '我的服务器' %}
-{% macro brand(tag, href='') -%}
+{% macro shell_brand(tag, href='') -%}
 <{{ tag }} class="brand"{% if href %} href="{{ href }}"{% endif %}><span class="brand-mark" aria-hidden="true"></span><span class="brand-name">{{ shell_name }}</span></{{ tag }}>
 {%- endmacro %}
 {% macro nav_count(count) -%}
@@ -51,7 +51,7 @@
     <header class="topbar">
       <div class="topbar-start">
         {% if is_console %}<button type="button" class="icon-btn js-only" data-nav-toggle aria-controls="sidebar" aria-expanded="false" aria-label="主菜单" title="主菜单">{{ icon('menu') }}</button>{% endif %}
-        {{ brand('a', '/' if is_console else '/nodes') }}
+        {{ shell_brand('a', '/' if is_console else '/nodes') }}
       </div>
       <div class="topbar-actions">
         <button type="button" class="appearance-btn js-only" data-quick-settings aria-label="外观" title="外观">{{ icon('tune') }}<span class="wide-only">外观</span></button>
@@ -73,7 +73,7 @@
       {% if is_console %}
       <aside class="sidebar" id="sidebar">
         <div class="drawer-head">
-          {{ brand('span') }}
+          {{ shell_brand('span') }}
           <button type="button" class="icon-btn js-only" data-drawer-close aria-label="收起主菜单" title="收起主菜单">{{ icon('x') }}</button>
         </div>
         <nav class="nav" aria-label="主导航">

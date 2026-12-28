@@ -19,7 +19,7 @@
 
 **做**
 
-1. 推送 `feat/gmail-ui` 后，GitHub 先跑检查，再由服务器上的自托管 runner 部署 hub；失败自动恢复旧版本。
+1. 推送 `main` 后（2026-12-28 起；此前是 `feat/gmail-ui`），GitHub 先跑检查，再由服务器上的自托管 runner 部署 hub；失败自动恢复旧版本。
 2. 在同一台服务器上提供国内节点能用的发布文件与镜像。常驻「最新 1 个 + 历史 3 个」版本；更早的版本按原摘要从 ghcr.io 取回，保留 24 小时。
 3. 两者共用域名 `notice.xiaoclab.top` 与一个非标准端口，由 EdgeOne 用 443 接入后回源。
 
@@ -193,7 +193,7 @@ latest/download  →  ../download/v1.4.0        相对符号链接，原子替�
 | `RUNNER_VERSION`、`RUNNER_SHA256` | `2.339.1`、`54f810059f43463d2caf9d57fec2fc04fab8f57fd207c6d77be57ff7f07ba11f`（linux-x64） | 初始化脚本常量 |
 | `RUNNER_LABEL` | `note-cue-hub` | 初始化脚本与工作流，测试核对一致 |
 
-**触发分支只在 `hub-deploy.yml` 的 `on.push.branches` 一处写。** 服务器从一开始就同时允许 `feat/gmail-ui` 与 `main`：`main` 目前不是已部署提交的后代，防重放规则自然会拒绝它。以后切换只改工作流这一行。**合并到 `main` 必须用普通合并提交**，压缩或变基合并会让已部署提交不再是祖先。
+**触发分支只在 `hub-deploy.yml` 的 `on.push.branches` 一处写。** 服务器从一开始就同时允许 `feat/gmail-ui` 与 `main`，切换只改工作流这一行；2026-12-28 已从 `feat/gmail-ui` 切到 `main`。**合并到 `main` 必须用普通合并提交**，压缩或变基合并会让已部署提交不再是祖先。
 
 ### 5.3 B 的配置
 
@@ -226,7 +226,7 @@ EXIT_OK = 0; EXIT_FAILED = 1; EXIT_USAGE = 64; EXIT_BUSY = 75
 ### 6.1 工作流 `.github/workflows/hub-deploy.yml`（A）
 
 ```
-on:            push.branches: [feat/gmail-ui]；workflow_dispatch
+on:            push.branches: [main]；workflow_dispatch
 permissions:   {}
 concurrency:   group: hub-deploy；cancel-in-progress: false
 jobs:

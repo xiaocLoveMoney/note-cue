@@ -13,6 +13,11 @@
   --primary-softer: #f4f8ff;
   /* 字标上的提示点，与 img/logo.svg 里的圆点对应；浅底上深一档才看得清 */
   --brand-cue: #f2a900;
+  /* 事务行：控件描边、摘要文字、分隔线都比全站的 --input、--muted-foreground、--border 浅一档，让标题突出。
+     只配已读、未读行底；勾选行与右侧打开的行底色较深，list.css 换回全站的深一档 */
+  --row-control: #8a8d91;
+  --row-snippet: #5f6368;
+  --row-divider: rgb(100 121 143 / 0.14);
 
   /* 外壳尺寸 */
   --topbar-height: 64px;
@@ -20,6 +25,7 @@
   --sidebar-collapsed-width: 72px;
   --side-strip-width: 56px;
   --side-panel-width: 320px;
+  --quick-settings-width: 304px;
   --rail-width: 300px;
 
   /* 图标描边粗细，按 24×24 的画布算 */
@@ -33,6 +39,9 @@
   --primary-soft: #28384f;
   --primary-softer: #1b2430;
   --brand-cue: #ffc83d;
+  --row-control: #787c80;
+  --row-snippet: #9aa0a6;
+  --row-divider: rgb(227 227 227 / 0.09);
 }
 
 /* 排列密度：由 theme-init.js 写到 <html data-density>，缺省 default。

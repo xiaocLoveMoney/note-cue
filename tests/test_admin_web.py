@@ -29,7 +29,7 @@ from note_cue.consts.auth_consts import (
 from note_cue.consts.group_consts import GroupTier
 from note_cue.consts.item_consts import ItemCategory, ItemStatus, Urgency
 from note_cue.consts.setting_consts import UserSettingKey
-from note_cue.consts.web_consts import LOGIN_MAX_FAILURES
+from note_cue.consts.web_consts import INVITE_FRAGMENT_KEY, LOGIN_MAX_FAILURES, REGISTER_PATH
 from note_cue.dao import group_dao, user_dao, user_setting_dao
 from note_cue.manager.password_hasher import token_digest
 from note_cue.model.orm import Announcement, AuditLog, InviteCode, NoticeItem
@@ -338,6 +338,9 @@ async def test_invite_plaintext_shown_once_and_only_digest_stored(web) -> None:
     async with web.context.session_factory() as session:
         invite = await session.scalar(select(InviteCode).where(InviteCode.note == note))
     assert invite.code_hash == token_digest(code) and invite.max_uses == 2
+    # 没配 PUBLIC_BASE_URL：给相对地址，并提示补上域名
+    assert f'data-testid="register-link">/register#invite={code}<' in response.text
+    assert 'data-copy="register-link"' in response.text and "PUBLIC_BASE_URL" in response.text
     listing = await web.client.get("/admin/invites")
     assert note in listing.text and code not in listing.text
     assert AuditAction.INVITE_CREATE in await audit_actions(web)
@@ -638,7 +641,9 @@ async def test_staff_detail_hides_admin_only_forms(web, make_user, client_for) -
     assert page.status_code == HTTP_OK and f"/admin/users/{admin.id}/disable" not in page.text
 
 
-async def test_reset_link_uses_public_base_url_not_host_header(tmp_path, database_url, owner_user, make_user) -> None:
+async def test_one_time_links_use_public_base_url_not_host_header(
+    tmp_path, database_url, owner_user, make_user
+) -> None:
     base = "https://note.example.com"
     settings = make_settings(tmp_path, database_url=database_url, public_base_url=base)
     context = build_context(settings, completer=ScriptedCompleter(["{}"]), notifiers=[], operator_id=owner_user.id)
@@ -648,7 +653,22 @@ async def test_reset_link_uses_public_base_url_not_host_header(tmp_path, databas
         async with httpx.AsyncClient(transport=transport, base_url="http://evil.example.net") as client:
             csrf = await login_as(client, owner_user)
             response = await client.post(f"/admin/users/{user.id}/reset-link", data={"csrf_token": csrf})
+            invited = await client.post("/admin/invites", data={"csrf_token": csrf})
     finally:
         await context.close()
     assert f'data-testid="reset-link">{base}/reset-password?token=' in response.text
     assert "evil.example.net" not in response.text
+    code = re.search(r'data-testid="invite-code">([^<]+)<', invited.text).group(1)
+    assert f'data-testid="register-link">{base}/register#invite={code}<' in invited.text
+    assert "PUBLIC_BASE_URL" not in invited.text and "evil.example.net" not in invited.text
+
+
+async def test_register_page_loads_the_script_that_fills_the_invite(web) -> None:
+    app = web.client._transport.app  # noqa: SLF001 - 复用 web 夹具里的被测应用
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=TEST_BASE_URL) as anonymous:
+        page = (await anonymous.get(REGISTER_PATH)).text
+        script = (await anonymous.get("/static/js/auth.js")).text
+    assert 'src="/static/js/auth.js"' in page and 'id="invite_code"' in page
+    # 脚本里抄了一份的键名与输入框 id，要和服务端、模板一致
+    assert f'INVITE_FRAGMENT_KEY = "{INVITE_FRAGMENT_KEY}";' in script
+    assert 'INVITE_INPUT_ID = "invite_code";' in script

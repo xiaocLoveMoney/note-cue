@@ -37,7 +37,7 @@ from note_cue.api.security import (
     start_session,
     verify_csrf,
 )
-from note_cue.api.web_common import ReauthPasswordField, TotpField
+from note_cue.api.web_common import ReauthPasswordField, TotpField, invite_register_link
 from note_cue.app_context import AppContext
 from note_cue.consts.auth_consts import (
     ADMIN_ASSIGNABLE_ROLES,
@@ -568,10 +568,13 @@ async def _render_invites(
     status_code: int = HTTP_OK,
 ) -> HTMLResponse:
     listing = await get_context(request).invites.list_page(user, page, ADMIN_PAGE_SIZE)
+    base_url = _public_base_url(request)
     values = {
         "listing": listing,
         "notice": notice,
         "created": created,
+        "register_link": invite_register_link(base_url, created.code) if created else "",
+        "is_register_link_relative": not base_url,
         "is_own_only": not outranks(user.role, Role.STAFF),
         "limits": {"max_uses": MAX_INVITE_USES, "max_days": MAX_INVITE_DAYS, "note": MAX_INVITE_NOTE_LENGTH},
         "defaults": {"uses": DEFAULT_INVITE_USES, "days": DEFAULT_INVITE_DAYS},
