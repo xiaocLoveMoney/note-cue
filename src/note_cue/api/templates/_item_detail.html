@@ -15,6 +15,11 @@
 {% set item = detail.item %}
 {% set is_page = return_to == 'detail' %}
 {% set is_manual = detail.view.is_manual %}
+{# 学习平台来的作业：没有置信度与来源消息，另给去监督页的链接 #}
+{% set is_study = detail.view.origin in ['chaoxing', 'unipus'] %}
+{% set is_from_group = detail.view.origin == 'group' %}
+{% set study_href = '/study/' ~ detail.view.origin %}
+{% set restores = detail.is_ignored or detail.is_done %}
 {% set anchor_at = detail.view.anchor_at %}
 {% set is_deadline_anchor = detail.view.is_deadline_anchor %}
 {% set DETAIL_FORM_ID = 'detail-form' %}
@@ -24,7 +29,7 @@
 {% macro group_name(group_id) -%}
 {{ detail.group_names.get(group_id) or ('群 ' ~ (group_id | mask_id)) }}
 {%- endmacro %}
-{% set group_text = detail.view.group_label if is_manual else group_name(detail.view.source_group_id or item.group_id) %}
+{% set group_text = detail.view.source_label if not is_from_group else group_name(detail.view.source_group_id or item.group_id) %}
 
 {# 上一条 / 下一条；到头的箭头留在原位但不能点 #}
 {% macro neighbor_link(href, marker, icon_name, text, key) -%}
@@ -42,12 +47,13 @@
   <a class="icon-btn detail-back" href="{{ page_url(request, item=none, select=none, bulk=none, bulk_notice=none) }}" data-pane-close data-back-link aria-label="返回列表" title="返回列表（U）">{{ icon('arrow-left') }}</a>
   {% endif %}
   <span class="detail-toolbar-divider" aria-hidden="true"></span>
-  {% if not detail.is_confirmed %}{{ verdict_button(item, 'relevant', DETAIL_FORM_ID, '恢复' if detail.is_ignored else '确认', 'Y', icon('check')) }}{% endif %}
+  {% if not detail.is_confirmed %}{{ verdict_button(item, 'relevant', DETAIL_FORM_ID, '恢复' if restores else '确认', 'Y', icon('check')) }}{% endif %}
   {% if not detail.is_ignored %}{{ verdict_button(item, 'irrelevant', DETAIL_FORM_ID, '忽略', 'E', icon('block')) }}{% endif %}
   <span class="detail-toolbar-divider" aria-hidden="true"></span>
   {{ toggle_button(item, 'read', 'is_read', not detail.view.is_unread, DETAIL_FORM_ID, '标为未读', '标为已读', icon('mark-unread', 'when-on'), icon('mark-read', 'when-off')) }}
   {% if item.status in ['pending', 'confirmed'] %}{{ snooze_menu(item.id, return_to, return_item, item.title, detail.view.is_snoozed, 'detail-', detail.view.is_resurfaced) }}{% endif %}
   {{ toggle_button(item, 'star', 'is_starred', item.is_starred, DETAIL_FORM_ID, '取消星标', '加星标', icon('star-filled', 'when-on'), icon('star', 'when-off'), 'detail-star') }}
+  {% if is_study %}<a class="icon-btn" href="{{ study_href }}" aria-label="看{{ group_text }}的全部作业" title="看{{ group_text }}的全部作业">{{ icon('graduation-cap') }}</a>{% endif %}
   {% if is_page and (previous_href or next_href) %}
   <span class="detail-neighbors">
     {{ neighbor_link(previous_href, 'data-previous-item', 'chevron-left', '上一条', 'K') }}
@@ -69,7 +75,7 @@
     {{ reschedule_pill(item) }}
     {% if detail.view.is_snoozed %}<span class="pk-badge" data-variant="warning">延后到 {{ detail.view.snooze_text }}</span>
     {% elif detail.view.is_resurfaced %}<span class="pk-badge" data-variant="warning">延后到点</span>{% endif %}
-    {% if not is_manual %}<span class="detail-confidence numeric">置信度 {{ '%.2f' % item.confidence }}</span>{% endif %}
+    {% if is_from_group %}<span class="detail-confidence numeric">置信度 {{ '%.2f' % item.confidence }}</span>{% endif %}
   </div>
 </header>
 {% endset %}
@@ -131,6 +137,9 @@
   {% if is_manual %}
   <div><dt>备注</dt><dd class="detail-notes">{{ item.summary or '—' }}</dd></div>
   <div><dt>来源</dt><dd>{{ group_text }}</dd></div>
+  {% elif is_study %}
+  <div><dt>说明</dt><dd>{{ item.summary or '—' }}</dd></div>
+  <div><dt>来源</dt><dd>{{ group_text }} · <a class="link" href="{{ study_href }}">看全部作业</a></dd></div>
   {% else %}
   <div><dt>摘要</dt><dd>{{ item.summary or '—' }}</dd></div>
   <div><dt>判断理由</dt><dd>{{ item.reason or '—' }}</dd></div>
@@ -141,7 +150,7 @@
 
 {# 来源消息按会话卡片排列，早的在前 #}
 {% set sources_html %}
-{% if not is_manual %}
+{% if is_from_group %}
 <section class="detail-section" aria-labelledby="detail-sources-title">
   <h2 class="detail-section-title" id="detail-sources-title">来源消息 <span class="muted numeric">· {{ item.sources | length }}</span></h2>
   {% if item.sources %}
@@ -170,7 +179,13 @@
 {% set feedback_html %}
 <section class="detail-feedback">
   <div class="detail-feedback-head">
-    {% if is_manual %}
+    {% if detail.is_done %}
+    <h2 class="detail-section-title">已经完成了</h2>
+    <p class="form-hint">{{ group_text }}上显示这份作业已经交了，所以收进了已归档，不会再提醒。如果被退回，会自动放回收件箱；想现在就放回日程，点「恢复」。</p>
+    {% elif is_study %}
+    <h2 class="detail-section-title">还需要提醒吗？</h2>
+    <p class="form-hint">在{{ group_text }}交了之后，这里会自动变成已完成。不想再收到提醒就点「忽略」，随时能恢复。</p>
+    {% elif is_manual %}
     <h2 class="detail-section-title">还需要这件事吗？</h2>
     <p class="form-hint">这是你自己新建的，已经在日程里。不需要了就点「忽略」，会收进已归档，随时能恢复。</p>
     {% else %}
@@ -180,7 +195,7 @@
   </div>
   <div class="form-actions detail-actions">
     {# 已确认的不再显示「确认」、已忽略的不再显示「忽略」；和工具栏一致 #}
-    {% if not detail.is_confirmed %}{{ feedback_button(item, 'relevant', return_to, '恢复' if detail.is_ignored else '确认', 'Y', return_item=return_item) }}{% endif %}
+    {% if not detail.is_confirmed %}{{ feedback_button(item, 'relevant', return_to, '恢复' if restores else '确认', 'Y', return_item=return_item) }}{% endif %}
     {% if not detail.is_ignored %}{{ feedback_button(item, 'irrelevant', return_to, '忽略', 'E', 'outline', return_item) }}{% endif %}
   </div>
   <details class="detail-correct" data-hotkey="R">

@@ -724,11 +724,19 @@ async def test_node_mode_marks_hosted_switch_as_ineffective(slot_env, owner_user
 
 
 @pytest.mark.parametrize("is_self", [False, True])
-async def test_deleting_an_account_reclaims_all_its_slots(slot_env, owner_user, make_slot_user, is_self) -> None:
+async def test_deleting_an_account_reclaims_all_its_slots(
+    slot_env, owner_user, make_slot_user, monkeypatch, is_self
+) -> None:
     context = await slot_env(SLOT_COUNT).open_context(operator_id=owner_user.id)
     user = await make_slot_user(context, 1)
     for slot_id in (2, 3):
         await make_slot_user(context, slot_id, user=user)
+    released: list[int] = []
+
+    async def release_study(user_id: int) -> None:
+        released.append(user_id)
+
+    monkeypatch.setattr(context.study_accounts, "release_user", release_study)
     if is_self:
         form = DeleteRequest(user.password, "")
         assert await context.account_data.delete_account(user, form) == DeleteResult.DELETED
@@ -736,6 +744,7 @@ async def test_deleting_an_account_reclaims_all_its_slots(slot_env, owner_user, 
         credential = Reauth(owner_user.password, pyotp.TOTP(owner_user.totp_seed).now())
         await context.user_admin.delete_user(owner_user, user.id, credential)
     await context.slots.wait_idle()
+    assert released == [user.id]
     async with context.session_factory() as session:
         assert await user_dao.get_user(session, user.id) is None
         rows = [slot for slot in await qq_slot_dao.list_slots(session) if slot.id != LEGACY_SLOT_ID]

@@ -535,7 +535,7 @@ async def test_nothing_snoozable_is_explained(list_web: ListWeb) -> None:
     response = await _post(client, "/items/bulk", fields)
     assert "bulk_notice=not_snoozable" in response.headers["location"]
     page = (await client.get(response.headers["location"])).text
-    assert "没有延后：勾选的事务都已忽略或过期" in page and 'role="alert"' in page
+    assert "没有延后：勾选的事务都已完成、忽略或过期" in page and 'role="alert"' in page
 
 
 # ---------------- 空状态与页面约束 ----------------

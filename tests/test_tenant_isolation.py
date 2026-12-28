@@ -1,11 +1,12 @@
 """租户隔离（Web 层端到端）：两个普通用户 alice、bob 各有一整套数据，alice 的会话拿 bob 的 id 或 token
-去取、去改，一律 404 且库里不变；列表、搜索、统计、日历、导出里看不到 bob 的数据；alice 自己写设置、
+去取、去改，一律 404 且库里不变；列表、搜索、统计、日历、作业监督、导出里看不到 bob 的数据；alice 自己写设置、
 注销账号都不影响 bob。
 
 路由清单从应用的路由表里枚举，再与本文件的分类逐条核对：新增路由没有归类时 ``test_route_table_is_fully_classified``
 失败，需要先想清楚它属于哪一类、要不要加断言。
 """
 
+import asyncio
 import json
 import secrets
 from collections.abc import AsyncIterator, Callable
@@ -36,8 +37,15 @@ from note_cue.consts.qq_slot_consts import (
 from note_cue.consts.setting_consts import UserSettingKey
 from note_cue.consts.slot_consts import LEGACY_SLOT_ID, SLOT_REQUEST_COOLDOWN_SECONDS
 from note_cue.consts.snooze_consts import SnoozePreset
+from note_cue.consts.study_consts import (
+    PLATFORM_VIEWS,
+    StudyAccountState,
+    StudyPlatform,
+    StudyTaskFilter,
+    StudyTaskState,
+)
 from note_cue.consts.time_consts import MILLIS_PER_SECOND
-from note_cue.consts.web_consts import CalendarView, ListScope, ReadingPane, ReturnTo, SettingsTab
+from note_cue.consts.web_consts import CHECKBOX_ON, CalendarView, ListScope, ReadingPane, ReturnTo, SettingsTab
 from note_cue.dao import (
     bulk_dao,
     feedback_dao,
@@ -65,6 +73,8 @@ from note_cue.model.orm import (
     NotificationLog,
     QqSlot,
     RawMessage,
+    StudyAccount,
+    StudyTask,
     UserProfile,
     UserQq,
     UserQqGroup,
@@ -74,6 +84,7 @@ from note_cue.model.schemas import ProfileConfig
 from tests.conftest import TEST_BASE_URL, MakeUser, UnreachableLlbot
 from tests.fakes import TEST_SECRET_BYTES, ScriptedCompleter, TestUser, login_as, make_settings
 from tests.fakes_llbot import bind_legacy_slot, runtime_of
+from tests.study_support import FAKE_PNG, FakeStudyPlatform, make_credential
 from tests.web_support import RouteKey, isolate_rate_limiters, list_route_keys
 
 MARKER_BYTES = 6
@@ -101,6 +112,8 @@ ALICE_NEW_ITEM_TITLE = "alice 手动新建的事务"
 PUBLIC_IP_URL = "https://1.1.1.1"
 """保存设置用的外部地址：写成公网 IP 字面量，出站校验不用解析域名（测试不发 DNS 请求），也不会真的连接。"""
 LOGIN_PATH = "/login"
+STUDY_WAIT_SECONDS = 10
+STUDY_WAIT_STEP_SECONDS = 0.01
 
 # ---------------------------------------------------------------- 路由分类
 
@@ -157,6 +170,24 @@ READ_ROUTES: frozenset[RouteKey] = frozenset(
     }
 )
 """列表、搜索、统计、设置页与导出：只能出现自己的数据。"""
+
+STUDY_READ_ROUTES: frozenset[RouteKey] = frozenset(
+    {
+        ("GET", "/study/{platform}"),
+        ("GET", "/study/{platform}/account"),
+        ("GET", "/study/{platform}/status"),
+        ("GET", "/study/chaoxing/qr/image"),
+        ("GET", "/study/chaoxing/qr/status"),
+    }
+)
+STUDY_WRITE_ROUTES: tuple[RouteKey, ...] = (
+    ("POST", "/study/{platform}/view"),
+    ("POST", "/study/{platform}/sync"),
+    ("POST", "/study/chaoxing/qr"),
+    ("POST", "/study/{platform}/bind"),
+    ("POST", "/study/{platform}/unbind"),
+)
+"""作业监督：路径里只有平台，没有别人的 id，一律按当前用户取。解绑会删数据，按顺序走时放最后。"""
 
 DELETE_ROUTE: RouteKey = ("POST", "/account/delete")
 
@@ -285,11 +316,13 @@ class Tenant:
     group_name: str = ""
     mail_to: str = ""
     interest: str = ""
+    task_title: str = ""
+    course_key: str = ""
     markers: list[str] = field(default_factory=list)
 
 
 async def seed_tenant(session_factory: SessionFactory, user: TestUser, group_id: int, prefix: str) -> Tenant:
-    """给一个用户写入事务、来源消息、反馈、群、同步进度、设置、画像、日历 token、推送记录与模型用量。"""
+    """给一个用户写入事务、来源消息、反馈、群、同步进度、设置、画像、日历 token、推送记录、模型用量与两个平台的作业。"""
     tenant = Tenant(user=user, group_id=group_id)
     now = now_millis()
     tenant.start_at = now + START_OFFSET_MILLIS
@@ -300,6 +333,8 @@ async def seed_tenant(session_factory: SessionFactory, user: TestUser, group_id:
     message_text, tenant.summary = marker(f"{prefix}message"), marker(f"{prefix}summary")
     feedback_text, log_error = marker(f"{prefix}feedback"), marker(f"{prefix}log")
     tenant.mail_to, tenant.interest = f"{marker(prefix)}@example.com", marker(f"{prefix}interest")
+    tenant.task_title, tenant.course_key = marker(f"{prefix}task"), marker(f"{prefix}course")
+    course_name = marker(f"{prefix}coursename")
     group_name, summary, mail_to, interest = tenant.group_name, tenant.summary, tenant.mail_to, tenant.interest
     tenant.markers = [
         tenant.pending_title,
@@ -312,6 +347,9 @@ async def seed_tenant(session_factory: SessionFactory, user: TestUser, group_id:
         log_error,
         mail_to,
         interest,
+        tenant.task_title,
+        tenant.course_key,
+        course_name,
     ]
     async with session_factory() as session:
         await group_dao.insert_if_absent(
@@ -391,6 +429,20 @@ async def seed_tenant(session_factory: SessionFactory, user: TestUser, group_id:
             user_id=user.id, verdict=FeedbackVerdict.IRRELEVANT, changed_count=1, gmt_create=now, gmt_modified=now
         )
         await bulk_dao.insert_batch(session, batch, [entry])
+        for platform in StudyPlatform:
+            common = {"user_id": user.id, "platform": platform, "gmt_create": now, "gmt_modified": now}
+            session.add(StudyAccount(state=StudyAccountState.OK, state_changed_at=now, bound_at=now, **common))
+            session.add(
+                StudyTask(
+                    external_key=tenant.course_key,
+                    course_key=tenant.course_key,
+                    course_name=course_name,
+                    title=tenant.task_title,
+                    state=StudyTaskState.TODO,
+                    deadline_at=tenant.start_at,
+                    **common,
+                )
+            )
         await session.commit()
         tenant.pending_item_id, tenant.archived_item_id, tenant.batch_id = pending.id, archived.id, batch.id
     return tenant
@@ -428,6 +480,8 @@ TENANT_TABLES = (
     UserProfile,
     AuthToken,
     BulkBatch,
+    StudyAccount,
+    StudyTask,
 )
 """带 ``user_id`` 列的业务表与个人表。"""
 
@@ -466,6 +520,8 @@ class IsolationEnv:
     alice_client: httpx.AsyncClient
     alice_csrf: str
     bob_client: httpx.AsyncClient
+    study: FakeStudyPlatform
+    """假的学习平台：绑定、扫码、同步都不发真实请求。"""
 
 
 @pytest.fixture(autouse=True)
@@ -479,7 +535,14 @@ async def env(
 ) -> AsyncIterator[IsolationEnv]:
     """owner 之外再建两个普通用户，各写一整套数据，各一个已登录的客户端（同一个应用）。"""
     settings = make_settings(tmp_path, database_url=database_url)
-    context = build_context(settings, completer=ScriptedCompleter(["{}"]), notifiers=[], operator_id=owner_user.id)
+    study = FakeStudyPlatform()
+    context = build_context(
+        settings,
+        completer=ScriptedCompleter(["{}"]),
+        notifiers=[],
+        operator_id=owner_user.id,
+        study_client_factory=study,
+    )
     alice_user = await make_user(username="alice", email=ALICE_EMAIL)
     bob_user = await make_user(username="bob", email=BOB_EMAIL)
     alice = await seed_tenant(session_factory, alice_user, ALICE_GROUP_ID, "alice")
@@ -492,7 +555,7 @@ async def env(
         ):
             alice_csrf = await login_as(alice_client, alice.user)
             await login_as(bob_client, bob.user)
-            yield IsolationEnv(context, alice, bob, alice_client, alice_csrf, bob_client)
+            yield IsolationEnv(context, alice, bob, alice_client, alice_csrf, bob_client, study)
     finally:
         await context.close()
 
@@ -516,6 +579,8 @@ async def test_route_table_is_fully_classified(env: IsolationEnv) -> None:
         ID_ROUTES
         | BULK_ROUTES
         | READ_ROUTES
+        | STUDY_READ_ROUTES
+        | set(STUDY_WRITE_ROUTES)
         | {DELETE_ROUTE}
         | set(WRITE_FORMS)
         | set(CREDENTIAL_WRITE_ROUTES)
@@ -692,6 +757,72 @@ async def test_export_contains_only_own_data(env: IsolationEnv) -> None:
     payload = json.loads(response.text)
     assert env.alice.pending_title in response.text and env.alice.group_name in response.text
     assert_no_leak(json.dumps(payload, ensure_ascii=False), env.bob, "alice 的导出")
+    tasks = [(section["platform"], task["title"]) for section in payload["study"] for task in section["tasks"]]
+    assert tasks == [(platform.value, env.alice.task_title) for platform in StudyPlatform]
+
+
+# ---------------------------------------------------------------- 作业监督
+
+
+@pytest.mark.parametrize("platform", list(StudyPlatform))
+async def test_study_pages_show_only_own_tasks(env: IsolationEnv, platform: StudyPlatform) -> None:
+    client, alice, bob = env.alice_client, env.alice, env.bob
+    path = f"/study/{platform.value}"
+    for view in PLATFORM_VIEWS[platform]:
+        await env.context.user_settings.set_study_view(alice.user.id, platform, view)
+        page = await client.get(path)
+        assert page.status_code == HTTP_OK and alice.task_title in page.text, view
+        assert_no_leak(page.text, bob, f"{path}（{view}）")
+        for status in StudyTaskFilter:
+            # 课程键是别人的：按空结果处理，不显示也不报错
+            other = await client.get(path, params={"status": status.value, "course": bob.course_key})
+            assert other.status_code == HTTP_OK, status
+            assert_no_leak(other.text.replace(bob.course_key, ""), bob, f"{path} 看 bob 的课程")
+    for suffix in ("/account", "/status"):
+        response = await client.get(f"{path}{suffix}")
+        assert response.status_code == HTTP_OK, suffix
+        assert_no_leak(response.text, bob, f"{path}{suffix}")
+
+
+async def _wait_study_idle(env: IsolationEnv, user_id: int) -> None:
+    async with asyncio.timeout(STUDY_WAIT_SECONDS):
+        while any(env.context.study_sync.is_running(user_id, platform) for platform in StudyPlatform):
+            await asyncio.sleep(STUDY_WAIT_STEP_SECONDS)
+
+
+async def test_study_writes_never_touch_other_tenant(env: IsolationEnv) -> None:
+    before = await snapshot(env.context.session_factory, env.bob.user.id)
+    client, alice_id = env.alice_client, env.alice.user.id
+    credential = make_credential()
+    forms = {
+        "/study/{platform}/view": {"view": "courses"},
+        "/study/{platform}/bind": {
+            "account": credential.account,
+            "password": credential.password,
+            "consent": CHECKBOX_ON,
+        },
+    }
+    for method, template in STUDY_WRITE_ROUTES:
+        for platform in StudyPlatform:
+            path = template.format(platform=platform.value)
+            data = {"csrf_token": env.alice_csrf, **forms.get(template, {})}
+            response = await client.request(method, path, data=data)
+            assert response.status_code == HTTP_SEE_OTHER, path
+            assert_not_login_redirect(response, path)
+            await _wait_study_idle(env, alice_id)
+    assert env.study.logins and env.study.qr_starts
+    alice_rows = await snapshot(env.context.session_factory, alice_id)
+    assert alice_rows["study_account"] == [] and alice_rows["study_task"] == []
+    assert await snapshot(env.context.session_factory, env.bob.user.id) == before
+
+
+async def test_study_qr_belongs_to_the_user_who_asked(env: IsolationEnv) -> None:
+    form = {"csrf_token": env.alice_csrf}
+    assert (await env.alice_client.post("/study/chaoxing/qr", data=form)).status_code == HTTP_SEE_OTHER
+    own = await env.alice_client.get("/study/chaoxing/qr/image")
+    assert own.status_code == HTTP_OK and own.content == FAKE_PNG
+    for path in ("/study/chaoxing/qr/image", "/study/chaoxing/qr/status"):
+        assert (await env.bob_client.get(path)).status_code == HTTP_NOT_FOUND, path
 
 
 # ---------------------------------------------------------------- 只写自己的表单

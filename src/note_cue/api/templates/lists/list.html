@@ -14,7 +14,7 @@
 {% set selected_id = detail.item.id if detail else none %}
 {% set picked_status = status if status is defined else none %}
 {% set URGENCY_ICONS = {'immediate': 'zap', 'digest': 'mail', 'board_only': 'eye'} %}
-{% set STATUS_ICONS = {'pending': 'clock', 'confirmed': 'check', 'ignored': 'block', 'expired': 'archive'} %}
+{% set STATUS_ICONS = {'pending': 'clock', 'confirmed': 'check', 'ignored': 'block', 'expired': 'archive', 'done': 'circle-check'} %}
 
 {# 换筛选条件的地址：页码、打开的事务、勾选与提示都不带过去 #}
 {% macro filter_url(name, value) -%}
@@ -79,7 +79,7 @@
           {%- elif scope == 'items' -%}
             {% if status %}{{ status | label }} {% endif %}共 {{ live_total }} 条 · 按{{ sort | sort_label }}
           {%- elif scope == 'archive' -%}
-            已忽略与已过期，共 {{ live_total }} 条
+            已完成、已忽略与已过期，共 {{ live_total }} 条
           {%- elif scope == 'snoozed' -%}
             共 {{ live_total }} 条 · 按到点时间
           {%- else -%}

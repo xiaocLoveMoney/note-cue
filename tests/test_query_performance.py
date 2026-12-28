@@ -40,10 +40,10 @@ MESSAGE_ONLY_TABLES = ("raw_message_qq", "item_source")
 QQ_ONLY_LOOKUP = "(user_qq_id=?)"
 FINGERPRINT_BYTES = 8
 PURGE_LIMIT = 500
-MAX_DETAIL_QUERIES = 20
-"""从日程类列表进详情页的查询条数上限。多出来时先看是不是又重复载入或重复计数了。"""
-NAV_QUERIES = 2
-"""侧边栏导航计数：活跃的一条，已逾期的一条。"""
+MAX_DETAIL_QUERIES = 21
+"""从日程类列表进详情页的查询条数上限，其中一条是侧边栏的作业待交数。多出来时先看是不是又重复载入或重复计数了。"""
+NAV_QUERIES = 3
+"""侧边栏导航计数：活跃的一条，已逾期的一条，学习平台的作业待交数一条。"""
 
 Query = Callable[..., Awaitable[object]]
 
@@ -264,7 +264,7 @@ async def test_detail_reuses_counts_of_the_origin_snapshot(web: WebEnv) -> None:
 
 
 async def test_nav_counts_match_item_by_item_rules(session_factory, make_user) -> None:
-    """两条条件聚合数出来的，与逐条按 Python 规则数的一致；快照带的计数也一样。"""
+    """条件聚合数出来的，与逐条按 Python 规则数的一致；快照带的计数也一样。"""
     user, stranger = await make_user(), await make_user()
     await _seed_nav_marks(session_factory, user.id)
     await _seed_nav_marks(session_factory, stranger.id)

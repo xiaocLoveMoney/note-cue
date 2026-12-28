@@ -33,7 +33,7 @@ logger = logging.getLogger(__name__)
 
 
 class ItemNotSnoozableError(InvalidInputError):
-    """事务已忽略或已过期，不能延后。"""
+    """事务已完成、已忽略或已过期，不能延后。"""
 
 
 @dataclass(frozen=True, slots=True)
@@ -175,7 +175,7 @@ class ItemStateService:
 
         Raises:
             ItemNotFoundError: 事务不存在或不属于该用户（两者不区分）。
-            ItemNotSnoozableError: 事务已忽略或已过期。
+            ItemNotSnoozableError: 事务已完成、已忽略或已过期。
             DAOError: 读写失败。
         """
         async with self._session_factory() as session:

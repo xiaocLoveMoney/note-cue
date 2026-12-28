@@ -7,10 +7,10 @@ import pytest
 
 from note_cue.clock import from_local
 from note_cue.consts.agenda_consts import BUCKET_ORDER
-from note_cue.consts.compose_consts import MANUAL_SOURCE_LABEL
-from note_cue.consts.item_consts import ItemCategory, ItemStatus, Urgency
+from note_cue.consts.item_consts import ItemCategory, ItemOrigin, ItemStatus, Urgency
 from note_cue.consts.time_consts import MILLIS_PER_HOUR, MILLIS_PER_MINUTE, MILLIS_PER_SECOND
 from note_cue.consts.web_consts import AgendaBucket, TimeTone
+from note_cue.labels import SOURCE_LABELS
 from note_cue.model.orm import NoticeItem
 from note_cue.service.agenda import (
     anchor_time,
@@ -240,8 +240,8 @@ def test_build_view_states() -> None:
 
 
 def test_build_view_manual_item_has_no_group() -> None:
-    view = build_view(_item(group_id=None, read_at=NOW), NOW, TZ, LABELS)
-    assert view.is_manual and view.group_label == MANUAL_SOURCE_LABEL
+    view = build_view(_item(group_id=None, origin=ItemOrigin.MANUAL, read_at=NOW), NOW, TZ, LABELS)
+    assert view.is_manual and view.group_label == SOURCE_LABELS[ItemOrigin.MANUAL]
 
 
 def test_group_into_sections_order_and_sorting() -> None:

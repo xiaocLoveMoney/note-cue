@@ -24,7 +24,7 @@ from sqlalchemy import (
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute, selectinload
 
-from note_cue.consts.item_consts import ACTIVE_STATUSES, ItemStatus
+from note_cue.consts.item_consts import ACTIVE_STATUSES, ItemOrigin, ItemStatus
 from note_cue.consts.message_consts import PrefilterResult
 from note_cue.consts.web_consts import ItemSortField
 from note_cue.dao.dialect import begin_write, least
@@ -120,8 +120,8 @@ def is_resurfaced(item: NoticeItem, now: int) -> bool:
 
 
 def _is_from_message() -> ColumnElement[bool]:
-    """从群消息整理出来的；手动新建的事务没有来源群。"""
-    return NoticeItem.group_id.is_not(None)
+    """从群消息整理出来的，不含手动新建与学习平台的。"""
+    return NoticeItem.origin == ItemOrigin.GROUP
 
 
 def _owned(user_id: int) -> ColumnElement[bool]:
@@ -241,7 +241,7 @@ async def list_by_fingerprint(
     """按文本指纹列出该用户近期的事务，按创建先后排序。
 
     包括已忽略的（抑制重复推送），不包括已过期的：每周重复的同一句通知应当是新事务。
-    也不包括手动新建的：群消息不并进用户自己写的事务。
+    也不包括手动新建的与学习平台的：群消息不并进它们。
     """
     statement = (
         select(NoticeItem)
@@ -309,7 +309,7 @@ async def find_active_by_notice_sender(
 
 @wrap_dao_errors
 async def list_merge_candidates(session: AsyncSession, user_id: int, created_after: int) -> list[NoticeItem]:
-    """列出该用户可能与新候选合并的活跃事务，不包括手动新建的。"""
+    """列出该用户可能与新候选合并的活跃事务，不包括手动新建的与学习平台的。"""
     statement = (
         select(NoticeItem)
         .where(
@@ -442,7 +442,7 @@ def _is_judged(is_relevant: bool) -> ColumnElement[bool]:
 async def mark_relevance(session: AsyncSession, user_id: int, item_id: int, *, is_relevant: bool, now: int) -> bool:
     """按人工判断更新该用户事务的状态（调用方负责提交）。
 
-    相关：已过期的保持已过期（只记相关性），其余变为已确认；无关：变为已忽略。
+    相关：已过期的保持已过期（只记相关性），其余变为已确认（对已忽略、已完成的就是「恢复」）；无关：变为已忽略。
     状态与相关性已经是目标值、且已经有过反馈时不更新。判断与写入在同一条 UPDATE 里完成，
     并发提交时以最后写入的为准。
 
@@ -483,6 +483,8 @@ async def apply_correction(
 ) -> bool:
     """写入人工纠正后的字段，标记为已确认、相关，并清空延后（调用方负责提交）。
 
+    已完成的保持已完成：改个标题不代表还要再做一遍，变回已确认会重新提醒。
+
     一条 UPDATE 写全部字段，并发纠正时以最后写入的为准。
 
     Returns:
@@ -492,7 +494,10 @@ async def apply_correction(
         update(NoticeItem)
         .where(_owned(user_id), NoticeItem.id == item_id)
         .values(
-            status=ItemStatus.CONFIRMED,
+            status=case(
+                (NoticeItem.status == ItemStatus.DONE, literal(ItemStatus.DONE.value)),
+                else_=literal(ItemStatus.CONFIRMED.value),
+            ),
             is_relevant=True,
             title=title,
             start_at=start_at,
@@ -720,7 +725,7 @@ def _expired_unhandled_where(
 ) -> list[ColumnElement[bool]]:
     conditions = [
         _owned_from(user_id, qq),
-        _is_from_message(),
+        NoticeItem.origin != ItemOrigin.MANUAL,
         NoticeItem.status == ItemStatus.EXPIRED,
         or_(NoticeItem.start_at >= time_after, NoticeItem.deadline_at >= time_after),
         ~_has_feedback(),
@@ -759,7 +764,8 @@ async def list_recent_expired_unhandled(
 ) -> list[NoticeItem]:
     """列出该用户自动过期、且从未收到过人工反馈的事务：开始或截止时间不早于 ``time_after``。
 
-    这些是「时间到了但你一直没处理」的事务，看板把它们显示为已逾期。手动新建的事务本来就是确认过的，不在内。
+    这些是「时间到了但你一直没处理」的事务，看板把它们显示为已逾期；学习平台上过了截止还没交的作业也算。
+    手动新建的事务本来就是确认过的，不在内。
 
     Args:
         urgency: 只看某个紧急度；None 表示不限。
@@ -867,7 +873,7 @@ async def list_timed_between(
 
 @wrap_dao_errors
 async def count_by_group(session: AsyncSession, user_id: int, *, qq: QqFilter = ALL_QQ) -> dict[int, int]:
-    """该用户每个群整理出的事务数（按事务的首个来源群计，手动新建的不属于任何群）。"""
+    """该用户每个群整理出的事务数（按事务的首个来源群计，不是群消息来的不属于任何群）。"""
     statement = (
         select(NoticeItem.group_id, func.count())
         .where(_owned_from(user_id, qq), _is_from_message())
@@ -975,12 +981,19 @@ async def list_recent_expired_unhandled_ids(
 
 @wrap_dao_errors
 async def list_filtered_ids(
-    session: AsyncSession, user_id: int, query: ItemQuery, limit: int | None, *, unjudged_as: bool | None = None
+    session: AsyncSession,
+    user_id: int,
+    query: ItemQuery,
+    limit: int | None,
+    *,
+    unjudged_as: bool | None = None,
+    is_skipping_done: bool = False,
 ) -> tuple[list[int], int]:
     """``list_page`` 同条件、同顺序的事务 id，从第一条起最多 ``limit`` 条（不分页）；``limit`` 为 None 不限条数。
 
     Args:
         unjudged_as: 同 ``count_active``。
+        is_skipping_done: 不要已完成的。
 
     Returns:
         (事务 id, 符合条件的总数)。
@@ -988,6 +1001,8 @@ async def list_filtered_ids(
     base = _filtered(user_id, query)
     if unjudged_as is not None:
         base = base.where(~_is_judged(unjudged_as))
+    if is_skipping_done:
+        base = base.where(NoticeItem.status != ItemStatus.DONE)
     total = await _count_rows(session, base)
     statement = base.with_only_columns(NoticeItem.id).order_by(*_filtered_order(query)).limit(limit)
     return list(await session.scalars(statement)), total

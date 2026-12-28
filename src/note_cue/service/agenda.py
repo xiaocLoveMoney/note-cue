@@ -46,11 +46,11 @@ from note_cue.consts.agenda_consts import (
     YEAR_OMIT_DAYS,
 )
 from note_cue.consts.calendar_view_consts import MAX_CALENDAR_YEAR, MIN_CALENDAR_YEAR, WEEKDAY_HEADER_FORMAT
-from note_cue.consts.compose_consts import MANUAL_SOURCE_LABEL
-from note_cue.consts.item_consts import ItemStatus
+from note_cue.consts.item_consts import ItemOrigin, ItemStatus
 from note_cue.consts.time_consts import MILLIS_PER_MINUTE
 from note_cue.consts.web_consts import DAYS_PER_WEEK, AgendaBucket, TimeTone
 from note_cue.dao import item_dao
+from note_cue.labels import SOURCE_LABELS
 from note_cue.model.orm import NoticeItem
 from note_cue.service.sanitizer import mask_id
 
@@ -71,7 +71,7 @@ class ItemView:
     """相对时间，如「逾期 6 天」「3 小时 12 分后」「还有 21 天」「未定」。"""
     tone: TimeTone
     group_label: str
-    """来源群的显示名：自己写的备注优先，其次群名，都没有则是群号尾号；手动新建的写「手动新建」。"""
+    """来源的显示名，同 ``source_label``。"""
     is_overdue: bool
     """已自动过期且从未处理过，在看板上显示为已逾期。"""
     is_confirmed_expired: bool = False
@@ -79,18 +79,28 @@ class ItemView:
     qq_seqs: tuple[int, ...] = ()
     """来自哪些 QQ（账号内编号，升序）。"""
     source_group_id: int | None = None
-    """``group_label`` 对应的群；按 QQ 筛选时可能不是事务的首个来源群，手动新建的为 None。"""
+    """``group_label`` 对应的群；按 QQ 筛选时可能不是事务的首个来源群，不是群消息来的为 None。"""
     is_unread: bool = False
     is_snoozed: bool = False
     """延后中，还没到点。"""
     is_resurfaced: bool = False
     """延后到点，排在所有分组之前。"""
-    is_manual: bool = False
-    """手动新建，没有来源群与来源消息。"""
+    origin: ItemOrigin = ItemOrigin.GROUP
+    """事务从哪里来；只有 ``GROUP`` 有来源群与来源消息。"""
     snooze_text: str = ""
     """延后到什么时候，如「明天 08:00」；没有在延后时为空串。"""
     snippet: str = ""
     """单行摘要，列表里接在标题后面。"""
+
+    @property
+    def source_label(self) -> str:
+        """来源的显示名：群消息是群名（自己写的备注优先，都没有则是群号尾号），其余是「手动新建」「学习通」这类。"""
+        return self.group_label
+
+    @property
+    def is_manual(self) -> bool:
+        """手动新建，没有来源群与来源消息。"""
+        return self.origin == ItemOrigin.MANUAL
 
 
 @dataclass(frozen=True, slots=True)
@@ -304,10 +314,15 @@ def relative_time(anchor_at: int | None, now: int, tz: ZoneInfo, *, is_deadline:
     return REMAINING_DAYS_TEXT.format(days=days), TimeTone.INFO
 
 
-def group_label(group_id: int | None, labels: Mapping[int, str]) -> str:
-    """来源群的显示名；没有备注和群名时只给群号尾号。``group_id`` 为 None 是手动新建的事务。"""
-    if group_id is None:
-        return MANUAL_SOURCE_LABEL
+def item_origin(item: NoticeItem) -> ItemOrigin:
+    """事务来源；还没写进库、没填来源的对象按列的缺省值算群消息。"""
+    return ItemOrigin(item.origin or ItemOrigin.GROUP)
+
+
+def source_text(origin: ItemOrigin, group_id: int | None, labels: Mapping[int, str]) -> str:
+    """来源的显示名（见 ``ItemView.source_label``）；群没有备注和群名时只给群号尾号。"""
+    if origin != ItemOrigin.GROUP or group_id is None:
+        return SOURCE_LABELS[origin]
     return labels.get(group_id) or GROUP_LABEL_FALLBACK.format(masked=mask_id(group_id))
 
 
@@ -332,6 +347,7 @@ def build_view(
     is_snoozed = item_dao.is_snoozed(item, now)
     is_resurfaced = item_dao.is_resurfaced(item, now)
     source_group_id = origins.group_ids.get(item.id, item.group_id)
+    origin = item_origin(item)
     anchor_at, is_deadline = anchor_time(item, now)
     if anchor_at is None:
         time_text = UNDATED_TIME_TEXT
@@ -350,7 +366,7 @@ def build_view(
         time_text=time_text,
         relative_text=relative_text,
         tone=TimeTone.DANGER if is_overdue else tone,
-        group_label=group_label(source_group_id, labels),
+        group_label=source_text(origin, source_group_id, labels),
         is_overdue=is_overdue,
         is_confirmed_expired=has_feedback and item.is_relevant and item.status == ItemStatus.EXPIRED,
         qq_seqs=origins.qq_seqs.get(item.id, ()),
@@ -358,7 +374,7 @@ def build_view(
         is_unread=item_dao.is_unread(item, now),
         is_snoozed=is_snoozed,
         is_resurfaced=is_resurfaced,
-        is_manual=item.group_id is None,
+        origin=origin,
         snooze_text=format_moment(item.snoozed_until, now, tz) if is_snoozed else "",
         snippet=" ".join(item.summary.split()),
     )

@@ -22,7 +22,9 @@ from note_cue.manager.llm_client import CompleterFactory, JsonCompleter, SharedC
 from note_cue.manager.notifier import BarkNotifier, EmailNotifier, Notifier, QQPrivateNotifier
 from note_cue.manager.password_hasher import PasswordHasher
 from note_cue.manager.secret_box import SecretBox
+from note_cue.manager.study.factory import build_study_client
 from note_cue.service.account_data_service import AccountDataService
+from note_cue.service.account_release import AccountReleaseHooks
 from note_cue.service.admin_stats_service import AdminStatsService
 from note_cue.service.announcement_service import AnnouncementService
 from note_cue.service.audit_service import AuditService
@@ -50,6 +52,10 @@ from note_cue.service.slot_egress_service import SlotEgressService
 from note_cue.service.slot_gateways import LlbotGatewayPool
 from note_cue.service.slot_policy_admin_service import SlotPolicyAdminService
 from note_cue.service.slot_service import SlotService
+from note_cue.service.study_account_service import StudyAccountService
+from note_cue.service.study_gateway import StudyClientFactory, StudyGateway
+from note_cue.service.study_page_service import StudyPageService
+from note_cue.service.study_sync_service import StudySyncService
 from note_cue.service.system_settings_service import SystemSettingsService
 from note_cue.service.tenant_runtime import DefaultRuntimeFactory, RuntimeFactory, TenantRegistry
 from note_cue.service.totp_service import TotpService
@@ -108,10 +114,14 @@ class AppContext:
     bulk: BulkService
     dashboard: DashboardService
     pipeline: Pipeline
+    study_accounts: StudyAccountService
+    study_sync: StudySyncService
+    study_pages: StudyPageService
     closers: list[Closer] = field(default_factory=list)
 
     async def close(self) -> None:
-        """按登记顺序释放：先停用户运行时（含最后一次落库）与槽位后台任务，再关 HTTP 客户端，最后关数据库连接。"""
+        """按登记顺序释放：先停扫码轮询与作业同步、用户运行时（含最后一次落库）与槽位后台任务，再关 HTTP 客户端，
+        最后关数据库连接。"""
         for closer in self.closers:
             await closer()
         await self.engine.dispose()
@@ -150,6 +160,7 @@ def build_context(
     *,
     operator_id: int | None = None,
     runtime_factory: RuntimeFactory | None = None,
+    study_client_factory: StudyClientFactory = build_study_client,
 ) -> AppContext:
     """组装应用。
 
@@ -160,6 +171,7 @@ def build_context(
         llbot_http_client: 访问 LLBot WebUI 的 HTTP 客户端；缺省每个槽位各建一个，测试时可注入模拟传输层。
         operator_id: 初始 owner 的用户 id（见 ``AppContext.operator_id``）。
         runtime_factory: 建用户运行时的工厂；缺省用 ``DefaultRuntimeFactory``。
+        study_client_factory: 建学习平台客户端的工厂；测试用假客户端。
     """
     tz = settings.tz
     engine = create_engine(settings.database_url)
@@ -216,6 +228,12 @@ def build_context(
     notify = NotifyService(
         session_factory, notifiers, tz, MailTemplateService(user_settings.get_mail_template), settings.app_env
     )
+    study_gateway = StudyGateway(http_clients, box, study_client_factory, tz)
+    study_sync = StudySyncService(session_factory, study_gateway, notify)
+    study_accounts = StudyAccountService(session_factory, study_gateway, study_sync)
+    # 扫码绑定成功会触发同步，所以先停扫码；两者都用着 HTTP 客户端与数据库
+    closers[:0] = [study_accounts.aclose, study_sync.aclose]
+    account_hooks = AccountReleaseHooks(slots, study_accounts)
     pipeline = Pipeline(session_factory, classify, items, notify, window_millis)
     auth = AuthService(session_factory, hasher, audit, system_settings, totp, public_base_url=settings.public_base_url)
     return AppContext(
@@ -233,9 +251,9 @@ def build_context(
         audit=audit,
         auth=auth,
         totp=totp,
-        account_data=AccountDataService(session_factory, hasher, audit, profiles, totp, account_hooks=slots),
+        account_data=AccountDataService(session_factory, hasher, audit, profiles, totp, account_hooks=account_hooks),
         user_admin=SlotPolicyAdminService(
-            session_factory, hasher, audit, totp, system_settings, reset_mailer=auth, account_hooks=slots
+            session_factory, hasher, audit, totp, system_settings, reset_mailer=auth, account_hooks=account_hooks
         ),
         invites=InviteService(session_factory, audit),
         announcements=AnnouncementService(session_factory, audit),
@@ -272,5 +290,8 @@ def build_context(
         bulk=BulkService(session_factory, tz),
         dashboard=DashboardService(session_factory, tz),
         pipeline=pipeline,
+        study_accounts=study_accounts,
+        study_sync=study_sync,
+        study_pages=StudyPageService(session_factory, tz, study_accounts),
         closers=closers,
     )

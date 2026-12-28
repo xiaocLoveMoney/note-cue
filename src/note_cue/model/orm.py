@@ -26,10 +26,20 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from note_cue.consts.bulk_consts import FeedbackSource
 from note_cue.consts.group_consts import DEFAULT_GROUP_TIER
-from note_cue.consts.item_consts import FINGERPRINT_LENGTH, ItemStatus
+from note_cue.consts.item_consts import FINGERPRINT_LENGTH, ItemOrigin, ItemStatus
 from note_cue.consts.qq_consts import MAX_QQ_LABEL_LENGTH
 from note_cue.consts.setting_consts import SETTING_KEY_LENGTH
 from note_cue.consts.slot_consts import MAX_SLOT_PATH_LENGTH, MAX_SLOT_SERVICE_LENGTH, MAX_SLOT_URL_LENGTH
+from note_cue.consts.study_consts import (
+    MAX_COURSE_KEY_LENGTH,
+    MAX_COURSE_NAME_LENGTH,
+    MAX_EXTERNAL_KEY_LENGTH,
+    MAX_TASK_TITLE_LENGTH,
+    MAX_TASK_URL_LENGTH,
+    MAX_UNIT_NAME_LENGTH,
+    StudyAccountState,
+    StudyEdition,
+)
 from note_cue.model.account_orm import (
     CASCADE,
     SET_NULL,
@@ -253,7 +263,11 @@ class NoticeItem(Base):
     source_text: Mapped[str] = mapped_column(Text, default="")
     """首个来源的脱敏文本，供看板展示与反馈 few-shot 使用。"""
     group_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
-    """首个来源所在的群；为空表示手动新建，没有来源消息。"""
+    """首个来源所在的群；不是来自群消息的事务为空，来源看 ``origin``。"""
+    origin: Mapped[str] = mapped_column(
+        String(SHORT_STRING_LENGTH), default=ItemOrigin.GROUP, server_default=ItemOrigin.GROUP.value
+    )
+    """事务来源（``ItemOrigin``）。"""
     reschedule_count: Mapped[int] = mapped_column(Integer, default=0)
     previous_start_at: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     previous_deadline_at: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
@@ -457,3 +471,82 @@ class QqSlotRequest(Base):
     user_id: Mapped[int] = owner_column("qq_slot_request", primary_key=True)
     requested_at: Mapped[int] = mapped_column(BigInteger)
     gmt_create: Mapped[int] = mapped_column(BigInteger)
+
+
+class StudyAccount(Base):
+    """学习平台账号，每个用户每个平台一个；账号、密码、会话都是 ``SecretBox.for_user`` 的密文。"""
+
+    __tablename__ = "study_account"
+    __table_args__ = (
+        UniqueConstraint("user_id", "platform", name="uq_study_account_user_platform"),
+        Index("idx_study_account_next_sync", "next_sync_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = owner_column("study_account")
+    platform: Mapped[str] = mapped_column(String(SHORT_STRING_LENGTH))
+    account_cipher: Mapped[str] = mapped_column(Text, default="", server_default="")
+    """登录账号的密文；扫码绑定的为空串。"""
+    password_cipher: Mapped[str] = mapped_column(Text, default="", server_default="")
+    """密码的密文；扫码绑定的为空串，会话失效后要重新扫码。"""
+    session_cipher: Mapped[str] = mapped_column(Text, default="", server_default="")
+    """登录会话的密文（格式见 ``manager/study/session.py``）。"""
+    state: Mapped[str] = mapped_column(String(SHORT_STRING_LENGTH), default=StudyAccountState.SYNCING)
+    """账号状态（``StudyAccountState``，不会是 ``UNBOUND``）。"""
+    state_changed_at: Mapped[int] = mapped_column(BigInteger)
+    """最近一次变成现在这个状态的时刻；账号提醒邮件的去重键用它。"""
+    bound_at: Mapped[int] = mapped_column(BigInteger)
+    """最近一次绑定或重新登录成功的时刻。同步写库前核对它：中途重新绑定过的，这次结果作废。"""
+    first_synced_at: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    """绑定后第一次同步成功的时刻；为空时已有的未交作业不逐条推送，合成一封汇总。"""
+    last_success_at: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    last_complete_at: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    """最近一次读全的时刻；落后 ``last_success_at`` 太久时，页面提示可能有课程没读到。"""
+    next_sync_at: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    """定时任务最早什么时候再同步；为空表示要等用户处理。"""
+    failure_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    """连续失败次数，成功后清零。"""
+    gmt_create: Mapped[int] = mapped_column(BigInteger)
+    gmt_modified: Mapped[int] = mapped_column(BigInteger)
+
+
+class StudyTask(Base):
+    """学习平台上的一份作业（U校园新版是一个单元）。解绑时删除，已生成的事务保留。"""
+
+    __tablename__ = "study_task"
+    __table_args__ = (
+        UniqueConstraint("user_id", "platform", "external_key", name="uq_study_task_user_platform_key"),
+        Index("idx_study_task_item", "item_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = owner_column("study_task")
+    platform: Mapped[str] = mapped_column(String(SHORT_STRING_LENGTH))
+    external_key: Mapped[str] = mapped_column(String(MAX_EXTERNAL_KEY_LENGTH))
+    course_key: Mapped[str] = mapped_column(String(MAX_COURSE_KEY_LENGTH))
+    course_name: Mapped[str] = mapped_column(String(MAX_COURSE_NAME_LENGTH))
+    unit_name: Mapped[str] = mapped_column(String(MAX_UNIT_NAME_LENGTH), default="", server_default="")
+    title: Mapped[str] = mapped_column(String(MAX_TASK_TITLE_LENGTH))
+    edition: Mapped[str] = mapped_column(
+        String(SHORT_STRING_LENGTH), default=StudyEdition.NONE, server_default=StudyEdition.NONE.value
+    )
+    state: Mapped[str] = mapped_column(String(SHORT_STRING_LENGTH))
+    """作业状态（``StudyTaskState``）。"""
+    start_at: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    deadline_at: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    done_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    total_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    url: Mapped[str] = mapped_column(String(MAX_TASK_URL_LENGTH), default="", server_default="")
+    checked_at: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
+    """上次确认截止时间的时刻；0 表示还没确认过。"""
+    submitted_at: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    """同步发现它变成已交的时刻；绑定时就已经交了的为空。"""
+    missing_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    """连续多少次完整同步没再出现。"""
+    return_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    """被退回重做的次数，退回推送的去重键用它。"""
+    item_id: Mapped[int | None] = mapped_column(
+        ForeignKey("notice_item.id", ondelete=SET_NULL, name="fk_study_task_item_id"), nullable=True
+    )
+    gmt_create: Mapped[int] = mapped_column(BigInteger)
+    gmt_modified: Mapped[int] = mapped_column(BigInteger)

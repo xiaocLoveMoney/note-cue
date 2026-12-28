@@ -1,0 +1,154 @@
+/* 作业监督页与账号页（/study）。标签行与布局切换沿用 settings.css，输入框沿用 auth.css。
+   只引用 tokens.css 与 app-tokens.css 的变量。 */
+
+/* ---------------- 标题与状态 ---------------- */
+.study-header { align-items: center; }
+.study-heading { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-5); min-width: 0; }
+.study-title { font-size: var(--text-3xl); line-height: var(--leading-3xl); font-weight: var(--font-weight-medium); }
+.study-state { display: flex; align-items: center; gap: var(--space-2); color: var(--muted-foreground); }
+.study-alert-actions { grid-column: 2; display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-2); }
+.study-alert-actions:not(:has(*)) { display: none; }
+.study-alert .pk-btn[data-variant="outline"] { border-color: currentColor; color: inherit; }
+
+/* ---------------- 顶部数字：一行四个，竖线隔开 ---------------- */
+.study-stats { display: flex; flex-wrap: wrap; padding-bottom: var(--space-4); border-bottom: 1px solid var(--border); }
+.study-stats > div { display: flex; align-items: baseline; gap: var(--space-3); padding: 0 var(--space-8); }
+.study-stats > div:first-child { padding-left: 0; }
+.study-stats > div + div { border-left: 1px solid var(--border); }
+.study-stats dt { color: var(--muted-foreground); }
+.study-stats dd { font-size: var(--text-lg); line-height: var(--leading-lg); font-weight: var(--font-weight-bold); }
+.study-stats [data-tone="danger"] dd { color: var(--destructive); }
+
+/* ---------------- 标签、课程筛选、布局切换 ---------------- */
+.study-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 var(--space-4); border-bottom: 1px solid var(--border); }
+.study-tabs { margin: 0 0 -1px; padding: 0; border-bottom: 0; }
+.study-tabs .settings-tab { padding: 0 var(--space-5); font-size: var(--text-base); }
+.study-tabs .settings-tab[aria-current="page"]::after { right: 0; left: 0; }
+.study-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); padding: var(--space-1-5) 0; }
+.study-course { display: flex; align-items: center; gap: var(--space-2); }
+.study-course .pk-select { width: 12rem; height: 2.25rem; }
+.study-views .segmented-item { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); white-space: nowrap; }
+
+/* ---------------- 时间列表 ---------------- */
+.study-list { display: grid; gap: var(--space-section); }
+.study-section { min-width: 0; }
+.study-section-title { padding-bottom: var(--space-1); color: var(--muted-foreground); font-weight: var(--font-weight-medium); }
+.study-section[data-bucket="overdue"] .study-section-title { color: var(--destructive); }
+.study-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) 9rem 7rem 2.5rem; align-items: center; gap: var(--space-2) var(--space-4);
+  min-height: calc(var(--row-height) + var(--space-2)); padding: var(--space-1) 0; border-bottom: 1px solid var(--border);
+}
+.study-row-course { font-weight: var(--font-weight-semibold); }
+.study-row-course, .study-row-title, .study-card-title, .study-card-task { overflow-wrap: anywhere; }
+.study-row-status { text-align: right; }
+.study-row-open, .study-table-open { text-align: right; }
+.study-open .icon { width: 1.125rem; height: 1.125rem; }
+.study-link { border-radius: var(--radius-sm); text-underline-offset: 4px; }
+.study-link:hover { text-decoration: underline; }
+.study-link:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.study-left { white-space: nowrap; }
+.study-left[data-soon] { font-weight: var(--font-weight-bold); }
+.study-left[data-tone="danger"] { color: var(--destructive); font-weight: var(--font-weight-bold); }
+/* 按普通文字排，才和旁边的「8/8」在一条基线上；图标（高 1.125rem）的中线对着汉字的中线 */
+.study-done { color: var(--success); white-space: nowrap; }
+.study-done .icon { display: inline-block; margin-right: var(--space-1); vertical-align: calc(0.38em - 0.5625rem); }
+
+/* ---------------- 课程卡片 ---------------- */
+.study-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(20rem, 100%), 1fr)); gap: var(--space-4); align-items: stretch; }
+.study-card {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); align-content: start; min-width: 0;
+  padding: var(--space-4) var(--space-5); border: 1px solid var(--border); border-radius: var(--radius-xl); background: var(--card);
+}
+.study-card-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--space-1) var(--space-4); }
+.study-card-title { flex: 1 1 8rem; min-width: 0; font-size: var(--text-lg); line-height: var(--leading-lg); font-weight: var(--font-weight-semibold); }
+.study-card-title .pk-badge { vertical-align: 0.125rem; }
+.study-card-count { flex-shrink: 0; color: var(--muted-foreground); }
+.study-card-tasks > li { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-4); padding: var(--space-2) 0; border-top: 1px solid var(--border); }
+.study-card-tasks > li:last-child { padding-bottom: 0; }
+.study-card-tasks > li > :last-child { flex-shrink: 0; }
+.study-card-task { min-width: 0; }
+.study-card-empty { padding-top: var(--space-2); border-top: 1px solid var(--border); }
+
+/* 进度条：整条是底色，填充是主色，做完的是绿色。两套引擎的写法不能合并成一条 */
+.study-progress { appearance: none; display: block; width: 100%; height: 0.5rem; overflow: hidden; border: 0; border-radius: var(--radius-full); background: var(--border); color: var(--primary); }
+.study-progress[data-done] { color: var(--success); }
+.study-progress::-webkit-progress-bar { background: var(--border); }
+.study-progress::-webkit-progress-value { border-radius: var(--radius-full); background: currentColor; }
+.study-progress::-moz-progress-bar { border-radius: var(--radius-full); background: currentColor; }
+
+/* ---------------- 单元进度 ---------------- */
+.study-units-total { display: flex; flex: 0 1 22rem; align-items: center; gap: var(--space-4); white-space: nowrap; }
+.study-table { table-layout: fixed; }
+.study-table thead tr { background: var(--muted); }
+.study-table thead th:first-child { width: 26%; border-radius: var(--radius-md) 0 0 var(--radius-md); }
+.study-table thead th:last-child { width: 3.5rem; border-radius: 0 var(--radius-md) var(--radius-md) 0; }
+.study-table thead th:nth-child(3) { width: 22%; }
+.study-table th, .study-table td { padding-inline: var(--space-3); }
+.study-table tbody th { height: var(--row-min-height); padding-block: var(--space-row); color: inherit; font-size: inherit; font-weight: var(--font-weight-normal); overflow-wrap: anywhere; white-space: normal; }
+.study-table .study-done { margin-left: var(--space-2); }
+.study-table td > .study-done:first-child { margin-left: 0; }
+.study-narrow { display: none; }
+
+/* ---------------- 绑定与账号 ---------------- */
+.study-account-head { display: grid; gap: var(--space-2); }
+.study-account-head .page-subtitle { max-width: 56rem; font-size: var(--text-base); line-height: 1.6; }
+.study-bind { display: grid; grid-template-columns: minmax(0, 28rem); gap: var(--space-8); padding: var(--space-4) 0; }
+.study-bind[data-columns="2"] { grid-template-columns: repeat(2, minmax(0, 31rem)); justify-content: space-evenly; }
+.study-bind[data-columns="2"] > .study-method + .study-method { padding-left: var(--space-8); border-left: 1px solid var(--border); }
+.study-method { display: grid; gap: var(--space-5); align-content: start; min-width: 0; }
+.study-method-title { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); font-size: var(--text-xl); line-height: var(--leading-xl); font-weight: var(--font-weight-medium); }
+.study-qr { display: grid; justify-items: center; gap: var(--space-3); text-align: center; }
+.study-qr .qq-qrcode img { width: 14.75rem; height: 14.75rem; }
+.study-qr-blank {
+  display: grid; place-content: center; justify-items: center; gap: var(--space-4); width: min(100%, 18rem); min-height: 14.75rem; padding: var(--space-4);
+  border: 1px dashed var(--outline); border-radius: var(--radius-lg);
+}
+.study-qr-blank > .icon { --icon-stroke: 1; width: 3rem; height: 3rem; color: var(--muted-foreground); }
+.study-qr-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0 var(--space-4); }
+.study-form { display: grid; gap: var(--space-5); }
+.study-consent { display: grid; gap: var(--space-1-5); }
+.study-consent label { display: flex; align-items: flex-start; gap: var(--space-3); line-height: 1.6; cursor: pointer; }
+.study-consent .pk-checkbox { margin-top: 0.1875rem; }
+.study-unbind { line-height: 1.7; }
+.study-unbind[open] { display: grid; justify-items: start; gap: var(--space-3); }
+.study-unbind p { max-width: 44rem; }
+
+/* 中等宽度：两种绑定方式上下排 */
+@media (max-width: 1000px) {
+  .study-bind[data-columns="2"] { grid-template-columns: minmax(0, 28rem); justify-content: start; }
+  .study-bind[data-columns="2"] > .study-method + .study-method { padding: var(--space-6) 0 0; border-top: 1px solid var(--border); border-left: 0; }
+  .study-stats > div { padding: 0 var(--space-5); }
+}
+
+@media (max-width: 768px) {
+  .study-title { font-size: var(--text-2xl); line-height: var(--leading-2xl); }
+  /* 四个数字排成一行四格，名称在上、数字在下 */
+  .study-stats { display: grid; grid-template-columns: repeat(4, auto); justify-content: space-between; }
+  .study-stats > div { flex-direction: column; gap: 0; padding: 0 0 0 var(--space-3); }
+  .study-stats dt { font-size: var(--text-xs); white-space: nowrap; }
+  .study-tabs { width: 100%; }
+  .study-tabs .settings-tab { flex: 1; justify-content: center; }
+  .study-bar { border-bottom: 0; }
+  .study-tabs { border-bottom: 1px solid var(--border); }
+  .study-tools { width: 100%; padding: var(--space-3) 0 0; }
+  .study-course { flex: 1 1 100%; }
+  .study-course .pk-select { width: 100%; }
+  .study-views .segmented-item { gap: var(--space-1-5); padding: 0 var(--space-1); }
+  /* 一行变两行：课程与剩余时间，作业与截止时间 */
+  .study-row { grid-template-columns: minmax(0, 1fr) auto 2.5rem; gap: 0 var(--space-2); padding: var(--space-2) 0; }
+  .study-row-course { grid-area: 1 / 1; }
+  .study-row-status { grid-area: 1 / 2; }
+  .study-row-title { grid-area: 2 / 1; }
+  .study-row-deadline { grid-area: 2 / 2; color: var(--muted-foreground); font-size: var(--text-xs); text-align: right; }
+  .study-row-open { grid-area: 1 / 3 / 3 / 4; }
+  .study-card { padding: var(--space-4); }
+  /* 表格收成四列：进度条不显示，剩余时间写到截止时间下面 */
+  .study-wide { display: none; }
+  .study-narrow { display: block; font-size: var(--text-xs); }
+  .study-units-total { flex: 1 1 100%; }
+  .study-table thead th:first-child { width: 32%; }
+  .study-table thead th:last-child { width: 2.75rem; }
+  .study-table th, .study-table td { padding-inline: var(--space-1-5); }
+  .study-table .study-done { margin-left: 0; font-size: var(--text-xs); }
+  .study-table-open .icon-btn { margin-right: calc(-1 * var(--space-1-5)); }
+}

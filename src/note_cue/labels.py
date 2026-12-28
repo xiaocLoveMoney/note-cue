@@ -3,11 +3,12 @@
 from note_cue import PRODUCT_NAME
 from note_cue.consts.calendar_consts import CalendarSyncState
 from note_cue.consts.group_consts import GroupTier
-from note_cue.consts.item_consts import FeedbackVerdict, ItemCategory, ItemStatus, Urgency
+from note_cue.consts.item_consts import FeedbackVerdict, ItemCategory, ItemOrigin, ItemStatus, Urgency
 from note_cue.consts.llbot_consts import AuthTokenValidation, WebuiPasswordSource
 from note_cue.consts.notify_consts import NotifyKind, NotifyResult, SmtpSecurity
 from note_cue.consts.setting_consts import SecretSource
 from note_cue.consts.snooze_consts import SnoozePreset
+from note_cue.consts.study_consts import StudyAccountState, StudyPlatform, StudyTaskFilter, StudyTaskState, StudyView
 from note_cue.consts.web_consts import (
     AgendaBucket,
     HomePage,
@@ -23,6 +24,7 @@ LABELS: dict[str, str] = {
     ItemStatus.CONFIRMED: "已确认",
     ItemStatus.IGNORED: "已忽略",
     ItemStatus.EXPIRED: "已过期",
+    ItemStatus.DONE: "已完成",
     Urgency.IMMEDIATE: "即时",
     Urgency.DIGEST: "摘要",
     Urgency.BOARD_ONLY: "仅看板",
@@ -71,8 +73,49 @@ KIND_LABELS: dict[str, str] = {
     NotifyKind.REMINDER: "开始前提醒",
     NotifyKind.DIGEST: "每日摘要",
     NotifyKind.TEST: "测试邮件",
+    NotifyKind.RETURNED: "作业退回",
+    NotifyKind.STUDY_SUMMARY: "作业汇总",
+    NotifyKind.STUDY_ACCOUNT: "平台账号提醒",
 }
 """推送类型单独成表：它的取值（immediate、digest）与紧急度重名，放进同一张表会互相覆盖。"""
+SOURCE_LABELS: dict[str, str] = {
+    ItemOrigin.GROUP: "QQ 群",
+    ItemOrigin.MANUAL: "手动新建",
+    ItemOrigin.CHAOXING: "学习通",
+    ItemOrigin.UNIPUS: "U校园",
+}
+"""事务来源（``NoticeItem.origin``）的中文名，也是推送与邮件里「来源」字段的值。"""
+STUDY_PLATFORM_LABELS: dict[str, str] = {
+    StudyPlatform.CHAOXING: "学习通",
+    StudyPlatform.UNIPUS: "U校园",
+}
+STUDY_ACCOUNT_LABELS: dict[str, str] = {
+    StudyAccountState.UNBOUND: "未绑定",
+    StudyAccountState.SYNCING: "首次同步中",
+    StudyAccountState.OK: "正常",
+    StudyAccountState.CREDENTIAL_REJECTED: "密码错误",
+    StudyAccountState.CAPTCHA_REQUIRED: "需要验证",
+    StudyAccountState.SESSION_EXPIRED: "登录失效",
+    StudyAccountState.UNREACHABLE: "暂时连不上",
+    StudyAccountState.PAGE_CHANGED: "暂时读不了",
+}
+STUDY_TASK_LABELS: dict[str, str] = {
+    StudyTaskState.TODO: "待交",
+    StudyTaskState.RETURNED: "退回重做",
+    StudyTaskState.SUBMITTED: "已交",
+    StudyTaskState.UNKNOWN: "状态未知",
+}
+STUDY_FILTER_LABELS: dict[str, str] = {
+    StudyTaskFilter.OPEN: "待交",
+    StudyTaskFilter.SUBMITTED: "已交",
+    StudyTaskFilter.ALL: "全部",
+}
+STUDY_VIEW_LABELS: dict[str, str] = {
+    StudyView.LIST: "时间列表",
+    StudyView.COURSES: "课程卡片",
+    StudyView.UNITS: "单元进度",
+}
+"""学习平台相关的枚举各自成表：取值（ok、unknown、list）太通用，容易和别的枚举重名。"""
 SORT_LABELS: dict[str, str] = {
     ItemSortField.CREATED: "最新",
     ItemSortField.START: "开始时间",
@@ -100,6 +143,7 @@ SYNC_LABELS: dict[str, str] = {
     CalendarSyncState.SYNCED: "已同步到 ICS 订阅",
     CalendarSyncState.NO_FEED: "未配置日历订阅",
     CalendarSyncState.NO_TIME: "没有明确时间",
+    CalendarSyncState.DONE: "已完成",
     CalendarSyncState.IGNORED: "已忽略",
     CalendarSyncState.EXPIRED: "已过期",
     CalendarSyncState.UNCONFIRMED: "置信度未达同步门槛，确认后会同步",

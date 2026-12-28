@@ -1,0 +1,96 @@
+{# 监督页与账号页共用的小部件。导入要带上下文（CSRF、platform、account 等变量，见 study_routes._shared_values）：
+   {% from "study/_parts.html" import study_state, account_alert with context %} #}
+{% from "_icons.html" import icon %}
+{% from "_macros.html" import csrf_field with context %}
+{% set name = platform | study_platform_label %}
+{# 扫码绑定的（没有密码）失效后只能再扫一次；U校园没有扫码登录 #}
+{% set is_scan_only = platform == 'chaoxing' and not account.has_password %}
+{% set DOT_STATES = {'ok': 'on', 'unbound': 'retired', 'first_sync': 'partial', 'unreachable': 'partial', 'page_changed': 'partial'} %}
+{% set NOTICES = {
+  'bound': ('success', '绑定好了，正在读取作业。'),
+  'unbound': ('success', '已经解绑，保存的账号和登录状态都删除了。'),
+  'sync_started': ('success', '开始同步了，读完会自动更新。'),
+  'sync_running': ('', '正在同步，请稍等。'),
+  'sync_cooldown': ('warning', '刚刚同步过，请过一分钟再试。'),
+  'sync_blocked': ('warning', '要先重新登录，才能继续同步。'),
+  'qr_failed': ('warning', '没有取到二维码，请过一会儿再试。'),
+  'qr_cooldown': ('warning', '换得太快了，请过几秒再试。'),
+} %}
+
+{# 标题旁边的状态：圆点、状态名、上次读到的时间 #}
+{% macro study_state() -%}
+<p class="study-state">
+  <span class="status-dot" data-state="{{ DOT_STATES.get(account.state, 'off') }}" aria-hidden="true"></span>
+  <span>{{ '正在同步' if account.is_running and account.state != 'first_sync' else account.state | study_account_label }}
+  {%- if account.last_success_at %} · <span class="numeric">{% if account.state == 'ok' %}{{ account.last_success_at | ago }}同步{% else %}数据截至 {{ account.last_success_at | moment }}{% endif %}</span>{% endif %}</span>
+</p>
+{%- endmacro %}
+
+{# 刚做完的操作的结果；同步已经跑完、又看到「开始同步了」会让人糊涂，所以这两句只在还在同步时显示 #}
+{% macro study_notice() -%}
+{% set is_stale = notice in ['bound', 'sync_started', 'sync_running'] and not account.is_running %}
+{% if notice and not is_stale %}
+{% set variant, text = NOTICES[notice] %}
+<div class="pk-alert"{% if variant %} data-variant="{{ variant }}"{% endif %} role="status">{{ icon('info') }}<div class="pk-alert-title">{{ text }}</div></div>
+{% endif %}
+{%- endmacro %}
+
+{% macro sync_button(text, variant='outline') -%}
+<form method="post" action="{{ study_path }}/sync" data-busy-text="正在开始…">
+  {{ csrf_field() }}
+  {% if page is defined %}
+  <input type="hidden" name="status" value="{{ page.status }}">
+  <input type="hidden" name="course" value="{{ page.course_key or '' }}">
+  {% endif %}
+  <button type="submit" class="pk-btn" data-variant="{{ variant }}"{% if account.is_running %} disabled{% endif %}>{{ icon('refresh') }}{{ '同步中' if account.is_running else text }}</button>
+</form>
+{%- endmacro %}
+
+{% macro platform_link(text) -%}
+<a class="pk-btn" data-variant="outline" href="{{ platform_home_url }}" target="_blank" rel="noopener noreferrer">{{ icon('external-link') }}{{ text }}</a>
+{%- endmacro %}
+
+{# 账号不正常时：出了什么问题、下面的数据还算不算数、下一步点哪里。
+   状态正常但一直有课程没读到时提醒可能不全。其余情况不输出。
+   is_account_page：已经在账号页上，不再放「重新登录」按钮（表单就在下面） #}
+{% macro account_alert(is_account_page=false) -%}
+{% set PROBLEMS = {
+  'credential_rejected': ('destructive', name ~ '说账号或密码不对', '已经停止自动登录，免得账号被锁定。改过密码的话，用新密码重新登录就会继续。'),
+  'captcha_required': ('warning', name ~ '要求人工验证', '先在' ~ name ~ '的网页或 App 里正常登录一次，再回来重新登录。'),
+  'session_expired': ('warning', name ~ '的登录失效了', '扫码登录不保存密码，失效后要重新扫一次。' if is_scan_only else '重新登录就会继续读取。'),
+  'unreachable': ('warning', '现在连不上' ~ name, '可能是平台在维护，或者网络不通。会自动再试，不用重新登录。'),
+  'page_changed': ('warning', '暂时读不了' ~ name, '平台的页面变了，要等这个网站更新。这段时间请直接去' ~ name ~ '查看。'),
+} %}
+{% if account.state in PROBLEMS %}
+{% set variant, title, text = PROBLEMS[account.state] %}
+<div class="pk-alert study-alert" data-variant="{{ variant }}" role="alert">
+  {{ icon('info') }}
+  <div class="pk-alert-title">{{ title }}</div>
+  <div class="pk-alert-description">{{ text }}
+    {%- if account.last_success_at %} 数据截至 <span class="numeric">{{ account.last_success_at | moment }}</span>，之后有没有新作业还不知道。{% else %} 到现在还没有读到过作业。{% endif %}</div>
+  <div class="study-alert-actions">
+    {% if is_blocked and not is_account_page %}<a class="pk-btn" href="{{ account_path }}">{{ '重新扫码' if is_scan_only and account.state == 'session_expired' else '重新登录' }}</a>{% endif %}
+    {% if account.state == 'unreachable' %}{{ sync_button('现在再试', '') }}{% endif %}
+    {% if account.state in ['captcha_required', 'unreachable', 'page_changed'] %}{{ platform_link('打开' ~ name) }}{% endif %}
+  </div>
+</div>
+{% elif account.is_partial %}
+<div class="pk-alert study-alert" data-variant="warning" role="status">
+  {{ icon('info') }}
+  <div class="pk-alert-title">这里的作业可能不全</div>
+  <div class="pk-alert-description">有一部分课程一直没读到，请以{{ name }}上的为准。{% if account.has_password %}会自动再试，不用做什么。{% else %}可以{{ '重新扫码' if is_scan_only else '重新登录' }}一次试试。{% endif %}</div>
+  <div class="study-alert-actions">
+    {% if not account.has_password and not is_account_page %}<a class="pk-btn" data-variant="outline" href="{{ account_path }}">{{ '重新扫码' if is_scan_only else '重新登录' }}</a>{% endif %}
+    {{ platform_link('打开' ~ name) }}
+  </div>
+</div>
+{% endif %}
+{%- endmacro %}
+
+{# 正在同步时让页面自己等结果；没有脚本时有「刷新」链接。标记由 js/study.js 读 #}
+{% macro sync_watch(refresh_url) -%}
+{% if account.is_running or account.state == 'first_sync' %}
+<div hidden data-study-watch="{{ study_path }}/status" data-refresh-url="{{ refresh_url }}" data-poll-seconds="{{ status_poll_seconds }}"
+     data-state="{{ account.state }}" data-running="{{ 'true' if account.is_running else 'false' }}" data-synced-at="{{ account.last_success_at or '' }}"></div>
+{% endif %}
+{%- endmacro %}

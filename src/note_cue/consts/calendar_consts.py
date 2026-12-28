@@ -25,6 +25,8 @@ class CalendarSyncState(StrEnum):
     """没有配置日历订阅 token，订阅地址不可用。"""
     NO_TIME = "no_time"
     """没有开始时间也没有截止时间。"""
+    DONE = "done"
+    """已完成的作业不再进日历。"""
     IGNORED = "ignored"
     EXPIRED = "expired"
     UNCONFIRMED = "unconfirmed"

@@ -10,6 +10,19 @@ class ItemStatus(StrEnum):
     CONFIRMED = "confirmed"
     IGNORED = "ignored"
     EXPIRED = "expired"
+    DONE = "done"
+    """已完成：学习平台显示作业已交，由同步自动写入；不再提醒，进「已归档」。"""
+
+
+class ItemOrigin(StrEnum):
+    """事务从哪里来。取值与 ``StudyPlatform`` 的平台标识一致，互相转换不需要对照表。"""
+
+    GROUP = "group"
+    """QQ 群消息。"""
+    MANUAL = "manual"
+    """用户手动新建。"""
+    CHAOXING = "chaoxing"
+    UNIPUS = "unipus"
 
 
 class Urgency(StrEnum):
@@ -53,6 +66,8 @@ class FeedbackVerdict(StrEnum):
 
 
 ACTIVE_STATUSES = (ItemStatus.PENDING, ItemStatus.CONFIRMED)
+STUDY_ORIGINS = (ItemOrigin.CHAOXING, ItemOrigin.UNIPUS)
+"""由学习平台同步写入的事务；同步负责它们的时间与完成状态。"""
 MAX_TITLE_LENGTH = 60
 MAX_SUMMARY_LENGTH = 300
 MAX_LOCATION_LENGTH = 100

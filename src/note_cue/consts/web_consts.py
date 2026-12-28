@@ -34,6 +34,8 @@ class NavKey(StrEnum):
     STARRED = "starred"
     SNOOZED = "snoozed"
     CALENDAR = "calendar"
+    CHAOXING = "chaoxing"
+    UNIPUS = "unipus"
     ITEMS = "items"
     ARCHIVE = "archive"
     GROUPS = "groups"
@@ -87,7 +89,7 @@ class ListScope(StrEnum):
     ITEMS = "items"
     """全部事务，可按状态筛选、排序、分页。"""
     ARCHIVE = "archive"
-    """已忽略与已过期，分页。"""
+    """已完成、已忽略与已过期，分页。"""
 
 
 class AgendaBucket(StrEnum):

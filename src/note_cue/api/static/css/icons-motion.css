@@ -304,6 +304,42 @@
 .icon-arrow-down.is-playing > * { animation: icon-arrow-down-h var(--duration-reveal) ease-in-out; }
 @keyframes icon-arrow-down-h { 0%, 50%, 100% { transform: translateY(0); } 25%, 75% { transform: translateY(-2.5px); } }
 
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-graduation-cap > *,
+.icon-graduation-cap.is-playing > * { transform-origin: 12px 20px; animation: icon-graduation-cap-l var(--duration-reveal) ease-in-out; }
+@keyframes icon-graduation-cap-l { 0%, 100% { transform: translateY(0) rotate(0); } 42.86% { transform: translateY(-1.5px) rotate(-4deg); } 78.57% { transform: translateY(0) rotate(1deg); } }
+
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-book-open > *,
+.icon-book-open.is-playing > * { transform-origin: 12px 20px; animation: icon-book-open-l var(--duration-reveal) ease-in-out; }
+@keyframes icon-book-open-l { 0%, 100% { transform: translateY(0) rotate(0); } 42.86% { transform: translateY(-1.5px) rotate(-4deg); } 78.57% { transform: translateY(0) rotate(1deg); } }
+
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-list .e1,
+.icon-list.is-playing .e1 { transform-origin: 4px 5px; animation: icon-list-m calc(var(--duration-reveal) * 0.783) ease-in-out; }
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-list .e2,
+.icon-list.is-playing .e2 { transform-origin: 4px 12px; animation: icon-list-m calc(var(--duration-reveal) * 0.783) calc(var(--duration-reveal) * 0.109) ease-in-out; }
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-list .e3,
+.icon-list.is-playing .e3 { transform-origin: 4px 19px; animation: icon-list-m calc(var(--duration-reveal) * 0.783) calc(var(--duration-reveal) * 0.217) ease-in-out; }
+@keyframes icon-list-m { 0%, 100% { transform: scaleX(1); } 50% { transform: scaleX(.55); } }
+
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-layout-grid > *,
+.icon-layout-grid.is-playing > * { transform-origin: 12px 20px; animation: icon-layout-grid-l var(--duration-reveal) ease-in-out; }
+@keyframes icon-layout-grid-l { 0%, 100% { transform: translateY(0) rotate(0); } 42.86% { transform: translateY(-1.5px) rotate(-4deg); } 78.57% { transform: translateY(0) rotate(1deg); } }
+
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-chart > *,
+.icon-chart.is-playing > * { transform-origin: 12px 20px; animation: icon-chart-l var(--duration-reveal) ease-in-out; }
+@keyframes icon-chart-l { 0%, 100% { transform: translateY(0) rotate(0); } 42.86% { transform: translateY(-1.5px) rotate(-4deg); } 78.57% { transform: translateY(0) rotate(1deg); } }
+
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-external-link > *,
+.icon-external-link.is-playing > * { transform-origin: 12px 20px; animation: icon-external-link-l var(--duration-reveal) ease-in-out; }
+@keyframes icon-external-link-l { 0%, 100% { transform: translateY(0) rotate(0); } 42.86% { transform: translateY(-1.5px) rotate(-4deg); } 78.57% { transform: translateY(0) rotate(1deg); } }
+
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-circle-check > *,
+.icon-circle-check.is-playing > * { animation: icon-circle-check-d var(--duration-reveal) ease-out both; }
+@keyframes icon-circle-check-d { 0% { transform: translateY(-5px); opacity: 0; } 65.22%, 100% { transform: translateY(0); opacity: 1; } 82.61% { transform: translateY(.8px); } }
+
+:is(a, button, summary, label):is(:hover, :focus-visible) > .icon-info > *,
+.icon-info.is-playing > * { animation: icon-info-d var(--duration-reveal) ease-out both; }
+@keyframes icon-info-d { 0% { transform: translateY(-5px); opacity: 0; } 65.22%, 100% { transform: translateY(0); opacity: 1; } 82.61% { transform: translateY(.8px); } }
+
 @media (prefers-reduced-motion: reduce) {
   :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-sun > :not(.e1),
   .icon-sun.is-playing > :not(.e1),
@@ -445,5 +481,25 @@
   :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-arrow-up > *,
   .icon-arrow-up.is-playing > *,
   :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-arrow-down > *,
-  .icon-arrow-down.is-playing > * { animation: none; }
+  .icon-arrow-down.is-playing > *,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-graduation-cap > *,
+  .icon-graduation-cap.is-playing > *,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-book-open > *,
+  .icon-book-open.is-playing > *,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-list .e1,
+  .icon-list.is-playing .e1,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-list .e2,
+  .icon-list.is-playing .e2,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-list .e3,
+  .icon-list.is-playing .e3,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-layout-grid > *,
+  .icon-layout-grid.is-playing > *,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-chart > *,
+  .icon-chart.is-playing > *,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-external-link > *,
+  .icon-external-link.is-playing > *,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-circle-check > *,
+  .icon-circle-check.is-playing > *,
+  :is(a, button, summary, label):is(:hover, :focus-visible) > .icon-info > *,
+  .icon-info.is-playing > * { animation: none; }
 }

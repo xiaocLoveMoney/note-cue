@@ -36,6 +36,7 @@ from note_cue.consts.setting_consts import (
     SecretSource,
     UserSettingKey,
 )
+from note_cue.consts.study_consts import DEFAULT_VIEWS, PLATFORM_VIEWS, StudyPlatform, StudyView
 from note_cue.consts.web_consts import DEFAULT_HOME_PAGE, DEFAULT_READING_PANE, HomePage, ReadingPane
 from note_cue.dao import app_setting_dao, notification_dao, qq_slot_dao, user_dao, user_setting_dao
 from note_cue.dao.database import SessionFactory
@@ -68,6 +69,11 @@ logger = logging.getLogger(__name__)
 
 PAGE_SETTING_KEYS = frozenset(UserSettingKey)
 """设置页一次读出的设置项。"""
+STUDY_VIEW_KEYS: dict[StudyPlatform, UserSettingKey] = {
+    StudyPlatform.CHAOXING: UserSettingKey.STUDY_VIEW_CHAOXING,
+    StudyPlatform.UNIPUS: UserSettingKey.STUDY_VIEW_UNIPUS,
+}
+"""各平台监督页的布局存在哪一项。"""
 GROUPS_PAGE_SETTING_KEYS = UI_SETTING_KEYS | {UserSettingKey.LLM_DAILY_BUDGET_USD}
 
 
@@ -439,6 +445,22 @@ class UserSettingsService:
     async def update_reading_pane(self, user_id: int, reading_pane: ReadingPane) -> None:
         """只改列表页的阅读窗格，其余外观偏好不动。"""
         await self._save(user_id, {UserSettingKey.READING_PANE: reading_pane.value}, {})
+
+    async def get_study_view(self, user_id: int, platform: StudyPlatform) -> StudyView:
+        """该平台监督页上次选的布局；没选过、或存的值这个平台不支持时用默认布局。"""
+        key = STUDY_VIEW_KEYS[platform]
+        view = (await self._resolve(user_id, {key})).stored.choice(key, StudyView, DEFAULT_VIEWS[platform])
+        return view if view in PLATFORM_VIEWS[platform] else DEFAULT_VIEWS[platform]
+
+    async def set_study_view(self, user_id: int, platform: StudyPlatform, view: StudyView) -> None:
+        """记住该平台监督页的布局。
+
+        Raises:
+            InvalidInputError: 这个平台没有这种布局。
+        """
+        if view not in PLATFORM_VIEWS[platform]:
+            raise InvalidInputError("study view not supported by platform")
+        await self._save(user_id, {STUDY_VIEW_KEYS[platform]: view.value}, {})
 
     async def update_llm_settings(self, user_id: int, update: LlmSettingsUpdate) -> None:
         """保存模型设置。

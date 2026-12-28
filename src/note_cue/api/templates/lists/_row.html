@@ -65,7 +65,7 @@
     {% endif %}
   </a>
   <div class="mail-row-actions">
-    {% set confirm_text = '恢复' if item.status == 'ignored' else '确认' %}
+    {% set confirm_text = '恢复' if item.status in ['ignored', 'done'] else '确认' %}
     {% if not is_confirmed %}{{ verdict_button(item, 'relevant', ROW_FORM_ID, confirm_text, 'Y', _use('check'), confirm_text ~ '：' ~ item.title) }}{% endif %}
     {% if item.status != 'ignored' %}{{ verdict_button(item, 'irrelevant', ROW_FORM_ID, '忽略', 'E', _use('block'), '忽略：' ~ item.title) }}{% endif %}
     {{ toggle_button(item, 'read', 'is_read', not view.is_unread, ROW_FORM_ID, '标为未读', '标为已读', _use('mark-unread', 'when-on'), _use('mark-read', 'when-off')) }}

@@ -18,6 +18,5 @@ MANUAL_CONFIDENCE = 1.0
 MANUAL_FINGERPRINT = ""
 """手动新建的事务没有原文。空串不会等于任何消息的指纹，群消息因此不会按指纹归并进来。"""
 
-MANUAL_SOURCE_FIELD = "来源"
-"""推送与邮件里来源字段的标签，只在手动新建的事务上出现。"""
-MANUAL_SOURCE_LABEL = "手动新建"
+ITEM_SOURCE_FIELD = "来源"
+"""推送与邮件里来源字段的标签，只在不是群消息来的事务上出现；值取 ``labels.SOURCE_LABELS``。"""

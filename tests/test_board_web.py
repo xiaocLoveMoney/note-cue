@@ -15,7 +15,7 @@ from note_cue.api.security import CooldownLimiter
 from note_cue.app_context import build_context
 from note_cue.clock import from_local, now_millis, to_local
 from note_cue.consts.group_consts import GroupTier
-from note_cue.consts.item_consts import FeedbackVerdict, ItemStatus, UpsertChange, Urgency
+from note_cue.consts.item_consts import STUDY_ORIGINS, FeedbackVerdict, ItemOrigin, ItemStatus, UpsertChange, Urgency
 from note_cue.consts.setting_consts import UserSettingKey
 from note_cue.consts.time_consts import MILLIS_PER_DAY, MILLIS_PER_HOUR
 from note_cue.consts.web_consts import (
@@ -437,12 +437,13 @@ async def test_seed_demo_records_which_qq_each_message_came_from(tmp_path: Path,
         engine = create_engine(url)
         try:
             async with create_session_factory(engine)() as session:
-                rows = (await session.execute(select(NoticeItem.id, NoticeItem.user_id, NoticeItem.group_id))).all()
-                item_ids, user_id = [row.id for row in rows if row.group_id is not None], rows[0].user_id
+                rows = (await session.execute(select(NoticeItem.id, NoticeItem.user_id, NoticeItem.origin))).all()
+                item_ids, user_id = [row.id for row in rows if row.origin == ItemOrigin.GROUP], rows[0].user_id
                 seqs = await item_dao.map_item_qq_seqs(session, user_id, item_ids)
         finally:
             await engine.dispose()
-        # 手动新建的之外，每条事务都有来源，按 QQ 筛选后不会是空的
+        # 群消息来的每条事务都有来源 QQ，按 QQ 筛选后不会是空的
+        assert len(item_ids) == sum(spec.group is not None for spec in seed_demo.DEMO_ITEMS)
         assert set(seqs) == set(item_ids)
         assert set(seqs.values()) == ({(1,), (2,), (1, 2), (3,)} if is_multi_qq else {(1,)})
 
@@ -451,7 +452,9 @@ async def test_seed_demo_covers_every_bucket_and_refuses_twice(tmp_path: Path, m
     monkeypatch.chdir(PROJECT_ROOT)
     url = f"sqlite+aiosqlite:///{tmp_path / 'demo.db'}"
     tz = TZ
-    assert await seed_demo.seed(url, tz) == len(seed_demo.DEMO_ITEMS)
+    study_count = sum(spec.item_status is not None for spec in seed_demo.DEMO_TASKS)
+    item_count = len(seed_demo.DEMO_ITEMS) + study_count
+    assert await seed_demo.seed(url, tz) == item_count
     engine = create_engine(url)
     try:
         session_factory = create_session_factory(engine)
@@ -477,14 +480,18 @@ async def test_seed_demo_covers_every_bucket_and_refuses_twice(tmp_path: Path, m
     assert {item.urgency for item in items} == set(Urgency)
     assert len({item.category for item in items}) == len(seed_demo.ItemCategory)
     assert sum(1 for item in items if item.previous_start_at is not None) >= 2
-    # 未读与已读、星标、延后中与到点、手动新建的都有
+    # 未读与已读、星标、延后中与到点、手动新建的、学习平台来的都有
     views = [view for section in sections for view in section.views]
     assert {view.is_unread for view in views} == {True, False}
     assert all(view.is_unread for view in views if view.is_resurfaced) and any(view.is_resurfaced for view in views)
     assert any(item.is_starred for item in items)
     assert any(item.snoozed_until is not None and item.snoozed_until > now_millis() for item in items)
-    manual = [item for item in items if item.group_id is None]
-    assert manual and all(item.status == ItemStatus.CONFIRMED and item.read_at is not None for item in manual)
+    assert len(items) == item_count
+    manual = [item for item in items if item.origin == ItemOrigin.MANUAL]
+    assert len(manual) == sum(spec.group is None for spec in seed_demo.DEMO_ITEMS) == 1
+    assert sum(item.origin in STUDY_ORIGINS for item in items) == study_count
+    assert all((item.group_id is None) == (item.origin != ItemOrigin.GROUP) for item in items)
+    assert all(item.status == ItemStatus.CONFIRMED and item.read_at is not None for item in manual)
     assert all(str(item.group_id).startswith("9000000") for item in items if item.group_id is not None)
 
     with pytest.raises(seed_demo.DemoDatabaseNotEmptyError):
