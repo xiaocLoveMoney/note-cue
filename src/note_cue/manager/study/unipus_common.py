@@ -94,7 +94,7 @@ def read_api(response: StudyResponse) -> dict[str, Any]:
 async def read_each[Course](
     courses: Iterable[Course], read: Callable[[Course], Awaitable[EditionResult]], stop_at: float
 ) -> EditionResult:
-    """逐门课读取。个别课失败只标记不完整；一门都没读到才抛错。
+    """逐门课读取。个别课失败（含意外异常）只标记不完整；一门都没读到才抛错。
 
     Args:
         courses: 要读的课。
@@ -121,6 +121,10 @@ async def read_each[Course](
             errors.append(e)
             if isinstance(e, SessionExpiredError):
                 break
+        except Exception as e:
+            # 页面里有老师写的任意文字，一门课解析出错不能让别的课也读不了
+            logger.warning("unipus course crashed: %s", type(e).__name__)
+            errors.append(PageChangedError("U校园的课程内容处理不了"))
     if errors and not results:
         raise next((e for e in errors if isinstance(e, SessionExpiredError)), errors[0])
     return merge_results(results, is_complete=not errors)

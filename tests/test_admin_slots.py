@@ -751,6 +751,19 @@ async def test_deleting_an_account_reclaims_all_its_slots(
     assert [(slot.state, slot.fault, slot.user_id) for slot in rows] == [(SlotState.FREE, None, None)] * SLOT_COUNT
 
 
+async def test_disabling_stops_study_tasks(slot_env, owner_user, make_slot_user, monkeypatch) -> None:
+    context = await slot_env(SLOT_COUNT).open_context(operator_id=owner_user.id)
+    user = await make_slot_user(context, 1)
+    released: list[int] = []
+
+    async def release_study(user_id: int) -> None:
+        released.append(user_id)
+
+    monkeypatch.setattr(context.study_accounts, "release_user", release_study)
+    await context.user_admin.disable(owner_user, user.id)
+    assert released == [user.id]
+
+
 async def test_disabling_suspends_the_rest_when_one_slot_fails(
     slot_env, owner_user, make_slot_user, monkeypatch
 ) -> None:

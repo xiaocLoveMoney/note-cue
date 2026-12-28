@@ -239,7 +239,7 @@ class StudyAccountService:
         return True
 
     async def release_user(self, user_id: int) -> None:
-        """丢掉该用户在内存里的二维码、扫码轮询与同步，并等它们退出。用户即将被删除时调用；库里的数据随账号级联删除。"""
+        """丢掉该用户在内存里的二维码、扫码轮询与同步，并等它们退出。用户即将被删除或已被禁用时调用；不动库里的数据。"""
         await self._stop_qr(user_id)
         await self._sync.cancel_user(user_id)
 

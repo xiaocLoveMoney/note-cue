@@ -409,6 +409,14 @@ async def test_partly_unrecognized_list_is_incomplete() -> None:
     assert not result.is_complete
 
 
+async def test_malformed_link_only_drops_its_own_row() -> None:
+    result, _ = await fetch(
+        work_page(work_item(detail_url(1), "甲", "已完成"), work_item("https://[bad", "乙", "已完成"))
+    )
+    assert [task.title for task in result.tasks] == ["甲"]
+    assert not result.is_complete
+
+
 def test_countdown() -> None:
     assert parse_countdown("312小时55分钟").millis == 312 * MILLIS_PER_HOUR + 55 * MILLIS_PER_MINUTE
     assert parse_countdown("2天3小时").precision == MILLIS_PER_HOUR

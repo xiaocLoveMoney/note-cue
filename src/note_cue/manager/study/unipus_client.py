@@ -149,7 +149,7 @@ class UnipusClient:
 
     @staticmethod
     async def _attempt(read: Callable[[float], Awaitable[EditionResult]], stop_at: float) -> EditionResult | StudyError:
-        """读一个版本；失败时返回错误，由调用方决定要不要抛。"""
+        """读一个版本；失败（含意外异常）时返回错误，由调用方决定要不要抛。"""
         remaining = stop_at - time.monotonic()
         if remaining <= 0:
             return PlatformUnreachableError("读取 U校园超时")
@@ -161,3 +161,7 @@ class UnipusClient:
         except StudyError as e:
             logger.info("unipus edition failed: %s", type(e).__name__)
             return e
+        except Exception as e:
+            # 一版出了意外不能让另一版也读不了
+            logger.warning("unipus edition crashed: %s", type(e).__name__)
+            return PageChangedError("U校园的页面内容处理不了")

@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from html.parser import HTMLParser
 from typing import Any
-from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from note_cue.consts.chaoxing_consts import (
     ANSWER_RANGE_PATTERN,
@@ -43,6 +43,7 @@ from note_cue.manager.study.parsing import (
     clean_text,
     first_id,
     platform_millis,
+    resolve_link,
     stable_id,
 )
 from note_cue.manager.study.types import PageChangedError
@@ -210,7 +211,10 @@ def parse_work_list(html: str) -> WorkListing:
         if not label:
             unknown += int("taskrefId=" in data or "workId=" in data)
             continue
-        url = urljoin(WORK_LIST_URL, data.strip())
+        url = resolve_link(WORK_LIST_URL, data)
+        if not url:
+            unknown += 1
+            continue
         params = {name.lower(): value for name, value in parse_qsl(urlsplit(url).query)}
         if params.get("type", WORK_TYPE) != WORK_TYPE:
             continue

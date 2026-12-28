@@ -7,7 +7,7 @@ from note_cue.service.study_account_service import StudyAccountService
 
 
 class AccountReleaseHooks:
-    """实现 ``AccountLifecycleHooks``：删除用户前先停学习平台的任务，其余原样交给槽位服务。"""
+    """实现 ``AccountLifecycleHooks``：删除或禁用用户时先停学习平台的任务，其余原样交给槽位服务。"""
 
     def __init__(self, slots: AccountLifecycleHooks, study: StudyAccountService) -> None:
         """
@@ -29,6 +29,7 @@ class AccountReleaseHooks:
 
     async def on_user_disabled(self, user_id: int) -> None:
         """见 ``AccountLifecycleHooks.on_user_disabled``。"""
+        await self._study.release_user(user_id)
         await self._slots.on_user_disabled(user_id)
 
     async def on_owner_transferred(self, from_user_id: int, to_user_id: int) -> None:

@@ -93,7 +93,7 @@ ERROR_MESSAGES: dict[type[StudyError], str] = {
     CaptchaRequiredError: CAPTCHA_MESSAGE,
     PageChangedError: PAGE_CHANGED_MESSAGE,
 }
-"""登录失败的说明；不在表里的按连不上处理。"""
+"""登录失败的说明，子类同样适用；不在表里的按连不上处理。"""
 
 bind_limiter = WindowRateLimiter(BIND_MAX_PER_WINDOW, BIND_WINDOW_SECONDS)
 """提交账号密码，按用户计数、两个平台合计；没填对格式的不计。"""
@@ -104,6 +104,11 @@ sync_limiter = CooldownLimiter(MANUAL_SYNC_COOLDOWN_SECONDS)
 
 BindText = Annotated[str, Form()]
 """绑定表单的一栏。不在这里限长：不合格时要在对应栏说明并保留账号；请求体总大小另有上限。"""
+
+
+def _describe_login_error(error: StudyError) -> str:
+    """登录失败的说明模板，平台名由调用方填。"""
+    return next((text for kind, text in ERROR_MESSAGES.items() if isinstance(error, kind)), UNREACHABLE_MESSAGE)
 
 
 def _parse_platform(platform: str) -> StudyPlatform:
@@ -354,8 +359,7 @@ async def bind_account(
         # 在别处解绑了：以解绑为准，回到绑定页
         return redirect(study_url(platform, notice=StudyNotice.UNBOUND))
     except StudyError as e:
-        message = ERROR_MESSAGES.get(type(e), UNREACHABLE_MESSAGE).format(name=name)
-        return await show_again(HTTP_UNPROCESSABLE_ENTITY, form_error=message)
+        return await show_again(HTTP_UNPROCESSABLE_ENTITY, form_error=_describe_login_error(e).format(name=name))
     return redirect(study_url(platform, notice=StudyNotice.BOUND))
 
 

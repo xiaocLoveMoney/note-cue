@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import secrets
+import time
 from datetime import datetime
 from typing import Any
 
@@ -27,6 +28,7 @@ from note_cue.manager.study.types import (
     StudySession,
 )
 from note_cue.manager.study.unipus_client import UnipusClient
+from note_cue.manager.study.unipus_common import EditionResult, read_each
 from note_cue.manager.study.unipus_old import (
     find_homework_page,
     find_list_params,
@@ -669,3 +671,46 @@ async def test_unreadable_strategy_id_is_not_no_homework() -> None:
 def test_overlong_homework_url_falls_back() -> None:
     url = stable_homework_url("https://u.unipus.cn/user/student/homework/index?courseId=1&eccId=" + "课" * 60)
     assert url == "https://u.unipus.cn/"
+
+
+async def test_homework_url_with_raw_chinese_is_read() -> None:
+    page = OLD_CATALOG_PAGE.replace("homework/index?", "homework/index?courseName=大学英语&")
+    assert page != OLD_CATALOG_PAGE
+    result, platform = await fetch(EMPTY_NEW | old_site(row(1), **{OLD_CATALOG: html(page)}))
+    assert result.is_complete and [task.title for task in result.tasks] == ["作业 1"]
+    referer = platform.sent_to(OLD_LIST)[0].headers["referer"]
+    assert referer.isascii() and httpx.URL(referer).params["courseName"] == "大学英语"
+
+
+def test_malformed_links_do_not_hide_the_others() -> None:
+    bad_course = OLD_COURSE_PAGE.replace("/user/student/mycourse/courseCatalog", "https://[bad/courseCatalog")
+    courses, is_whole = parse_old_courses(OLD_COURSE_PAGE + bad_course)
+    assert len(courses) == 1 and not is_whole
+    with pytest.raises(PageChangedError):
+        parse_old_courses(bad_course)
+
+
+async def test_crash_on_one_course_does_not_break_the_others(caplog: pytest.LogCaptureFixture) -> None:
+    async def read(name: str) -> EditionResult:
+        if name == "坏":
+            raise RuntimeError("页面原文")
+        return EditionResult()
+
+    stop_at = time.monotonic() + 60
+    assert not (await read_each(["坏", "好"], read, stop_at)).is_complete
+    with pytest.raises(PageChangedError):
+        await read_each(["坏"], read, stop_at)
+    assert "RuntimeError" in caplog.text and "页面原文" not in caplog.text
+
+
+@pytest.mark.parametrize("is_old_broken", [True, False])
+async def test_crash_in_one_edition_does_not_break_the_other(
+    monkeypatch: pytest.MonkeyPatch, is_old_broken: bool
+) -> None:
+    async def broken(*_args: object) -> None:
+        raise RuntimeError("x")
+
+    reader = "UnipusOldReader" if is_old_broken else "UnipusNewReader"
+    monkeypatch.setattr(f"note_cue.manager.study.unipus_client.{reader}.read", broken)
+    result, _ = await fetch(new_site() | old_site(row(1)))
+    assert len(result.tasks) == 1 and not result.is_complete and not result.has_expired_part

@@ -9,6 +9,8 @@ from html.parser import HTMLParser
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit
 
+import httpx
+
 from note_cue.consts.study_consts import (
     MAX_COURSE_NAME_LENGTH,
     MAX_TASK_TITLE_LENGTH,
@@ -50,6 +52,7 @@ from note_cue.manager.study.parsing import (
     clean_text,
     first_id,
     parse_moment,
+    resolve_link,
     stable_id,
     to_int,
 )
@@ -146,7 +149,7 @@ def parse_old_courses(html: str) -> tuple[list[OldCourse], bool]:
     courses: dict[str, OldCourse] = {}
     unknown = 0
     for item in parser.items:
-        url = urljoin(OLD_ROOT_URL, item.link.strip())
+        url = resolve_link(OLD_ROOT_URL, item.link)
         course_id = stable_id(_query(url).get("courseId"))
         if urlsplit(url).path != OLD_CATALOG_PATH or not course_id:
             unknown += int(item.is_active or bool(item.link.strip()))
@@ -322,7 +325,8 @@ class UnipusOldReader:
             "state": "",
             "time": str(self._clock()),
         }
-        headers = {**AJAX_HEADERS, "Referer": referer}
+        # 页面里的地址可能带没编码的中文，请求头放不下；httpx.URL 会编码，与真正打开的地址一致
+        headers = {**AJAX_HEADERS, "Referer": str(httpx.URL(referer))}
         response = await self._web.get(OLD_HOMEWORK_LIST_URL, params=params, headers=headers)
         if OLD_LOGIN_SCRIPT_PATTERN.search(response.text()):
             raise SessionExpiredError(SESSION_EXPIRED_MESSAGE)

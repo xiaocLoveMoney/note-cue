@@ -37,6 +37,7 @@ from note_cue.consts.study_consts import (
 from note_cue.consts.study_page_consts import NO_STORE_HEADERS, StudyNotice
 from note_cue.consts.time_consts import MILLIS_PER_MINUTE
 from note_cue.labels import STUDY_ACCOUNT_LABELS
+from note_cue.manager.study.http_session import RedirectBlockedError, ResponseTooLargeError
 from note_cue.manager.study.types import (
     CaptchaRequiredError,
     CredentialRejectedError,
@@ -492,6 +493,8 @@ async def test_bad_binding_form_is_explained_without_logging_in(
         (CredentialRejectedError(), "学习通说账号或密码不对"),
         (CaptchaRequiredError(), "学习通要求人工验证"),
         (PageChangedError(), "学习通的登录页面变了"),
+        (RedirectBlockedError(), "学习通的登录页面变了"),
+        (ResponseTooLargeError(), "学习通的登录页面变了"),
         (PlatformUnreachableError(), "现在连不上学习通，账号密码还没有核对"),
     ],
 )

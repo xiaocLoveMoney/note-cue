@@ -5,6 +5,7 @@ from collections.abc import Mapping
 from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
 from typing import Any
+from urllib.parse import urljoin, urlsplit
 
 from note_cue.consts.time_consts import MILLIS_PER_MINUTE, MILLIS_PER_SECOND
 
@@ -46,6 +47,16 @@ def stable_id(value: object) -> str:
         return ""
     text = str(value).strip()
     return text if STABLE_ID_PATTERN.fullmatch(text) else ""
+
+
+def resolve_link(base: str, link: str) -> str:
+    """把页面里的链接补成完整地址；写坏了（如 ``https://[bad``）时返回空串，由调用方按「认不出来」处理。"""
+    try:
+        url = urljoin(base, link.strip())
+        urlsplit(url)
+    except ValueError:
+        return ""
+    return url
 
 
 def to_int(value: object) -> int | None:

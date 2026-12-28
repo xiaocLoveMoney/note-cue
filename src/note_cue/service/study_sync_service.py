@@ -210,7 +210,7 @@ class StudySyncService:
         await asyncio.gather(*tasks, return_exceptions=True)
 
     async def cancel_user(self, user_id: int) -> None:
-        """取消该用户的全部同步并等它们退出。用户即将被删除时调用。"""
+        """取消该用户的全部同步并等它们退出。用户即将被删除或已被禁用时调用。"""
         tasks = [task for (owner_id, _), task in self._running.items() if owner_id == user_id]
         for task in tasks:
             task.cancel()
