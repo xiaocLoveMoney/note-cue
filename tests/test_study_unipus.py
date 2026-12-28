@@ -261,6 +261,21 @@ async def test_new_unit_takes_earliest_pending_or_latest_done() -> None:
     assert (task.done_count, task.total_count) == (2, 2)
 
 
+@pytest.mark.parametrize(
+    ("ends", "expected"),
+    [
+        (("2026-12-20T23:59", "2027-01-05T23:59"), "2027-01-05T23:59"),
+        (("2026-12-20T23:59", "2026-12-25T23:59"), "2026-12-25T23:59"),
+    ],
+    ids=["one-ahead", "all-past"],
+)
+async def test_new_overdue_leaf_does_not_hide_the_next_deadline(ends: tuple[str, str], expected: str) -> None:
+    pending = ok({"list": [node("t1", 0), node("t2", 0)]})
+    windows = times(t1=window(ends[0]), t2=window(ends[1]))
+    task, _ = await fetch_unit(**{UNIT_TASKS: pending, TIMES.format("u1"): windows})
+    assert (task.state, task.deadline_at) == (StudyTaskState.TODO, millis(expected))
+
+
 async def test_new_finished_unit_skips_detail_requests() -> None:
     unit = ok({"unitList": [{"nodeId": "u1", "caption": "Unit 1", "name": "Unit 1", "finishProgress": 100}]})
     deadline = millis("2026-12-20T00:00")

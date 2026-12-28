@@ -315,6 +315,7 @@ class ChaoxingClient:
             state=entry.state,
             start_at=times.start_at,
             deadline_at=times.deadline_at,
+            has_time_left=entry.countdown is not None and entry.countdown.millis > 0,
             url=course_page_url(entry.course_id, clazz_id, course.cpi if course else ""),
         )
 

@@ -373,6 +373,17 @@ async def test_maps_status_and_identity() -> None:
     assert not any("enc" in task.url for task in result.tasks)
 
 
+async def test_time_left_follows_the_countdown() -> None:
+    items = [
+        work_item(detail_url(1), "甲", "未提交", remaining="312小时"),
+        work_item(detail_url(2), "乙", "未提交"),
+        work_item(detail_url(3), "丙", "未提交", remaining="0小时0分钟"),
+    ]
+    result, _ = await fetch(work_page(*items), detail=html("", 503))
+    assert [task.has_time_left for task in result.tasks] == [True, False, False]
+    assert len(result.unverified_keys) == 3
+
+
 async def test_key_is_stable_when_signature_changes() -> None:
     first, _ = await fetch(work_page(work_item(detail_url(1, enc="aaa"), "甲", "已完成")))
     second, _ = await fetch(work_page(work_item(detail_url(1, enc="bbb"), "甲改名", "已完成")))

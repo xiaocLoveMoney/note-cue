@@ -208,7 +208,7 @@ class StudyTaskMerger:
                 item = items.get(row.item_id) if row.item_id is not None else None
                 if item is not None:
                     await self._update_item(item, row, before)
-            if row.item_id is None and self._wants_item(row):
+            if row.item_id is None and self._wants_item(row, has_time_left=remote.has_time_left):
                 await self._create_item(row)
 
         await self._remove(removed)
@@ -313,16 +313,19 @@ class StudyTaskMerger:
         open_ids = {row.item_id for key, row in linked.items() if _is_open(accepted[key].state)}
         # 已完成而作业还没交的：退回时已过截止、后来又延长的，或撤销批量操作时被改回已完成的
         reopened = await study_dao.list_item_ids_in_status(self._session, self._user_id, open_ids, ItemStatus.DONE)
+        submitted_ids = {row.item_id for key, row in linked.items() if accepted[key].state == StudyTaskState.SUBMITTED}
+        # 作业已交而事务待确认的：交上时事务是已忽略的，后来撤销了批量忽略
+        unclosed = await study_dao.list_item_ids_in_status(
+            self._session, self._user_id, submitted_ids, ItemStatus.PENDING
+        )
         removed_ids = {row.item_id for row in removed if row.item_id is not None}
-        return await study_dao.lock_items(self._session, self._user_id, changed | reopened | removed_ids)
+        return await study_dao.lock_items(self._session, self._user_id, changed | reopened | unclosed | removed_ids)
 
     async def _update_item(self, item: NoticeItem, row: StudyTask, before: _Before) -> None:
         """按平台的变化更新事务，并排队改期或退回的推送。"""
         is_deadline_changed = row.deadline_at != before.deadline_at
-        # 新版单元的截止时间取没做完的小任务里最早的，做完一个就会往后移，不是老师改期
-        is_progress = row.edition == StudyEdition.UNIPUS_NEW and (row.done_count, row.total_count) != before.progress
         has_both = row.deadline_at is not None and before.deadline_at is not None
-        is_rescheduled = is_deadline_changed and has_both and not is_progress
+        is_rescheduled = is_deadline_changed and has_both and not self._is_unit_moving_on(row, before)
         is_ahead = row.deadline_at is None or row.deadline_at > self._now
         self._write_texts(item, row, before)
         if is_deadline_changed:
@@ -335,7 +338,9 @@ class StudyTaskMerger:
 
         if row.state == StudyTaskState.SUBMITTED:
             is_just_submitted = before.state != StudyTaskState.SUBMITTED
-            if is_just_submitted and item.status in (*ACTIVE_STATUSES, ItemStatus.EXPIRED):
+            is_closable = is_just_submitted and item.status in (*ACTIVE_STATUSES, ItemStatus.EXPIRED)
+            # 交上之后又回到待确认的，是撤销了批量操作；用户自己点「恢复」是已确认，照用户的意思保留
+            if is_closable or item.status == ItemStatus.PENDING:
                 item.status = ItemStatus.DONE
                 item.snoozed_until = None
                 item.gmt_modified = self._now
@@ -354,6 +359,16 @@ class StudyTaskMerger:
             item.read_at = None
             await self._notify.enqueue_item_change(self._user_id, self._session, item, UpsertChange.RESCHEDULED)
             self._result.pushed_item_ids.append(item.id)
+
+    def _is_unit_moving_on(self, row: StudyTask, before: _Before) -> bool:
+        """新版单元的截止时间换成了下一个小任务的，不是老师改期。
+
+        它取没做完的小任务里接下来最早的：做完一个，或原来那个时间已经过去，都会往后移。
+        """
+        if row.edition != StudyEdition.UNIPUS_NEW:
+            return False
+        is_passed = before.deadline_at is not None and before.deadline_at <= self._now
+        return is_passed or (row.done_count, row.total_count) != before.progress
 
     def _write_texts(self, item: NoticeItem, row: StudyTask, before: _Before) -> None:
         after = _Before.of(row)
@@ -375,14 +390,19 @@ class StudyTaskMerger:
         item.urgency = _urgency(item.deadline_at, self._now)
         item.gmt_modified = self._now
 
-    def _wants_item(self, row: StudyTask) -> bool:
-        """没有事务的作业现在要不要建：还没交、没逾期；没设截止的只有逐份布置的作业才建。"""
+    def _wants_item(self, row: StudyTask, *, has_time_left: bool) -> bool:
+        """没有事务的作业现在要不要建：还没交、没逾期；没设截止的只有逐份布置的作业才建。
+
+        截止时间从没确认到的，平台显示还没截止才在宽限期后建；否则可能是早就截止的旧作业，一直等到确认。
+        """
         if not _is_open(row.state):
             return False
         if row.deadline_at is not None:
             return row.deadline_at > self._now
-        is_waiting = row.checked_at == 0 and self._now - row.gmt_create < UNVERIFIED_GRACE_HOURS * MILLIS_PER_HOUR
-        return not is_waiting and row.edition != StudyEdition.UNIPUS_NEW
+        if row.edition == StudyEdition.UNIPUS_NEW:
+            return False
+        is_grace_over = self._now - row.gmt_create >= UNVERIFIED_GRACE_HOURS * MILLIS_PER_HOUR
+        return row.checked_at != 0 or (has_time_left and is_grace_over)
 
     async def _create_item(self, row: StudyTask) -> None:
         item = NoticeItem(

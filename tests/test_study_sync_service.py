@@ -161,9 +161,12 @@ async def test_unverified_deadline_waits_then_creates(env: StudyEnv, notifier) -
     await env.resync()
     tasks = await env.tasks()
     assert await env.items() == [] and [task.checked_at for task in tasks.values()] == [0, 0]
-    # a 确认到了：带着截止时间建；b 等过宽限期：按没有截止时间建
+    # a 确认到了：带着截止时间建；b 等过宽限期，平台显示还没截止：按没有截止时间建
     deadline = hours_later(70)
-    env.platform.tasks[0] = remote_task("a", deadline_at=deadline)
+    env.platform.tasks = [
+        remote_task("a", deadline_at=deadline),
+        remote_task("b", deadline_at=None, has_time_left=True),
+    ]
     env.platform.unverified_keys = frozenset({"b"})
     await env.change(tasks["b"], gmt_create=hours_later(-UNVERIFIED_GRACE_HOURS))
     await env.resync()
@@ -174,6 +177,22 @@ async def test_unverified_deadline_waits_then_creates(env: StudyEnv, notifier) -
     env.platform.unverified_keys = frozenset()
     await env.resync()
     assert [item.deadline_at for item in await env.items()] == [deadline, deadline] and len(notifier.messages) == 2
+
+
+async def test_never_verified_task_is_not_taken_as_untimed(env: StudyEnv, notifier) -> None:
+    await _bound(env, notifier)
+    keys = [f"old-{index}" for index in range(MAX_SINGLE_PUSHES + 1)]
+    env.platform.tasks = [remote_task(key, deadline_at=None) for key in keys]
+    env.platform.unverified_keys = frozenset(keys)
+    await env.resync()
+    for task in (await env.tasks()).values():
+        await env.change(task, gmt_create=hours_later(-UNVERIFIED_GRACE_HOURS - 1))
+    await env.resync()
+    assert await env.items() == [] and notifier.messages == []
+    # 详情页写明不限时：这时才算没有截止时间
+    env.platform.unverified_keys = frozenset(keys[1:])
+    await env.resync()
+    assert (await env.item()).deadline_at is None and kinds(notifier) == [NotifyKind.IMMEDIATE]
 
 
 async def test_unverified_keeps_known_deadline(env: StudyEnv, notifier) -> None:
@@ -238,6 +257,20 @@ async def test_finishing_a_unit_task_is_not_a_reschedule(env: StudyEnv, notifier
     env.platform.tasks = [unit_task(deadline_at=hours_later(200), done_count=2)]
     await env.resync(UNIPUS)
     assert (await env.item()).reschedule_count == 1 and kinds(notifier) == [NotifyKind.RESCHEDULED]
+
+
+@pytest.mark.parametrize("status", [ItemStatus.EXPIRED, ItemStatus.CONFIRMED])
+async def test_unit_moves_on_to_next_deadline_silently(env: StudyEnv, notifier, status) -> None:
+    unit = unit_task()
+    await _bound(env, notifier, unit, platform=UNIPUS)
+    past, upcoming = hours_later(-1), hours_later(100)
+    await env.change((await env.tasks(UNIPUS))[unit.external_key], deadline_at=past)
+    await env.change(await env.item(), deadline_at=past, status=status)
+    env.platform.tasks = [replace(unit, deadline_at=upcoming)]
+    await env.resync(UNIPUS)
+    item = await env.item()
+    assert (item.deadline_at, item.reschedule_count) == (upcoming, 0) and notifier.messages == []
+    assert item.status == (ItemStatus.PENDING if status == ItemStatus.EXPIRED else status)
 
 
 async def test_items_are_locked_in_one_batch(env: StudyEnv, notifier, monkeypatch) -> None:
@@ -313,6 +346,25 @@ async def test_submission_completes_item(env: StudyEnv, notifier, status) -> Non
     await env.resync()
     assert (await env.item()).status == ItemStatus.CONFIRMED
     assert (await env.tasks())["hw-1"].submitted_at == row.submitted_at
+
+
+@pytest.mark.parametrize(
+    ("restored", "expected"),
+    [(ItemStatus.PENDING, ItemStatus.DONE), (ItemStatus.CONFIRMED, ItemStatus.CONFIRMED)],
+    ids=["bulk-undone", "restored-by-user"],
+)
+async def test_submitted_task_closes_a_pending_item_later(env: StudyEnv, notifier, restored, expected) -> None:
+    task = remote_task()
+    await _bound(env, notifier, task)
+    await env.change(await env.item(), status=ItemStatus.IGNORED)
+    env.platform.tasks = [replace(task, state=StudyTaskState.SUBMITTED)]
+    await env.resync()
+    # 撤销批量忽略会回到待确认；用户自己点「恢复」是已确认，照用户的意思保留
+    await env.change(await env.item(), status=restored, snoozed_until=hours_later(1))
+    await env.resync()
+    item = await env.item()
+    assert item.status == expected and notifier.messages == []
+    assert (item.snoozed_until is None) == (expected == ItemStatus.DONE)
 
 
 async def test_returned_task_reopens_every_time(env: StudyEnv, notifier) -> None:

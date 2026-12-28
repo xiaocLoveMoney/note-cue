@@ -339,7 +339,7 @@ class UnipusNewReader:
     ) -> _Window | None:
         """读单元的起止时间；没确认到时返回 None。
 
-        没做完的取未完成必修里最早的截止时间，做完的取全部必修里最晚的。
+        没做完的取未完成必修里接下来最早的截止时间，都已过去时取最晚的；做完的取全部必修里最晚的。
         """
         before = self._known.get(key)
         is_settled = state is StudyTaskState.SUBMITTED and before is not None and bool(before.checked_at)
@@ -360,8 +360,10 @@ class UnipusNewReader:
         starts = [window.start_at for group in found for window in group if window.start_at is not None]
         if not ends and not all(found):
             return None
-        pick = max if state is StudyTaskState.SUBMITTED else min
-        return _Window(min(starts, default=None), pick(ends, default=None))
+        now = self._clock()
+        # 逾期没做的任务不能挡住同单元后面的截止时间
+        upcoming = [end for end in ends if end > now] if state is not StudyTaskState.SUBMITTED else []
+        return _Window(min(starts, default=None), min(upcoming) if upcoming else max(ends, default=None))
 
     @staticmethod
     def _leaves(task_id: str, nodes: Mapping[str, _Node]) -> tuple[str, ...]:

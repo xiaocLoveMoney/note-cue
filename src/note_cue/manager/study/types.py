@@ -61,6 +61,8 @@ class RemoteTask:
     done_count: int | None = None
     total_count: int | None = None
     """必修小任务的完成数与总数；没有小任务的平台为 None。"""
+    has_time_left: bool = False
+    """平台明确显示还没截止（学习通列表上有剩余时间）；为假只表示不知道，截止时间没确认到时用它判断要不要提醒。"""
     edition: StudyEdition = StudyEdition.NONE
     url: str = ""
     """去平台查看的稳定地址（课程页或作业列表页），不带会过期的签名；必须是该平台的 https 地址。"""
