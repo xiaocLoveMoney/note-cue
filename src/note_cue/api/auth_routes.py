@@ -53,6 +53,7 @@ from note_cue.consts.web_consts import (
     LOGIN_ACCOUNT_GLOBAL_MAX_FAILURES,
     LOGIN_ACCOUNT_IP_KEY,
     LOGIN_PATH,
+    REGISTER_PATH,
     SESSION_PENDING_TOTP_ACCOUNT_KEY,
     SESSION_PENDING_TOTP_AT_KEY,
     SESSION_PENDING_TOTP_KEY,
@@ -299,7 +300,7 @@ async def logout(request: Request, csrf: CsrfField, user: CurrentUserDep) -> Red
 # ---------- 注册与邮箱验证 ----------
 
 
-@router.get("/register", response_class=HTMLResponse)
+@router.get(REGISTER_PATH, response_class=HTMLResponse)
 async def register_page(request: Request) -> Response:
     """注册页（邀请码必填，注册后等待审核）；已登录时直接进首页。"""
     if await current_user(request) is not None:
@@ -308,7 +309,7 @@ async def register_page(request: Request) -> Response:
     return await render_page(request, "auth/register.html", {"is_registration_open": is_open, "form": {}})
 
 
-@router.post("/register", response_class=HTMLResponse)
+@router.post(REGISTER_PATH, response_class=HTMLResponse)
 async def register(
     request: Request,
     background: BackgroundTasks,

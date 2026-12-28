@@ -9,7 +9,7 @@
 .mail-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .mail-scroll { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
 /* 行向右滑出时超出的部分裁掉，不出现横向滚动条 */
-.mail-list { container: mail-list / inline-size; overflow-x: clip; }
+.mail-list { --mail-time-width: 6rem; container: mail-list / inline-size; overflow-x: clip; }
 .mail-symbols { position: absolute; width: 0; height: 0; overflow: hidden; }
 
 /* ---------------- 工具栏 ---------------- */
@@ -43,6 +43,10 @@
 .mail[data-split][data-bulk-switched] :is(.mail-heading, .mail-range) { animation: bar-in var(--duration-base) var(--ease-power3-out); }
 @keyframes bar-in { from { opacity: 0; } }
 
+/* 全选框与行里的勾选框同样大小 */
+:is(.mail-toolbar, .mail-row) .pk-checkbox { width: 1rem; height: 1rem; border-width: 1.5px; }
+:is(.mail-toolbar, .mail-row) .pk-checkbox::before { width: 0.875rem; height: 0.875rem; }
+
 .bulk-banner { padding: var(--space-2) var(--space-4); background: var(--muted); font-size: var(--text-sm); text-align: center; }
 
 /* ---------------- 分类标签与排序 ---------------- */
@@ -62,11 +66,14 @@
 .mail-sort .pk-select { width: auto; min-width: 8.5rem; }
 
 /* ---------------- 分组 ---------------- */
-/* relative：读屏用的「条」是绝对定位的，不以标题为准就会跑出滚动容器，把整页撑出滚动条 */
+/* 分组靠上方的留白分开，不画线。
+   relative：读屏用的「条」是绝对定位的，不以标题为准就会跑出滚动容器，把整页撑出滚动条 */
 .mail-section-title {
-  position: relative; display: flex; align-items: baseline; gap: var(--space-2); padding: var(--space-2) var(--space-4); border-bottom: 1px solid var(--border);
+  position: relative; display: flex; align-items: baseline; gap: var(--space-2); padding: var(--space-3) var(--space-4) var(--space-2);
   font-size: var(--text-sm); line-height: var(--leading-sm); font-weight: var(--font-weight-normal); white-space: nowrap;
 }
+/* 留白放在组尾：前一组的行被就地处理完，标题也不会贴上去 */
+.mail-section:not(:last-child) { padding-bottom: var(--space-gap); }
 .mail-section-name { font-weight: var(--font-weight-semibold); }
 .mail-section[data-bucket="overdue"] .mail-section-name { color: var(--destructive); }
 .mail-section-date, .mail-section-count { color: var(--muted-foreground); }
@@ -75,19 +82,26 @@
 /* ---------------- 事务行 ---------------- */
 .mail-row {
   --row-bg: var(--row-read-bg);
+  --row-control-color: var(--row-control);
+  --row-snippet-color: var(--row-snippet);
   position: relative; display: grid; grid-template-columns: auto auto minmax(0, 1fr); align-items: center;
-  min-height: var(--row-height); padding-left: var(--space-4); border-bottom: 1px solid var(--border); background: var(--row-bg);
+  min-height: var(--row-height); padding-left: var(--space-4); border-bottom: 1px solid var(--row-divider); background: var(--row-bg);
   transition: background-color var(--duration-fast) var(--ease-power2-out);
 }
 .mail-row[data-unread] { --row-bg: var(--row-unread-bg); }
 .mail-row:has(.mail-row-link[aria-current]) { --row-bg: var(--primary-soft); }
 .mail-row:has(.bulk-check:checked) { --row-bg: var(--row-selected-bg); }
+/* 这两种行底较深，浅一档的字与描边对比度不够 */
+.mail-row:has(.mail-row-link[aria-current], .bulk-check:checked) {
+  --row-control-color: var(--input); --row-snippet-color: var(--muted-foreground);
+}
 .mail-row .icon-btn { height: min(2.25rem, var(--row-height)); min-height: 0; }
 
-.mail-select { position: relative; display: flex; align-items: center; align-self: stretch; cursor: pointer; }
+.mail-select { position: relative; display: flex; align-items: center; align-self: stretch; padding-right: var(--space-1); cursor: pointer; }
+.mail-row .pk-checkbox:not(:checked, :hover) { border-color: var(--row-control-color); }
 .mail-avatar { display: none; }
-.mail-star { width: 2rem; }
-.mail-star .icon { color: var(--input); }
+.mail-star { width: 2.25rem; }
+.mail-star .icon { width: 1.125rem; height: 1.125rem; color: var(--row-control-color); }
 /* 点亮时弹一下（js/live.js 经 playIcon 加 is-playing）；图标是 <use>，只能整枚动 */
 .mail-star .icon.is-playing { animation: star-pop var(--duration-base) var(--ease-back-out); }
 @keyframes star-pop { from { transform: scale(0.5); } }
@@ -96,7 +110,7 @@
 .mail-row[data-unread] .mail-row-actions .when-on, .mail-row:not([data-unread]) .mail-row-actions .when-off { display: none; }
 
 .mail-row-link {
-  display: grid; grid-template-columns: 10rem minmax(0, 1fr) auto; align-items: center; gap: var(--space-4);
+  display: grid; grid-template-columns: clamp(10rem, 14cqi, 12rem) minmax(0, 1fr) minmax(var(--mail-time-width), auto); align-items: center; gap: var(--space-4);
   align-self: stretch; min-width: 0; padding: 0 var(--space-4) 0 var(--space-2); outline: none;
 }
 .mail-from { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
@@ -105,10 +119,18 @@
 .mail-from .qq-sources { flex-shrink: 999; min-width: 0; height: calc(var(--text-xs) * 1.5 + 2px); overflow: hidden; }
 .mail-from .qq-tag { max-width: 5rem; }
 .mail-body { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
-.mail-labels { display: inline-flex; flex-shrink: 0; align-items: center; gap: var(--space-1); }
+/* 行里的标签每行都有，去掉底色：分类用一个色点，即时、改期用有颜色的字 */
+.mail-labels { display: inline-flex; flex-shrink: 0; align-items: center; gap: var(--space-2); }
+.mail-labels :is(.pill, .chip) { padding: 0; background: transparent; font-weight: var(--font-weight-normal); }
+.mail-labels .pill[data-category] { color: var(--row-snippet-color); }
+.mail-labels .pill[data-category]::before {
+  content: ""; width: 0.375rem; height: 0.375rem; border-radius: var(--radius-full); background: var(--cat-color);
+}
+.mail-labels .pill[data-kind="reschedule"] { color: var(--warning); }
+.mail-labels .chip[data-tone="danger"] { color: var(--destructive); font-weight: var(--font-weight-medium); }
 .mail-confirmed { display: inline-flex; color: var(--success); }
 .mail-title { flex: 0 1 auto; min-width: 0; }
-.mail-snippet { flex: 1 1 0; min-width: 0; color: var(--muted-foreground); }
+.mail-snippet { flex: 1 1 0; min-width: 0; color: var(--row-snippet-color); }
 .mail-time { font-size: var(--text-xs); text-align: right; white-space: nowrap; }
 .mail-time[data-tone="danger"] { color: var(--destructive); }
 .mail-time[data-snoozed] { color: var(--warning); }
@@ -118,8 +140,8 @@
 
 /* 行内操作：平时看不见，但 Tab 能走到；鼠标移上来、焦点进来或菜单开着时盖住时间 */
 .mail-row-actions {
-  position: absolute; top: 0; right: var(--space-2); bottom: 0; display: flex; align-items: center;
-  padding-left: var(--space-2); background: var(--row-bg); opacity: 0; transform: translateX(var(--space-1)); pointer-events: none;
+  position: absolute; top: 0; right: var(--space-2); bottom: 0; display: flex; align-items: center; justify-content: flex-end;
+  min-width: calc(var(--mail-time-width) + var(--space-4)); padding-left: var(--space-2); background: var(--row-bg); opacity: 0; transform: translateX(var(--space-1)); pointer-events: none;
   transition: opacity var(--duration-fast) var(--ease-power2-out), transform var(--duration-fast) var(--ease-power2-out),
     background-color var(--duration-fast) var(--ease-power2-out);
 }

@@ -103,6 +103,10 @@ async def test_console_shell_groups_the_sidebar(hub_web: HubWebEnv, make_hub_use
     assert "<title>用户 · notice·cue 管理后台</title>" in page
 
 
+AUTH_BRAND_MARKUP = '<svg class="brand-word"'
+BROKEN_BRAND_MARKUP = "<管理后台"
+
+
 async def test_regular_user_shell_has_no_sidebar_and_no_console_wording(
     hub_web: HubWebEnv, make_hub_user: MakeHubUser
 ) -> None:
@@ -166,8 +170,11 @@ async def test_only_signed_out_pages_use_the_front_shell(hub_web: HubWebEnv, mak
         assert FORBIDDEN_MARKUP.search(PLACEHOLDER_PATTERN.sub("", response.text)) is None, response.url
     visitor = hub_web.open_client()
     for path in ("/login", "/register", "/forgot-password"):
-        styles = STYLESHEET_PATTERN.findall((await visitor.get(path)).text)
+        page = (await visitor.get(path)).text
+        styles = STYLESHEET_PATTERN.findall(page)
         assert "shell.css" in styles and "auth.css" in styles, path
+        # 入口页的字标来自 _brand.html；外壳里同名的宏盖掉它时，这里会变成一个以「管理后台」为名的标签
+        assert AUTH_BRAND_MARKUP in page and BROKEN_BRAND_MARKUP not in page, path
         assert [name for name in CONSOLE_CSS if name in styles] == [], path
 
 

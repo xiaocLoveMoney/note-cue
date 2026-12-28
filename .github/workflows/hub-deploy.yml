@@ -8,7 +8,7 @@ name: hub-deploy
 on:
   push:
     # 触发分支只在这一处写；服务器上允许的分支见 /etc/note-cue-hub/deploy.conf
-    branches: [feat/gmail-ui]
+    branches: [main]
   # 工作流文件进入默认分支之后才能手动触发
   workflow_dispatch:
 

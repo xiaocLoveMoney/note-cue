@@ -17,7 +17,12 @@ from note_cue.consts.auth_consts import (
     MAX_TOTP_CODE_LENGTH,
     MAX_USERNAME_LENGTH,
 )
-from note_cue.consts.web_consts import CSRF_FORM_FIELD, MAX_CSRF_FIELD_LENGTH
+from note_cue.consts.web_consts import (
+    CSRF_FORM_FIELD,
+    INVITE_FRAGMENT_KEY,
+    MAX_CSRF_FIELD_LENGTH,
+    REGISTER_PATH,
+)
 
 HTTP_NO_CONTENT = 204
 HTTP_SEE_OTHER = 303
@@ -75,6 +80,18 @@ async def render_page(
 def redirect(url: str) -> RedirectResponse:
     """303 重定向到站内地址。``url`` 必须是代码里写定的相对路径，不能来自用户输入。"""
     return RedirectResponse(url, status_code=HTTP_SEE_OTHER)
+
+
+def invite_register_link(public_base_url: str, code: str) -> str:
+    """带邀请码的注册链接，打开后注册页的脚本会把邀请码填好。
+
+    邀请码放在片段（``#``）里：浏览器不把片段发给服务器，明文不会进访问日志，也不会出现在 Referer 里。
+
+    Args:
+        public_base_url: 站点对外地址，末尾不带 ``/``；没配时传空串，得到相对地址。
+        code: 邀请码明文。
+    """
+    return f"{public_base_url}{REGISTER_PATH}#{urlencode({INVITE_FRAGMENT_KEY: code})}"
 
 
 def page_url(request: Request, **changes: object) -> str:

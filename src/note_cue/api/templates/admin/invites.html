@@ -1,4 +1,5 @@
 {# 管理后台 · 邀请码。变量：listing (AdminPage[InviteRow])、notice、created (CreatedInvite | None，明文只这一次)、
+   register_link（带邀请码的注册链接）、is_register_link_relative、
    is_own_only（staff 只看到自己建的）、limits、defaults、section、sections。 #}
 {% extends "base.html" %}
 {% from "_icons.html" import icon %}
@@ -42,7 +43,10 @@
   {{ icon('alert') }}
   <div class="pk-alert-title">邀请码已生成，只显示这一次</div>
   <div class="pk-alert-description">
-    <p>库里只保存它的摘要，离开这个页面后就再也看不到明文了。请现在复制，私下发给对方。</p>
+    <p>把这个链接发给对方，打开就能注册，邀请码已填好。离开这个页面后就再也看不到了。</p>
+    <div class="copy-row"><p class="admin-secret-value mono" id="register-link" data-testid="register-link">{{ register_link }}</p><button type="button" class="pk-btn" data-copy="register-link" hidden>复制注册链接</button></div>
+    {% if is_register_link_relative %}<p>站点对外地址（PUBLIC_BASE_URL）还没配置，这是相对地址，请在前面补上站点的域名再发出。</p>{% endif %}
+    <p>也可以只发邀请码，让对方在注册页自己填。</p>
     <div class="copy-row"><p class="admin-secret-value mono" id="invite-code" data-testid="invite-code">{{ created.code }}</p><button type="button" class="pk-btn" data-variant="outline" data-copy="invite-code" hidden>复制邀请码</button></div>
     <p class="muted">可用 {{ created.row.max_uses }} 次，{{ created.row.expires_at | display_time }} 前有效{% if created.row.note %}；备注：{{ created.row.note }}{% endif %}。</p>
   </div>
