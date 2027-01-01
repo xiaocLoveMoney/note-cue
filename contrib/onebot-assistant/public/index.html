@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>群智助手 · OneBot v11 控制台</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">OA</span>
+        <div>
+          <h1 id="bot-name">群智助手</h1>
+          <p class="subtitle">OneBot v11 · 自托管 QQ 群助手控制台</p>
+        </div>
+      </div>
+      <div class="topbar-meta">
+        <span id="ws-badge" class="pill pill-muted">反向 WS 待接入</span>
+        <span id="llm-badge" class="pill pill-warn">AI 未填密钥</span>
+        <span class="uptime">运行时长 <strong id="uptime-val">0s</strong></span>
+        <button id="refresh-btn" class="btn btn-ghost" type="button">刷新</button>
+      </div>
+    </header>
+
+    <main class="shell">
+      <section class="metrics" aria-label="运行概览">
+        <article class="metric">
+          <span class="metric-label">今日处理消息</span>
+          <strong id="stat-messages" class="metric-value">0</strong>
+          <span class="metric-note">命令调用 <span id="stat-commands">0</span> 次</span>
+        </article>
+        <article class="metric">
+          <span class="metric-label">启用关键词规则</span>
+          <strong id="stat-keywords" class="metric-value">0</strong>
+          <span class="metric-note">累计命中 <span id="stat-kw-hits">0</span> 次</span>
+        </article>
+        <article class="metric">
+          <span class="metric-label">待触发提醒</span>
+          <strong id="stat-reminders" class="metric-value">0</strong>
+          <span class="metric-note">已推送 <span id="stat-rm-done">0</span> 次</span>
+        </article>
+        <article class="metric">
+          <span class="metric-label">限流拦截</span>
+          <strong id="stat-limited" class="metric-value">0</strong>
+          <span class="metric-note" id="limit-rule-note">单人 6/min · 本群 25/min</span>
+        </article>
+      </section>
+
+      <section class="workspace">
+        <div class="panel sandbox-panel">
+          <div class="panel-head">
+            <div>
+              <h2>本地沙盒调试</h2>
+              <p class="panel-hint">直接调用 BotEngine 事件路由（非 QQ 客户端），验证指令、摘要、提醒与限流逻辑</p>
+            </div>
+            <div class="ctx-inputs">
+              <label>群号 <input id="sandbox-group" type="text" value="10001" /></label>
+              <label>用户 <input id="sandbox-user" type="text" value="20001" /></label>
+            </div>
+          </div>
+
+          <div id="chat-feed" class="chat-feed" aria-live="polite">
+            <div class="empty-chat">点击下方快捷指令或输入消息开始实测（例如 <code>/help</code>、<code>/status</code>、<code>群规</code>）。</div>
+          </div>
+
+          <div class="quick-bar">
+            <button type="button" class="chip" data-cmd="/help">/help</button>
+            <button type="button" class="chip" data-cmd="/status">/status</button>
+            <button type="button" class="chip" data-cmd="群规">群规</button>
+            <button type="button" class="chip" data-cmd="/remind 10m 晚间复盘">/remind 10m</button>
+            <button type="button" class="chip" data-cmd="/doc 本周五晚八点开展小群阅读分享会，每人准备五分钟读书笔记并提前提交书名，会议纪要会后统一整理发送。">/doc 摘要</button>
+            <button type="button" class="chip chip-accent" data-event="group_increase">模拟入群</button>
+          </div>
+
+          <form id="sandbox-form" class="composer">
+            <input
+              id="sandbox-input"
+              type="text"
+              placeholder="输入指令或群聊消息，如 /ai 你好 或 /remind 30s 喝水"
+              autocomplete="off"
+            />
+            <button class="btn btn-primary" type="submit">发送测试</button>
+          </form>
+        </div>
+
+        <div class="panel side-panel">
+          <div class="tabs" role="tablist">
+            <button class="tab active" type="button" data-tab="logs">事件日志</button>
+            <button class="tab" type="button" data-tab="rules">群管与提醒</button>
+            <button class="tab" type="button" data-tab="settings">AI 与限流</button>
+          </div>
+
+          <div id="tab-logs" class="tab-body active">
+            <div class="subhead">
+              <span>最近处理记录</span>
+              <span class="mono endpoint">WS: /onebot/v11/ws</span>
+            </div>
+            <div id="logs-list" class="logs-list"></div>
+          </div>
+
+          <div id="tab-rules" class="tab-body">
+            <div class="rule-block">
+              <h3>关键词自动回复</h3>
+              <form id="kw-form" class="inline-form">
+                <input id="kw-trigger" type="text" placeholder="触发词" required />
+                <select id="kw-match">
+                  <option value="contains">包含</option>
+                  <option value="exact">精确</option>
+                </select>
+                <input id="kw-reply" type="text" placeholder="回复内容" required />
+                <button class="btn btn-primary btn-sm" type="submit">添加</button>
+              </form>
+              <div id="kw-list" class="item-list"></div>
+            </div>
+
+            <div class="rule-block">
+              <h3>待触发提醒</h3>
+              <div id="reminder-list" class="item-list"></div>
+            </div>
+          </div>
+
+          <div id="tab-settings" class="tab-body">
+            <form id="config-form" class="settings-form">
+              <div class="field-row">
+                <label>机器人名称 <input id="cfg-bot-name" type="text" /></label>
+                <label>LLM 模型 <input id="cfg-llm-model" type="text" placeholder="deepseek-chat" /></label>
+              </div>
+              <label>LLM API Base URL <input id="cfg-llm-base" type="text" placeholder="https://api.deepseek.com/v1" /></label>
+              <label>LLM API Key（留空表示保留当前值） <input id="cfg-llm-key" type="password" placeholder="sk-..." /></label>
+              <label>OneBot HTTP API 地址（可选） <input id="cfg-ob-url" type="text" placeholder="http://127.0.0.1:3000" /></label>
+              <label>OneBot Access Token（留空保留） <input id="cfg-ob-token" type="password" placeholder="Bearer token" /></label>
+              <div class="field-row three">
+                <label>单人/分钟 <input id="cfg-rl-user" type="number" min="1" max="60" /></label>
+                <label>本群/分钟 <input id="cfg-rl-group" type="number" min="1" max="300" /></label>
+                <label>冷却(秒) <input id="cfg-rl-cd" type="number" min="0" max="60" /></label>
+              </div>
+              <label class="checkbox-row">
+                <input id="cfg-welcome-enabled" type="checkbox" />
+                启用入群欢迎（支持 <code>{user_id}</code> 与 <code>{group_id}</code>）
+              </label>
+              <textarea id="cfg-welcome-tpl" rows="2"></textarea>
+              <div class="form-foot">
+                <button class="btn btn-primary" type="submit">保存设置</button>
+                <span id="cfg-status" class="save-hint"></span>
+              </div>
+            </form>
+          </div>
+        </div>
+      </section>
+    </main>
+    <script src="/app.js"></script>
+  </body>
+</html>

@@ -1,0 +1,14 @@
+{
+  "name": "onebot-assistant",
+  "version": "0.1.0",
+  "description": "轻量级自托管 OneBot v11 QQ 群助手（AI 对话 / 网页摘要 / 定时提醒 / 群管与限流 / 本地控制台）",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test test/*.test.js"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "license": "MIT"
+}
